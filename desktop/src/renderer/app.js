@@ -512,8 +512,12 @@
   // enough for both, and only when there is something to draw.
   // var, not let: renderMain runs before the lines below on start-up
   var stageView = null, stageItems = [], stageOn = false, designData = [], designFolder = null, designFocus = null, designIssue = null, designJump = null;
+  var roomOpen = false;
   var stageRoom = window.matchMedia('(min-width: 1100px)');
   function syncStage() {
+    const inRoom = !atHome && Boolean(state.project) && !current;
+    if (inRoom && !roomOpen) window.Room?.growAgain(document);   // the report cards' small curves grow each time the room is opened
+    roomOpen = inRoom;
     if (!window.Stage || !$('stage')) return;
     if (!stageView) {
       stageView = window.Stage.mount($('stage'), {
@@ -2275,35 +2279,28 @@
     tag.append(el('span', 'room-level', f.level ? f.level + 'F' : '层'), el('b', 'room-name', f.name), ...(extra ? [el('span', 'room-who', extra)] : []));
     return tag;
   };
-  // (2026-12-13) a research round's report: the first sentence (which round, the number, how far from the target) as the headline,
-  // its number in the floor's colour; the small curve and a few facts under it; the floor's conclusion last; a tap opens the round
+  // (2026-12-13) a research round's report. (2026-12-23 用户「能用图的尽量不用文字」) which round, its number (coloured by how it stands to the
+  // baseline) and the small curve; the words are behind 看全文, the round itself behind 看这一轮
+  var reportsOpen = new Set();
   function roundReportCard(m, f) {
-    const rep = m.report, text = String(m.text || '');
-    const cut = text.indexOf('。');
-    const lead = cut > 0 ? text.slice(0, cut + 1) : text, rest = cut > 0 ? text.slice(cut + 1).trim() : '';
-    const card = el('div', 'rep-card round t-' + (f.template || 'research'));
-    const headline = el('div', 'rep-head');
-    // the latest number stands out: it follows the metric's name in the headline
-    const at = rep.metric?.label ? lead.indexOf(rep.metric.label + ' ') : -1;
-    const hit = at >= 0 && lead.slice(at + rep.metric.label.length + 1).match(/^-?[\d.]+(?:\s?[^\s，。、]+)?/);
-    if (hit) {
-      const from = at + rep.metric.label.length + 1;
-      headline.append(document.createTextNode(lead.slice(0, from)), el('em', null, hit[0].trim()), document.createTextNode(lead.slice(from + hit[0].length)));
-    } else headline.textContent = lead;
-    card.append(headline);
+    const rep = m.report, now = rep.points.at(-1), unit = rep.metric?.unit;
+    const card = el('div', 'rep-card round t-' + (f.template || 'research') + (rep.tone ? ' k-' + rep.tone : ''));
+    const head = el('div', 'rep-head');
+    head.append(el('em', null, String(Number(now.value.toPrecision(4))) + (unit ? ' ' + unit : '')), el('span', null, (rep.round ? '第 ' + rep.round + ' 轮' : '基线') + ' · ' + (rep.metric?.label || '主指标')));
+    card.append(head);
     const viz = window.Room.spark?.(rep, m.id, text => addChatDraft(text, f, card));
     if (viz) card.append(viz);
-    if (rep.facts?.length) {
-      const facts = el('div', 'rep-facts');
-      for (const x of rep.facts) facts.append(el('span', null, x));
-      card.append(facts);
-    }
-    if (rest) card.append(el('div', 'hub-msg-text', rest));
-    if (rep.request && requestsById.has(rep.request)) {
-      const row = el('div', 'rep-act');
-      row.append(el('span', 'rep-act-note', '每一轮的数和改动都在实验记录里'), button('看这一轮', 'secondary', () => openById(rep.request)));
-      card.append(row);
-    }
+    const words = el('div', 'hub-msg-text', String(m.text || '')), row = el('div', 'rep-act');
+    words.hidden = !reportsOpen.has(m.id);
+    const more = button(words.hidden ? '看全文' : '收起', 'link', () => {
+      words.hidden = !words.hidden;
+      if (words.hidden) reportsOpen.delete(m.id); else reportsOpen.add(m.id);
+      more.textContent = words.hidden ? '看全文' : '收起';
+      if (!words.hidden) window.Motion?.animate(words, [{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }], { duration: 'base', easing: 'out' });
+    });
+    row.append(more);
+    if (rep.request && requestsById.has(rep.request)) row.append(button('看这一轮', 'secondary', () => openById(rep.request)));
+    card.append(words, row);
     return card;
   }
   var hubTabShown, hubWordShown, hubViewOpen = false;   // what the room's menu showed last time: a change plays the swap (2026-12-17)

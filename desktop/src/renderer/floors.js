@@ -743,6 +743,18 @@
         form.append(list, paperOptions(topic));
       } else {
         form.append(el('div', 'fl-intake-title', '研究课题 · 一键建三层楼'), el('p', 'note', '自动盖 1 楼调研层 → 2 楼研究层 → 3 楼写作层，确认后从调研开工。'), input);
+        // 多候选题（topic-candidates.js）：拆 3 个具体研究问题，各查几篇摘要并打分，挑一个当课题目标
+        const compare = el('button', 'link', topic.candidates ? '重新比较候选题' : '先出 3 个候选题比一比（约 1～2 分钟）');
+        compare.type = 'button'; compare.disabled = loading;
+        compare.onclick = async () => {
+          if (loading || !topic.goal.trim()) { input.focus(); return; }
+          const draft = topic;
+          loading = true; render();
+          try { const r = await onTopic('candidates', { goal: draft.goal }); if (topic === draft) draft.candidates = r.candidates; error = ''; }
+          catch (e) { error = e.message; } finally { loading = false; render(); }
+        };
+        form.append(compare);
+        if (topic.candidates) form.append(candidateList(topic));
       }
       if (error) form.append(el('p', 'error', error));
       const go = el('button', 'primary small', topic.tasks ? '确认并从调研开始' : '查看三层安排'); go.type = 'submit'; go.disabled = loading;
@@ -761,6 +773,33 @@
         } catch (e) { error = e.message; } finally { loading = false; render(); }
       };
       return form;
+    }
+
+    // 候选题：按「关口过没过、总分」排好；分数是 AI 读摘要后的判断，正式的价值评估仍在调研层开工前做
+    const SCORE_NAMES = { novelty: '新颖', significance: '重要', feasibility: '可行', scoop: '没被抢先' };
+    function candidateList(t) {
+      const list = el('div', 'fl-candidates');
+      list.append(el('p', 'note', '分数是 AI 读论文摘要后的初判（1～5 分），挑中的题开工前还会正式查一遍值不值得做。'));
+      t.candidates.forEach((c, i) => {
+        const card = el('div', 'fl-candidate' + (c.pass ? ' pass' : ''));
+        card.append(el('div', 'fl-candidate-q', (i + 1) + '. ' + c.question));
+        if (c.scores) card.append(el('div', 'fl-candidate-scores', Object.entries(SCORE_NAMES).map(([k, n]) => n + ' ' + c.scores[k]).join(' · ') + ' · 合计 ' + c.total + ' / 20'));
+        if (c.summary || c.why) card.append(el('p', 'note', c.summary || c.why));
+        if (!c.pass && c.reasons?.length) card.append(el('p', 'note fl-candidate-risk', '风险：' + c.reasons.join('；')));
+        if (c.nearest?.length) card.append(el('p', 'note', '最相近：' + c.nearest.map(n => n.title + (n.diff ? '（差别：' + n.diff + '）' : '')).join('；')));
+        const use = el('button', 'secondary small', '用这个题'); use.type = 'button'; use.disabled = loading;
+        use.onclick = async () => {
+          if (loading) return;
+          const draft = topic;
+          draft.goal = c.question.slice(0, 300);
+          loading = true; render();
+          try { const plan = await onTopic('preview', { goal: draft.goal }); if (topic === draft) { delete draft.candidates; Object.assign(draft, plan); } error = ''; }
+          catch (e) { error = e.message; } finally { loading = false; render(); }
+        };
+        card.append(use);
+        list.append(card);
+      });
+      return list;
     }
 
     function openTopicFlow(goal = '') {

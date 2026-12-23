@@ -236,6 +236,13 @@
 .fl-field { display: grid; gap: 4px; font-size: var(--fs-xs); color: var(--ink-soft); }
 .fl-field input, .fl-field select, .fl-field textarea { width: 100%; box-sizing: border-box; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-xs); padding: 6px 9px; font: inherit; font-size: var(--fs-s); }
 .fl-topic-list { display: grid; gap: 8px; }
+.fl-candidates { display: grid; gap: 8px; margin-top: 8px; }
+.fl-candidate { border: 1px solid var(--line); border-radius: var(--r-s, 10px); padding: 10px 12px; display: grid; gap: 4px; }
+.fl-candidate.pass { border-color: var(--accent); }
+.fl-candidate-q { font-weight: 600; }
+.fl-candidate-scores { font-size: var(--fs-xs); color: var(--muted); }
+.fl-candidate-risk { color: var(--wait); }
+.fl-candidate button { justify-self: start; }
 .fl-paper-opts { border-top: 1px solid var(--line); padding-top: 6px; }
 .fl-paper-opts-body { display: grid; grid-template-columns: 1fr 160px; gap: 8px; margin-top: 6px; }
 @media (max-width: 560px) { .fl-paper-opts-body { grid-template-columns: 1fr; } }

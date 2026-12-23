@@ -169,7 +169,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if (!said) return;
       const f = floors.floorOf(state.folder, request);
       if (f?.template !== 'research' || (floors.floor(state.folder, f.id).chat || []).some(m => m.report && m.report.request === request && m.report.round === said.round)) return;
-      floors.say(state.folder, f.id, { role: 'floor', text: said.text, request, report: said.report });
+      floors.say(state.folder, f.id, { role: 'floor', text: said.text, request, report: require('./round-card').dress(said.report, state) });
       send('floors:changed', { folder: state.folder });
     } catch { /* the report is a courtesy; the round itself is already saved */ }
   }
@@ -1882,6 +1882,25 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   handle('floors:topic', guard(async (action, input) => {
     const plan = topicPlan(input?.goal);
     if (action === 'preview') {const folder=projectInfo()?.folder || null;return {...await offices.preview(plan.goal,folder),folder};}
+    // 多候选题（topic-candidates.js）：从一句话拆出 3 个具体研究问题，各查几篇论文摘要，按选题价值四项打分排好给用户挑
+    if (action === 'candidates') {
+      if (expertServices.offline?.()) throw new Error('离线模式下查不了论文，没法比较候选题');
+      if (!agents().length) throw new Error('请先连接一位 AI');
+      const folder = projectInfo()?.folder || null;
+      const tc = require('./topic-candidates'), fp = require('./field-papers');
+      const out = await offices.draft('research', tc.candidatesPrompt(plan.goal), folder, null, '拆候选研究问题', undefined, { check: tc.parseCandidates });
+      const rows = tc.parseCandidates(out.text);
+      const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
+      const all = fp.indexesFor({ keyOf });
+      const indexes = Object.fromEntries(['openalex', 'semanticscholar', 'arxiv'].filter(id => all[id]).map(id => [id, all[id]]));
+      const since = new Date().getFullYear() - 5;
+      for (const r of rows) {
+        const found = await fp.find({ queries: r.queries, limit: 6, since, indexes, fetcher: externalFetch, allowUnavailable: true }).catch(() => ({ papers: [] }));
+        r.papers = found.papers.filter(p => !p.retracted).slice(0, 6).map(p => ({ title: p.title, year: p.year || null, link: p.link || '', abstract: p.abstract || '' }));
+      }
+      const scored = await offices.draft('research', tc.scorePrompt(plan.goal, rows), folder, null, '给候选题打分', undefined, { check: t => tc.parseScores(t, rows) });
+      return { goal: plan.goal, candidates: tc.view(tc.parseScores(scored.text, rows)) };
+    }
     if(input?.directions) plan.directions=rooms.directions(input.directions);
     const { folder } = project();
     if (action !== 'confirm' || input.folder !== folder) throw new Error('项目已经切换，请重新确认课题');

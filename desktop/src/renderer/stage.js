@@ -209,6 +209,7 @@
       if (changedProject) { data.lab = data.paper = null; lab.reset(); }
       const viewChanged = want !== viewId;
       viewId = want;
+      if (host.hidden && want && want !== 'off') { lab.again(); sig = ''; }   // opened again: the curves grow again
       show(Boolean(want && want !== 'off'));
       reopen.hidden = !(want === 'off' && list.length);
       if (!want || want === 'off') return;
@@ -224,6 +225,7 @@
       save(id || 'off');
       const before = viewId;
       viewId = id || 'off';
+      if (id) lab.again();
       show(Boolean(id));
       reopen.hidden = Boolean(id) || !list.length;
       if (!id) return;
@@ -316,8 +318,10 @@
 
     // ---- 实验曲线 ----------------------------------------------------------------------------------------------------------------
     const lab = (() => {
-      let focus = null, mode = null, drawn = new Set(), root = null, resizeObs = null;
-      function reset() { focus = null; mode = null; drawn = new Set(); }
+      const GROW_MS = 2600;
+      let focus = null, mode = null, drawn = new Map(), root = null, resizeObs = null;   // drawn: line -> when it began to grow
+      function reset() { focus = null; mode = null; drawn = new Map(); }
+      function again() { drawn = new Map(); }
       function draw(into, lines, force) {
         if (window.ResearchCharts.afterDrag(into, () => draw(into, lines, force))) return;
         if (!lines.length) { into.replaceChildren(empty('研究层还没有跑完的一轮', '路线图定下来、第一轮跑完，这里就会画出第一个点。')); root = null; return; }
@@ -329,7 +333,7 @@
           root = h('div', 'lab');
           into.replaceChildren(root);
           if (resizeObs) resizeObs.disconnect();
-          if (typeof ResizeObserver === 'function') { let last = 0; resizeObs = new ResizeObserver(() => { const w = root.clientWidth; if (Math.abs(w - last) > 4) { last = w; paint(true); } }); resizeObs.observe(root); }
+          if (typeof ResizeObserver === 'function') { let last = root.clientWidth; resizeObs = new ResizeObserver(() => { const w = root.clientWidth; if (Math.abs(w - last) > 4) { const shown = last > 40; last = w; paint(shown); } }); resizeObs.observe(root); }
         }
         root._lines = lines; root._shared = shared;
         paint(false);
@@ -427,9 +431,11 @@
             g.style.setProperty('--c', l.color);
             const P = l.points.map(p => [xp(p), Y(p.value)]);
             const key = l.id + ':' + l.points.length + ':' + mode;
-            const fresh = !quiet && !drawn.has(key) && !calm();
-            drawn.add(key);
-            if (fresh) g.classList.add('fresh');
+            const at = performance.now();
+            if (!drawn.has(key)) drawn.set(key, quiet ? -Infinity : at);
+            // a redraw while it is still growing (a resize, a new number) goes on from the same moment
+            const since = at - drawn.get(key);
+            if (since < GROW_MS && !calm()) { g.classList.add('fresh'); g.style.setProperty('--at', -Math.round(since) + 'ms'); }
             if (P.length > 1) {
               const d = 'M' + P.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L');
               const gid = 'fade-' + l.id.replace(/\W/g, '') + '-' + Math.round(top);
@@ -446,13 +452,14 @@
                 label: '第 ' + pt.n + ' 轮', detail: (l.metric.label || l.metric.key) + ' ' + Number(pt.value.toPrecision(8)) + (l.metric.unit ? ' ' + l.metric.unit : '')
                   + (pt.title ? ' · ' + pt.title : '') });
               const c = s('circle', { class: 'p' + (pt.pass ? ' pass' : '') + (l.best && l.best.n === pt.n ? ' best' : ''), cx: p[0], cy: p[1], r: on ? 5 : 4 });
-              c.style.setProperty('--i', i);
+              const grown = P.length > 1 ? ((p[0] - P[0][0]) / (P[P.length - 1][0] - P[0][0] || 1)).toFixed(3) : 0;   // a point shows as the line reaches it
+              c.style.setProperty('--grow', grown);
               const tt = s('title'); tt.textContent = '第 ' + pt.n + ' 轮「' + pt.title + '」 ' + fmt(pt.value) + (l.metric && l.metric.unit ? ' ' + l.metric.unit : '');
               c.append(tt); g.append(c);
               if (shown && (P.length <= 8 || i === P.length - 1 || (l.best && l.best.n === pt.n))) {
                 // the number sits on the side away from where the line goes next, so the line never runs through it
                 const nx = P[i + 1], up = !nx || nx[1] >= p[1];
-                const t = s('text', { class: 'v', x: nx ? p[0] + 9 : p[0] + 10, y: up ? p[1] - 9 : p[1] + 17, 'text-anchor': 'start' }); t.textContent = fmt(pt.value); t.style.setProperty('--i', i); g.append(t);
+                const t = s('text', { class: 'v', x: nx ? p[0] + 9 : p[0] + 10, y: up ? p[1] - 9 : p[1] + 17, 'text-anchor': 'start' }); t.textContent = fmt(pt.value); t.style.setProperty('--grow', grown); g.append(t);
               }
             });
             const last = P[P.length - 1];
@@ -576,7 +583,7 @@
           document.createTextNode(L.live ? '第 ' + L.live.n + ' 轮「' + L.live.title + '」' + L.live.word + '，跑完自动画上图。' : L.ask ? '等你在线头上选一条路。' : L.done ? '这条线已经交给下一层。' : '研究层会接着排下一轮。'));
         recs.append(nx);
       }
-      return { draw, reset };
+      return { draw, reset, again };
     })();
 
     // ---- 稿件 --------------------------------------------------------------------------------------------------------------------
