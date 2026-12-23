@@ -65,6 +65,9 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Unit tests (main process, terminals, Python backend)
         run: npm test
+      - name: A Windows computer as the server (Windows; its own OpenSSH server, throw-away accounts)
+        if: runner.os == 'Windows'
+        run: node test/windows-server-e2e.js
       - name: Window test (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/e2e.js

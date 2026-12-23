@@ -46,7 +46,7 @@ function outside(target, home) {
   const t = target.replace(/^["']|["']$/g, '').replace(/\\/g, '/');
   if (!t || HARMLESS.test(t)) return false;
   if (/(?:^|\/)\.\.(?:\/|$)/.test(t)) return true;
-  if (/^(?:~|\$\{?(?!SUPER_AGENT_WORK\b)\w+)/.test(t)) return true;
+  if (/^(?:~|\$\{?(?!SUPER_AGENT_WORK\b)\w+|%(?!SUPER_AGENT_WORK%)\w+%)/i.test(t)) return true;
   if (!/^(?:\/|[A-Za-z]:)/.test(t)) return false;
   const base = String(home || '').replace(/\\/g, '/').replace(/\/+$/, '');
   return !(base && (t === base || t.startsWith(base + '/')));

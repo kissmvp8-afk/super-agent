@@ -188,7 +188,7 @@ test('machine (ssh): a background job; ssh and scp get BatchMode, the port and t
   assert.equal(win.maxHours, 6);
   const cmd = ms.scripts(win, 'q1-1-abcdef', [{ name: 'train', command: 'python train.py' }], win.folder).files[0].data.toString();
   assert.match(cmd, /cd \/d "C:\\tita" \|\| exit \/b 1\r\n/);
-  assert.match(cmd, /call python train\.py > "\.super-agent-run\\q1-1-abcdef\\train\.log" 2>&1/);
+  assert.match(cmd, /cmd \/s \/c \^"python train\.py\^" > "\.super-agent-run\\q1-1-abcdef\\train\.log" 2>&1/);
   await assert.rejects(() => ms.send(gpu, [{ path: '../x', data: Buffer.from('') }]), /路径不对/);
   await assert.rejects(() => ms.start(gpu, { token: 'q1-1-abcdef', commands: [{ name: 'train', command: 'a\nb' }] }), /换行/);
 });
