@@ -187,6 +187,15 @@ class IdeaInbox {
     return Object.values(this.cards).filter(c => c.scope === scope && c.kind === 'project' && c.status === 'open')
       .sort((a,b) => b.updated - a.updated)[0] || null;
   }
+  // Project cards that wait for the person (attention.js): one per project, never while the coordinator is still writing it.
+  waiting() {
+    return [...new Set(Object.values(this.cards).filter(c => c.kind === 'project' && c.status === 'open').map(c => c.scope))]
+      .filter(scope => !this.busy.has(scope)).map(scope => {
+        const c = view(this.pending(scope));
+        return { project: scope, id: c.id, title: c.title, missing: c.missing, prepared: c.prepared, ready: c.ready, reply: c.reply,
+          moveTo: c.redirect && !c.redirect.choice ? { name: c.redirect.name, reason: c.redirect.reason } : null };
+      });
+  }
   archived(scope) {
     const cards = Object.values(this.cards).filter(c => c.scope === scope && c.kind === 'project');
     if (cards.some(c => c.status !== 'archived')) return null;

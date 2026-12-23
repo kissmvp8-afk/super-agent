@@ -29,6 +29,8 @@
 
 **数据归属。** 项目的简报、对话、补充和暂缓日期由 `ProjectStore` 存在桌面私有目录的 `projects-coord.json`。灵感卡和项目卡共用 `ideas.json`；项目卡 `scope` 是项目 id、`origin` 指原灵感，稳定 id 防止重试重复建卡。消息只存 `projectCard` id，`projectMessages` 只在最新一条消息附上实时卡片，不复制业务状态。`IdeaInbox.sync` 分别同步到 Obsidian 的 `Super Agent/灵感箱/` 和 `Super Agent/项目卡/`，只改标记内。项目卡不计入首页灵感数。公告栏是各项目状态的只读汇总，处理动作必须写回对应需求、楼层或预算账本。
 
+**项目卡在首页。** 等用户补充、确认或选去向的项目卡由 `IdeaInbox.waiting` 列出，经 `districtInputs().projectCards` 进 `districtView`（`kind: 'project-card'`），所以首页的牌、楼顶铃铛、待你处理和手机都有；卡片只把人带到项目里的那张项目卡，确认仍在项目卡上点。`cardPushCheck` 不再在项目对话里重复发。建好后，首页上面那句「去点确认」由 `answer-parts.js` 的 `settled` 去掉。
+
 **交接门槛。** 小区不能用完整的项目清单阻止建项目；项目总管必须先整理项目卡，给谁用、问题、成功标准和第一版范围齐全且经用户确认后才交规划；研究课题（`research:true`）只需问题和成功标准（`idea-guide.missing`）。`ideas:card` / 手机 `ideas` 的 `prepare` 只重试整理；`confirm` 在小区建项目，在项目内交规划。手机后者须有 `allowStart`。AI 离线保留已建项目和原卡，不提前开工；已有项目的手写简报不覆盖。
 
 **排查例子。** 项目里的补充被当成新需求时，先在 `routeRequest` 看输入的未完成需求，再看 `coordinatorTurn` 选中的分支，最后核对 `ProjectStore` 中的提问是否仍绑定原消息。

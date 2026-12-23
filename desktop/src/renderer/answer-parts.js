@@ -150,7 +150,11 @@
     return { body, ...(g.length ? { guessed: g } : {}) };
   }
 
-  const api = { BLOCKS, MAX, read, letters, bare, cells, rich, words, way, choice, guessed, pinned, keep };
+  // Once the project is built, a sentence that still asks for the card to be confirmed is taken out of the answer above it.
+  const ASKS = /[^。！？!?\n]*(?:确认卡|点[^。！？!?\n]{0,14}(?:确认|按钮|建成项目|建项目))[^。！？!?\n]*[。！？!?]?/g;
+  const settled = source => String(source || '').replace(ASKS, '').replace(/\n{3,}/g, '\n\n').trim() || '好，这个想法已经建成项目了。';
+
+  const api = { BLOCKS, MAX, read, letters, bare, cells, rich, words, way, choice, guessed, pinned, keep, settled };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.AnswerParts = api;
 })();
