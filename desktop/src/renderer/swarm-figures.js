@@ -343,6 +343,17 @@
     focus(selected, false);
   }
 
+  // Who did it, in the narrow column beside a track. The model is never cut off: the program's name shortens first, then goes
+  // (the full words are in the box below the tracks).
+  function brief(r, who, state) {
+    const all = who(r) + ' · ' + state;
+    if (!r.provider || !r.model) return short(all, 15);
+    const model = r.model.split('/').pop(), app = who({ provider: r.provider });
+    const inside = (app.match(/（(.+)）/) || [])[1];
+    const names = [app, app.replace(/（.*）/, ''), inside].filter(Boolean).map(n => n + ' · ' + model + ' · ' + state);
+    return names.find(n => short(n, 15) === n) || short(model, 14.5 - state.length) + ' · ' + state;
+  }
+
   function replay(p, item, state, who) {
     const rows = item.data.history || [];
     if (!rows.length) return info(p, '没有可回放的调用', '开始任务后会保留最近 60 天的执行记录。较早版本没有记录的时间不会补猜。');
@@ -527,7 +538,7 @@
         const isNow = event.i === n;
         row.setAttribute('class', 'sw-lane sw-' + (palette[s] || 'gray') + (isNow ? ' is-now' : ''));
         row.setAttribute('aria-pressed', String(isNow));
-        sub.textContent = short(who(r) + ' · ' + words[s], 15);
+        sub.textContent = brief(r, who, words[s]);
         const ratio = started ? Math.max(0, Math.min(1, (Math.min(view.pos(event.at), end) - x) / Math.max(1, end - x))) : 0;
         fill.style.transform = 'scaleX(' + ratio + ')';
         fill.style.opacity = isNow ? '1' : '.86';
