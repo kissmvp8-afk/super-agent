@@ -13,7 +13,7 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { remoteLine, sshArgs, scpArgs, sshWords, powershell, readTail } = require('./machine');
+const { remoteLine, sshArgs, scpArgs, sshWords, powershell, heard, readTail } = require('./machine');
 const { ServerBridge, canUse } = require('./server-bridge');
 const { maximum } = require('./budget');
 const { WORK, risks, secretPath, detached } = require('./server-guard');
@@ -319,8 +319,9 @@ class ServerTools {
         // a link may lead to a key: where it really is counts
         : 'sh -c ' + q('f=$(readlink -f -- ' + q(at) + ' 2>/dev/null || echo ' + q(at) + '); case "$f" in */.ssh/*|*/.aws/*|*/.gnupg/*|*/.env|*/.env.*|/etc/shadow|*.pem|*.key) echo "账号和密钥一类的文件不能读"; exit 9;; esac; tail -n ' + n + ' -- "$f"');
     if (!['files', 'read'].includes(what)) throw new Error('what 只能是 status、files、read');
-    const r = this.reached(await this.ssh(m, line, { signal: run.signal }));
+    const ask = () => this.ssh(m, line, { signal: run.signal }), r = this.reached(win ? await heard(ask) : await ask());
     const text = r.tail.trim();
+    if (win && !text && r.code !== 0) throw new Error('服务器没有回话，请再试一次');
     return (win && what === 'read' ? text.split(/\r?\n/).slice(-n).join('\n') : text) || '（空的）';
   }
   log(run, m, what, ok = true) { this.data.log.push({ at: this.now(), folder: run.folder, machine: m.id, what: clip(what, 200), ok }); this.save(); }
@@ -389,8 +390,8 @@ class ServerTools {
     const home = await this.place(run, m, run.signal), at = this.remote(run, m, from, home);
     const size = m.os === 'windows' ? powershell('(Get-Item -LiteralPath ' + psq(at) + ').Length')
       : 'sh -c ' + q('f=$(readlink -f -- ' + q(at) + ') && case "$f" in */.ssh/*|*/.aws/*|*.pem|*.key|*/.env|/etc/shadow) exit 9;; esac; [ -f "$f" ] && wc -c < "$f"');
-    const r = this.reached(await this.ssh(m, size, { signal: run.signal })), bytes = Number(r.tail.trim());
-    if (r.code !== 0 || !Number.isFinite(bytes)) throw new Error('服务器上没有这个文件（文件夹请先打包）：' + at);
+    const ask = () => this.ssh(m, size, { signal: run.signal }), r = this.reached(m.os === 'windows' ? await heard(ask) : await ask()), bytes = Number(r.tail.trim());
+    if (r.code !== 0 || !r.tail.trim() || !Number.isFinite(bytes)) throw new Error('服务器上没有这个文件（文件夹请先打包）：' + at);
     if (bytes > DOWNLOAD_MAX_BYTES) throw new Error('这个文件有 ' + (bytes / 1048576).toFixed(0) + ' MB，太大了，请先在服务器上汇总');
     let dir = root;
     for (const part of rel.split('/').slice(0, -1)) {   // never through a link out of the work folder
