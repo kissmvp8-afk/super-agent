@@ -173,7 +173,7 @@ const WHY = {
   writing: '按章节写成文，每句话对上证据',
   build: '写代码、跑测试，做出能用的东西',
 };
-const PAPER_FORMATS = ['none', 'article', 'ieee', 'acm', 'neurips', 'icml', 'iclr', 'cvpr', 'lncs', 'markdown'];
+const PAPER_FORMATS = ['none', 'article', 'ieee', 'ral', 'tro', 'icra', 'iros', 'acm', 'neurips', 'icml', 'iclr', 'cvpr', 'lncs', 'markdown'];
 function prepFor(text, { floors = [], hands = 'watch', dispatch = 'balanced', budget = null, githubLinked = true } = {}) {
   const words = String(text || '');
   const have = new Set(floors.filter(f => !f.virtual || f.requests?.length).map(f => f.template));
@@ -191,7 +191,7 @@ function prepFor(text, { floors = [], hands = 'watch', dispatch = 'balanced', bu
   const list = [...new Set(want)].filter(t => !have.has(t) && !(asksPaper && t === 'writing'))
     .map(t => ({ template: t, name: FLOOR_WORD[t], why: WHY[t], on: guessed.has(t) }));
   return { floors: list, hands: HANDS_ORDER.includes(hands) ? hands : 'watch', dispatch, budget: Number.isFinite(budget) ? budget : null,
-    ...(asksPaper ? { paper: paper ? (/ieee/i.test(words) ? 'ieee' : /neurips/i.test(words) ? 'neurips' : 'article') : 'none' } : {}),
+    ...(asksPaper ? { paper: paper ? (/\bra-?l\b/i.test(words) ? 'ral' : /\bt-?ro\b/i.test(words) ? 'tro' : /icra/i.test(words) ? 'icra' : /iros/i.test(words) ? 'iros' : /ieee/i.test(words) ? 'ieee' : /neurips/i.test(words) ? 'neurips' : 'article') : 'none' } : {}),
     ...(githubLinked ? {} : { github: false }) };
 }
 function cleanPrep(p) {

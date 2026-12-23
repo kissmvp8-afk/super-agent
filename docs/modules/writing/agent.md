@@ -28,6 +28,8 @@
 
 **出版图表与报告规范**　[paper-figures.js](../../../desktop/src/paper-figures.js) 按[九刊印刷规格](../../../desktop/src/data/figure-specs.json)绘制矢量 PDF/SVG。图上的样本点来自独立观测，消融区间与校正 p 值来自已核对的结果表。[checklist-engine.js](../../../desktop/src/checklist-engine.js) 读取[五份清单](../../../desktop/src/data/checklists)，`checklist-evaluate/update/export` 负责选用规则、记录人工页码与豁免原因、导出逐项证据。`highlights-update`、`authorship-update` 和 `figure-columns` 在论文页维护 Highlights、作者本人确认的四项资格、CRediT 与栏宽。[paper-compliance.js](../../../desktop/src/paper-compliance.js) 供预检与匿名导出共用。定向回归见 [paper-figures-checklists.test.js](../../../desktop/test/paper-figures-checklists.test.js)。
 
+**数据图对照顶刊作图规范**（2026-12-23）　[pdf-font.js](../../../desktop/src/pdf-font.js) 把图里用到的字形做成 TrueType 子集嵌入 PDF（英文 Liberation Sans，中文自带霞鹜新致宋），带 ToUnicode。[paper-figures.js](../../../desktop/src/paper-figures.js) 画整齐刻度、竖排纵轴名、门槛标注和自包含图注，记账指标不出图，同一实验多个逐轮指标用 `composite` 拼成 (a)(b)，训练曲线一族一张、画种子均值和 95% 区间；逐种子曲线由 [curve-seeds.js](../../../desktop/src/curve-seeds.js) 读入、合并。[paper.js](../../../desktop/src/paper.js) 的 `figurePlan` 供出图和 `figureAudit`（投稿自检）共用。定向回归见 [paper-figure-standards.test.js](../../../desktop/test/paper-figure-standards.test.js)。
+
 **投稿与返修**　论文页的[投稿面板](../../../desktop/src/renderer/paper-submission.js)通过 `floors:document` 访问当前写作楼层。候选期刊、投稿信、拒稿判断与清样保存在 `paper.submission`，审稿原话、评分、子问、已提交稿基线与回复保存在 `paper.rebuttal`。
 
 | 入口 | 依据与产物 |

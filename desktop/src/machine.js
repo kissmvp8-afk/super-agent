@@ -258,8 +258,12 @@ function readMetrics(text) {
   for (const [k, v] of Object.entries(raw.metrics && typeof raw.metrics === 'object' ? raw.metrics : {}).slice(0, 60)) {
     if (key(k) && typeof v === 'number' && Number.isFinite(v)) metrics[k] = v;
   }
-  const curves = {}, curveTimes = {};
+  const curves = {}, curveTimes = {}, curveSeeds = {};
+  const seedCurves = require('./curve-seeds');
   for (const [k, v] of Object.entries(raw.curves && typeof raw.curves === 'object' ? raw.curves : {}).slice(0, 12)) {
+    // one list per seed ({"0": [[step, value], ...], "1": [...]}): kept per seed, and their mean as the curve
+    const bySeed = key(k) ? seedCurves.perSeed(v) : null;
+    if (bySeed) { curveSeeds[k] = bySeed; curves[k] = seedCurves.meanCurve(bySeed); continue; }
     if (!key(k) || !Array.isArray(v)) continue;
     const points = thin(v.filter(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])));
     if (!points.length) continue;
@@ -303,6 +307,18 @@ function readMetrics(text) {
         if (key(name) && !(name in m)) m[name] = v;
       }
       if (Object.keys(m).length && bySeed.size < 40) bySeed.set(row.seed, m);
+      // a row's own training curves ({"seed": 0, "curves": {"train_return": [[step, value], ...]}}), under "<group>_<name>" like its numbers
+      if (row.curves && typeof row.curves === 'object' && !Array.isArray(row.curves))
+        for (const [ck, cv] of Object.entries(row.curves).slice(0, 12)) {
+          const name = group && !ck.startsWith(group + '_') ? group + '_' + ck : ck, pts = seedCurves.clean(cv);
+          if (!key(name) || !pts.length || (!curveSeeds[name] && Object.keys(curveSeeds).length >= 12)) continue;
+          const slot = (curveSeeds[name] ??= {});
+          if (Object.keys(slot).length < seedCurves.MAX_SEEDS && !slot[row.seed]) slot[row.seed] = pts;
+        }
+    }
+    for (const [name, bySeed] of Object.entries(curveSeeds)) {
+      if (Object.keys(bySeed).length < 2) { if (!curves[name]) curves[name] = Object.values(bySeed)[0]; delete curveSeeds[name]; continue; }
+      if (!curves[name]) curves[name] = seedCurves.meanCurve(bySeed);
     }
     for (const [seed, m] of bySeed) seedRuns.push({ seed, metrics: m });
     for (const k of new Set(seedRuns.flatMap(r => Object.keys(r.metrics)))) {
@@ -365,7 +381,7 @@ function readMetrics(text) {
   const labels = Object.keys(named).length ? named : null;
   const figures = require('./research-figures').read(raw.figures);   // 曲线以外的图（比高低、对错、参数……），写错的那张不要
   const precision = Object.fromEntries(Object.keys(metrics).filter(k => Number.isFinite(raw.precision?.[k]) && raw.precision[k] > 0).map(k => [k,raw.precision[k]]));
-  return { metrics, curves, ...(Object.keys(curveTimes).length ? { curveTimes } : {}), seed, ...assets, ...(settings ? { settings } : {}), ...(labels ? { labels } : {}),
+  return { metrics, curves, ...(Object.keys(curveTimes).length ? { curveTimes } : {}), ...(Object.keys(curveSeeds).length ? { curveSeeds } : {}), seed, ...assets, ...(settings ? { settings } : {}), ...(labels ? { labels } : {}),
     ...(Object.hasOwn(raw, 'controls') ? { controls: raw.controls } : {}),
     ...(Object.keys(replicates).length ? { replicates } : {}), ...(seedRuns.length > 1 ? { seedRuns } : {}), ...(figures.length ? { figures } : {}),
     ...(seedsDeclared.length > 1 ? { seedsDeclared } : {}),

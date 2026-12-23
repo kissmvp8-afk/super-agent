@@ -31,7 +31,7 @@ function capacity(machine, slots = 1, n = 2, cpus = os.cpus().length) {
 // assignment itself as evidence, or average away a failed control or a wrong budget.
 function merge(results, contract = {}, reject = null) {
   if (!results.length) throw new Error('没有跑完的种子');
-  const accepted = [], seedRuns = [];
+  const accepted = [], acceptedSeeds = [], seedRuns = [];
   for (const item of results) {
     const { seed, data } = item;
     const row = data.seedRuns?.length ? data.seedRuns.find(x => x.seed === seed) : data;
@@ -44,6 +44,7 @@ function merge(results, contract = {}, reject = null) {
     }
     if (seedRuns.some(x => x.seed === seed)) throw new Error('重复的并行种子 ' + seed);
     accepted.push(data);
+    acceptedSeeds.push(row.seed);
     seedRuns.push({ seed: row.seed, metrics: { ...row.metrics } });
   }
   if (!accepted.length) return null;
@@ -58,7 +59,21 @@ function merge(results, contract = {}, reject = null) {
   const controls = accepted.flatMap(d => d.controls || []);
   const splits = splitSummary(accepted.map(d => d.splits));
   const keep = ['curves', 'curveTimes', 'settings', 'labels', 'precision', 'mode', 'checkpoint', 'config', 'figures'];
-  return { ...Object.fromEntries(keep.filter(k => first[k] !== undefined).map(k => [k, first[k]])), curves: first.curves || {},
+  // each seed's own training curves, and their mean as the curve (2026-12-23: the paper's curve figure draws the mean and a 95% band;
+  // only the first seed's curves used to be kept)
+  const seedCurves = require('./curve-seeds'), curveSeeds = {}, curves = { ...(first.curves || {}) };
+  accepted.forEach((d, i) => {
+    for (const [k, pts] of Object.entries(d.curves || {})) {
+      const c = seedCurves.clean(pts);
+      if (c.length && Object.keys(curveSeeds[k] ??= {}).length < seedCurves.MAX_SEEDS) curveSeeds[k][acceptedSeeds[i]] = c;
+    }
+  });
+  for (const k of Object.keys(curveSeeds)) {
+    if (Object.keys(curveSeeds[k]).length < 2) delete curveSeeds[k];
+    else curves[k] = seedCurves.meanCurve(curveSeeds[k]);
+  }
+  return { ...Object.fromEntries(keep.filter(k => first[k] !== undefined).map(k => [k, first[k]])), curves,
+    ...(Object.keys(curveSeeds).length ? { curveSeeds } : {}),
     ...(controls.length ? { controls } : {}), ...(splits ? { splits } : {}),
     metrics, seed: firstSeed, ...(seedRuns.length > 1 ? { seedRuns } : {}) };
 }

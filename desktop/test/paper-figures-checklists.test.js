@@ -41,7 +41,10 @@ test('九套原件栏宽逐一写入 PDF MediaBox 与 SVG，面板大小写、�
         { venue: v.id, cols, panel: 0 }
       );
       assert.ok(image.pdf.toString().includes('/MediaBox [0 0 ' + width + ' '));
-      assert.match(image.pdf.toString(), /\/Subtype \/Type1 \/BaseFont \/Helvetica/);
+      // fonts travel inside the figure (IEEE PDF eXpress refuses fonts that are only named)
+      assert.match(image.pdf.toString('latin1'), /\/Subtype \/CIDFontType2 \/BaseFont \/[A-Z]{6}\+LiberationSans/);
+      assert.match(image.pdf.toString('latin1'), /\/FontFile2 /);
+      assert.doesNotMatch(image.pdf.toString('latin1'), /\/Type1|STSong/);
       assert.doesNotMatch(image.pdf.toString(), /Type3/);
       assert.match(image.svg, new RegExp('width="' + v.widthsMm[cols] + 'mm"'));
       for (const x of [
