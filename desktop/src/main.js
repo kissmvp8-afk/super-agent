@@ -110,7 +110,6 @@ const requestTuning = require('./request-tuning');
 let quotaPlan = null;     // 额度够不够做完、提前换谁 (quota-plan.js, drawn by renderer/quota-river.js)
 let tuningStore = null;   // /model /effort /plan on one request (request-tuning.js)
 const tuningOf = id => (tuningStore && typeof id === 'string' ? tuningStore.get(id) : null);
-const { driveWords } = require('./drive-words');
 const neighborhoodGuild = require('./neighborhood-guild');
 const diagnostics = require('./diagnostics');
 const { execFile } = require('node:child_process');
@@ -975,7 +974,7 @@ async function runAIOnce(id, prompt, options = {}) {
   if (effort) options = { ...options, effort, model: planner.modelWithEffort(id, options.model ?? null, effort) };
   if (options.model) options = { ...options, model: await realModel(id, options.model) };
   options = { ...options, effortRecord: planner.effortOf(id, options.model ?? null, options.effort ?? null) };
-  if (activity) { activity.model = options.model ?? null; activity.effort = options.effortRecord?.sent ?? null; }   // the office seats say which model drives them (hover in 整栋楼)
+  if (activity) { activity.model = options.model ?? null; activity.effort = options.effortRecord?.sent ?? null; }   // the office seats say which model works there
   const told = { ...options, onModelFallback: info => { if (activity) activity.model = null; tellModelFallback(info); options.onModelFallback?.(info); } };
   let monitored = activity ? { ...told,
     onStart: () => {
@@ -1340,29 +1339,8 @@ function registerActions() {
       approve: (request, permit) => approveWith(request, async () => permit, undefined, folder),
     }, f, { findings, signal }),
   };
-  // Who drives whom, said when the pointer rests on a figure in 整栋楼 (2026-12-05): the project assistant as it would answer a routine
-  // turn now, a seat by the model it really runs (or, idle, its provider's usual model).
-  const usualModel = id => { try { return providers.modelFor(id, 'normal'); } catch { return null; } };
-  // With the thinking strength too (drive-words.js): what a run really sent when known, else what its level of work asks for. The
-  // assistant's replies ask for no strength (runAI without level), so it shows what the model itself carries.
-  const driveOf = (provider, model, how) => driveWords(provider, model, { ...how, codex: provider === 'codex' ? codexDefaults() : null });
-  const drivers = {
-    assistant: folder => {
-      const job = coordinatorJobFor(folder);
-      if (!job) return null;
-      try { return { provider: job.provider, drive: '由 ' + driveOf(job.provider, job.model, {}) + '驱动' }; } catch { return null; }
-    },
-    words: (provider, model, how = {}) => {
-      try {
-        return model ? '由 ' + driveOf(provider, model, how) + '驱动'
-          : '平时由 ' + driveOf(provider, usualModel(provider), { level: 'normal' }) + '驱动';
-      } catch { return null; }
-    },
-    usual: () => Object.fromEntries(agents().map(a => [a.id, drivers.words(a.id, null)])),
-  };
   building = floorActions.register({
     trouble: { research: state => troubles?.research(state), document: state => troubles?.document(state) },
-    drivers,
     // the project's new files clash with a finished module of this request: it is on its way back to its writer (align.js)
     onOutside: async ({ state, ...clash }) => {
       if (state !== 'conflict') return;
@@ -4350,8 +4328,8 @@ function registerActions() {
     } else {
       const words = {
         floor: a.floor ? '好，接下来你说的话直接交给' + name(a.floor) + '。说「回到项目助手」就回来。' : '回来了，接下来跟项目助手说。',
-        building: a.show ? '整栋楼在右边，点哪一层就进哪一层。' : '收起来了。',
-        inventory: '我先把项目里已有的进度盘点一遍，结果在右边，你看对不对。',
+        building: a.show ? '白板打开了，每一层做到哪、谁在做都在上面。' : '白板收起来了。',
+        inventory: '我先把项目里已有的进度盘点一遍，结果在下面，你看对不对。',
         experts: '专家席打开了：可以看谁在席、调整或请新专家。',
         office: a.floor ? '这是' + name(a.floor) + '的办公室。' : '哪一层的办公室？说「看看研究层办公室」。',
         topic: '研究课题会一键盖调研、研究、写作三层，确认后从调研开工。' + (a.goal ? '' : '先说一句课题目标。'),

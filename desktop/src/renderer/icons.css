@@ -16,7 +16,6 @@
 .chat-file-add:hover { color: var(--text); }
 .chat-file-add .ico { width: 18px; height: 18px; }
 
-                                          
 .memory-x, .chip-x { display: inline-grid; place-items: center; }
 .memory-x .ico, .chip-x .ico { width: 12px; height: 12px; stroke-width: 2; }
 .chip-x { border: 0; background: none; padding: 0 2px; color: var(--muted); cursor: pointer; }
@@ -26,7 +25,7 @@
 .delivery-check .ico { width: 14px; height: 14px; stroke-width: 2.2; vertical-align: -2px; }
 
 /* arrows that open and close the side panels */
-.building-rail-arrow .ico { width: 14px; height: 14px; }
+
 .scroll-bottom { display: inline-flex; align-items: center; gap: 4px; }
 .scroll-bottom .ico { width: 14px; height: 14px; }
 

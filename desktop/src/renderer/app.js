@@ -35,7 +35,6 @@
     projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
     projectsSearch: $('projects-search'),
     sideLeft: $('side-left'), leftToggle: $('left-toggle'), leftClose: $('left-close'),
-    sideBuilding: $('side-building'), buildingClose: $('building-close'), buildingExpand: $('building-expand'), buildingResizer: $('building-resizer'), buildingRail: $('building-rail'),
     floorNote: $('floor-note'), emptyQuick: $('empty-quick'),
     decisions: $('decisions'), officeSlot: $('office-slot'),
     permitsButton: $('permits-button'), permits: $('permits'), permitsError: $('permits-error'),
@@ -58,9 +57,6 @@
   const rememberedText = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; } };
   const rememberText = (key, value) => { try { localStorage.setItem(key, value); } catch { /* only a convenience */ } };
   let leftOpen = remembered('side.left', true);
-  let buildingOpen = remembered('side.building.v2', true);   // (2026-12-02) the building is the way into a floor now: shown by default
-  let buildingWide = remembered('side.building.wide', false);
-  let buildingWidth = Math.max(0, Number(rememberedText('side.building.w', '0')) || 0);
   // Second opinions: which AIs to ask (several at once), and the suggestions the user adopted (sent with the next revision).
   let pickingCritics = false;
   let criticChoice = null;   // Set of AI ids, or null for "the suggested one"
@@ -553,7 +549,7 @@
         // 白板导图 as the main area's first view (2026-12-15 用户：「白板应该放在最显眼的位置」): its own map-only board, fed like the full one
         // (while it is over the whole window it stays there: closing it puts it back into this body)
         drawMap: body => { const host = stageMapHost(); if (boardFull && !boardFull.hidden) boardHome = body; else if (host.parentNode !== body) body.replaceChildren(host); renderBoard(); },
-        // the 版本墙 entry rides in the main area's head while 现场 is folded away (the 白板 is the main area's own first view)
+        // the 版本墙 entry rides in the main area's head; without the main area it is on the chat's top line (placeDesignEntry)
         // (2026-12-17) only where there is a design or the project is about one: an empty 「设计稿」 on every project was noise; the first
         // design still comes from a picture in the chat (存成设计稿)
         headExtras: () => (stageOn && $('design-entry') && (designData.length || /设计|海报|标志|画册|界面/.test(state.project?.name || '')) ? [$('design-entry')] : []),
@@ -561,13 +557,6 @@
           if (on === stageOn) return;
           stageOn = on;
           document.querySelector('.shell > main').classList.toggle('staged', on);
-          if (on) buildingOver = false;
-          // (2026-12-15 用户：和白板重复的去掉) with the main area up, its 白板 shows every floor's steps: 现场 drops its step checklist
-          // and its 白板 entry. They come back only in a window too narrow for the main area.
-          const steps = $('floor-steps-slot'), entry = $('board-entry');
-          if (steps) steps.hidden = on;
-          if (entry) entry.hidden = on;
-          if (!on && entry && ui.buildingClose && $('design-entry')) ui.buildingClose.before($('design-entry'), entry);
           renderSides();
         },
       });
@@ -576,6 +565,16 @@
     const on = !atHome && Boolean(state.project) && !current && stageRoom.matches;
     stageView.update(on ? { folder: state.project.folder, floors: floorsData.floors || [], items: stageItems, designs: designFolder === state.project.folder ? designData : [],
       designHint: Boolean(designFolder === state.project.folder && designIssue) || /设计|海报|标志|画册|界面/.test(state.project.name || '') } : null);
+    placeDesignEntry();
+  }
+  // no main area (a window too narrow for it): 设计稿 opens from the chat's top line, only while there is a design to see
+  function placeDesignEntry() {
+    const entry = $('design-entry') || syncStage.entry;
+    if (!entry) return;
+    syncStage.entry = entry;   // the main area may have dropped it with its old head
+    const bar = document.querySelector('#chat .project-bar');
+    if (!stageOn && entry.parentNode !== bar) bar.append(entry);
+    entry.hidden = !stageOn && !(state.project && designFolder === state.project.folder && designData.length);
   }
   stageRoom.addEventListener('change', () => syncStage());
   // the side panel's left edge drags it wider or narrower (2026-12-16 用户：侧栏要大一点); a double click goes back to the default
@@ -643,55 +642,18 @@
   // spine (numerals and dots) and opens over the page under the pointer or the keyboard (motion.css .slim).
   const middling = window.matchMedia('(min-width: 1000px) and (max-width: 1279px)');
   let leftOver = false;
-  let buildingOver = false;
-  let buildingPeek = false;
   const leftShown = () => (narrow.matches ? leftOver : leftOpen);
-  const buildingAllowed = () => !atHome && Boolean(state.project) && !current && (floorsData.floors || []).length > 0;
-  // with the main area up there is no room for 现场 beside the chat: it slides over the page when asked for, like in a narrow window
-  const buildingFloats = () => narrow.matches || stageOn;
-  const buildingShown = () => buildingAllowed() && (buildingFloats() ? buildingOver : (buildingOpen || buildingPeek));
-  function applyBuildingSize() {
-    if (!ui.sideBuilding) return;
-    const wide = buildingWidth >= 520 ? true : buildingWidth > 0 ? false : buildingWide;
-    ui.sideBuilding.classList.toggle('wide', wide);
-    ui.sideBuilding.classList.toggle('is-resized', buildingWidth >= 380);
-    if (buildingWidth >= 380) ui.sideBuilding.style.setProperty('--side-building-custom', Math.round(buildingWidth) + 'px');
-    else ui.sideBuilding.style.removeProperty('--side-building-custom');
-    if (ui.buildingExpand) {
-      ui.buildingExpand.setAttribute('aria-pressed', String(wide));
-      ui.buildingExpand.textContent = wide ? '还原' : '加宽';
-      ui.buildingExpand.title = wide ? '恢复整栋楼默认宽度' : '把整栋楼侧栏展开得更宽';
-    }
-  }
   function renderSides() {
     const left = leftShown();
     glide(ui.sideLeft, left);
     ui.sideLeft.classList.toggle('over', narrow.matches);
-    ui.sideLeft.classList.toggle('slim', middling.matches && (stageOn || (buildingShown() && !buildingFloats())));
+    ui.sideLeft.classList.toggle('slim', middling.matches && stageOn);
     ui.leftToggle.setAttribute('aria-expanded', String(left));
-    if (ui.sideBuilding) {
-      const building = buildingShown();
-      applyBuildingSize();
-      glide(ui.sideBuilding, building);
-      ui.sideBuilding.classList.toggle('over', buildingFloats());
-      // (2026-12-16 用户：「楼层的前端展示删掉吧，只留白板」) with the side panel up there is no 现场 strip: floors are added by
-      // saying so in the chat, experts come from 专家席 (/experts), hand-overs are cards in the chat. 现场 still slides over the page
-      // when an answer of the 总管 needs it (清点、课题), and closes with its own button.
-      if (ui.buildingRail) ui.buildingRail.hidden = building || !buildingAllowed() || stageOn;
-      const navBtn = ui.floorNav && ui.floorNav.querySelector('.floor-nav-top');
-      if (navBtn) {
-        navBtn.setAttribute('aria-expanded', String(building));
-        navBtn.setAttribute('aria-pressed', String(building));
-        navBtn.textContent = building ? '整栋楼 ▾' : '整栋楼';
-        navBtn.title = building ? '收起右侧整栋楼架构' : '展开右侧整栋楼架构，透过每层窗户直接看 AI 在做什么';
-      }
-      renderEmptyQuick();
-    }
+    renderEmptyQuick();
   }
   const toggleLeft = () => {
     if (narrow.matches) {
       leftOver = !leftOver;
-      if (leftOver) buildingOver = false;
     } else {
       leftOpen = !leftOpen;
       remember('side.left', leftOpen);
@@ -702,41 +664,12 @@
       else loadProjects();
     }
   };
-  const toggleBuilding = (force, persist = true) => {
-    if (!buildingAllowed()) return;
-    const next = typeof force === 'boolean' ? force : !buildingShown();
-    if (!persist) {
-      if (buildingFloats()) {
-        buildingOver = next;
-        if (buildingOver) leftOver = false;
-      } else {
-        buildingPeek = next;
-      }
-    } else {
-      buildingPeek = false;
-      if (buildingFloats()) {
-        buildingOver = next;
-        if (buildingOver) leftOver = false;
-      } else {
-        buildingOpen = next;
-        remember('side.building.v2', buildingOpen);
-      }
-    }
+  const closeOver = () => {
+    if (!narrow.matches || !leftOver) return;
+    leftOver = false;
     renderSides();
-    if (buildingShown()) {
-      const picked = ui.sideBuilding?.querySelector('.fl-floor.on') || ui.sideBuilding?.querySelector('.fl-building');
-      picked?.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
-    }
   };
-  const closeOver = e => {
-    if (!narrow.matches && !stageOn) return;
-    if (e && e.target && e.target.closest && e.target.closest('.floor-nav-top, #empty-quick')) return;
-    let changed = false;
-    if (leftOver && narrow.matches) { leftOver = false; changed = true; }
-    if (buildingOver) { buildingOver = false; changed = true; }
-    if (changed) renderSides();
-  };
-  narrow.addEventListener('change', () => { leftOver = false; buildingOver = false; renderSides(); if (leftShown()) loadProjects(); });
+  narrow.addEventListener('change', () => { leftOver = false; renderSides(); if (leftShown()) loadProjects(); });
   middling.addEventListener('change', () => renderSides());
   document.querySelector('.shell > main').addEventListener('pointerdown', closeOver);
   // the spine opened under the pointer: once something in it is chosen it folds back off the page, and opens again on the next visit
@@ -745,52 +678,6 @@
   ui.sideLeft.addEventListener('keydown', () => ui.sideLeft.classList.remove('tucked'));
   ui.leftToggle.addEventListener('click', toggleLeft);
   ui.leftClose.addEventListener('click', toggleLeft);
-  if (ui.buildingClose) ui.buildingClose.addEventListener('click', () => toggleBuilding(false));
-  if (ui.buildingRail) ui.buildingRail.addEventListener('click', () => toggleBuilding(stageOn ? undefined : true));
-  function toggleBuildingWide() {
-    const currentlyWide = buildingWidth >= 520 ? true : buildingWidth > 0 ? false : buildingWide;
-    buildingWide = !currentlyWide;
-    buildingWidth = 0;
-    remember('side.building.wide', buildingWide);
-    rememberText('side.building.w', '');
-    applyBuildingSize();
-  }
-  if (ui.buildingExpand) ui.buildingExpand.addEventListener('click', toggleBuildingWide);
-  if (ui.buildingResizer && ui.sideBuilding) {
-    ui.buildingResizer.addEventListener('dblclick', () => {
-      buildingWidth = 0;
-      buildingWide = false;
-      remember('side.building.wide', false);
-      rememberText('side.building.w', '');
-      applyBuildingSize();
-    });
-    ui.buildingResizer.addEventListener('pointerdown', e => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      ui.sideBuilding.classList.add('is-resizing');
-      const maxW = () => (narrow.matches ? Math.round(window.innerWidth * 0.94) : Math.min(780, Math.max(460, window.innerWidth - 260)));
-      const onMove = ev => {
-        const w = Math.max(380, Math.min(maxW(), Math.round(window.innerWidth - ev.clientX)));
-        buildingWidth = w;
-        buildingWide = w >= 520;
-        applyBuildingSize();
-      };
-      const onUp = () => {
-        ui.sideBuilding.classList.remove('is-resizing');
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
-        if (buildingWidth >= 380) {
-          remember('side.building.wide', buildingWide);
-          rememberText('side.building.w', String(Math.round(buildingWidth)));
-        }
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
-    });
-  }
-
   // ---- cross-project attention queue: everything waiting for user acceptance, blocked, or ready to apply ----------------------
   let district = { items: [] };
   function collectAttention() { return district.items; }
@@ -823,9 +710,7 @@
         if (card) window.Motion.animate(card, [{ scale: 1 }, { scale: 1.015 }, { scale: 1 }], { duration: 'slow', easing: 'out' });
       }
       if (it.kind === 'reopen') {
-        toggleBuilding(true, false);
-        const banner = [...document.querySelectorAll('.fl-banner')].find(el => el.dataset.ticket === it.ticket);
-        banner?.querySelector('button')?.focus();
+        floorsView?.openTicket(it.ticket)?.querySelector('button')?.focus();
       }
     }
   }
@@ -1410,7 +1295,6 @@
     keepProject();
     atHome = true;
     current = null;
-    buildingPeek = false;
     closePages();
     closeOver(); room.close();
     renderMain();
@@ -1512,7 +1396,6 @@
       if (!floor) { hubOpen = true; hubTab = 'chat'; lastHubKey = ''; }
       atHome = false;
       current = null;
-      buildingPeek = false;
       closeOver(); room.close();
       const shown = !request && showLastSeen(folder);
       if (projectsCache.length) renderProjects(projectsCache.map(p => ({ ...p, current: p.folder === folder })));   // the left panel turns with the page
@@ -1962,9 +1845,9 @@
       return b;
     }));
   }
-  // ---- 白板（2026-12-11 用户：做一个入口，一点开可以自由放大）：现场标题旁一个「白板」按钮，点开铺满窗口（board.js） ----
+  // ---- 白板（2026-12-11 用户：做一个入口，一点开可以自由放大；2026-12-23「只留白板」，现场侧栏已去掉）：右下角圆按钮点开（board.js） ----
   // (2026-12-16 用户：「主区和白板是不是重复了」) one 白板: the side panel's lanes with the pinned cards under them. 「铺满」 lifts that
-  // same board over the whole window and puts it back when it closes; in a window too narrow for the side panel 现场's entry opens it.
+  // same board over the whole window and puts it back when it closes.
   let boardHome = null;
   const boardFull = $('board-full');
   // (2026-12-17 用户：「白板……可以不做成侧栏，做成一个悬浮窗一类的，点击就会浮现，当然需要一个动画过渡」) the 白板 floats: a round button
@@ -2090,7 +1973,6 @@
     const up = () => { boardFull.classList.remove('is-moving'); bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); bar.removeEventListener('pointercancel', up); };
     bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', up); bar.addEventListener('pointercancel', up);
   });
-  $('board-entry')?.addEventListener('click', openBoard);
   $('board-close')?.addEventListener('click', closeBoard);
   $('board-in')?.addEventListener('click', () => stageBoard?.zoomBy(1.2));
   $('board-out')?.addEventListener('click', () => stageBoard?.zoomBy(1 / 1.2));
@@ -2113,7 +1995,7 @@
         dock.append(b);
       }
       stageMapNode.append(dock);
-      stageBoard = window.Board.mount(stageMapNode, { mapOnly: true, withPins: true, web: true, look: boardLook(), onRequest: showRequest,
+      stageBoard = window.Board.mount(stageMapNode, { mapOnly: true, withPins: true, web: true, look: boardLook(), onRequest: showRequest, onSwarm: setSwarmCount,
         onZoom: z => { const b = $('board-zoom'); if (b) b.textContent = Math.round(z * 100) + '%'; },
         // a pinned card's 「在聊天里看」: the board (if over the window) closes and the chat scrolls to the message
         onOpen: item => {
@@ -2133,8 +2015,8 @@
     if (stageMapNode && boardFull && !boardFull.hidden) closeBoard();
     if (!window.FloorSteps?.jump?.(request, stageMapNode || document.createElement('div'))) void openById(request);
   }
-  // where the full-window 白板 opens from and pinned cards fly to: the main area's 「铺满」, or 现场's entry in a narrow window
-  const boardEntry = () => { const f = $('board-fab'); if (f && !f.hidden && f.offsetParent) return f; const m = $('stage-map-full'); return m && m.isConnected && m.offsetParent ? m : $('board-entry'); };
+  // where the full-window 白板 opens from and pinned cards fly to: the round button, or the main area's 「铺满」
+  const boardEntry = () => { const f = $('board-fab'); if (f && !f.hidden && f.offsetParent) return f; const m = $('stage-map-full'); return m && m.isConnected && m.offsetParent ? m : null; };
   // what the board is fed: one copy for the computer and the phone (renderer/board-feed.js)
   function boardFloors() {
     const floors = (floorsData.floors || []).filter(f => !f.virtual);
@@ -2145,10 +2027,10 @@
     if (boardFab && !state.project) boardFab.hidden = true;
     if (!window.Board || !state.project) return;
     stageMapHost();
-    // each floor's step list (floor-steps.js), the same as 现场: modules / chapters / research steps, their tags and the swarm
+    // each floor's step list (floor-steps.js), modules / chapters / research steps, their tags and the swarm
     stageBoard.update(state.project.folder, { floors: boardFloors().live, root: { name: state.project.name || '', ...(Array.isArray(floorsData.asked) && floorsData.asked.length ? { decisions: floorsData.asked } : {}) } });
     if (boardFab) boardFab.hidden = !boardFloors().live.some(f => f.steps);   // the round button: once some floor has steps to draw
-    for (const count of [$('board-count'), $('stage-map-count'), $('board-fab-count')]) if (count) { const n = stageBoard.pins.length; count.hidden = !n; count.textContent = String(n); }
+    for (const count of [$('stage-map-count'), $('board-fab-count')]) if (count) { const n = stageBoard.pins.length; count.hidden = !n; count.textContent = String(n); }
   }
   // 钉到白板: a small card flies from the message to the 白板 tab and lands there
   function pinToBoard(node, item) {
@@ -2180,25 +2062,14 @@
   function renderFloors() {
     projectFiles?.render();
     const slot = $('floors-slot');
-    show(slot, Boolean(state.project));
     renderFloorNav();
-    if (!window.FloorsView || !state.project) { renderSides(); return; }
+    if (!window.FloorsView || !state.project) { show(slot, false); renderSides(); return; }
     floorNote = ui.floorNote;
     if (!floorsView) {
       floorsView = window.FloorsView.mount(slot, {
-        onSelect: id => selectFloor(id),
-        onAgentClick: (f, a) => {
-          if (a.requestId && requestsById.has(a.requestId)) { openById(a.requestId); return; }
-          if (f.state !== 'shell' && f.requests.length) { openFloorOffice(f.id); return; }
-          selectFloor(f.id);
-        },
-        onOffice: id => openFloorOffice(id),
         onInventory: async(action,input)=>{const result=await api.takeover(action,input);if(action==='confirm') await loadFloors();return result;},
         onTopic: async (action, input) => { const result = await api.researchTopic(action, input); if (action === 'confirm') { selectedFloor = result.floors[0]; await loadFloors(); await refresh(); } return result; },
-        onExperts: () => openExperts(),
-        onRoutine: async (floor, action) => { await api.routine(floor, action); await loadFloors(); },
-        onAdd: async (items, before) => { await api.addFloors(items, before); await loadFloors(); },
-        onRemove: async id => { try { await api.removeFloor(id); } catch (error) { ui.error.textContent = plainError(error); } await loadFloors(); },
+        onShown: () => requestAnimationFrame(() => slot.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' })),
         onUseRelay: async f => {
           if (!f || !f.relayDraft || !f.relayDraft.prompt) return;
           try {
@@ -2217,30 +2088,7 @@
         },
       });
     }
-    const aiOf = role => (state.roles || []).find(x => x.id === role)?.provider || null;
-    const readyFirst = (state.providers.find(p => p.chosen && p.ready) || {}).id || null;
-    const defaultPlan = aiOf('plan') || readyFirst || 'claude';
-    const defaultAi = {
-      survey: aiOf('research') || defaultPlan,
-      research: aiOf('research') || defaultPlan,
-      writing: aiOf('writing') || defaultPlan,
-      build: aiOf('write') || defaultPlan,
-      ops: aiOf('ops') || defaultPlan,
-      default: defaultPlan,
-    };
-    floorsView.update({
-      folder: state.project.folder,
-      inventory: floorsData.inventory,
-      floors: floorsData.floors,
-      templates: floorsData.templates,
-      selected: selectedFloor,
-      lobby: floorsData.lobby || [],
-      gate: defaultPlan,   // only when the assistant is unknown: the lobby bird is the project assistant (floorsData.assistant)
-      assistant: floorsData.assistant || null,
-      drivers: floorsData.drivers || {},
-      defaultAi,
-      customRoles: state.customRoles || [],
-    });
+    floorsView.update({ folder: state.project.folder, inventory: floorsData.inventory, floors: floorsData.floors, selected: selectedFloor });
     renderBoard();
     teamSoon();
     renderSides();
@@ -2248,7 +2096,6 @@
     const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
     ui.input.placeholder = f ? '直接和「' + f.name + '」说：要做什么、问进度都行' : base;   // short enough to fit; examples live in the empty page
     $('chat').classList.toggle('on-floor', Boolean(f));
-    renderFloorSteps();
     renderProjectHub();
     renderTeamCard();
     if (lastItems) renderMessages(floorItems(lastItems));
@@ -2256,12 +2103,11 @@
   // The picked floor's own conversation (floor-talk.js on the computer): what was said to it and its answers, under its requests;
   // a 递单 or joint plan waiting for you is answered right here. Above the box, the floor's step checklist (floor-steps.js).
   // Nothing of this shows without a floor picked: that is the project 总管's conversation.
-  let floorStepsView = null;
   const pickedFloor = () => {
     const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
     return f || null;
   };
-  // 「− N路 +」 and 「单路」 on a swarm card (floor-steps:swarm-set): main.js swarm:set → setRequestSwarm
+  // 「− N路 +」 and 「单路」 on a swarm card in the 步骤树: main.js swarm:set → setRequestSwarm
   let swarmSetting = false;
   async function setSwarmCount(request, n) {
     if (!request || !api.setSwarm || swarmSetting) return;
@@ -2274,28 +2120,6 @@
     } finally {
       swarmSetting = false;
     }
-  }
-  function renderFloorSteps() {
-    if (!window.FloorSteps) return;
-    if (!floorStepsView) {
-      floorStepsView = window.FloorSteps.mount($('floor-steps-slot'));
-      // a stuck or waiting step whose request is not in the conversation: open that request's own view
-      floorStepsView.el.addEventListener('floor-steps:open', e => { if (e.detail?.request) { e.preventDefault(); void openById(e.detail.request); } });
-      floorStepsView.el.addEventListener('floor-steps:swarm-set', e => {
-        const req = e.detail?.request;
-        const n = e.detail?.n;
-        if (!req || !Number.isInteger(n)) return;
-        e.preventDefault();
-        void setSwarmCount(req, n);
-      });
-    }
-    const f = state.project && !atHome ? pickedFloor() : null;
-    const scroller = ui.chatScroll || $('chat-scroll');
-    const nearBottom = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140 : false;
-    floorStepsView.update(f && f.steps ? { ...f.steps, floor: f.level + 'F ' + f.name } : null, f ? state.project.folder + ':' + f.id : null);
-    // keep the bottom in view right away: waiting a frame could pull back someone who scrolled up in between
-    if (f && nearBottom && scroller) scroller.scrollTop = scroller.scrollHeight;
-    requestAnimationFrame(syncScrollBottom);
   }
   // (2026-12-11) The project's one chat room: what the project 总管 said, what every floor said (floor-talk.js), a 递单 or joint plan
   // waiting for you as a decision card, and the 递单 floors settled between themselves as one quiet line (层之间自己解决：看得见，不打扰你).
@@ -2632,9 +2456,9 @@
   async function runAssistantAction(a, reply) {
     try {
       if (a.do === 'floor') { selectFloor(a.floor || null); if (reply?.text) showToast(reply.text); }
-      else if (a.do === 'building') toggleBuilding(a.show !== false);
-      else if (a.do === 'inventory') { toggleBuilding(true); await floorsView?.openInventory(); }
-      else if (a.do === 'topic') { toggleBuilding(true); floorsView?.openTopic(a.goal || ''); }
+      else if (a.do === 'building') { if (a.show === false) closeBoard(); else openBoard(); }
+      else if (a.do === 'inventory') await floorsView?.openInventory();
+      else if (a.do === 'topic') floorsView?.openTopic(a.goal || '');
       else if (a.do === 'experts') await openExperts();
       else if (a.do === 'office' && a.floor) openFloorOffice(a.floor);
       else if (a.do === 'settings') await openSettings();
@@ -5434,11 +5258,9 @@
       if (seenReq.has(it.id) || !state.project) continue;
       items.push({ cat: '需求', label: it.text, hint: state.project.name, keywords: it.text, run: () => openOutline(it) });
     }
-    if (buildingAllowed()) {
-      const currentlyWide = buildingWidth >= 520 ? true : buildingWidth > 0 ? false : buildingWide;
+    if (!atHome && state.project && !current && (floorsData.floors || []).length) {
       items.push(
-        { cat: '楼层', label: buildingShown() ? '收起整栋楼' : '展开整栋楼', hint: buildingShown() ? '已展开' : '', keywords: 'building tower floor architecture 整栋楼 楼层', run: () => toggleBuilding() },
-        { cat: '楼层', label: currentlyWide ? '还原整栋楼宽度' : '加宽整栋楼', hint: '', keywords: 'building wide width 侧栏 加宽 还原 整栋楼', run: () => { if (!buildingShown()) toggleBuilding(true); toggleBuildingWide(); } },
+        { cat: '楼层', label: '打开白板', hint: '', keywords: 'board building tower floor 白板 整栋楼 楼层 蜂群', run: () => openBoard() },
         { cat: '楼层', label: '切回项目助手', hint: !selectedFloor ? '现在' : '', keywords: 'project chief assistant floor 项目助手 切回', run: () => selectFloor(null) },
         ...(floorsData.floors || []).map(f => ({
           cat: '楼层',
@@ -5488,7 +5310,7 @@
       if (ui.handsMenu && !ui.handsMenu.hidden) { closeHands(); return; }
       if (!code.view.hidden) { code.close.click(); return; }
       if (room.isOpen) { room.close(); return; }
-      if (narrow.matches && (leftOver || buildingOver)) { closeOver(); return; }
+      if (narrow.matches && leftOver) { closeOver(); return; }
       if (window.WorksPage.back()) return;
       closePages();
       return;

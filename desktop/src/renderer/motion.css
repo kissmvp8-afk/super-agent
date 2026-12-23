@@ -34,7 +34,7 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 :is(button, .chip, .ring, .choice, .critic-choice, .role-chip, .step-chip):not(:disabled):active {
   scale: .97; transition-duration: var(--motion-press); transition-timing-function: var(--ease-out); }
 /* wide row buttons sink subtly so full-width list items feel crisp instead of squishy */
-:is(.nav-item, .project-open, .hands-item, .repo-row, .assistant-link, .fl-floor-main, .rs-round-head):not(:disabled):active {
+:is(.nav-item, .project-open, .hands-item, .repo-row, .assistant-link, .rs-round-head):not(:disabled):active {
   scale: .988; transition-duration: var(--motion-press); transition-timing-function: var(--ease-out); }
 /* keyboard focus arrives smoothly instead of snapping harshly */
 :is(button, a, input, select, textarea, [tabindex]):focus-visible {
@@ -80,16 +80,8 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 @media (max-width: 999px) {
   .shell { position: relative; }
   .side-left.over { position: absolute; top: 0; bottom: 0; left: 0; z-index: 7; background: var(--panel); box-shadow: var(--shadow-3); }
-  .side-building.over { position: absolute; top: 0; bottom: 0; right: 0; left: auto; z-index: 7; background: var(--panel);
-    --side-w: min(460px, 92vw); width: var(--side-w); }
-  .side-building.over.wide { --side-w: min(680px, 94vw); }
-  .side-building.over.is-resized { --side-w: min(var(--side-building-custom, 460px), 94vw); }
-  .side-building.over:not([hidden]) { box-shadow: 0 0 0 100vmax rgba(30, 26, 22, .18), var(--shadow-3); }
-  .side-building.over[hidden] { width: 0; box-shadow: none; }
-  .side-right:not(.side-building) { --side-w: 260px; }
-}
-.side-building.is-resizing, .side-building.is-resizing > * { transition: none !important; user-select: none; }
 
+}
 
 /* the code view: a veil, and a pane that rises from where you clicked (roughly: the lower middle) */
 .code-view { transition: opacity var(--motion-base) var(--ease-out), display var(--motion-slow) allow-discrete; }

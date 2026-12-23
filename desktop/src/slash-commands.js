@@ -119,8 +119,7 @@
 
     // ---- 视图与设置 (view, desktopOnly) ----
     { name: 'pin', kind: 'panel', group: 'view', desktopOnly: true, title: '钉到白板', keywords: '白板 固定 收藏', note: '把聊天室里最近一条回答钉到白板' },
-    { name: 'board', kind: 'panel', group: 'view', desktopOnly: true, title: '白板', keywords: '白板 卡片 画布', note: '打开现场白板，钉过的卡片都在上面' },
-    { name: 'building', kind: 'say', group: 'view', desktopOnly: true, say: '看看整栋楼', title: '整栋楼', keywords: '楼层 侧边栏', note: '展开这栋楼的每一层' },
+    { name: 'board', kind: 'panel', group: 'view', desktopOnly: true, title: '白板', keywords: '白板 卡片 画布 整栋楼 楼层', note: '每一层的进度、谁在做，和钉过的卡片' },
     { name: 'team', kind: 'say', group: 'view', desktopOnly: true, say: '看看团队', title: '我的团队', keywords: '团队 成员', note: '谁在哪层、用哪家 AI' },
     { name: 'replay', kind: 'say', group: 'view', desktopOnly: true, say: '过程回放', title: '过程回放', keywords: '回放 长卷 复盘 视频 长图 history', note: '看一条需求从大纲到交付是怎么做出来的' },
     { name: 'experts', kind: 'say', group: 'view', desktopOnly: true, say: '专家席', title: '专家公寓', keywords: '专家 角色 公共库', note: '请专家、看专家席' },

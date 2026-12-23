@@ -121,16 +121,13 @@ test('「不涉及人类受试者、动物实验」不会把伦理、湿实验�
   for (const loose of ['reward', '奖励', '强化学习', 'RL', 'PPO']) assert.ok(!reward.triggers.includes(loose), loose);
 });
 
-test('项目卡片还没确认时，空项目的占位层不写「1F 开发层 待建」', t => {
+test('项目卡片还没确认时，空项目只有一个占位层，不算真的楼层', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fifth-floors-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = new FloorStore(path.join(dir, 'floors.json'));
   const [lot] = store.list(path.join(dir, 'p'), []);
   assert.equal(lot.virtual, true);
   assert.equal(lot.requests.length, 0);
-  const ui = fs.readFileSync(path.join(__dirname, '../src/renderer/floors.js'), 'utf8');
-  assert.match(ui, /const lot = f\.virtual && !\(f\.requests \|\| \[\]\)\.length;/);
-  assert.match(ui, /if \(lot\) name\.append\(el\('b', '', '还没有楼层'\)\)/);
 });
 
 test('路线图带上要比较的实验组，界面预先填进「计划要测哪些组」', () => {

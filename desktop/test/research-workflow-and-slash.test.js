@@ -279,7 +279,7 @@ test('C-P0-2 / C-P0-4 / C-P1-2 / C-P1-6: GLM-5.4, reset, newline preservation, /
 
   // Mobile filtering hides desktopOnly commands while keeping /export & /report &科研命令
   const mobile = slash.offered('', { mobile: true }).map(c => c.name);
-  for (const hidden of ['board', 'pin', 'settings', 'ai', 'experts', 'team', 'inventory', 'building']) {
+  for (const hidden of ['board', 'pin', 'settings', 'ai', 'experts', 'team', 'inventory']) {
     assert.ok(!mobile.includes(hidden), hidden + ' must be hidden on mobile');
   }
   for (const visible of ['survey', 'exp', 'paper', 'rebuttal', 'export', 'report', 'resume', 'help']) {

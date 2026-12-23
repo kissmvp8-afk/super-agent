@@ -31,7 +31,7 @@
     return { v: Math.min(1, Math.abs(value) / top), t: target == null ? null : Math.min(1, Math.abs(target) / top) };
   }
 
-  // The heading over a floor's swarm lanes. (11th CartPole run) a finished floor read 「0 / 3 路在跑」; it says 「蜂群完成」, as 现场 does.
+  // The heading over a floor's swarm lanes. (11th CartPole run) a finished floor read 「0 / 3 路在跑」; it says 「蜂群完成」.
   function swarmHeading(st) {
     const [on, cap] = st.swarmRun || [0, 0];
     if (st.swarmDone && !st.swarmLive) return '⬢ 蜂群完成' + (st.swarmScope ? ' · ' + st.swarmScope : '');

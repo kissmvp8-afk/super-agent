@@ -189,6 +189,9 @@
   background: var(--sf-fill); color: var(--sf-2); font: inherit; font-size: var(--fs-s); cursor: pointer; }
 .sf-back svg { width: 14px; height: 14px; }
 .sf-sheet-body { overflow: auto; overflow-x: hidden; padding: 8px 22px 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
+/* a running swarm's 「− N路 +」 (floor-steps.js swarmCard): small, over the tree */
+.sf-sheet-swarms { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.sf-sheet-swarms > .fsteps-swarm { max-width: 460px; }
 .sf-sheet-step { padding: 14px 16px; border-radius: var(--sf-corner); background: var(--sf-card); box-shadow: var(--sf-shadow); }
 
 /* 响应（2026-12-17 用户：每一处交互都要有相对的响应）：悬停浮起一点，按下缩一点再弹回 */
