@@ -1,0 +1,91 @@
+/* 额度和花费的「河流」图（quota-river.js）。电脑和手机共用：线条、文字用两边都有的变量，只有各家的颜色是自己的；深色里不用蓝。 */
+.qr { --q-claude: #c8694a; --q-codex: #4b5160; --q-antigravity: #5f86a8; --q-deepseek: #7d6ba0; --q-kimi: #8a7f70; --q-grok: #6d7466; --q-glm: #4f8a86; --q-minimax: #b65a72; --q-else: #8d8a84;
+  min-width: 0; color: var(--text); }
+@media (prefers-color-scheme: dark) {
+  .qr { --q-claude: #d9805f; --q-codex: #cfc6b4; --q-antigravity: #d4b06a; --q-deepseek: #b98a9e; --q-kimi: #978f83; --q-grok: #a3a894; --q-glm: #a9895c; --q-minimax: #c9788c; --q-else: #8a8782; }
+}
+.qr .q-claude { --c: var(--q-claude); } .qr .q-codex { --c: var(--q-codex); } .qr .q-antigravity { --c: var(--q-antigravity); } .qr .q-deepseek { --c: var(--q-deepseek); }
+.qr .q-kimi { --c: var(--q-kimi); } .qr .q-grok { --c: var(--q-grok); } .qr .q-glm { --c: var(--q-glm); } .qr .q-minimax { --c: var(--q-minimax); } .qr .q-else { --c: var(--q-else); }
+
+.qr-stage { position: relative; transition: height var(--motion-slow) var(--ease-out); }
+.qr-pic { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke: none; }
+.qr-pic :is(path, rect) { transition: d var(--motion-slow) var(--ease-out), y var(--motion-slow) var(--ease-out), height var(--motion-slow) var(--ease-out), opacity var(--motion-base) var(--ease); }
+.qr-hatch-bg { fill: var(--c); opacity: .14; }
+.qr-hatch { fill: var(--c); opacity: .72; }
+.qr-tank { fill: var(--soft); }
+.is-blind > .qr-tank { fill: none; stroke: var(--off); stroke-dasharray: 3 4; }
+.qr-water { fill: none; stroke: var(--c); stroke-width: 1.5; }
+.is-blind > .qr-water { display: none; }
+.qr-flow { fill: var(--c); opacity: .4; }
+.qr-flow.is-past { opacity: .16; }
+.qr-flow.is-need { opacity: .62; }
+.qr-stream { stroke: var(--c); stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 2 26; opacity: .9; }
+.qr-dry { stroke: var(--danger); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 3 6; }
+.qr-block { fill: var(--c); }
+.qr-block.is-other { fill: var(--off); opacity: .5; }
+.qr-block.is-short { fill: none; stroke: var(--danger); stroke-width: 1.6; stroke-dasharray: 4 3; }
+
+.qr-ai, .qr-item { position: absolute; display: grid; align-content: center; margin: 0; border: 0; border-radius: var(--r-s); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: top var(--motion-slow) var(--ease-out), opacity var(--motion-base) var(--ease), background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+.qr-ai:active, .qr-item:active { scale: .98; transition-duration: var(--motion-press); }
+.qr-ai:hover, .qr-item:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.qr-ai:focus-visible, .qr-item:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.qr-ai { left: 0; grid-template-columns: 26px minmax(0, 1fr); gap: 0 10px; padding: 0 8px 0 0; align-items: center; }
+.qr-face { width: 26px; height: 26px; }
+.qr-name { overflow: hidden; font-size: var(--fs-s); white-space: nowrap; text-overflow: ellipsis; }
+.qr-left { grid-column: 2; font: 600 var(--fs-l)/1.35 var(--font-serif); font-variant-numeric: tabular-nums; }
+.qr-left.is-low { color: var(--danger); }
+.qr-reset { grid-column: 2; overflow: hidden; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis; }
+.qr-item { right: 0; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 0 4px 0 8px; align-items: baseline; }
+.qr-title, .qr-from { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.qr-title { font-size: var(--fs-m); }
+.qr-yuan { font: 600 var(--fs-l)/1.35 var(--font-serif); font-variant-numeric: tabular-nums; }
+.qr-yuan { justify-self: end; }
+.qr-yuan::before { content: '≈ '; color: var(--muted); font-size: .75em; }
+.qr-from, .qr-state { color: var(--muted); font-size: var(--fs-xs); }
+.qr-state { text-align: right; white-space: nowrap; }
+.is-short > .qr-state { color: var(--danger); }
+.is-rest { cursor: default; color: var(--muted); }
+
+.qr.is-lit :is(.qr-flow, .qr-stream, .qr-dry, .qr-block):not(.is-on) { opacity: .07; }
+.qr.is-lit :is(.qr-ai, .qr-item):not(.is-on) { opacity: .35; }
+.qr.is-lit .qr-flow.is-on { opacity: .72; }
+.qr-pic .is-gone, .qr-side > .is-gone { opacity: 0; pointer-events: none; }
+
+/* one line under it: what the colours mean, or what is under the pointer */
+.qr-foot { display: grid; margin-top: 14px; font-size: var(--fs-xs); color: var(--muted); }
+.qr-foot > p { grid-area: 1 / 1; margin: 0; min-height: 1.7em; line-height: 1.7; transition: opacity var(--motion-base) var(--ease), translate var(--motion-base) var(--ease-out); }
+.qr-key { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+.qr-key span { display: inline-flex; align-items: center; gap: 6px; }
+.qr-key i { width: 14px; height: 9px; border-radius: 2px; background: var(--q-claude); opacity: .75; }
+.qr-key .is-need { background: repeating-linear-gradient(135deg, var(--q-claude) 0 2px, transparent 2px 4px); }
+.qr-key .is-short { background: none; border: 1px dashed var(--danger); opacity: 1; }
+.qr-key .is-other { background: var(--off); }
+.qr-say { color: var(--text); opacity: 0; translate: 0 4px; }
+.is-saying > .qr-say { opacity: 1; translate: 0 0; }
+.is-saying > .qr-key { opacity: 0; translate: 0 -4px; }
+
+.qr.is-narrow .qr-ai { grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 0; }
+.qr.is-narrow .qr-face { width: 22px; height: 22px; }
+.qr.is-narrow :is(.qr-name, .qr-reset) { display: none; }
+.qr.is-narrow .qr-left { grid-column: 1; font-size: var(--fs-s); }
+.qr.is-narrow .qr-item { gap: 0 6px; padding: 0 0 0 4px; grid-template-columns: auto minmax(0, 1fr); }
+.qr.is-narrow .qr-title { grid-column: 1 / -1; font-size: var(--fs-s); }
+.qr.is-narrow .qr-yuan { justify-self: start; font-size: var(--fs-s); }
+.qr.is-narrow .qr-from { display: none; }
+.qr.is-narrow .qr-state { overflow: hidden; text-overflow: ellipsis; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .qr-stream { animation: qr-run var(--motion-tide) linear infinite; }
+  .qr-dry { animation: qr-dry var(--motion-tide) var(--ease-flow) infinite; }
+  .is-coming .qr-tanks, .is-coming .qr-blocks { transform-origin: 0 100%; animation: qr-rise calc(var(--motion-slow) * 1.75) var(--ease-out) both; }
+  .is-coming .qr-flows { animation: qr-pour calc(var(--motion-slow) * 2.8) var(--ease) var(--motion-base) both; }
+  .is-coming :is(.qr-streams, .qr-drys) { animation: qr-show var(--motion-slow) var(--ease-out) calc(var(--motion-slow) * 3) both; }
+  .is-coming .qr-side > * { animation: qr-show var(--motion-slow) var(--ease-out) var(--motion-base) both; }
+}
+@media (prefers-reduced-motion: reduce) { .qr *, .qr-stage { transition: none !important; } }
+@keyframes qr-run { to { stroke-dashoffset: -56; } }
+@keyframes qr-dry { 50% { opacity: .35; } }
+@keyframes qr-rise { from { clip-path: inset(100% 0 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes qr-pour { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes qr-show { from { opacity: 0; } }

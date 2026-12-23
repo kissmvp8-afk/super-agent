@@ -337,7 +337,9 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onUpdates: callback => ipcRenderer.on('updates:changed', (_event, list) => callback(list)),
   onOpenHelpers: callback => ipcRenderer.on('helpers:open', () => callback()),
   onProvidersBroken: callback => ipcRenderer.on('providers:broken', () => callback()),
-  onAiNotice: callback => ipcRenderer.on('ai:notice', (_event, words) => callback(String(words || ''))),
+  onAiNotice: callback => ipcRenderer.on('ai:notice', (_event, m) => callback(String(m?.words || m || ''), m?.open === 'quota' ? 'quota' : null)),
+  // 额度和花费的河流图 (quota-map.js)
+  quotaMap: () => ipcRenderer.invoke('quota:map'),
   onTerminalExit: callback => ipcRenderer.on('terminal:exit', (_event, message) => callback(message)),
   appUpdateStatus: () => ipcRenderer.invoke('app-update:status'),
   checkAppUpdate: force => ipcRenderer.invoke('app-update:check', force === true),

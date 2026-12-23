@@ -39,6 +39,7 @@
   <link rel="stylesheet" href="fold-book.css">
   <link rel="stylesheet" href="request-scroll.css">
   <link rel="stylesheet" href="report-blocks.css">
+  <link rel="stylesheet" href="quota-river.css">
   <link rel="stylesheet" href="work-steps.css">
   <link rel="stylesheet" href="stage.css">
   <link rel="stylesheet" href="icons.css">
@@ -362,10 +363,22 @@
       </div>
     </div>
     </section>
-    <div class="cr-col">
-    <section id="cost-step" class="cr-sec" hidden aria-label="派活和花钱">
-      <h3>花销<small>这个月</small></h3>
+    <section id="cost-step" class="cr-sec wide" hidden aria-label="额度和花销">
+      <h3>花销<small>按官方价折成钱，订阅里的不是真扣</small></h3>
+      <!-- 额度和花费的河流图 (quota-river.js, numbers from quota-map.js) -->
+      <div id="quota-river" class="quota-river"></div>
+      <div class="cost-more">
+      <div class="cost-part">
       <div id="spend-gauge" class="spend-gauge" hidden></div>
+      <form id="budget-form" class="row setting-row">
+        <label for="budget-limit">每月上限（元）</label>
+        <input id="budget-limit" type="number" min="0" step="0.01" placeholder="不设上限">
+        <button type="submit" class="link">保存</button>
+      </form>
+      <p id="budget-total" role="status"></p>
+      <div id="budget-pending"></div>
+      </div>
+      <div class="cost-part">
       <div class="dial-wrap">
       <div id="dispatch-dial" class="dial" role="radiogroup" aria-label="派活偏好" aria-describedby="dispatch-words">
         <label class="dial-option"><input type="radio" name="dispatch-mode" value="save">省钱</label>
@@ -376,19 +389,15 @@
       <!-- the user's own changes to who does each kind of task, weighed above the public table (model-choices.js) -->
       <ul id="dispatch-choices" class="dispatch-choices" hidden></ul>
       </div>
-      <form id="budget-form" class="row setting-row">
-        <label for="budget-limit">每月上限（元）</label>
-        <input id="budget-limit" type="number" min="0" step="0.01" placeholder="不设上限">
-        <button type="submit" class="link">保存</button>
-      </form>
-      <p id="budget-total" role="status"></p>
-      <div id="budget-pending"></div>
       <div id="weekly-bill" class="bill" role="status"></div>
       <details id="dispatch-history" class="bill-details" hidden>
         <summary>近 90 天的同类工作成绩</summary>
         <div id="dispatch-scores"></div>
       </details>
+      </div>
+      </div>
     </section>
+    <div class="cr-col">
     <section id="phone" class="cr-sec" aria-label="用手机连接">
       <h3>手机<small>扫一下就连上</small></h3>
     <div class="phone-qr-box">
@@ -675,6 +684,7 @@
   <script src="module-figure.js"></script>
   <script src="stage-dials.js"></script>
   <script src="board-feed.js"></script>
+  <script src="quota-river.js"></script>
   <script src="report-blocks.js"></script>
   <script src="work-steps.js"></script>
   <script src="board-section.js"></script>

@@ -1372,7 +1372,17 @@ read answer
     assert.match(lines[1][1], /\blow\b/, 'in the colour of its own ring');
     await shot('11c-rings.png');
     await ring.click();
-    await page.locator('#helper-list .helper').first().waitFor();
+    // the ring opens 花销, led by the river picture of what is left and where it went (quota-river.js)
+    const tank = page.locator('#quota-river .qr-ai[data-ai="claude"]');
+    await tank.waitFor();
+    assert.match(await tank.locator('.qr-left').textContent(), /^8%$/, 'the window with the least left');
+    await tank.hover();
+    await page.locator('#quota-river .qr-foot.is-saying .qr-say', { hasText: /^Claude 本周剩 8%/ }).waitFor();
+    await shot('11d-river.png');
+    const riverSaid = await page.evaluate(() => window.superAgent.askAssistant('额度还够吗？'));
+    assert.deepEqual(riverSaid.blocks.map(b => b.type), ['quota']);
+    assert.match(riverSaid.reply, /Claude.* 剩 8%/);
+    await page.locator('#helper-list .helper').first().waitFor({ state: 'attached' });
     await page.locator('#settings-close').click();
 
     // 7. The page has no Node access and cannot open windows or navigate away.
@@ -1410,7 +1420,7 @@ read answer
       'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'saveStory', 'sendCoordinator',
       'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
       'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'shareModule', 'shareRole', 'onShareNews', 'shareAuto', 'onShareAuto',
-      'publicLibrary', 'publicLesson', 'publicShares', 'pushwardDemo', 'pushwardOn', 'pushwardRemoveKey', 'pushwardSetKey', 'pushwardStatus', 'pushwardTest', 'retryShare', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
+      'quotaMap', 'publicLibrary', 'publicLesson', 'publicShares', 'pushwardDemo', 'pushwardOn', 'pushwardRemoveKey', 'pushwardSetKey', 'pushwardStatus', 'pushwardTest', 'retryShare', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
       'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'turnOutline', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());
     // Memory (left panel, above 设置): the words sent back in this run are there, and one of them is forgotten for good.
     await page.click('#nav-memory');
