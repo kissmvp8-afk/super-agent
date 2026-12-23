@@ -141,7 +141,7 @@ class TroubleDesk {
   // Signed in, installed: everything that waited for that same thing goes on by itself.
   solved(cause, provider = null) {
     const all = Object.values(this.data).filter(r => r.may && !r.running && r.cause === cause && (!provider || r.provider === provider));
-    for (const rec of all) { rec.tries = 0; this.go(rec).catch(() => {}); }
+    for (const rec of all) { Object.assign(rec, { tries: 0, tried: [], avoided: [], advice: '', mend: false }); this.go(rec).catch(() => {}); }
     return all.length;
   }
 

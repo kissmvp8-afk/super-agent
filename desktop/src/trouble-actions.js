@@ -16,7 +16,11 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
   const desk = new TroubleDesk(path.join(dir, 'troubles.json'), {
     diagnose: (message, ctx) => Friendly.diagnose(message, { providers: providers(), quota: quotas(), ...ctx }),
     say: (rec, text) => send('trouble:news', { text, request: rec.request, folder: rec.folder }),
-    mends: rec => (mender && !rec.extra?.paidRun && mendable({ ...rec, others: connected().filter(a => a.id !== rec.provider).length }) ? left(rec) : 0),
+    mends: rec => {
+      const out = rec.cause === 'check' ? [] : rec.avoided || [];   // one that was signed out a moment ago is not somebody who could take over
+      const others = connected().filter(a => a.id !== rec.provider && !out.includes(a.id)).length;
+      return mender && !rec.extra?.paidRun && mendable({ ...rec, others }) ? left(rec) : 0;
+    },
     plan: rec => mender.plan(rec, evidence(rec)),
     changed: rec => {
       if (!desk.get(rec.type, rec.request, rec.module)) mender?.done(rec.key);   // got through, or stopped by the person
