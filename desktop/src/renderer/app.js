@@ -2496,6 +2496,7 @@
       else if (a.do === 'settings') await openSettings();
       else if (a.do === 'team') { teamFolded = false; remember('team.folded', false); renderTeamCard(); ui.teamCard.scrollIntoView?.({ block: 'nearest' }); }
       else if (a.do === 'helpers') await openHelpers();
+      else if (a.do === 'replay') replayRequest(a.goal || '');
       else if (a.do === 'export-brief') {
         const all = floorsData.floors || [];
         const f = all.find(x => x.template === 'research' && x.requests.length) || all.find(x => /^(?:survey|writing)$/.test(x.template) && x.requests.length);
@@ -5843,6 +5844,36 @@
     box.replaceChildren(b);
   }
 
+  // 过程回放 (request-scroll.js): the small scroll under the finished work, read again only when the ledger moved
+  let storySeen = '';
+  async function renderScroll(w) {
+    const box = $('done-scroll'), ready = Boolean((w.applied || w.finished) && !w.live), id = current.id;
+    if (!ready) { show(box, false); storySeen = ''; return; }
+    const sig = [id, w.finished, w.applied, (w.tweaks || []).length, w.modules.map(m => m.steps?.[0]?.step ?? m.round).join()].join('|');
+    if (sig === storySeen) return;
+    storySeen = sig;
+    try {
+      const story = await api.readStory(id);
+      if (storySeen !== sig || current?.id !== id) return;
+      show(box, Boolean(story));
+      if (story) await window.RequestScroll.thumb(box, { story, title: requestTitle(current.text), onOpen: from => openScroll(id, requestTitle(requestsById.get(id)?.text || current?.text), { story, from }) });
+    } catch { storySeen = ''; show(box, false); }   // the finished work stays usable without its picture
+  }
+  async function openScroll(id, title, { story = null, from = null, play = false } = {}) {
+    try {
+      story ||= await api.readStory(id);
+      const opened = story && await window.RequestScroll.open({ story, title, from, play, say: showToast, save: (kind, data) => api.saveStory(kind, data, title) });
+      if (!opened) showToast('这条还没开工，没有可以回放的');
+    } catch (error) { showToast(plainError(error)); }
+  }
+  // 「回放一下」「回放一下登录页」: the one named, else the one on the page, else the newest that was worked on
+  function replayRequest(which) {
+    const all = [...requestsById.values()].filter(r => r.work), newest = [...all].sort((a, b) => (b.work.started_at || 0) - (a.work.started_at || 0));
+    const pick = which ? newest.find(r => String(r.text || '').includes(which)) : (current && !ui.outline.hidden && all.find(r => r.id === current.id)) || newest.find(r => r.work.applied) || newest[0];
+    if (!pick) { showToast(which ? '没找到开工过的「' + which + '」' : '还没有开工过的需求可以回放'); return; }
+    openScroll(pick.id, requestTitle(pick.text), { play: true });
+  }
+
   function renderWork() {
     const w = workState;
     if (selected === null && !userChose) {
@@ -5930,6 +5961,7 @@
     ui.workStatus.replaceChildren(row, ...(progressNote.childNodes.length && progressNote.textContent ? [progressNote] : []));
     workLanes.update(current.id, w, { selected, elapsed: run => (run && typeof run.started_at === 'number' && window.Activity ? window.Activity.elapsedWords(Math.max(0, Date.now() / 1000 - run.started_at)) : '') });
     renderDoneShot(w);
+    renderScroll(w);
     syncElapsedTimer();
     renderAttention();
     renderDelivery(w);
