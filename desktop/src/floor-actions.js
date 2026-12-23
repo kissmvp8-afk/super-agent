@@ -88,7 +88,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null }) {
+function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null }) {
   const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -178,7 +178,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
 
   const topics = topicManager({ floors, backend, startFloor, attachRefs, notify: folder => send('floors:changed', { folder }) });
-  const experts = new Experts(path.join(dataDir,'experts.json'), {defaultVault:() => (settings.projects || []).map(vaultOf).find(Boolean) || null});
+  const experts = new Experts(path.join(dataDir,'experts.json'), {defaultVault:() => (settings.everyProject || settings.projects || []).map(vaultOf).find(Boolean) || null});
   const migratePlanners = () => require('./idea-actions').migratePlanRoles(experts,expertServices.planningRoles?.() || []);
   migratePlanners();
   const paperRoot = path.join(dataDir,'papers');
@@ -1851,11 +1851,13 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if(!singleLive && !batchLive){const elapsed=machineStore.ledger.release(m,a.request,run?.elapsedMs);if(run?.charge && seedStr === undefined)budget?.finish(run.charge,elapsed);}
     }
   }
+  const asleep = new Set();   // projects off the list when the app started: what is taken up again at a start waits until they are back
   for(const [folder,p] of Object.entries(floors.data.projects)){
+    if(projectRemoved(folder))asleep.add(folder);
     for(const f of p.floors)if(['drafting','reviewing'].includes(f.joint?.status)){
       f.joint.status='stopped';f.joint.why+='。上次会审中断，重新提议后可以继续';floors.save();
     }
-    for(const t of p.tickets||[])if(t.status==='asked' && !t.needsUser && !t.decision)
+    if(!asleep.has(folder))for(const t of p.tickets||[])if(t.status==='asked' && !t.needsUser && !t.decision)
       tickets.prepare(folder,t,floors.floor(folder,t.to)).catch(()=>{});
   }
   const project = () => {
@@ -2344,7 +2346,13 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
 
   for (const [folder, p] of Object.entries(floors.data.projects)) {
-    if (p.topic && fs.existsSync(folder)) topics.resume(folder).catch(err => notify(folder, '研究课题等待恢复', err.message));
+    if (p.topic && !asleep.has(folder) && fs.existsSync(folder)) topics.resume(folder).catch(err => notify(folder, '研究课题等待恢复', err.message));
+  }
+  function wakeProject(folder) {
+    if (!asleep.delete(folder)) return;
+    const p = floors.data.projects[folder];
+    if (p?.topic && fs.existsSync(folder)) topics.resume(folder).catch(err => notify(folder, '研究课题等待恢复', err.message));
+    for (const t of p?.tickets || []) if (t.status === 'asked' && !t.needsUser && !t.decision) tickets.prepare(folder, t, floors.floor(folder, t.to)).catch(() => {});
   }
   const briefRoot = path.join(dataDir, 'briefs');
   // A survey or writing floor's report: what it says, how far it is, and what can be done with it. The computer passes the open
@@ -2885,6 +2893,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     if(maintaining)return;maintaining=true;
     try{
       for(const [folder,p] of Object.entries(floors.data.projects)) {
+        if (projectRemoved(folder)) continue;
         if (fs.existsSync(folder)) for (const f of p.floors) if (f.routine?.enabled) recurring.run(folder,f).catch(()=>{});
         if (fs.existsSync(folder) && !projectArchived(folder) && !expertServices.offline?.()) {
           const owners = p.floors.filter(f => ['research', 'writing'].includes(f.template) && f.state === 'active').flatMap(f => f.requests)
@@ -2913,7 +2922,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
   const seriesOf = id => { const state = research.get(id); return state ? require('./research-report').mainSeries(state) : null; };
-  return { seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { wakeProject, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor, finalSummaries };
