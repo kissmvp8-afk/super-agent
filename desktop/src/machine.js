@@ -260,7 +260,8 @@ function readMetrics(text) {
   }
   const curves = {}, curveTimes = {}, curveSeeds = {};
   const seedCurves = require('./curve-seeds');
-  for (const [k, v] of Object.entries(raw.curves && typeof raw.curves === 'object' ? raw.curves : {}).slice(0, 12)) {
+  for (const [k, written] of Object.entries(raw.curves && typeof raw.curves === 'object' ? raw.curves : {}).slice(0, 12)) {
+    const v = seedCurves.onlySeed(written) || written;
     // one list per seed ({"0": [[step, value], ...], "1": [...]}): kept per seed, and their mean as the curve
     const bySeed = key(k) ? seedCurves.perSeed(v) : null;
     if (bySeed) { curveSeeds[k] = bySeed; curves[k] = seedCurves.meanCurve(bySeed); continue; }

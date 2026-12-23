@@ -14,7 +14,9 @@ function clean(points, max = MAX_POINTS) {
   return Array.from({ length: max }, (_, i) => ps[Math.round((i * (ps.length - 1)) / (max - 1))]);
 }
 
-// The seeds' values at each x of the seed with most points (the others interpolated inside their own range).
+// The seeds' values at each x of the seed with most points (the others interpolated inside their own range). Seeds rarely log the
+// same first and last step: those ends are left out, or the mean would jump where a seed joins or stops. When a seed stopped much
+// earlier (under 80% of the points shared by all), everything is kept and the caller sees fewer values there.
 function align(bySeed) {
   const lines = Object.values(bySeed || {}).map((ps) => clean(ps, Infinity)).filter((ps) => ps.length);
   if (!lines.length) return [];
@@ -28,7 +30,9 @@ function align(bySeed) {
     }
     return null;
   };
-  return grid.map((x) => [x, lines.map((ps) => at(ps, x)).filter(Number.isFinite)]).filter(([, vals]) => vals.length);
+  const all = grid.map((x) => [x, lines.map((ps) => at(ps, x)).filter(Number.isFinite)]).filter(([, vals]) => vals.length);
+  const shared = all.filter(([, vals]) => vals.length === lines.length);
+  return shared.length >= 2 && shared.length >= all.length * 0.8 ? shared : all;
 }
 
 // The mean curve over the seeds.
@@ -49,4 +53,12 @@ function perSeed(value) {
   return Object.keys(out).length >= 2 ? out : null;
 }
 
-module.exports = { clean, align, meanCurve, perSeed, MAX_SEEDS, MAX_POINTS };
+// The one list inside {"0": [[step, value, time?], ...]}: a script that writes curves per seed but trained a single one. Handed back
+// as written, so it is read like any plain curve (its timestamps included); null for anything else.
+function onlySeed(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const lists = Object.entries(value).filter(([k, ps]) => /^(seed[_-]?)?\d+$/i.test(k) && clean(ps).length);
+  return lists.length === 1 ? lists[0][1] : null;
+}
+
+module.exports = { onlySeed, clean, align, meanCurve, perSeed, MAX_SEEDS, MAX_POINTS };

@@ -170,3 +170,55 @@ test('七、同一实验两个以上逐轮指标拼成一张 (a)(b) 双栏图，
   const plan = paper.figurePlan([experiment()], { venue: 'ieee' });
   assert.deepEqual(plan.map((e) => (e.panels ? 'panels:' + e.panels.length : e.chart.role)), ['panels:2', 'curves']);
 });
+
+// ---- 2026-12-23 审 PR 396 后补修的四处 ----
+const curveCharts = (curves, extra = {}) => f.figures([{ name: '研究层', thresholds: [], rounds: [{ n: 0, metrics: {}, curves, ...extra }] }]);
+const flatCurve = (v) => [[0, v], [100, v * 1.1]];
+
+test('补一、多快达到目标、推理多慢是结果，照样出图；跑了几个种子、用了多少步仍不出图', () => {
+  const drawn = (key, label) => f.figures([{ name: 'x', thresholds: [{ key: 'main', label: '回报' }, { key, label }],
+    rounds: [{ n: 0, metrics: { main: 1, [key]: 9 } }, { n: 1, metrics: { main: 2, [key]: 3 } }] }]).length === 2;
+  for (const [key, label] of [['steps_to_475', '达到 475 分所需的训练步数'], ['inference_seconds', '单次推理耗时'], ['infer_seconds', 'Inference seconds'],
+    ['budget_error', '预算误差'], ['convergence_steps', '收敛速度']]) assert.ok(drawn(key, label), key);
+  for (const [key, label] of [['seeds_completed', '每组完成的种子数'], ['zoo_env_steps', '单个种子实际用的环境步数'], ['step_budget', '步数预算'],
+    ['train_seconds', '训练耗时'], ['wall_clock', 'Wall clock']]) assert.ok(!drawn(key, label), key);
+});
+
+test('补二、只有同一种量才叠在一张曲线图里', () => {
+  const families = (curves) => curveCharts(curves).map((c) => c.curveKeys);
+  assert.deepEqual(families({ learning_rate: flatCurve(3e-4), success_rate: flatCurve(0.8) }), [['learning_rate'], ['success_rate']]);
+  assert.deepEqual(families({ policy_loss: flatCurve(0.01), value_loss: flatCurve(400) }), [['policy_loss'], ['value_loss']]);
+  assert.deepEqual(families({ train_loss: flatCurve(1), val_loss: flatCurve(2) }), [['train_loss', 'val_loss']]);
+  // the same measure of two groups stays together however far apart they end
+  assert.deepEqual(families({ default_train_return: flatCurve(9), zoo_train_return: flatCurve(500) }), [['default_train_return', 'zoo_train_return']]);
+});
+
+test('补三、Nature / Science / Cell 导出稿是单栏，拼图不超过正文宽度，自检按同一宽度核查', () => {
+  const textWidthMm = 345 / 72.27 * 25.4, charts = f.figures([experiment()]).filter((c) => c.role === 'rounds');
+  for (const venue of ['nature', 'science', 'cell']) {
+    const { meta } = f.composite(charts, { venue });
+    assert.ok(meta.widthMm <= textWidthMm, venue + ' ' + meta.widthMm);
+    assert.deepEqual(paper.figureAudit(doc(venue)).warnings, []);
+  }
+  assert.equal(f.composite(charts, { venue: 'ral' }).meta.cols, 'double');
+});
+
+test('补四、只写了一个种子的曲线不丢（时间戳也留着），并行种子照样合成均值', () => {
+  const one = (s) => readMetrics(JSON.stringify({ metrics: { x: 1 }, seed: s, curves: { loss: { [s]: [[0, 1, 1766000000000], [10, 3 + s, 1766000001000]] } } }));
+  assert.deepEqual(one(0).curves.loss, [[0, 1], [10, 3]]);
+  assert.ok(one(0).curveTimes.loss);
+  assert.equal(one(0).curveSeeds, undefined);
+  const merged = batch.merge([{ seed: 0, data: one(0) }, { seed: 1, data: one(1) }]);
+  assert.deepEqual(merged.curves.loss, [[0, 1], [10, 3.5]]);
+  assert.deepEqual(Object.keys(merged.curveSeeds.loss), ['0', '1']);
+});
+
+test('补四、种子起止步数略有不同时均值曲线不在两端跳，差得多时保留全程并在图注说明', () => {
+  const { meanCurve } = require('../src/curve-seeds');
+  const line = (count, base) => Array.from({ length: count }, (_, i) => [i * 10, base + i]);
+  assert.equal(meanCurve({ 0: line(11, 0), 1: line(10, 100) }).at(-1)[0], 90);
+  const short = { 0: line(11, 0), 1: line(11, 2), 2: line(4, 100) };
+  assert.equal(meanCurve(short).at(-1)[0], 100);
+  const [c] = curveCharts({ train_return: meanCurve(short) }, { curveSeeds: { train_return: short } });
+  assert.match(c.caption, /3 个种子的均值.*两端只统计有记录的种子/);
+});

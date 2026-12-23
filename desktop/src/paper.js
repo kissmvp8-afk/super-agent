@@ -9,7 +9,7 @@ const proof = require('./paper-proof');
 const integrity = require('./paper-integrity');
 const disclosure = require('./ai-disclosure');
 const protocol = require('./research-protocol');
-const { figures, draw, drawBarComparison, drawDistribution, drawAblationForest, composite, venueCanvas, venueSpec, auditFigureSpec, AUDIT_WORDS, roundValue } = require('./paper-figures');
+const { figures, draw, drawBarComparison, drawDistribution, drawAblationForest, composite, panelCols, venueCanvas, venueSpec, auditFigureSpec, AUDIT_WORDS, roundValue } = require('./paper-figures');
 const notes = require('./obsidian');
 const vaultFiles = require('./vault-files');
 const bib = require('./paper-bib');
@@ -1126,7 +1126,7 @@ function figureAudit(s) {
   if (!spec) return { warnings: ['还没选目标刊会：' + plan.length + ' 张数据图按通用论文尺寸画，投稿前在版式里选刊会，图会按它的栏宽和字号重画'] };
   const warnings = [];
   plan.forEach((entry, i) => {
-    const cols = entry.panels && spec.widthsPt.double ? 'double' : s.paper.figureColumns || 'single';
+    const cols = entry.panels ? panelCols(format) : s.paper.figureColumns || 'single';
     const c = venueCanvas(format, cols);
     const audit = auditFigureSpec({ ...c, cols, fontsEmbedded: true }, format);
     if (!audit.ok) warnings.push('图 ' + (i + 1) + '：' + audit.issues.map((k) => AUDIT_WORDS[k] || k).join('、'));
