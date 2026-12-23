@@ -1,5 +1,6 @@
 'use strict';
-// 灵动岛跟到桌面顶上（2026-12-22 用户选的）：主窗口不在最前面、而且有活在干或有事等你时，屏幕顶部正中浮一颗和顶栏里一样的胶囊。
+// 灵动岛跟到桌面顶上（2026-12-22 用户选的）：主窗口不在最前面或最小化了，屏幕顶部正中浮一颗和顶栏里一样的胶囊。
+// 软件里看得到胶囊，这里就有（2026-12-23 用户选的）：有活画图，有事写「待你处理 N」，都没有就写软件里那颗上的字（rest，例如托管档位）。
 // 它自己什么都不算：画什么由主窗口的页面告诉它（isle:desk），点了什么交回主窗口的页面去办（isle:act → isle:acted），
 // 所以「就地选」走的是和软件里同一条路。开工、付费、放进项目、红线这些要确认的事不会出现在这里（renderer/app.js settles）。
 //   register({ handle, send, getWindow, settings, electron: { BrowserWindow, ipcMain, screen } }) -> { watch(window), close() }
@@ -22,13 +23,13 @@ function clean(view) {
   const card = c && Array.isArray(c.options) && c.options.length ? { id: words(c.id, 300), question: words(c.question, 300), where: words(c.where, 120), projectName: words(c.projectName, 80),
     why: words(c.why, 300), recommended: Number.isInteger(c.recommended) ? c.recommended : null, live: live(c.live),
     options: c.options.slice(0, 4).map(o => ({ label: words(o?.label, 60), consequence: words(o?.consequence, 240) })) } : null;
-  return { items, card, waits: Number.isInteger(view?.waits) ? view.waits : 0 };
+  return { items, card, waits: Number.isInteger(view?.waits) ? view.waits : 0, seen: view?.seen === true, rest: words(view?.rest, 40) };
 }
 
 function register({ handle, send, getWindow, settings, electron: { BrowserWindow, ipcMain, screen } }) {
   let desk = null, ready = false, view = clean(null), away = false, timer = null, size = 'small', token = 0;
   const waiting = new Map();   // token -> resolve
-  const wanted = () => away && settings.deskIsle && Boolean(view.items.length || view.card);
+  const wanted = () => away && settings.deskIsle && Boolean(view.items.length || view.card || view.waits || view.rest);
   const alive = () => desk && !desk.isDestroyed();
 
   function place() {
@@ -98,7 +99,8 @@ function register({ handle, send, getWindow, settings, electron: { BrowserWindow
   on('desk-isle:over', yes => { if (process.platform !== 'linux') desk.setIgnoreMouseEvents(yes !== true, { forward: true }); });
   on('desk-isle:size', next => { size = next === 'big' ? 'big' : 'small'; place(); });
   on('desk-isle:act', async (act, id, option) => {
-    if (!['pick', 'later', 'open'].includes(act)) throw new Error('refused');
+    if (!['pick', 'later', 'open', 'back'].includes(act)) throw new Error('refused');
+    if (act === 'back') { bringMain(); return { how: 'done', words: '' }; }   // the app as it was left
     if (act === 'open') bringMain();
     const answer = await ask({ act, id: id === null ? null : words(id, 300), option: Number.isInteger(option) ? option : null });
     if (act === 'pick' && (answer.how === 'reason' || answer.how === 'open')) bringMain();   // it goes on in the app
@@ -108,7 +110,11 @@ function register({ handle, send, getWindow, settings, electron: { BrowserWindow
   return {
     watch(main) {
       main.on('blur', () => setAway(true));
-      main.on('focus', () => setAway(false));
+      // minimized or hidden is away whether or not the system also says the window lost the keyboard
+      main.on('minimize', () => setAway(true));
+      main.on('hide', () => setAway(true));
+      main.on('focus', () => { if (!main.isMinimized()) setAway(false); });
+      for (const back of ['restore', 'show']) main.on(back, () => { if (main.isFocused()) setAway(false); });
       main.on('closed', () => { clearTimeout(timer); if (alive()) desk.destroy(); });   // it never keeps the app open by itself
     },
     state: () => ({ visible: Boolean(alive() && desk.isVisible()), size, view }),

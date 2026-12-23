@@ -6276,6 +6276,9 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => app.quit());
+// macOS, a click on the Dock icon: the system brings a minimized window back only when no other window shows, and the capsule on the
+// desktop (desk-isle.js) is one
+app.on('activate', () => { if (window && !window.isDestroyed() && window.isMinimized()) window.restore(); });
 app.on('before-quit', event => {
   if (holdUpdates(event)) return;
   budget?.cancelWaiting();

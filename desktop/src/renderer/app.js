@@ -265,6 +265,7 @@
     try {
       state = await api.setHandsOff(level);
       renderAutopilot();
+      tellDesk();
       if (level !== 'watch' && current && workState && !workState.finished && !workState.defer_person) {
         await api.setDeferPerson(current.id, true, false);
         await loadOutline();
@@ -463,12 +464,21 @@
   api.onShareAuto?.(on => { shareAuto.checked = on === true; });
   shareAuto?.addEventListener('change', async () => { const on = shareAuto.checked; try { shareAuto.checked = await api.shareAuto(on); } catch (error) { shareAuto.checked = !on; showToast(plainError(error)); } });
   api.onPhonePaired?.(name => showToast({ text: `${name} 连上了`, tone: 'ok' }));
+  // what the capsule in the app says when nothing is going on and nothing waits: the one on the desktop then says the same
+  function isleRest() {
+    if (!ui.working.hidden) return ui.working.textContent;
+    const share = $('isle-share-chip');
+    if (share && !share.hidden) return share.textContent;
+    if (window.ShareIsle?.isOpen()) return '分享到愚公';
+    return ui.handsWrap && !ui.handsWrap.hidden ? '托管 · ' + handsOf().name : '';
+  }
+  window.addEventListener('isle-share-rest', () => tellDesk());
   let deskSig = '';
   const deskLater = new Set();
   function tellDesk() {
     if (!api.isleDesk) return;
     const c = (district.cards || []).find(x => settles(x) && !deskLater.has(x.id)) || null;
-    const view = { items: window.IsleFigure.urgent(projectsCache, state.project?.folder).slice(0, 4), waits: district.items.length,
+    const view = { items: window.IsleFigure.urgent(projectsCache, state.project?.folder).slice(0, 4), waits: district.items.length, seen: district.items.every(it => it.seen), rest: isleRest(),
       card: c && { id: c.id, question: c.question, where: c.where, projectName: c.projectName, why: c.why, recommended: c.recommended,
         options: c.options.map(o => ({ label: o.label, consequence: o.consequence })), live: c.kind === 'choose' ? liveOf(c.request) : null } };
     const sig = JSON.stringify(view);
