@@ -67,7 +67,7 @@ const DESKTOP = path.resolve(__dirname, '..');
     // opened: it is the real page, and it keeps what it is told
     await ledger.click();
     await stage.locator('#add').waitFor();
-    await page.locator('.wk-fly').waitFor({ state: 'detached' });
+    await page.waitForFunction(() => !document.querySelector('.wk-fly'));
     assert.equal(await page.locator('.wk-versions span').innerText(), '第 3 版');
     await pause(700);
     await stage.locator('#add').click();
@@ -82,9 +82,11 @@ const DESKTOP = path.resolve(__dirname, '..');
     await page.locator('.wk-op').waitFor({ state: 'hidden' });
     assert.equal(await page.locator('.wk-new').count(), 0);
     await pause(900);
+    // the flight back from the last close may still be in the air on a slow machine: let it land before opening again
+    await page.waitForFunction(() => !document.querySelector('.wk-fly'));
     await ledger.click();
     await stage.locator('li').nth(4).waitFor();
-    await page.locator('.wk-fly').waitFor({ state: 'detached' });
+    await page.waitForFunction(() => !document.querySelector('.wk-fly'));
 
     // one file
     const share = page.locator('.wk-tools .main');
