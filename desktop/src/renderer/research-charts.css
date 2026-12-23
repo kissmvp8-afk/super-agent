@@ -211,3 +211,6 @@
 .rs-readout button.link { padding: 3px 0; font-size: var(--fs-xs); }
 .rep-card .rs-readout { margin: 2px 15px; }
 .rep-viz .rep-goal { pointer-events: none; }
+
+/* waiting to grow (research-charts.js grow): the frame stands, the lines are not there yet */
+.rs-chart.is-seed :is(.rs-line, .rs-series, .rs-area, .rs-ghost, .rs-pt .rs-dot, .rs-live-tip) { visibility: hidden; }

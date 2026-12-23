@@ -637,12 +637,25 @@
       if (!live) { toast('这件事已经变了'); return refresh(); }
       return settle(card, () => decideOnBoard(live, a.value));
     }
+    if (a.do === 'choose') return settle(card, () => chooseRound(c, i));
     // 'open': what the computer's page would open
     if (c.kind === 'outline' && c.request) return startFlow(c);
     if (c.kind === 'merge' && c.request) return mergeFlow(c);
     closeDecide();
     toast('这件要在电脑上看，或者直接跟我说你的决定');
     openBoardAt(c.project, cardFloor(c));
+  }
+  // 研究等你选下一轮: the card's options are this round's conclusion in the same order. The choice is bound to the round as it is now,
+  // and only given when that still has the way that was tapped.
+  async function chooseRound(c, i) {
+    const at = { project: c.project, request: c.request };
+    const room = await api('research', at, { keep: false });
+    const way = room.kind === 'choose' ? room.options[i] : null, label = c.options[i].label;
+    if (!way || !(way.title.trim() === label || (label.endsWith('…') && way.title.trim().startsWith(label.slice(0, -1))))) {
+      await refresh();
+      throw new Error('这一轮已经变了，请看最新的卡片');
+    }
+    await api('research-choice', { ...at, version: room.version, option: i }, { keep: false });
   }
   async function answerCard(c, i, reason, card) {
     const a = c.options[i].act;

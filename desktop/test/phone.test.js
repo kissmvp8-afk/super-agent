@@ -1128,3 +1128,39 @@ test('手机项目卡可选转回或继续新建，转回不需要开工权限�
     assert.deepEqual(calls.map(c=>c.action),['transfer','stay']);
   } finally {await t.cleanup();}
 });
+
+test('a notification says the question and the recommended way; a permission request is told once it has waited', async () => {
+  const sent = [];
+  const push = { publicKey: 'BPUBLIC', notify: async (_sub, message) => { sent.push(message); return 'sent'; } };
+  let clock = 1_800_000_000_000;
+  const t = await setup({ push, now: () => clock });
+  const folder = '/Users/someone/secret/倒立摆';
+  let need = null;
+  const asks = [];
+  Object.assign(t.actions, { asks: () => asks, listProjects: async () => [{ folder, name: '倒立摆', current: true, items: [],
+    brief: { total: 1, done: 0, working: 0, floors: [{ id: 'a1', level: 1, name: '研究层', rooms: [{ id: 'c1', text: '奖励做到 475', need }] }] } }] });
+  const sub = { endpoint: 'https://web.push.apple.com/QGx', keys: { p256dh: Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]).toString('base64url'), auth: Buffer.alloc(16, 2).toString('base64url') } };
+  try {
+    const token = await t.pair();
+    await t.call('POST', '/api/push-subscribe', { token, body: { subscription: sub } });
+    await t.link.checkNow();
+    sent.length = 0;
+    need = { kind: 'choose', words: '等你选下一轮方案', round: 3, fork: { recommended: 0, options: [{ title: '收紧限幅再跑一轮', what: '约 20 分钟' }, { title: '就到这里', what: '拿现在的结果', stop: true }] } };
+    await t.link.checkNow();
+    assert.deepEqual(sent.splice(0), [{ title: '这一轮做完了，下一步怎么走？', body: '倒立摆 · 奖励做到 475\n推荐：收紧限幅再跑一轮\n也可以：就到这里',
+      url: '/#open=' + projectId(folder) + ':c1', tag: projectId(folder) + 'c1' }]);
+    // answered at the computer within seconds: never told
+    asks.push({ id: 'a'.repeat(24), at: clock, message: '要开工吗？', detail: '改 /Users/someone/secret', buttons: ['开工', '不做'], cancelId: 1, level: 'ask' });
+    await t.link.checkNow();
+    assert.equal(sent.length, 0);
+    clock += 21000;
+    await t.link.checkNow();
+    await t.link.checkNow();
+    assert.deepEqual(sent.splice(0), [{ title: '要开工吗？', body: '电脑在等你点头，点开就能选：开工 / 不做', url: '/', tag: 'ask' + 'a'.repeat(24) }]);
+    // a red line is told too, but says where it is answered
+    asks.splice(0, 1, { id: 'b'.repeat(24), at: clock - 30000, message: '删掉旧版本？', detail: '', buttons: ['删掉', '不删'], cancelId: 1, level: 'red' });
+    await t.link.checkNow();
+    assert.equal(sent[0].body, '电脑在等你点头，这件要到电脑上点');
+    assert.ok(!JSON.stringify(sent).includes('/Users/'));
+  } finally { await t.cleanup(); }
+});
