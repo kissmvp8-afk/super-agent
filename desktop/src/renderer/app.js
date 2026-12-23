@@ -2185,6 +2185,9 @@
       const f = (floorsData.floors || []).find(x => x.id === t.floor);
       if (f) out.push({ at: t.at || 0, key: 'bs:' + t.id, floor: f, backstage: t });
     }
+    // 分几路同时做的活：一张并行过程卡（run-card.js）。在跑时一直排在最后，看得见；停下或做完就留在那一刻
+    const latest = Math.max(0, ...roomRecords().map(m => window.TalkBreak.timeOf(m) || 0)) + 1;
+    for (const f of floorsData.floors || []) for (const r of f.rooms || []) if (r.run) out.push({ at: window.RunCard.over(r.run) ? r.run.endedAt : Math.max(r.run.startedAt, latest), key: 'run:' + r.run.key, floor: f, run: r.run });
     return out;
   }
   // var: renderProjectHub may run before this line on start-up
@@ -2348,7 +2351,7 @@
     const busy = (f.steps?.steps || []).filter(st => st.state === 'doing').length;
     head.append(back, who, el('span', 'room-side-note', sv ? '蜂群 ' + sv.active + ' / ' + sv.limit + ' 路在跑' : busy ? busy + ' 步在做' : ''));
     const list = el('div', 'room-side-list');
-    const mine = roomFloorEntries().filter(e => e.floor && e.floor.id === f.id).sort((a, b) => (a.at || 0) - (b.at || 0) || (a.seq || 0) - (b.seq || 0));
+    const mine = roomFloorEntries().filter(e => e.floor && e.floor.id === f.id && !e.run).sort((a, b) => (a.at || 0) - (b.at || 0) || (a.seq || 0) - (b.seq || 0));
     if (!mine.length) list.append(el('p', 'note', '这一层还没说过话。在下面跟它说，它会在这里回你。'));
     for (const e of mine) list.append(roomFloorNode(e, '@side'));
     const waiting = projectQueue ? [projectQueue.currentEntry(), ...projectQueue.waiting()].filter(x => x && !saidAlready(x.item) && x.item.floor === f.id && x.item.folder === state.project.folder) : [];
@@ -2376,8 +2379,24 @@
     side.hidden = false;
     list.scrollTop = list.scrollHeight;
   }
+  // 并行过程卡：做完以后你又说了别的，它自己折成一行；点开过的不再折
+  const runPinned = new Map();   // key -> 你点开（true）还是折起（false）的
+  function runNode(e) {
+    const f = e.floor, run = e.run, id = run.request;
+    const said = Math.max(0, ...[...roomRecords(), ...(projectHub?.messages || [])].filter(m => m.role === 'user').map(m => window.TalkBreak.timeOf(m) || 0));
+    const act = async fn => { try { await fn(); await loadFloors(); } catch (error) { showToast(plainError(error)); } };
+    window.RunCard.show(e.key, run, { isFolded: runPinned.get(e.key) === undefined ? window.RunCard.folded(run, said) : !runPinned.get(e.key),
+      fold: yes => { runPinned.set(e.key, !yes); renderProjectHub(); }, stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
+      ask: () => addChatDraft('接着刚才的调研，', f, null), read: () => openById(id), near: () => nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true) });
+    const box = el('div', 'hub-msg floor has-ava room-run'), head = el('div', 'hub-msg-head');
+    box.dataset.id = e.key;
+    head.append(floorTag(f));
+    box.append(sideAvatar(f), head, window.RunCard.slot(e.key));
+    return box;
+  }
   function roomFloorNode(e, spot = '') {
     const f = e.floor;
+    if (e.run) return runNode(e);
     if (e.backstage) return backstageNode(e);
     if (e.said) {
       const m = e.said;
@@ -8513,10 +8532,12 @@
       } catch { /* A new project or a closing backend will publish its own snapshot. */ }
     }, 180);
   }
+  // a request being done in lanes: its card in the room says it all
+  const lanesOn = request => (floorsData.floors || []).some(f => (f.rooms || []).some(r => r.id === request && r.run && !window.RunCard.over(r.run)));
   function renderHubProgress() {
     const root = $('project-live-progress');
     const folder = state.project?.folder;
-    const rows = !atHome && !current && folder && folder === projectHub?.folder && !pickedFloor() ? projectHub.liveProgress || [] : [];
+    const rows = !atHome && !current && folder && folder === projectHub?.folder && !pickedFloor() ? (projectHub.liveProgress || []).filter(r => !lanesOn(r.request)) : [];   // 分几路时看并行过程卡，不再列一遍
     const layers = new Set(floorsData.floors.map(f => f.template));
     root.dataset.research = String(layers.has('research') && (layers.has('survey') || layers.has('writing')));
     window.PlanningDisplay.hub(root, rows, async row => {
@@ -9084,7 +9105,7 @@
           }
           last = plain ? { who, when } : null;
           // what the 总管 or a floor said, and a card waiting on you, can be pinned to the 白板
-          if (node.classList.contains('has-ava') && node.dataset.id) {
+          if (node.classList.contains('has-ava') && node.dataset.id && !e.run) {
             node.append(messageActs(node, () => {
               const q = node.querySelector('.decision-card .question');
               const text = q ? q.textContent : saidIn(node);

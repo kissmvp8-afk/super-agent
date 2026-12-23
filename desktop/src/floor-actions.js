@@ -89,7 +89,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null }) {
+function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null, tokensOf = null }) {
   const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -1244,7 +1244,11 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   };
   const surveyTexts=(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.() ? null : require('./literature-order').readSurveySource);
   let member;
+  // 并行过程卡上「先放下」一路（run-card.js）：只停这一家的联网搜索，别的几路照做
+  const laneDrops = new Map();   // request + that lane's name -> AbortController of its search
+  const laneDrop = (request, name) => { const c = new AbortController(); laneDrops.set(request + ' ' + name, c); return c.signal; };
   const documents = new Documents({
+    tokensOf: (request, since) => tokensOf?.(request, since) || 0,
     dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf, handsOff: () => settings.handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor,
     experienceFor,
     onExperience: doc => recordLessons(doc.folder, doc.request, doc.paper ? 'paper' : 'survey', doc.goal, experienceMod.extractFromDocumentReview(doc)),
@@ -1406,6 +1410,8 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const previous = searchTeam[event.name];
         const startedAt = event.state === 'start' ? Date.now() : previous?.startedAt;
         searchTeam[event.name] = { provider: event.by, name: event.name, ...(event.angle ? { angle: event.angle } : {}), startedAt,
+          queries: event.queries?.slice(0, 6) || previous?.queries || queries.slice(0, 6),
+          ...(event.dropped ? { dropped: true } : {}),
           status: ({ start: 'working', done: 'returned', failed: 'failed' })[event.state],
           ...(event.state === 'done' ? { count: event.count, model: event.model } : {}),
           ...(event.state === 'failed' && event.error ? { error: event.error } : {}),
@@ -1469,7 +1475,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const searchBasis = '依据：' + (searchBasisParts.length ? '按 ' + searchBasisParts.join('、') : '按查证计划') + '并行检索' + (searchPlan.since ? '（' + searchPlan.since + ' 年起）' : '');
         findTrail[0] = { id: 'plan', label: '安排查证路线', state: 'done', basis: String(searchPlan.reason || '已确定论文库、平台与检索词').slice(0, 140), ...(planLead ? { who: planLead } : {}) };
         findTrail[1] = { id: 'search', label: '并行检索论文库、平台与联网来源', state: 'doing', basis: searchBasis };
-        onStage({ stage: 'find', live: { step: '并行检索论文库、平台与联网来源', basis: searchBasis, updatedAt: Date.now(), trail: cloneTrail(findTrail) } });
+        onStage({ stage: 'find', searchAt: Date.now(), live: { step: '并行检索论文库、平台与联网来源', basis: searchBasis, updatedAt: Date.now(), trail: cloneTrail(findTrail) } });
         const linkCheck = await fp.verifyReportLinks(deep?.links || [], fetcher);
         signal.throwIfAborted();
         // Auto-load any personal Zotero/BibTeX seed files placed in <project>/资料室/
@@ -1490,7 +1496,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         setTimeout(() => late.abort(), WEB_WAIT).unref?.();
         const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ cutoff: late.signal, folder: s.folder, request: s.request, goal: s.goal, queries: searchPlan.webQueries, angles: searchPlan.angles, signal,
           check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence,
-          onEngine: e => webSearchUpdate(searchPlan.webQueries, e) }).catch(error => { if (signal.aborted) throw error; return null; }) : Promise.resolve(null);
+          dropOf: name => laneDrop(s.request, name), onEngine: e => webSearchUpdate(searchPlan.webQueries, e) }).catch(error => { if (signal.aborted) throw error; return null; }) : Promise.resolve(null);
         aiSearch.catch(() => {});   // read below; a stop while the indexes are searched must not leave it unhandled
         const platformSearch = surveySources.searchMultiPlatform({
           goal: s.goal, queries, counterQueries, platformQueries, platforms: searchPlan.platforms, from: searchPlan.since, preferences: prefs, fetcher, tokens, cache, signal, onSearch,
@@ -1803,7 +1809,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
             extra: { followupPhase: true, followupQueries: missingQ, inquiry: { history } },
           });
           const web = searchWithAIs && plan.webQueries.length
-            ? await searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: plan.webQueries, angles: plan.angles, signal, cutoff: AbortSignal.timeout(WEB_WAIT), onEngine: e => webSearchUpdate(plan.webQueries, e),
+            ? await searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: plan.webQueries, angles: plan.angles, signal, cutoff: AbortSignal.timeout(WEB_WAIT), dropOf: name => laneDrop(s.request, name), onEngine: e => webSearchUpdate(plan.webQueries, e),
               check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence })
               .catch(error => { if (signal.aborted) throw error; return { groups: [], items: [], tried: [] }; })
             : { groups: [], items: [], tried: [] };
@@ -2884,6 +2890,11 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     return { ...currentDoc, vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}),
       ...(exportedReproZip ? { exportedReproZip } : {}) };
   }
+  handle('floors:drop-lane', guard((request, lane) => {
+    const { folder } = project(), stop = laneDrops.get(id(request) + ' ' + String(lane).replace(/^ai:/, ''));
+    if (!stop || documents.get(request)?.folder !== folder) throw new Error('这一路已经停了');
+    stop.abort();
+  }));
   handle('floors:document', guard((request, action, input) => documentAction(project(), request, action, input)));
   handle('floors:import-material', guard(async (input = {}) => {
     const folder = input.project === undefined ? project().folder : folderForProject?.(input.project);

@@ -151,6 +151,8 @@ function fakeCli(bin, name, version, log, work) {
     *FINAL_JSON*) ${marked('<<<FINAL_JSON', FINAL, 'FINAL_JSON>>>')} ;;
     *灵感助手*|*IDEA_JSON*) case "$input" in *吃药*) ${marked('<<<IDEA_JSON', IDEA_SEED, 'IDEA_JSON>>>')} ;; *) ${marked('<<<IDEA_JSON', IDEA_FOR_PROJECT, 'IDEA_JSON>>>')} ;; esac ;;
     *'已定背景（小区与项目总管交接）'*) ${marked('<<<OUTLINE_JSON', MEDICINE_OUTLINE, 'OUTLINE_JSON>>>')} ;;
+    *「页面」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['页面'], 'OUTLINE_JSON>>>')} ;;   # either AI may be the one to do it (fair-share.js)
+    *「导出」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['导出'], 'OUTLINE_JSON>>>')} ;;
     *负责“脱敏”*一个“角色”*) ${marked('<<<REDACT_JSON', { replacements: [] }, 'REDACT_JSON>>>')} ;;
     *负责“脱敏”*) printf '<<<REDACT_JSON\n{"replacements": [{"file": "modules/ledger-entry/index.txt", "find": "做好了", "replace": "完成了", "why": "演示：AI 找出的业务用语"}]}\nREDACT_JSON>>>\n' ;;
     *代码检查员*) count=$(printf '%s\n' "$input" | grep -c '（检查方式：')
@@ -659,7 +661,7 @@ read answer
     await shot('5e-big-project.png');
     await scaleCard.getByRole('button', { name: '同意，各自细化' }).click();
     await page.locator('.card.scale', { hasText: '各部分已经细化过设计' }).waitFor();
-    await page.getByText('第 6 版 · 由 Claude 整理').waitFor();
+    await page.getByText(/第 6 版 · 由 (Claude|ChatGPT（Codex）) 整理/).waitFor();
     const refineAsked = fs.readFileSync(plannerLog, 'utf8');
     assert.match(refineAsked, /你是这个软件项目里「页面」这部分的负责人/);
     assert.match(refineAsked, /请只细化这几个模块的设计（folder）：ledger-entry、monthly-total。/);
@@ -1408,7 +1410,7 @@ read answer
       'dismissFloorRelay', 'dismissHabit', 'districtName', 'downloadAppUpdate', 'editOutline', 'expertOffice', 'exportDiagnostics', 'exportRole',
       'fastStart', 'fetchModel', 'fieldVerdict', 'floorDocument', 'floorRoom', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver',
       'githubFeedback', 'githubMerge', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubReturnFeedback', 'githubTake',
-      'githubView', 'ideaCard', 'importFloorMaterial', 'importTeam', 'input', 'isleActed', 'isleDesk', 'isleDeskOn', 'keepRule', 'launchFinished', 'launchSuggestions', 'liftThrottle',
+      'githubView', 'dropLane', 'goOnRequest', 'haltRequest', 'ideaCard', 'importFloorMaterial', 'importTeam', 'input', 'isleActed', 'isleDesk', 'isleDeskOn', 'keepRule', 'launchFinished', 'launchSuggestions', 'liftThrottle',
       'listAttachments', 'listFinished', 'listFloors', 'listMachines', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'machinePower',
       'machineReleaseCheck', 'machineSlots', 'moveToFloor', 'onAiNotice', 'onAppUpdate', 'onAsks', 'onArenaChanged', 'onAssistantDoing', 'onBoardChanged', 'onBudgetChanged',
       'onBudgetWarning', 'onCleaningChanged', 'onCoordinatorChanged', 'onCoordinatorDoing', 'onDiagnosticsNotice', 'onDistrictName',

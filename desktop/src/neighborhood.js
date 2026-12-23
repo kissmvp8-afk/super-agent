@@ -16,6 +16,7 @@ const { projectBlock, needsBlock } = require('./district-blocks');
 const deliveryEta = require('./renderer/delivery-eta');
 const { roomLive, forkOf } = require('./isle-live');
 const { phaseOf } = require('./live-phase');
+const runLanes = require('./run-lanes');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
   paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看', collect: '等你录入这一轮的实测数据',
@@ -78,6 +79,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
         const member = memberReportState(d);
         const working = d?.status === 'running' || member === 'running';
         raw.push({ id, text: v.text, document: d, running: working });
+        const run = f.template === 'survey' ? runLanes.survey(d) : null;   // 分几路做：聊天室里的并行过程卡
         const need = sec ? {
           kind: 'paper-proof',
           words: '论文「' + sec.title + '」有几句需要你核对放行',
@@ -111,7 +113,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
             ? (['judge', 'collision'].includes(d.field.stage) || d.field.followupPhase ? '判断值不值得做 · ' : '读最新论文 · ') + d.field.live.step
             : ['judge', 'collision'].includes(d.field.stage) || d.field.followupPhase ? '正在判断值不值得做' : '正在读最新论文')
           : null;
-        return office({ id, text: v.text.slice(0, 120), words: need?.words || (d?.status === 'waiting' && mending(id)) || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : fieldWords || (d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始')),
+        return office({ id, ...(run ? { run } : {}), text: v.text.slice(0, 120), words: need?.words || (d?.status === 'waiting' && mending(id)) || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : fieldWords || (d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始')),
           need, running: working, done, summary, ...((ph => (ph ? { phase: ph } : {}))(phaseOf({ template: f.template, document: d }))) }, v, d);
       }
       lastActivity = Math.max(lastActivity, v.at || 0);
