@@ -133,6 +133,7 @@ Python（仓库根目录，Python 3.10+）：
 
 ## 近期新增模块（桌面端）
 
+* 论文数据图对照顶刊作图规范（2026-12-23，用户选「八处全改」）：`desktop/src/pdf-font.js` 把图里用到的字形做成子集嵌入 PDF（英文 Liberation Sans，`src/data/fonts/`，SIL OFL；中文用自带霞鹜新致宋），`paper-figures.js` 整齐刻度、竖排纵轴名、门槛线标注、记账指标不出图、图注自包含、Okabe–Ito 黄色放最后、同一实验多个逐轮指标拼成 (a)(b)（`composite`），训练曲线一族一张、画种子均值和 95% 区间（`curve-seeds.js`：评估脚本可按种子写曲线，并行种子合并也保留）；`paper.js` 的 `figurePlan`/`figureAudit` 让出图与投稿自检共用一套计划，版式多了 RA-L / T-RO / ICRA / IROS（IEEE 双栏）。测试 `test/paper-figure-standards.test.js`。
 * `desktop/src/diagnostics.js`：全局崩溃兜底、脱敏滚动日志、一键导出诊断包（渲染端 `renderer/diagnostics.js`）。
 * `desktop/src/yugong-inbox.js`（2026-12-19）：没装或没登录 `gh` 时分享改走投稿口 `relay/yugong-inbox/`（本机 Ed25519 投稿钥匙签名，机器人代开 PR，检查结果走公开接口）；匿名专家作者是 `anon-<16 位>`，`expert-public.js` 只认机器人开的首版 PR；`INBOX_URL`/`BOT` 填上前不生效。
 * `desktop/src/app-update.js`：软件自身版本检查与 SHA-256 校验下载（只认 `desktop-v*` 标签）。

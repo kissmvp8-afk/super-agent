@@ -2619,7 +2619,7 @@
     };
     if (p.paper) {
       const formats = window.FloorsView?.paperFormats || {};
-      const opts = [['none', '先不写'], ...['article', 'ieee', 'acm', 'neurips', 'icml', 'iclr', 'cvpr', 'lncs', 'markdown'].map(v => [v, '写，' + (formats[v] || v)])];
+      const opts = [['none', '先不写'], ...['article', 'ieee', 'ral', 'tro', 'icra', 'iros', 'acm', 'neurips', 'icml', 'iclr', 'cvpr', 'lncs', 'markdown'].map(v => [v, '写，' + (formats[v] || v)])];
       card.append(row('写成论文', select(opts, pick.paper, v => { pick.paper = v; }), el('span', 'note', '要写的话加一层写作层，用研究层的实验证据按章节写')));
     }
     card.append(row('托管', select(HANDS.map(h => [h.id, h.name]), pick.hands, v => { pick.hands = v; })));
