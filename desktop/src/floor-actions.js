@@ -88,7 +88,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null }) {
+function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null }) {
   const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -1796,6 +1796,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       return surveySources.lookupFailureSolutions(errorText, { fetcher: externalFetch, tokens });
     },
   });
+  research.heldWork = documents.heldWork = heldWork;
   const horizon = new (require('./research-horizon').ResearchHorizon)({
     floors,
     find: async (watch, signal) => {
@@ -2380,7 +2381,12 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   // A survey or writing floor's report: what it says, how far it is, and what can be done with it. The computer passes the open
   // project; the phone names its project (and may only look, retry, supply a line, or rewrite one chapter: see 'floor-document').
   const documentActivity = new Set();
+  // The person started this request again with a button (held-work.js).
+  const goAhead = request => { heldWork?.release(request); };
+  const STARTS = new Set(['start', 'configure', 'supply', 'revise-section', 'correct-evidence', 'confirm-evidence', 'paper-mock-review', 'paper-left', 'plan-rebuttal',
+    'rebuttal-route', 'rebuttal-revise', 'member-skip', 'member-retry']);
   async function documentAction(p, request, action, input) {
+    if (STARTS.has(action)) goAhead(request);
     const operations = require('./project-live-progress').documentOperations;
     if (!Object.hasOwn(operations, action)) return performDocumentAction(p, request, action, input);
     const activity = { folder: p.folder, request, step: action, startedAt: Date.now() };
@@ -2693,19 +2699,19 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }));
   handle('research:view', guard(async request => research.view(req(request))));
   handle('research:figure-image', guard(async (request, id) => research.figureImage(req(request), id)));   // 一张样例图
-  handle('research:confirm', guard(async (request, patch) => { research.confirm(req(request), patch || {}); research.resume(request); return research.view(request); }));
-  handle('research:start', guard(async request => { research.start(req(request)); return research.view(request); }));
-  handle('research:stop', guard(async request => { const st=research.get(req(request)); if(st) stopSynthesis(st.folder,request); research.stop(request); return research.view(request); }));
-  handle('research:record', guard(async (request, input) => { research.record(req(request), input && typeof input === 'object' ? input : {}); research.resume(request); return research.view(request); }));
-  handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); research.resume(request); return research.view(request); }));
+  handle('research:confirm', guard(async (request, patch) => { goAhead(request); research.confirm(req(request), patch || {}); research.resume(request); return research.view(request); }));
+  handle('research:start', guard(async request => { goAhead(request); research.goOn(req(request)); return research.view(request); }));
+  handle('research:stop', guard(async request => { const st=research.get(req(request)); if(st) { stopSynthesis(st.folder,request); heldWork?.hold(request, { folder: st.folder }); } research.stop(request); return research.view(request); }));
+  handle('research:record', guard(async (request, input) => { research.record(req(request), input && typeof input === 'object' ? input : {}); goAhead(request); research.resume(request); return research.view(request); }));
+  handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); goAhead(request); research.resume(request); return research.view(request); }));
   handle('research:approve-run', guard(async (request, version, options = null) => {
     research.approveRun(req(request), version, options);
-    if (!options?.cancelEnvelope) research.resume(request);
+    if (!options?.cancelEnvelope) { goAhead(request); research.resume(request); }
     return research.view(request);
   }));
-  handle('research:retry', guard(async (request, input = null) => { await research.retry(req(request), input); research.resume(request); return research.view(request); }));
+  handle('research:retry', guard(async (request, input = null) => { await research.retry(req(request), input); goAhead(request); research.resume(request); return research.view(request); }));
   handle('research:ablation-start', guard(async (request, opts) => {
-    await research.startAblation(req(request), opts || {}); research.resume(request); return research.view(request);
+    await research.startAblation(req(request), opts || {}); goAhead(request); research.resume(request); return research.view(request);
   }));
   handle('research:supply', guard(async (request, input = null) => { research.supply(req(request), input); return research.view(request); }));
   handle('research:end', guard(async request => { await research.end(req(request)); return research.view(request); }));
@@ -2732,10 +2738,11 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     // one card for several surveys on a floor (attention.js mergeFieldVerdicts): the answer goes to each of them that still asks
     'field-verdict':(folder,input)=>{
       const list=Array.isArray(input.requests)&&input.requests.length>1?input.requests.map(String).slice(0,20):null;
+      for(const one of list||[input.request])goAhead(one);
       if(!list){documents.answerField(folder,input.request,input.go===true);return {ok:true};}
       return {ok:true,answered:documents.answerFields(folder,list,input.go===true).length};
     },
-    'paper-left':async(folder,input)=>{ await decideLeft(folder,id(input.request),input.go===true); return {ok:true}; },
+    'paper-left':async(folder,input)=>{ goAhead(input.request); await decideLeft(folder,id(input.request),input.go===true); return {ok:true}; },
     'fetch-model':(folder,input)=>{
       const s=research.get(pivotRequest(folder,input.request));
       if(!Number.isSafeInteger(input.round) || input.round<0)throw Error('轮次不对');
@@ -2753,7 +2760,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if(m.power==='on' || m.power==='starting')return {ok:true,power:m.power};
       if(waiting.length!==1)throw Error('请选择要批准的那一轮训练');
       if(!input.version){const s=waiting[0];return {ok:false,requiresApproval:true,request:s.request,quote:research.view(s.request).quote};}
-      research.approveRun(waiting[0].request,input.version);research.resume(waiting[0].request);return {ok:true};
+      research.approveRun(waiting[0].request,input.version);goAhead(waiting[0].request);research.resume(waiting[0].request);return {ok:true};
     }
   };
   handle('machines:slots',guard(async({machine,slots})=>{

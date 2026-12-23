@@ -119,6 +119,7 @@ function fixture(extra = {}) {
       return { created: { id: 'n1' } };
     },
     tunings, etaOf: async () => null,
+    stopWork: { stop: async (_f, { floor }) => { stops.push('stop ' + (floor || 'all')); return { did: true, text: '已停下 ' + floor }; }, resume: async (_f, { floor }) => { stops.push('resume ' + floor); return { did: true, text: '接着做' }; } },
     ...extra,
   };
   return { deps, run: actions.make(deps), messages, decisions, stops, seen, research, tunings, requests };
@@ -171,17 +172,17 @@ test('a tuned sentence that waits on 新开还是补充 is adopted by the reques
   assert.equal(f.run.adopt('/p', 'x10'), null, 'only once');
 });
 
-test('/research files the ask on the survey floor; /stop stops only what runs; /status counts each floor', async () => {
+test('/research files the ask on the survey floor; /stop and /resume go through stop-work.js; /status counts each floor', async () => {
   const f = fixture();
   const res = await go(f, '/research 选哪个向量数据库');
   assert.deepEqual(f.seen.submitted, { text: '选哪个向量数据库', floor: null, kind: 'survey' });
   assert.equal(res.created.id, 's1');
   assert.match(lastSaid(f), /查完带出处交一份结论/);
   await go(f, '/stop');
-  assert.deepEqual(f.stops, ['b1']);
-  assert.match(lastSaid(f), /停了「做登录页」/);
   await go(f, '/stop', 'f2');
-  assert.match(lastSaid(f), /这一层现在没有在跑的活/);
+  assert.equal(lastSaid(f), '已停下 f2');
+  await go(f, '/resume', 'f2');
+  assert.deepEqual(f.stops, ['stop all', 'stop f2', 'resume f2'], 'the same as saying 停下 / 继续 (stop-work.js)');
   f.tunings.set('b1', { effort: { stage: 'code', level: 'high' } });
   await go(f, '/status');
   const said = lastSaid(f);

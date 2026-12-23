@@ -23,6 +23,8 @@
     if (f.state === 'shell') return 'shell';
     return 'active';
   }
+  // its one word: a floor whose request in hand was stopped says so (floor-steps.js paused)
+  const word = (f, t = tone(f)) => (t === 'active' && f?.steps?.paused ? '已暂停' : WORDS[t] || '');
   const SWARM_WORDS = sv => (!sv ? '' : sv.status === 'active' ? '蜂群 ' + sv.active + '/' + sv.limit + '路' : sv.status === 'done' ? '蜂群完成'
     : sv.status === 'unsupported' ? '蜂群 ×' + sv.asked + '（顺序）' : '蜂群 ×' + sv.limit);
   // 层间递单（2026-12-17 用户：「层与层之间的递单可以用一条缓慢延伸再缓慢消失的线来代替」）：这一层递出去、还没办完的单（白板蛛网里画线）
@@ -64,7 +66,7 @@
   function live(floors, opts = {}) {
     const toneOf = opts.tone || tone, badge = opts.swarmBadge || SWARM_WORDS, tokenOf = opts.token || token;
     return (Array.isArray(floors) ? floors : []).filter(f => f && !f.virtual).slice().reverse().map(f => ({ id: f.id, name: (f.level ? f.level + 'F ' : '') + f.name, template: f.template,
-      tone: toneOf(f), words: WORDS[toneOf(f)] || '', steps: steps(f, badge), token: tokenOf(f) || '', handoffs: handoffs(f) }));
+      tone: toneOf(f), words: word(f, toneOf(f)), steps: steps(f, badge), token: tokenOf(f) || '', handoffs: handoffs(f) }));
   }
-  return { live, steps, handoffs, tone, WORDS };
+  return { live, steps, handoffs, tone, word, WORDS };
 });

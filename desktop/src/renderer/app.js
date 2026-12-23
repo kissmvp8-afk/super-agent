@@ -8392,7 +8392,7 @@
     if (state.project && !atHome && (to || null) !== (selectedFloor || null)) focusFloor(to);
   });
   // 打 @ 弹出整栋楼：项目总管和各层，带着各层现在的样子（room.js）
-  const floorWord = f => ({ ask: '等你', done: '做完了', shell: '待建', active: '在做' })[floorNavTone(f)] || '';
+  const floorWord = f => window.BoardFeed.word(f, floorNavTone(f));
   window.Room.picker(ui.input, { list: () => window.Room.targets(floorsData.floors, floorWord), anchor: ui.composer });
   // 打 / 弹出命令块（2026-12-14，room.js slashPicker；命令表 slash-commands.js）：/swarm、/topic、/floor 留在框里等你接着写；
   // 换成一句话的命令（/team …）选了就发给总管；/board 直接打开白板
@@ -8427,7 +8427,7 @@
   // @ 快捷签：输入框上方一排，亮着的跟着句首的 @ 走（room.js chips）
   function renderMentionChips() {
     // floorNavTone, not floorWord: this may run from loadFloors before the const above is reached on start-up
-    const word = f => ({ ask: '等你', done: '做完了', shell: '待建', active: '在做' })[floorNavTone(f)] || '';
+    const word = f => window.BoardFeed.word(f, floorNavTone(f));
     window.Room.chips($('mention-chips'), { list: () => window.Room.targets(floorsData.floors, word),
       active: state.project ? window.Room.parse(ui.input.value, floorsData.floors).floor : null,
       onPick: id => { selectFloor(id); ui.input.focus(); ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length); } });

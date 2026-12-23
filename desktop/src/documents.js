@@ -453,6 +453,10 @@ class Documents extends FloorRuns {
       await this.start(id);
     }
   }
+  _rested(id) {
+    const s = this.get(id);
+    if (s?.status === 'running') { s.status = 'idle'; this.save(s); }
+  }
   _drive(id, signal) {
     // Document actions return the saved edit before the background writer starts.
     return Promise.resolve().then(() => {

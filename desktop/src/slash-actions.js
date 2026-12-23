@@ -28,7 +28,7 @@ function make(deps) {
   const { projectStore, send, hubView, appState, callIn, openForRouting, floorFor, building, worker, submitRequest, processTurn,
     tunings, etaOf = async () => null, runAI = null, secretOf = () => null, now = () => Date.now(),
     settings = null, habitStore = null, usage = null, liveQuota = null, swarmStore = null,
-    cancelPlanning = null, snoozeTurn = null, pendingCardsOf = null, prState = null, openArtifact = null, modelChoices = null } = deps;
+    stopWork = null, goAhead = () => {}, snoozeTurn = null, pendingCardsOf = null, prState = null, openArtifact = null, modelChoices = null } = deps;
 
   // Bind pending tuning to the routeAsk message id (with folder fallback for legacy callers); never leak on unrelated turns.
   const pendingByMessage = new Map();
@@ -383,6 +383,7 @@ function make(deps) {
       if (how === 'seed') return answer(folder, ctx.raw, '路线图还没开跑，不能换种子复现；请用「/exp retry」重试路线图。', {}, ctx.floor);
       try {
         await res.retry(r.id, null);
+        goAhead(r.id);
         res.resume(r.id);
         return answer(folder, ctx.raw, '已重试卡住的研究路线图/交接步骤。', {}, ctx.floor);
       } catch (error) {
@@ -399,10 +400,12 @@ function make(deps) {
     try {
       if (stuck) {
         await res.retry(r.id, null);
+        goAhead(r.id);
         res.resume(r.id);
         return answer(folder, ctx.raw, '第 ' + round.n + ' 轮「' + round.title + '」卡住的那一步重跑了。', {}, ctx.floor);
       }
       res.choose(r.id, { title: '换种子重跑第 ' + round.n + ' 轮', what: '代码和设置都不变，换一个没用过的随机种子，把第 ' + round.n + ' 轮「' + round.title + '」重跑一次，看结果能不能复现。', newSeed: true });
+      goAhead(r.id);
       res.resume(r.id);
       return answer(folder, ctx.raw, '好，第 ' + round.n + ' 轮「' + round.title + '」换一个新种子再跑一次。代码和设置都不动，结果记成复现，不算进步。', {}, ctx.floor);
     } catch (error) {
@@ -432,6 +435,7 @@ function make(deps) {
       if (typeof res.startAblation !== 'function') return answer(folder, ctx.raw, '当前环境未挂载结构化消融入口。', {}, ctx.floor);
       try {
         await res.startAblation(room.id, {});
+        goAhead(room.id);
         res.resume(room.id);
         return answer(folder, ctx.raw, '已从获胜轮次启动结构化消融实验（按锁定基线与相同种子集逐项对照）。', {}, ctx.floor);
       } catch (e) {
@@ -791,46 +795,9 @@ function make(deps) {
     return answer(folder, ctx.raw, lines.join('\n') + (tail ? '\n' + tail : ''), {}, ctx.floor);
   }
 
-  // ---- /stop & /resume --------------------------------------------------------------------------------------------------------------
-  async function stop(project, slash, ctx) {
-    const folder = project.folder;
-    const requests = openForRouting(folder, await all(folder)).filter(r => !ctx.floor || floorFor(folder, r.id) === ctx.floor);
-    const stopped = [];
-    for (const r of requests) {
-      const template = building.floors.floorOf(folder, r.id)?.template || 'build';
-      try {
-        if (template === 'research' && building.research.running(r.id)) { building.stopResearch(folder, r.id); stopped.push(r); }
-        else if (DOC.has(template) && building.documents.running(r.id)) { building.documents.stop(r.id); stopped.push(r); }
-        else if (worker.current(r.id)) { await worker.stop(r.id, 'stopped', folder); stopped.push(r); }
-        else if (cancelPlanning && await cancelPlanning(folder, r.id)) { stopped.push(r); }
-      } catch { /* one that will not stop does not keep the others going */ }
-    }
-    const where = ctx.floor ? '这一层' : '这个项目';
-    if (!stopped.length) return answer(folder, ctx.raw, where + '现在没有在跑的活，不用停。', {}, ctx.floor);
-    return answer(folder, ctx.raw, '停了' + stopped.map(r => '「' + short(r.text, 18) + '」').join('、') + '。正在跑的那一步收个尾就停，做过的都留着；想接着做，发 /resume 就行。', {}, ctx.floor);
-  }
-
-  async function resume(project, slash, ctx) {
-    const folder = project.folder;
-    const requests = openForRouting(folder, await all(folder)).filter(r => !ctx.floor || floorFor(folder, r.id) === ctx.floor);
-    const resumed = [];
-    for (const r of requests) {
-      const template = building.floors.floorOf(folder, r.id)?.template || 'build';
-      try {
-        if (template === 'research' && !building.research.running(r.id)) {
-          const st = building.research.get(r.id);
-          // a stopped research room picks up again the way its 「继续」 button does (research:start); one waiting on a choice stays put
-          if (st && st.status === 'stopped' && !st.ask) { building.research.start(r.id); resumed.push(r); }
-        } else if (DOC.has(template) && !building.documents.running(r.id)) {
-          const d = docOf(r.id);
-          if (d && d.status !== 'done' && d.status !== 'setup') { building.documents.start(r.id); resumed.push(r); }
-        }
-      } catch { /* skip ones waiting on explicit user confirmation */ }
-    }
-    const where = ctx.floor ? '这一层' : '这个项目';
-    if (!resumed.length) return answer(folder, ctx.raw, where + '现在没有可直接自动恢复的任务（等待确认的项请在决策卡操作）。', {}, ctx.floor);
-    return answer(folder, ctx.raw, '已恢复继续运行：' + resumed.map(r => '「' + short(r.text, 18) + '」').join('、') + '。', {}, ctx.floor);
-  }
+  // ---- /stop & /resume: the same as saying 「停下」「继续」 (stop-work.js) -------------------------------------------------------------
+  const stop = async (project, slash, ctx) => answer(project.folder, ctx.raw, (await stopWork.stop(project.folder, { floor: ctx.floor })).text, {}, ctx.floor);
+  const resume = async (project, slash, ctx) => answer(project.folder, ctx.raw, (await stopWork.resume(project.folder, { floor: ctx.floor })).text, {}, ctx.floor);
 
   // ---- /memory & /remember ----------------------------------------------------------------------------------------------------------
   async function remember(project, slash, ctx) {
