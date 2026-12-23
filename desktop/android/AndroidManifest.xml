@@ -16,6 +16,9 @@
     <!-- the app's own notifications (InboxJob): asked when 「有事等你时通知我」 is pressed; kept after a restart -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 安卓灵动岛 (LiveUpdates): Android 16 promotes an ongoing notification to a Live Update only for an app that declares this.
+         It is granted at install; the user can still turn Live Updates off for this app in its notification settings. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
     <!-- the computer is reached over plain http on the home Wi-Fi (or https through Tailscale) -->
     <application
@@ -37,6 +40,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 灵动岛: looks again about every minute while a task is in progress (LiveTick), and a swiped-away Live Update stays away
+             until it says something new (LiveDismissed) -->
+        <receiver android:name=".LiveTick" android:exported="false" />
+        <receiver android:name=".LiveDismissed" android:exported="false" />
 
         <service
             android:name=".InboxJob"

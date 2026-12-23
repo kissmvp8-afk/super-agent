@@ -1130,6 +1130,31 @@ test('the Android app\'s notifications: it turns them on, then fetches what was 
   } finally { await t.cleanup(); }
 });
 
+test('安卓灵动岛: the Android app reads each task in progress as one Live Update, without paths', async () => {
+  const t = await setup();
+  const folder = '/Users/someone/secret/记账';
+  const phase = { step: 2, total: 4, labels: ['规划', '开发', '验收', '完成'], label: '在写代码' };
+  const brief = { floors: [{ rooms: [
+    { id: 'r1', text: '做一个番茄钟', phase, running: true, live: { kind: 'cells', done: 3, total: 8 } },
+    { id: 'r2', text: '记账导出', phase, need: { words: '有模块等你验收' } },
+    { id: 'r3', text: '停着的', phase },
+    { id: 'r4', text: '做完的', phase: { ...phase, step: 4, label: '已交付' } },
+  ] }] };
+  Object.assign(t.actions, { listProjects: async opts => (assert.equal(opts?.allRooms, true), [{ folder, name: '记账', current: true, brief }]) });
+  try {
+    assert.equal((await t.call('POST', '/api/live', { body: {} })).status, 401, 'a paired phone only');
+    const token = await t.pair();
+    const got = (await t.call('POST', '/api/live', { token, body: {} })).json;
+    assert.deepEqual(got.items.map(i => [i.task, i.tone, i.chip]), [['记账导出', 'wait', '等你'], ['做一个番茄钟', 'run', '3/8']], 'waiting first; a task standing still is not shown');
+    assert.equal(got.items[0].url, '/#open=' + projectId(folder) + ':r2');
+    assert.equal(got.items[1].url, '/');
+    assert.deepEqual(got.items[1].bar, { max: 8, value: 3 });
+    assert.deepEqual(got.ended.map(e => [e.task, e.tone, e.state]), [['做完的', 'done', '已交付']]);
+    assert.equal(got.partial, false);
+    assert.ok(!JSON.stringify(got).includes('/Users/'));
+  } finally { await t.cleanup(); }
+});
+
 test('首页的普通聊天和同名项目也交给 AI 判断，历史原样交给共用的限长流程', async () => {
   const { askAssistant } = require('../src/phone');
   const history=[{role:'me',text:'上次的饮水工具'},{role:'ai',text:'想加什么？'}];

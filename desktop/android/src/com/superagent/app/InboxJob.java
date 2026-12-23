@@ -66,6 +66,7 @@ public class InboxJob extends JobService {
     public boolean onStartJob(final JobParameters params) {
         new Thread(new Runnable() { public void run() {
             try { check(getApplicationContext()); } catch (Exception e) { /* next time */ }
+            try { LiveTick.now(getApplicationContext()); } catch (Exception e) { /* 灵动岛: next time */ }
             jobFinished(params, false);
         }}).start();
         return true;

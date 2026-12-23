@@ -58,7 +58,7 @@ PushWard 免费档：每月 250 次实时活动更新，同时最多 5 条（App
 
 ## 接口（给维护的人）
 
-[pushward.js](../desktop/src/pushward.js)，地址写死 `https://api.pushward.app`，`Authorization: Bearer <Key>`：
+[pushward.js](../desktop/src/pushward.js)（一件活此刻什么样在 [live-rooms.js](../desktop/src/live-rooms.js)，安卓 App 的实时通知也读它，见 [安卓壳 README](../desktop/android/README.md)），地址写死 `https://api.pushward.app`，`Authorization: Bearer <Key>`：
 
 - `POST /activities` `{slug, name, priority, ended_ttl, stale_ttl, dismissal_ttl}`：开一条（新开的是 ended 状态，不占次数）。slug 是 `sa-` 加项目文件夹和任务 id 的哈希。
 - `PATCH /activities/{slug}`（`application/merge-patch+json`）`{state: "ongoing" | "ended", content}`：开始、换段、结束，每次算一次更新。`content` 按电脑灵动岛那张图选模板：曲线用 timeline（`value: {指标名: 数}`、`unit`、`smoothing`），模块格子和章条用 gauge（`value`、`min_value`、`max_value`、`unit`），其余用 steps（`progress, current_step, total_steps, step_labels`）；都带 `state, icon, subtitle, accent_color`。换模板时把别的模板的字段写成 null（merge-patch 里就是删掉）；曲线换了指标时，旧指标在 `value` 里也写成 null，并用 `primary_series` 指明现在这条。颜色名里没有灰，灰用 `#8E8E93`。
