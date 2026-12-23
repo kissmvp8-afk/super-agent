@@ -37,6 +37,7 @@
   <link rel="stylesheet" href="board-section.css">
   <link rel="stylesheet" href="seal.css">
   <link rel="stylesheet" href="fold-book.css">
+  <link rel="stylesheet" href="request-scroll.css">
   <link rel="stylesheet" href="report-blocks.css">
   <link rel="stylesheet" href="work-steps.css">
   <link rel="stylesheet" href="stage.css">
@@ -301,6 +302,8 @@
             <div id="done-shot" class="done-shot" hidden></div>
             <div id="delivery" class="delivery" hidden></div>
           </div>
+          <!-- 过程回放: how it was made, as one small handscroll; a click unrolls it over the window (request-scroll.js) -->
+          <div id="done-scroll" class="scroll-thumb-slot" hidden></div>
         </div></section>
       </div>
       <div id="outline-error" class="error" role="alert"></div>
@@ -679,6 +682,8 @@
   <script src="seal.js"></script>
   <script src="fold-book.js"></script>
   <script src="work-lanes.js"></script>
+  <script src="request-scroll-plan.js"></script>
+  <script src="request-scroll.js"></script>
   <script src="design-wall.js"></script>
   <script src="swarm-figures.js"></script>
   <script src="collaboration.js"></script>

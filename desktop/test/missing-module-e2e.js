@@ -103,6 +103,10 @@ async function main() {
     assert.deepEqual(said.filter(m => m.kind === 'module-added').map(m => /补上了「(.*?)」/.exec(m.text)[1]), ['账目保存', '多设备同步']);
     assert.match(said.find(m => m.kind === 'scope-propose').suggestions[0].text, /天气小组件/);
     console.log('said:\n' + said.filter(m => m.kind === 'module-added').map(m => m.text).join('\n') + '\nasked:\n' + asked[0].message + '\n' + asked[0].detail);
+    // the drums on the outline page list them too, in the ledger's order; the confirmed outline itself stays as it was
+    const outline = await page.evaluate(id => window.superAgent.outlineState(id), item.id);
+    assert.deepEqual(outline.dials.modules.map(m => [m.name, m.added]), [['记账首页', false], ['月底汇总', false], ['账目保存', true], ['多设备同步', true]]);
+    assert.equal(outline.latest.outline.modules.length, 2);
     // the project chat says it, and the module's detail says where it came from
     await page.reload();
     await page.locator('.project-item, .project-row, [data-folder]').filter({ hasText: '记账本' }).first().click();
