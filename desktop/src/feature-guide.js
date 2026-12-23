@@ -6,8 +6,8 @@
 const { role } = require('./roles');
 const slashCommands = require('./slash-commands');
 
-// A command worth listing: not a desktop panel (those open locally and the main process refuses them, main.js 「只在电脑上用」).
-const offerable = command => command && command.kind !== 'panel';
+// A command worth listing: not a short way of writing another one, and not a desktop panel (those open locally and the main process refuses them, main.js 「只在电脑上用」).
+const offerable = command => command && command.kind !== 'panel' && !command.short;
 
 // One line per command, grouped as the picker groups them: 「/swarm 子代理同时干：说明（例：/swarm 4 分章 把论文写完）」.
 function cheatSheet() {

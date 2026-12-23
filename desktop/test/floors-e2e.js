@@ -358,8 +358,6 @@ async function main() {
     for (const [job, by] of [['规划', desktopExperiment.roadmap.by], ['实验', lastRound.change.by], ['点评', lastRound.critique.by]]) {
       assert.ok(seats.some(s => s.job === job && s.provider === by), job + ' ' + by);
     }
-    const rendered = await page.evaluate(room => window.Building.model({ modules: [window.Building.floorModule(room, 0)] }).modules[0].team, office.rooms[0]);
-    assert.deepEqual(rendered.map(t => [t.provider, t.job]), seats.map(t => [t.provider, t.job]));
     assert.equal(office.rooms[0].state, phoneOffice.rooms[0].state);
     assert.equal((await post('research-choice', { ...target, version: card.version, option: card.recommended }, token)).status, 200);
     assert.equal((await post('research-choice', { ...target, version: card.version, option: card.recommended }, token)).status, 409);

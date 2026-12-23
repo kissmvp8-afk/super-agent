@@ -119,14 +119,14 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 
 /* the parts of a page that come and go (the elements the app shows and hides): a card fades in place; a line, a form or a fold
    unfolds to its height and folds away again. Things the app builds afresh arrive by section 3 instead. */
-:is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #office-slot, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+:is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log) {
   transition: var(--t-feedback), opacity var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
-@starting-style { :is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #office-slot, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+@starting-style { :is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log) { opacity: 0; translate: 0 6px; } }
-:is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #office-slot, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+:is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log)[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 :is(#connect-hint, #work-closing, #npm-missing, #critic-picker, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { overflow: clip; overflow-clip-margin: 6px;

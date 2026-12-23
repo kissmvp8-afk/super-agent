@@ -318,8 +318,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .habit-card .error:empty { display: none; }
 .team-rule-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .rule-chip { font-size: var(--fs-xs); padding: 3px 10px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--ok) 10%, var(--panel)); color: var(--ink-soft); }
-.team-rules { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
-.rule-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
 .starter-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .starter-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 12px; font: inherit; font-size: var(--fs-s); font-weight: 600;
   text-align: left; color: var(--text); background: var(--panel); border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: var(--r-s);

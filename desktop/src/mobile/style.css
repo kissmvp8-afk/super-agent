@@ -468,13 +468,10 @@ html.sheet-up, html.sheet-up body { background: #000; }
 .bar > :is(#new-chat, .link, .isle) { grid-row: 1; }
 .bar:has(#isle:not([hidden])) .link { grid-column: 1; justify-self: end; }   /* the light steps left, beside the capsule */
 .isle-live { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.isle-live[hidden], .isle-wait[hidden] { display: none; }
+.isle-live[hidden] { display: none; }
 .isle-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .isle-num i { font-style: normal; font-weight: 400; color: rgba(245, 244, 242, .55); margin-left: 2px; }
 .isle-two { width: 10px; height: 10px; border-radius: 50%; background: rgba(245, 244, 242, .55); flex: none; }
-.isle-wait { display: inline-flex; align-items: center; gap: 5px; }
-.isle-wait i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-.isle-wait b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .isle-say { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .isle.saying { min-width: 150px; }
 .isle.saying > :not(.isle-say) { display: none; }
@@ -489,10 +486,6 @@ html.sheet-up, html.sheet-up body { background: #000; }
 .isle .if-cell.done { fill: #f5f4f2; }
 /* 点开：每个项目一行 */
 .isle-body { display: flex; flex-direction: column; gap: 2px; }
-.isle-go { display: flex; align-items: center; gap: 10px; width: 100%; margin-bottom: 8px; padding: 12px 14px; border: 0; border-radius: var(--r-m);
-  background: var(--need-bg); color: var(--text); font: 500 15px var(--font-sans); text-align: left; }
-.isle-go-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-.isle-go-arrow { margin-left: auto; color: var(--muted); font-size: 20px; line-height: 1; }
 .isle-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 4px; border: 0; border-bottom: .5px solid var(--sep); background: none;
   color: var(--text); font: inherit; text-align: left; }
 .isle-row:last-child { border-bottom: 0; }

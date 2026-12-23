@@ -35,7 +35,9 @@ function make({ held, requests, floorFor, template, building, worker, planning, 
     return Boolean(s && (s.waitingSlot || (s.status === 'waiting' && !s.ask)));
   }
   async function scope(folder, { floor = null, request = null, kind = null }) {
-    return (await requests(folder)).filter(r => (!request || r.id === request) && (!floor || floorFor(folder, r.id) === floor) && (!kind || template(folder, r.id) === kind));
+    const open = await requests(folder);
+    if (request && !open.some(r => r.id === request) && (live(folder, request) || held.has(request))) return [{ id: request, text: '' }];   // delivered already, a change to it being made
+    return open.filter(r => (!request || r.id === request) && (!floor || floorFor(folder, r.id) === floor) && (!kind || template(folder, r.id) === kind));
   }
 
   function halt(folder, id, { training }) {

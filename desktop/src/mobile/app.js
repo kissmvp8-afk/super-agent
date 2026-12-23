@@ -1158,7 +1158,7 @@
     const seen = isleCardsSeen;
     if (isleLoaded) isleCardsSeen = ids;
     if (seen) for (const c of cards) if (!seen.has(c.id)) isleSay(c.question || c.projectName, { card: c.id, wait: true });
-    const items = isleItems(), live = isle.querySelector('.isle-live'), wait = isle.querySelector('.isle-wait');
+    const items = isleItems(), live = isle.querySelector('.isle-live');
     live.replaceChildren();
     if (items[0]) {
       const fig = IsleFigure.draw(items[0].live, 'small'), { n, unit } = IsleFigure.number(items[0].live) || {};
@@ -1169,13 +1169,10 @@
       if (items[1]) live.append(el('span', 'isle-two'));   // a second piece of work going on
     }
     live.hidden = !items.length;
-    wait.hidden = !cards.length;
-    wait.querySelector('b').textContent = cards.length ? String(cards.length) : '';
     isle.classList.toggle('saying', Boolean(isleSaying));
     isle.classList.toggle('is-wait', Boolean(isleSaying?.wait));
-    isle.hidden = !isleHere() || !(items.length || cards.length || isleSaying);
-    const what = [items[0] && items[0].project + ' 在做', cards.length && cards.length + ' 件等你拿主意'].filter(Boolean).join('，');
-    isle.setAttribute('aria-label', isleSaying ? isleSaying.text : (what || '灵动岛') + '。点开看每个项目');
+    isle.hidden = !isleHere() || !(items.length || isleSaying);   // how many wait is on the round button at the right (drawDecideLine)
+    isle.setAttribute('aria-label', isleSaying ? isleSaying.text : (items[0] ? items[0].project + ' 在做' : '灵动岛') + '。点开看每个项目');
     if (!$('isle-sheet').hidden) drawIsleSheet();
   }
   function isleSay(text, extra = {}) {
@@ -1198,18 +1195,13 @@
   isle?.addEventListener('click', () => {
     const said = isleSaying;
     if (said?.card) { isleSayQ.length = 0; isleNext(); openDecide(said.card); return; }
-    if (said) { isleNext(); if (!isleItems().length && !(district.cards || []).length) return; }
+    if (said) { isleNext(); if (!isleItems().length) return; }
     openIsle();
   });
   function openIsle() { drawIsleSheet(); sheetIn($('isle-sheet')); }
   function closeIsle(speed = 0) { sheetOut($('isle-sheet'), speed); }
   function drawIsleSheet() {
-    const body = $('isle-body'), cards = district.cards || [], items = isleItems(), rows = [];
-    if (cards.length) {
-      const go = button('isle-go', '', () => { closeIsle(); openDecide(null); });
-      go.append(el('span', 'isle-go-dot'), el('b', '', cards.length + ' 件等你拿主意'), el('span', 'isle-go-arrow', '›'));
-      rows.push(go);
-    }
+    const body = $('isle-body'), items = isleItems(), rows = [];
     for (const p of projects.filter(p => !p.archived)) {
       const total = p.total || 0, done = p.done || 0, item = items.find(i => i.project === p.name);
       const working = (p.brief?.floors || []).flatMap(f => (f.rooms || []).filter(r => r.running).map(r => ({ f, r })));

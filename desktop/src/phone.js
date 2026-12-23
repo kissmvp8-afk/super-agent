@@ -164,7 +164,7 @@ const WORK_KEEP = '<script>(' + workStorage + ')()</script>';
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
 // a project folder as the phone knows it: a short id, never the path
 const { projectId, patrolId, requestNeeds, memberReportState, districtView } = require('./attention');
-const { phoneLive } = require('./live-rooms');
+const { phoneLive, slugOf } = require('./live-rooms');
 const PROJECT_ID = /^[0-9a-f]{16}$/;
 const token = bytes => crypto.randomBytes(bytes).toString('base64url');
 // The short pairing code (2026-12-23): typed in where the camera cannot scan, as on an iPhone's home-screen copy of the page, which
@@ -881,6 +881,7 @@ class PhoneLink {
       if (!a.listProjects) return [];
       const s = a.districtInputs ? a.districtInputs() : await a.appState();
       const projects = await a.listProjects({allRooms:true});
+      const folders = new Map(projects.map(p => [projectId(p.folder), p.folder]));
       const muted = new Set(projects.filter(p => a.muted?.(p.folder)).map(p => projectId(p.folder)));
       const now = new Set(), fresh = [], previous = this.alerted;
       const oldRooms = new Set();
@@ -908,10 +909,13 @@ class PhoneLink {
       this._saveState();
       if (first || !fresh.length) return [];
       const short = t => (Array.from(t).length > 40 ? Array.from(t).slice(0, 39).join('') + '…' : t);
+      // live: the Live Updates (phoneLive) about the same things; an Android 16 phone showing those rings on them instead of adding one
+      const liveOf = f => (f.id && folders.has(f.pid) ? slugOf(folders.get(f.pid), f.id) : null);
+      const lives = list => { const ids = list.map(liveOf); return ids.every(Boolean) ? { live: ids } : {}; };
       const messages = fresh.length > 3
-        ? [{ title: '有 ' + fresh.length + ' 件事等你处理', body: [...new Set(fresh.map(f => f.project))].join('、'), url: '/', tag: 'many' }]
+        ? [{ title: '有 ' + fresh.length + ' 件事等你处理', body: [...new Set(fresh.map(f => f.project))].join('、'), url: '/', tag: 'many', ...lives(fresh) }]
         : fresh.map(f => ({ ...(f.ask ? askWords(f.ask, this.allowStart) : cardWords(f.card, f.project + ' · ' + short(f.text)) || { title: f.need.words, body: f.project + ' · ' + short(f.text) }),
-          url: f.pid && f.id ? '/#open=' + f.pid + ':' + f.id : '/', tag: f.key || f.pid + f.id }));
+          url: f.pid && f.id ? '/#open=' + f.pid + ':' + f.id : '/', tag: f.key || f.pid + f.id, ...lives([f]) }));
       for (const m of messages) await this._tell(m);
       return messages;
     })();
@@ -939,12 +943,12 @@ class PhoneLink {
   }
 
   // one message to every phone that turned notifications on; a phone whose subscription is gone is forgotten for this
-  async _tell(message) {
+  async _tell({ live = null, ...message }) {
     let changed = false;
     const results = [];
     if (this.phones.some(p => p.inbox)) {
       const seq = (this.inbox.at(-1)?.seq || 0) + 1;
-      this.inbox = [...this.inbox, { seq, at: this.now(), title: String(message.title), body: String(message.body || ''), url: String(message.url || '/'), tag: String(message.tag || '') }].slice(-INBOX);
+      this.inbox = [...this.inbox, { seq, at: this.now(), title: String(message.title), body: String(message.body || ''), url: String(message.url || '/'), tag: String(message.tag || ''), ...(live ? { live } : {}) }].slice(-INBOX);
       this._saveState();
     }
     for (const phone of this.phones.filter(p => p.push)) {

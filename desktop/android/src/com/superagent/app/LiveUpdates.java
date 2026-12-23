@@ -15,8 +15,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -46,6 +48,8 @@ final class LiveUpdates {
         int first;                 // 0: nothing in progress or waiting
         final List<Integer> cancel = new ArrayList<>();
         final List<Object[]> finals = new ArrayList<>();   // { id, Notification }
+        String origin;
+        final Map<String, JSONObject> waiting = new LinkedHashMap<>();   // Android 16 only: what waits for the user and is up (or was swiped away)
     }
 
     static int idOf(String slug) { return BASE | (slug.hashCode() & 0x3fffffff); }
@@ -67,6 +71,7 @@ final class LiveUpdates {
             if (got == null) continue;
             try { apply(c, origin, got, out); } catch (Exception e) { return out; }
             out.answered = true;
+            out.origin = origin;
             return out;
         }
         return out;
@@ -80,6 +85,7 @@ final class LiveUpdates {
         for (String x : p.getString("live:shown", "").split("\n")) if (!x.isEmpty()) shown.add(x);
         Set<String> now = new LinkedHashSet<>();
         SharedPreferences.Editor e = p.edit();
+        boolean promoted = promoted(nm);
 
         JSONArray items = got.optJSONArray("items");
         for (int i = 0; items != null && i < items.length(); i++) {
@@ -87,10 +93,11 @@ final class LiveUpdates {
             String slug = m.optString("id", "");
             if (!slug.matches("sa-[0-9a-f]{20}")) continue;
             now.add(slug);
+            if (promoted && "wait".equals(m.optString("tone"))) out.waiting.put(slug, m);
             String mark = m.optString("tone") + "|" + m.optInt("step") + "|" + m.optString("state");
             if (mark.equals(p.getString("live:mute:" + slug, null))) continue;   // swiped away: back only when it changes
             e.remove("live:mute:" + slug);
-            Notification n = build(c, origin, m);
+            Notification n = build(c, origin, m, false);
             int id = idOf(slug);
             nm.notify(id, n);
             if (out.first == 0) out.first = id;
@@ -120,6 +127,24 @@ final class LiveUpdates {
         if (out.first != 0) hint(c, nm);
     }
 
+    /**
+     * A message from the computer (InboxJob) about things that all wait on this phone's Live Updates already: nothing more is
+     * shown, the first of them that was not swiped away is posted once more on the channel that rings. false: show the message.
+     */
+    static boolean ring(Context c, Look look, JSONArray about) {
+        if (about == null || about.length() == 0) return false;
+        for (int i = 0; i < about.length(); i++) if (!look.waiting.containsKey(about.optString(i))) return false;
+        SharedPreferences p = InboxJob.prefs(c);
+        for (int i = 0; i < about.length(); i++) {
+            String slug = about.optString(i);
+            if (p.contains("live:mute:" + slug)) continue;
+            InboxJob.channel(c);
+            ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(idOf(slug), build(c, look.origin, look.waiting.get(slug), true));
+            break;
+        }
+        return true;
+    }
+
     /** End what the look said to end. */
     static void finish(Context c, Look look) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -139,7 +164,7 @@ final class LiveUpdates {
     }
 
     @SuppressWarnings("deprecation")
-    static Notification build(Context c, String origin, JSONObject m) {
+    static Notification build(Context c, String origin, JSONObject m, boolean ring) {
         String slug = m.optString("id");
         int id = idOf(slug);
         String task = m.optString("task", "Super Agent");
@@ -159,7 +184,7 @@ final class LiveUpdates {
             .setContentText(body)
             .setStyle(new Notification.BigTextStyle().bigText(big.toString()))
             .setOngoing(true)
-            .setOnlyAlertOnce(true)
+            .setOnlyAlertOnce(!ring)
             .setShowWhen(false)
             .setColor(colorOf(m))
             .setCategory(Notification.CATEGORY_PROGRESS)
@@ -179,7 +204,7 @@ final class LiveUpdates {
             x.putString("android.ongoingActivityNoti.automationPackage", c.getPackageName());
         }
         b.addExtras(x);
-        onChannel(b, CHANNEL);
+        onChannel(b, ring ? InboxJob.CHANNEL : CHANNEL);
         return b.build();
     }
 
@@ -222,6 +247,12 @@ final class LiveUpdates {
         } catch (Exception e) { /* no channel: Android 8+ shows nothing, the page still works */ }
     }
 
+    /** Whether this phone draws Live Updates for the app (Android 16, and not switched off). */
+    static boolean promoted(NotificationManager nm) {
+        if (Build.VERSION.SDK_INT < 36) return false;
+        try { return (Boolean) NotificationManager.class.getMethod("canPostPromotedNotifications").invoke(nm); } catch (Exception e) { return false; }
+    }
+
     /**
      * Android 16 may say this app may not post Live Updates: the user turned them off, or the phone ships the switch off (ColorOS
      * 16.0.5 does). Say once where the switch is, with a tap to the app's notification settings. Some phones say false and still
@@ -230,9 +261,7 @@ final class LiveUpdates {
     static void hint(Context c, NotificationManager nm) {
         if (Build.VERSION.SDK_INT < 36) return;
         SharedPreferences p = InboxJob.prefs(c);
-        boolean can;
-        try { can = (Boolean) NotificationManager.class.getMethod("canPostPromotedNotifications").invoke(nm); } catch (Exception e) { return; }
-        if (can) { if (p.getBoolean("live:hinted", false)) p.edit().remove("live:hinted").apply(); return; }
+        if (promoted(nm)) { if (p.getBoolean("live:hinted", false)) p.edit().remove("live:hinted").apply(); return; }
         if (p.getBoolean("live:hinted", false)) return;
         p.edit().putBoolean("live:hinted", true).apply();
         Intent settings = new Intent("android.settings.APP_NOTIFICATION_SETTINGS")

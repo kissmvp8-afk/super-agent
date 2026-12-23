@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 
+const { slugOf } = require('../src/live-rooms');
 const { PhoneLink, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, workView, needOf, projectId, assistantRoute, PAIR_MINUTES } = require('../src/phone');
 
 const LAN = { en0: [{ family: 'IPv4', internal: false, address: '192.168.1.20' }] };
@@ -1120,6 +1121,7 @@ test('the Android app\'s notifications: it turns them on, then fetches what was 
     assert.equal(got.seq, 1);
     assert.equal(got.messages[0].title, '做好了，等你验收');
     assert.equal(got.messages[0].url, '/#open=' + projectId(folder) + ':r2');
+    assert.deepEqual(got.messages[0].live, [slugOf(folder, 'r2')], 'the Live Update it is about, so Android 16 tells once');
     assert.ok(!JSON.stringify(got).includes('/Users/'));
     assert.deepEqual((await api('inbox', { after: 1 })).json.messages, []);
     // kept across a restart
