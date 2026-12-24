@@ -138,6 +138,7 @@ async function search({ goal, queries = [], engines = [], signal = null, check =
     try {
       const out = await e.run(e.prompt, AbortSignal.any([signal, cutoff, slow.signal, drop].filter(Boolean)));
       const leads = parseSources(out?.output ?? out?.tail ?? '');
+      if (!leads.length && out?.denied) throw new Error(out.denied);   // it answered, but its search had been turned down
       tried.push({ ...who, count: leads.length, ...(leads.length ? {} : { error: '没有交回可用的网址' }) });
       onEngine({ ...who, state: 'done', count: leads.length, model: out?.actualModel || out?.model || null });
       return { by: e.id, leads };

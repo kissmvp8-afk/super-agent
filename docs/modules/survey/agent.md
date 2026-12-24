@@ -46,6 +46,8 @@ node --test desktop/test/research-design-gates.test.js desktop/test/survey-provi
 
 **按角度分几路**（2026-12-23，用户选定）　检索计划的 `angles`（[research-guidance.js](../../../desktop/src/research-guidance.js)）写 3～5 个角度，[ai-web-search.js](../../../desktop/src/ai-web-search.js) 的 `search` 一个角度交给一位 AI 同时查，每路最多搜 `SEARCHES` 次，到上限交已查实的部分；六成交回后，剩下的再等 `LAGGARD` 就放下。没有角度时每家查整个问题。报告初稿由强模型直接写。
 
+**Gemini 搜索被拒**（2026-12-24 实测）　Orca 装的 `orca-status` 钩子对每个工具都回 `ask`，agy 在 `-p` 下没人能点，就拒掉搜索、整轮取消。`permissions.allow` 不收 `custom(...)` 这种写法，改权限没用。[agy-hooks.js](../../../desktop/src/agy-hooks.js) 只在这次运行的文件夹里关掉这一个钩子（写 `.agents/hooks.json`，跑完删；写代码的运行不碰），全局设置不改；别的钩子照旧。被拒时卡片写明原因。测试见 [agy-hooks.test.js](../../../desktop/test/agy-hooks.test.js)。
+
 **实时子步骤与判断依据**　[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `fieldReview` 沿 `find/read/judge/followup/collision/gate` 上报 `live`（子步、依据、轨迹），经 [Documents.fieldFirst](../../../desktop/src/documents.js)（`compactFieldLive`）写入 `field.live` 并由 [floor-steps.js](../../../desktop/src/floor-steps.js) 的 `fieldLines`（及完成后 `fieldDoneSummary`）透传。测试见 [live-ai-progress.test.js](../../../desktop/test/live-ai-progress.test.js)。
 
 **聊天室里的并行过程卡**（2026-12-23，用户给的录屏）　[run-lanes.js](../../../desktop/src/run-lanes.js) 的 `survey` 把 `field`（`startedAt / stages / searchAt / endedAt / tokens / searchTeam`）、`prismaSearch`、`prismaScreening` 整理成几路：论文库、网站、每个角度一位 AI、读论文；停下时这一程留在 `fieldStopped`，下次开始才清掉。只有一路、补充追问和旧记录没有卡。随 `rooms[].run` 到页面。测试见 [run-lanes.test.js](../../../desktop/test/run-lanes.test.js)、[run-card-e2e.js](../../../desktop/test/run-card-e2e.js)。
