@@ -224,11 +224,12 @@ class ResearchOffices {
     return seats(job, { ...this, agents, quotas: this.quotas?.() || {}, work: this.work?.() || null });
   }
   // who would take this seat now, only to be shown (nothing recorded)
-  peek(kind, exclude = [], task = null) {
-    return selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, work: this.work?.() || null, exclude, task });
+  peek(kind, exclude = [], task = null, size = null) {
+    return selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, work: this.work?.() || null, exclude, task, size });
   }
-  job(kind, exclude = [], task = null) {
-    const job = this.peek(kind, exclude, task);
+  // size: how hard this one task is (research-roles.js); left out, it is hard
+  job(kind, exclude = [], task = null, size = null) {
+    const job = this.peek(kind, exclude, task, size);
     // the quota view of this seat next to the real choice (quota-value.js); recorded only
     const level = job.level || 'hard', mode = ['runner', 'execution', 'coder'].includes(kind) ? 'write' : 'plan';
     try {
@@ -237,14 +238,14 @@ class ResearchOffices {
     } catch { /* never stops the work */ }
     return job;
   }
-  roundJob(author, step) {
+  roundJob(author, step, size = null) {
     if (step === 'review' || step === 'critique') {
       if (!author) throw Error('缺少本轮负责人的记录，无法安排独立复核');
       const seat = this.seat({ provider: author });
       if (seat.selfReview) throw Error('请再连接一家有额度的 AI，才能独立复核这一轮');
       return { checker: seat.critic, model: modelFor(seat.critic, 'hard'), level: 'hard' };
     }
-    const job = this.job(step === 'change' ? 'coder' : 'research', [], step);
+    const job = this.job(step === 'change' ? 'coder' : 'research', [], step, size);
     return { maker: job.provider, model: job.model, level: job.level, substitution: job.substitution, ...(job.reason ? { reason: job.reason } : {}) };
   }
   grade(folder, id, kind, job, outcome = 'unknown') {
@@ -259,7 +260,7 @@ class ResearchOffices {
         {
           folder: role === 'review' ? [kind, provider, model || 'default'].join('/') : kind,
           score_kind: kind,
-          difficulty: role === 'write' ? job.level || 'normal' : role === 'do' ? 'normal' : 'hard',
+          difficulty: role === 'write' ? job.level || 'normal' : role === 'do' ? 'normal' : role === 'plan' ? job.level || 'hard' : 'hard',
           performance: [
             {
               provider,
@@ -297,12 +298,12 @@ class ResearchOffices {
   }
   // skip: leads already out for this question. failed: the leads whose service could not answer (out of quota, broken, no answer), as
   // against one that answered with something unusable (draft below): only the first kind is kept out of the review panel.
-  async withLead(kind, invoke, first = this.job(kind), skip = []) {
+  async withLead(kind, invoke, first = this.job(kind), skip = [], size = null) {
     try {
       return { job: first, result: await invoke(first), failed: [] };
     } catch (e) {
       if (!canSubstitute(e)) throw e;
-      const next = this.job(kind, [...new Set([...skip, first.provider])]);
+      const next = this.job(kind, [...new Set([...skip, first.provider])], null, size);
       return { job: next, result: await invoke(next), failed: [first.provider] };
     }
   }
@@ -313,15 +314,16 @@ class ResearchOffices {
   // the question never goes back to one that failed while another is free. exclude: leads not to ask first.
   // A lead that only answered badly is still a good reviewer: the job handed on carries answerRelay, not a substitution, so the panel
   // keeps the first lead as an independent critic.
-  async draft(kind, prompt, folder, request, purpose, signal, { exclude = [], check = null } = {}) {
+  // size: a simple task ('light', 'normal') is asked of a cheaper model first; when its answer cannot be used, a strong one does it.
+  async draft(kind, prompt, folder, request, purpose, signal, { exclude = [], check = null, size = null } = {}) {
     // Algorithm and code orders are the 算法 seat (Claude by default), apart from the research plan.
     const step = kind === 'algorithm' ? 'algorithm' : 'plan';
     const down = new Set();   // services that could not answer
     const lead = (skip) => {
-      try { return this.job(kind, skip); } catch (e) { if (!skip.length) throw e; return this.job(kind, [...down]); }
+      try { return this.job(kind, skip, null, size); } catch (e) { if (!skip.length) throw e; return this.job(kind, [...down], null, size); }
     };
     const ask = async (skip, extra = '') => {
-      const { job, result, failed } = await this.withLead(kind, j => this.runJob(j, prompt + extra, folder, request, purpose, signal, step), lead(skip), skip);
+      const { job, result, failed } = await this.withLead(kind, j => this.runJob(j, prompt + extra, folder, request, purpose, signal, step), lead(skip), skip, size);
       for (const id of failed) down.add(id);
       return { job: { ...job, model: result.model }, text: result.text };
     };
@@ -334,6 +336,7 @@ class ResearchOffices {
       signal?.throwIfAborted?.();
       const why = room.words(e.message).slice(0, 120);
       const paused = saysStopped(out.text);   // told once more that the person went on; another AI would read the same words the same way
+      size = null;
       const again = await ask([...new Set([...exclude, ...down, ...(paused ? [] : [out.job.provider])])], paused ? '\n\n' + GO_ON : '\n上一位的回答没法用（' + why + '）。请严格按上面要求的格式，只交回结果。');
       try {
         check(again.text);

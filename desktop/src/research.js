@@ -222,6 +222,13 @@ function changeSize(r) {
   return level === 'hard' || level === 'light' ? level : null;
 }
 
+// How hard the conclusion of this round is: 'normal' when only settings or the seed changed and the goal is not reached yet, so there is
+// little to explain; null (hard) for everything else. The independent check of it stays with a strong model.
+function conclusionSize(state, r) {
+  if (!r || r.n === 0 || r.passed || r.ablationId || r.comparison || r.critiques || state.roadmap?.professional) return null;
+  return r.seedOnly || changeSize(r) === 'light' ? 'normal' : null;
+}
+
 function parseVerdict(output, marks) {
   const v = between(output, marks);
   if (!v || !['ok', 'changes'].includes(v.verdict) || !Array.isArray(v.problems)) throw new ResearchError('检查结果的格式不对');
@@ -1696,7 +1703,7 @@ class Research extends FloorRuns {
     const author = canonical(stepId === 'review' ? round?.change?.by : stepId === 'critique' ? round?.conclusion?.by : null);
     const exclude = s.who === 'checker' && author ? [author] : [];
     const attempt = this._stepAttempt(stepId, round);
-    let { maker, checker, model,substitution,level,reason: personalReason } = job?{maker:job.provider,model:job.model,level:job.level,reason:job.reason}:(this.who(author,stepId) || {});
+    let { maker, checker, model,substitution,level,reason: personalReason } = job?{maker:job.provider,model:job.model,level:job.level,reason:job.reason}:(this.who(author,stepId,stepId==='analyze'?conclusionSize(state,round):null) || {});
     let provider = s.who === 'checker' ? checker : maker;
     const originalProvider = provider, originalModel = model;
     let effort = job?.effort;
@@ -3488,5 +3495,5 @@ class Research extends FloorRuns {
   }
 }
 
-module.exports = { freshSeed, hypothesisOf, componentsOf, isImproving, independentSeedCount, envelopeVersion, envelopeValid, Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, normalizeRoadmap, parseConclusion, parseVerdict,
+module.exports = { freshSeed, conclusionSize, hypothesisOf, componentsOf, isImproving, independentSeedCount, envelopeVersion, envelopeValid, Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, normalizeRoadmap, parseConclusion, parseVerdict,
   verdictLines, curveLines, thresholdLines, paidWords, rentalQuote, MARKS, STEP_WORDS };
