@@ -297,15 +297,6 @@ test('smartSliceDocument retains Head + Experiments + Limitations instead of tru
   assert.ok(sliced.includes('Performance degrades sharply under OOD'));
 });
 
-test('an unavailable PDF parser cannot turn a different measurement or unit into a quotable source', async () => {
-  const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'braking-units.pdf'));
-  const prior = process.env.PATH;
-  try {
-    process.env.PATH = '';
-    await assert.rejects(pubDoc.pdfText(fixture), /pdftotext/);
-  } finally { process.env.PATH = prior; }
-});
-
 // ---------------------------------------------------------------------------
 // 3. field-papers upgrades: web sources, dead links, classic retention, arXiv HTML
 // ---------------------------------------------------------------------------

@@ -450,7 +450,7 @@ class Documents extends FloorRuns {
       done: r.done, gaps: r.gaps, route: r.route || [], critic: r.critic || null, by: r.by, ...(r.model ? { model: r.model } : {}), file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],
       repos: r.repos || [], quality: r.quality || null, ...(r.inquiry ? { inquiry: r.inquiry } : {}), ...(thin ? { thin: true } : {}),
-      ...(r.pdfToolMissing ? { pdfToolMissing: true } : {}),
+      ...(r.unread ? { unread: r.unread } : {}),
       ...(r.method ? { method: r.method } : {}), ...(r.reading ? { reading: r.reading } : {}),
       ...(r.valueGate ? { value: r.value || null, criticValue: r.criticValue || null, collision: r.collision || null, trend: r.trend || [], valueGate: r.valueGate } : {}),
       at: Date.now() };
