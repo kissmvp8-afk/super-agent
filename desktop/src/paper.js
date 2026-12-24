@@ -13,6 +13,7 @@ const { figures, draw, drawBarComparison, drawDistribution, drawAblationForest, 
 const notes = require('./obsidian');
 const vaultFiles = require('./vault-files');
 const bib = require('./paper-bib');
+const length = require('./paper-length');
 const run = promisify(execFile);
 const DEFAULTS = ['摘要', '引言', '相关工作', '方法', '实验', '结论'];
 const DELIVERABLE_DEFAULTS = Object.freeze({
@@ -29,7 +30,7 @@ const CLASSES = {
   neurips: 'article', icml: 'article', iclr: 'article', cvpr: 'article', lncs: 'llncs',
   markdown: null, prd: null, adr: null, 'tech-selection': null, competitor: null, weekly: null,
 };
-const VENUE_PAGE_LIMITS = Object.freeze({ neurips: 9, icml: 8, iclr: 10, cvpr: 8, ieee: 8, acm: 8, lncs: 14 });
+const VENUE_PAGE_LIMITS = Object.freeze({ neurips: 9, icml: 8, iclr: 9, cvpr: 8, ieee: 8, acm: 8, lncs: 14 });
 function options(input = {}) {
   input ??= {};
   const format = input.format || 'article',
@@ -775,7 +776,7 @@ function filesFor(s) {
       tex: '\\begin{' + env + '}[ht]\\centering\\includegraphics[width=' + (canvas.venueId ? image.meta.widthMm + 'mm' : '\\linewidth') + ']{' + stem + '.pdf}\\caption{' + escape(cap) + '}\\end{' + env + '}' };
   }
   const experiment = sections.findIndex((c) => /实验|结果|评估|experiment|results|evaluation/i.test(c.title));
-  let appendixStarted = false;
+  let appendixStarted = false, bodyEnded = false;
   for (const [i, c] of sections.entries()) {
     checkBody(c.body, data, c.title);
     if (!c.author || !c.reviewer || c.author === c.reviewer) throw new Error('「' + c.title + '」还没有完成独立复核');
@@ -805,9 +806,11 @@ function filesFor(s) {
         markdown.push(r.md);
       }
     }
-    files.set(rel, layout.chapter(lines.join('\n\n'), lay, i));
+    if (isAppendix && !bodyEnded) { if (lay.pages) insert.push(length.MARK); bodyEnded = true; }
+    files.set(rel, layout.chapter(lines.join('\n\n'), { ...lay, appendix: bodyEnded }, i));
     insert.push('\\input{' + rel + '}');
   }
+  if (lay.pages && !bodyEnded) insert.push(length.MARK);
   const statementLang = /[\u4e00-\u9fff]/.test(sections.map(c => c.body).join('')) ? 'zh' : 'en';
   for (const [file, content] of disclosure.archiveFiles(route, s.paper)) files.set(file, content);
   const manuscriptPlaces = { ai_statement: ['AI 使用声明', 'AI disclosure'], methods: ['方法中的 AI 使用', 'AI use in Methods'],
@@ -836,7 +839,10 @@ function filesFor(s) {
   files.set('paper.md', mdFull);
   files.set('references.bib', citations.map(c => c.entry).join('\n\n') + '\n');
   if (citations.length) files.set('main.bbl', bbl);
-  const venuePreamble = style === 'neurips' ? ['% NeurIPS-ready single-column layout (5.5in text width)', '\\usepackage[margin=1in,textwidth=5.5in]{geometry}']
+  // the official text areas (ICML 6.75 × 9 in, CVPR 6.875 × 8.875 in): a wider one would count too few pages
+  const venuePreamble = lay.pages && style === 'icml' ? ['% ICML-ready two-column layout', '\\usepackage[letterpaper,textwidth=6.75in,textheight=9in,columnsep=0.25in,centering]{geometry}']
+    : lay.pages && style === 'cvpr' ? ['% CVPR-ready two-column layout', '\\usepackage[letterpaper,textwidth=6.875in,textheight=8.875in,columnsep=0.3125in,centering]{geometry}']
+    : style === 'neurips' ? ['% NeurIPS-ready single-column layout (5.5in text width)', '\\usepackage[margin=1in,textwidth=5.5in]{geometry}']
     : style === 'iclr' ? ['% ICLR-ready single-column layout (5.5in text width)', '\\usepackage[margin=1in,textwidth=5.5in]{geometry}']
     : style === 'icml' ? ['% ICML-ready two-column layout', '\\usepackage[margin=0.75in,columnsep=0.25in]{geometry}']
     : style === 'cvpr' ? ['% CVPR-ready two-column layout', '\\usepackage[margin=0.75in,columnsep=0.3125in]{geometry}']
@@ -933,7 +939,7 @@ async function build(root, s, compile = run, retryPdf = false) {
     }
     let pdf = false,
       reason = '',
-      problems = [];
+      problems = [], bodyPages = null;
     if (files.has('main.tex')) {
       try {
         const args = ['-no-shell-escape', '-interaction=nonstopmode', '-halt-on-error', '-file-line-error', 'main.tex'];
@@ -954,7 +960,7 @@ async function build(root, s, compile = run, retryPdf = false) {
             ? '本机未找到 XeLaTeX。Mac 可安装 MacTeX，Windows 可安装 TeX Live；Markdown 已可阅读。'
             : 'PDF 排版未完成。请检查 XeLaTeX、中文字体及所选会议文档类，也可直接阅读 Markdown。';
       }
-      try { problems = require('./paper-layout').inspect(fs.readFileSync(path.join(staging, 'main.log'), 'utf8')); } catch { /* the compiler never started */ }
+      try { const log = fs.readFileSync(path.join(staging, 'main.log'), 'utf8'); problems = require('./paper-layout').inspect(log); bodyPages = length.read(log); } catch { /* the compiler never started */ }
     }
     if (pdf && files.has('evidence-manifest.json')) {
       const assets = new Map(files);
@@ -965,7 +971,7 @@ async function build(root, s, compile = run, retryPdf = false) {
       fs.writeFileSync(path.join(staging, 'evidence-manifest.json'), JSON.stringify(contents, null, 2) + '\n');
     }
     const names = [...files.keys(), ...(pdf ? ['main.pdf'] : [])];
-    const result = { revision, files: names, pdf, reason, integrityVersion: 1, ...(problems.length ? { problems } : {}),
+    const result = { revision, files: names, pdf, reason, integrityVersion: 1, ...(problems.length ? { problems } : {}), ...(pdf && bodyPages ? { bodyPages } : {}),
       ...(pdf ? { pdfSha256: createHash('sha256').update(fs.readFileSync(path.join(staging, 'main.pdf'))).digest('hex') } : {}), ...(s.paper.anonymous ? { anonymousVersion: 2 } : {}) };
     const ready = fs.mkdtempSync(path.join(dir, '.ready-'));
     try {
@@ -1149,7 +1155,11 @@ function preflightManuscript(s, files = null) {
   const estimatedPages = Math.max(1, Number((wordCount / wordsPerPage + figCount * 0.35 + 0.5).toFixed(1)));
   const pageLimit = VENUE_PAGE_LIMITS[format] || null;
   const warnings = [];
-  if (pageLimit && estimatedPages > pageLimit) {
+  // what the typeset PDF really has (paper-length.js); the estimate only stands in where there is no PDF to count
+  const bodyPages = s?.paper?.pages?.format === format ? s.paper.pages.body : null;
+  if (bodyPages) {
+    if (pageLimit && bodyPages > pageLimit) warnings.push('PDF 正文有 ' + bodyPages + ' 页，超过 ' + format.toUpperCase() + ' 常见的 ' + pageLimit + ' 页上限，建议把补充细节移至附录');
+  } else if (pageLimit && estimatedPages > pageLimit) {
     warnings.push('估算正文约 ' + estimatedPages + ' 页，可能超出 ' + format.toUpperCase() + ' 常见的 ' + pageLimit + ' 页上限，建议把补充细节移至附录');
   }
   for (const c of sections) {
@@ -1163,10 +1173,15 @@ function preflightManuscript(s, files = null) {
   }
   const checklist = [
     { item: '双盲匿名设置', ok: !['neurips', 'iclr', 'icml', 'cvpr'].includes(format) || Boolean(s?.paper?.anonymous) },
-    { item: '正文页数预算检查', ok: !pageLimit || estimatedPages <= pageLimit },
+    { item: '正文页数预算检查', ok: !pageLimit || (bodyPages || estimatedPages) <= pageLimit },
     { item: '数学公式分隔符配对', ok: !warnings.some((w) => w.includes('分隔符')) },
     { item: '局限性/伦理与可复现说明', ok: hasLimitations },
   ];
+  if (s?.paper?.cites) {
+    const lost = s.paper.cites.missing || [];
+    checklist.push({ item: '数据集、对比方法和指标都有出处', ok: !lost.length });
+    if (lost.length) warnings.push('这些还没有引用原始论文，也没找到能核对的原文：' + lost.map((x) => x.name).join('、'));
+  }
   // the data figures against the venue's figure rules (2026-12-23: the check existed but no export ran it)
   const figureCheck = figureAudit(s);
   if (figureCheck) {
@@ -1179,7 +1194,7 @@ function preflightManuscript(s, files = null) {
   const authorship=suite.validateAuthorship(s?.paper?.authorship || []);
   const reporting=Object.keys(s?.paper?.reporting || {}).map(id=>{const r=require('./checklist-engine').evaluateChecklist(s,id);return {id,name:r.name,done:r.done,total:r.total,complete:r.complete};});
   warnings.push(...(cars?.warnings||[]),...(highlights?.warnings||[]),...authorship.warnings,...reporting.filter(r=>!r.complete).map(r=>r.name+' 已核对 '+r.done+' / '+r.total));
-  return { ok: warnings.length === 0, format, wordCount, estimatedPages, pageLimit, warnings, checklist,cars,highlights,authorship,reporting };
+  return { ok: warnings.length === 0, format, wordCount, estimatedPages, ...(bodyPages ? { bodyPages } : {}), pageLimit, warnings, checklist,cars,highlights,authorship,reporting };
 }
 
 module.exports = { figurePlan, figureAudit, panelCaption, factValue, factShown, factAppendix, ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };

@@ -229,8 +229,8 @@
       return b;
     }));
   }
-  // what stops after this step: the one thing about running work that no figure shows
-  const working = (box, rows) => section(box, '做完这一步就停', rows);
+  // what was told to stop and has not ended yet: the one thing about running work that no figure shows
+  const working = (box, rows) => section(box, '正在停下', rows);
   // every project with where it stands, the one open now first
   const projects = (box, rows) => section(box, '全部项目', rows);
 

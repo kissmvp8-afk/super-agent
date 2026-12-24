@@ -9,9 +9,10 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const run = promisify(execFile);
 
+const { MARK } = require('./paper-length');
 const COMPILES = 4, LOOKS = 2, PAGES = 24;
 // Every new manuscript starts with these: they change nothing until something would really stick out.
-const START = Object.freeze({ v: 1, fit: true, classes: true });
+const START = Object.freeze({ v: 1, fit: true, classes: true, pages: true });
 const WORDS = Object.freeze({
   math: '把太宽的公式缩到栏宽', breaks: '让很长的英文名和网址可以断行', loose: '放宽断行，不让文字伸出版心', cap: '限制了图的高度',
   floats: '让图表排回正文附近', font: '换了一款本机有的中文字体', glyphs: '补上了字体里没有的符号', small: '把宽表换成小一号字',
@@ -35,6 +36,8 @@ function chapter(text, lay = {}, index = 0) {
   if (lay.fit) t = t.replaceAll('\\begin{tabular}', (lay.small ? '{\\footnotesize ' : '') + '\\begin{sawidth}\\begin{tabular}').replaceAll('\\end{tabular}', '\\end{tabular}\\end{sawidth}' + (lay.small ? '}' : ''));
   if (lay.math) t = t.replace(/\$\$([\s\S]+?)\$\$/g, (_, body) => '$$\\samath{' + index + '}{' + body.trim() + '}$$');
   if (lay.cap) t = t.replace(/(\\includegraphics\[width=[^\],]+)\]/g, '$1,height=0.62\\textheight,keepaspectratio]');
+  // each figure says which page it landed on: one pushed past the last paragraph still counts as body (paper-length.js)
+  if (lay.pages && !lay.appendix) t = t.replace(/\\end\{(figure|table)(\*?)\}/g, (m) => MARK + m);
   if (lay.floats) t = t.replace(/(\\begin\{(?:figure|table)\*?\})\[ht\]/g, '$1[!htbp]');
   return t;
 }

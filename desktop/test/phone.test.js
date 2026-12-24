@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 
+const { slugOf } = require('../src/live-rooms');
 const { PhoneLink, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, workView, needOf, projectId, assistantRoute, PAIR_MINUTES } = require('../src/phone');
 
 const LAN = { en0: [{ family: 'IPv4', internal: false, address: '192.168.1.20' }] };
@@ -1120,6 +1121,7 @@ test('the Android app\'s notifications: it turns them on, then fetches what was 
     assert.equal(got.seq, 1);
     assert.equal(got.messages[0].title, '做好了，等你验收');
     assert.equal(got.messages[0].url, '/#open=' + projectId(folder) + ':r2');
+    assert.deepEqual(got.messages[0].live, [slugOf(folder, 'r2')], 'the Live Update it is about, so Android 16 tells once');
     assert.ok(!JSON.stringify(got).includes('/Users/'));
     assert.deepEqual((await api('inbox', { after: 1 })).json.messages, []);
     // kept across a restart
@@ -1231,5 +1233,31 @@ test('a notification says the question and the recommended way; a permission req
     await t.link.checkNow();
     assert.equal(sent[0].body, '电脑在等你点头，这件要到电脑上点');
     assert.ok(!JSON.stringify(sent).includes('/Users/'));
+  } finally { await t.cleanup(); }
+});
+
+test('files from a phone (2026-12-23): only the sentence to the 总管 may be large, and the app gets them with the project', async () => {
+  const t = await setup(), got = [];
+  try {
+    t.actions.listProjects ||= async () => [];
+    t.actions.askWithFiles = async (text, project, history, ref, files) => {
+      if (typeof files !== 'string') require('../src/attachments').validateAttachments(files);
+      got.push({ text, project, history, files }); return { reply: '看到了', attachmentKey: 'chat-1', choices: [{ project: 'p1', folder: '/secret', name: '甲' }] };
+    };
+    const token = await t.pair(), post = (name, body) => t.call('POST', '/api/' + name, { token, body });
+    const photo = { name: '照片.jpg', dataUrl: 'data:image/jpeg;base64,' + Buffer.concat([Buffer.from([255, 216, 255, 224]), Buffer.alloc(3e6)]).toString('base64') };
+    const res = await post('assistant', { text: '这是什么', history: [{ role: 'me', text: '早', extra: 1 }], files: [photo] });
+    assert.equal(res.status, 200, res.text);
+    assert.equal(res.json.files, 'chat-1');
+    assert.deepEqual(res.json.choices, [{ project: 'p1', name: '甲' }]);
+    assert.equal(got[0].files[0].dataUrl, photo.dataUrl);
+    assert.deepEqual(got[0].history, [{ role: 'me', text: '早', idea: false }]);
+    assert.equal((await post('assistant', { text: '放这里', project: 'p1', files: 'chat-1' })).status, 200);
+    assert.deepEqual([got[1].project, got[1].files], ['p1', 'chat-1']);
+    const bad = await post('assistant', { text: '看看', files: [{ name: 'a.exe', dataUrl: 'data:;base64,AAAA' }] });
+    assert.equal(bad.status, 400); assert.match(bad.json.error, /暂不支持/);
+    assert.equal((await post('assistant', { text: ' ', files: [photo] })).status, 400);
+    assert.notEqual((await post('projects', { pad: 'x'.repeat(20000) }).catch(() => ({ status: 0 }))).status, 200, 'anything else stays small');
+    assert.notEqual((await t.call('POST', '/api/assistant', { body: { text: '看', files: [photo] } }).catch(() => ({ status: 0 }))).status, 200, 'and only a paired phone');
   } finally { await t.cleanup(); }
 });

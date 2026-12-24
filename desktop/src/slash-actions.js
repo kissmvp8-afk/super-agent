@@ -911,8 +911,8 @@ function make(deps) {
     const { sub } = splitSub(slash.text);
     const group = sub ? slashCmds.GROUPS.find(g => g.id === sub || g.title.includes(sub)) : null;
     const list = group
-      ? slashCmds.COMMANDS.filter(c => c.group === group.id)
-      : slashCmds.COMMANDS.filter(c => c.group !== 'view');
+      ? slashCmds.COMMANDS.filter(c => c.group === group.id && !c.short)
+      : slashCmds.COMMANDS.filter(c => c.group !== 'view' && !c.short);
     const lines = list.map(c => '· /' + c.name + '（' + c.title + '）：' + c.note);
     return answer(folder, ctx.raw, (group ? '【' + group.title + '】命令清单：\n' : '科研与协作常用 / 命令（输入 / + 空格可逐级展开子命令）：\n') + lines.join('\n'), {}, ctx.floor);
   }

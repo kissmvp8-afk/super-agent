@@ -277,14 +277,16 @@ test('C-P0-2 / C-P0-4 / C-P1-2 / C-P1-6: GLM-5.4, reset, newline preservation, /
   assert.deepEqual(intents.parse(slash.expand('/floor 研究层 写论文实验').text), { do: 'add-floor', template: 'research', goal: '写论文实验' });
   assert.deepEqual(intents.parse(slash.expand('/floor 写作层 整理周报').text), { do: 'add-floor', template: 'writing', goal: '整理周报' });
 
-  // Mobile filtering hides desktopOnly commands while keeping /export & /report &科研命令
+  // Mobile filtering hides desktopOnly commands while keeping /export &科研命令; /report only when typed whole
   const mobile = slash.offered('', { mobile: true }).map(c => c.name);
   for (const hidden of ['board', 'pin', 'settings', 'ai', 'experts', 'team', 'inventory']) {
     assert.ok(!mobile.includes(hidden), hidden + ' must be hidden on mobile');
   }
-  for (const visible of ['survey', 'exp', 'paper', 'rebuttal', 'export', 'report', 'resume', 'help']) {
+  for (const visible of ['survey', 'exp', 'paper', 'rebuttal', 'export', 'resume', 'help']) {
     assert.ok(mobile.includes(visible), visible + ' must be available on mobile');
   }
+
+  assert.ok(!mobile.includes('report') && slash.offered('report', { mobile: true }).some(c => c.name === 'report'));
 
   // Floor context pinning & Chinese keyword matching
   const onResearch = slash.offered('', { floorTemplate: 'research' }).map(c => c.name);

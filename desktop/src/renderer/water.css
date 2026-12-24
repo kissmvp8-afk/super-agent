@@ -318,8 +318,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .habit-card .error:empty { display: none; }
 .team-rule-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .rule-chip { font-size: var(--fs-xs); padding: 3px 10px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--ok) 10%, var(--panel)); color: var(--ink-soft); }
-.team-rules { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
-.rule-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
 .starter-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .starter-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 12px; font: inherit; font-size: var(--fs-s); font-weight: 600;
   text-align: left; color: var(--text); background: var(--panel); border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: var(--r-s);
@@ -809,7 +807,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .home-nudge { margin-top: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--glass-strong); color: var(--ink-soft);
   padding: 6px 16px; font-size: var(--fs-s); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-nudge:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
-.assistant-thread { list-style: none; margin: 0; padding: 18px 2px 12px; display: flex; flex-direction: column; gap: var(--sp-4); overflow-y: auto;
+.assistant-thread { position: relative; list-style: none; margin: 0; padding: 18px 2px 12px; display: flex; flex-direction: column; gap: var(--sp-4); overflow-y: auto;
   overscroll-behavior: contain; min-height: 0; }
 .home.talking .assistant-thread { flex: 1; }
 .assistant-thread:empty { display: none; }
@@ -1120,6 +1118,12 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .composer .composer-row { flex-wrap: nowrap; }
 .chat-file-add { flex: 0 0 30px; min-height: 34px; padding: 0; font-size: var(--fs-l); }
 .ref-file { font-size: var(--fs-xs); padding: 6px; color: var(--ink-soft); }
+.ref-thumb.is-video { max-width: 320px; animation: ref-in var(--motion-base) var(--ease-spring) backwards; }
+.ref-kept { flex: none; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+/* going through a recording: the chip fills as it goes */
+.ref-watching { padding: 8px 12px; font-size: var(--fs-xs); color: var(--ink-soft); max-width: 320px; overflow: hidden;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 16%, var(--panel)) calc(var(--part, 0) * 100%), var(--panel) 0); }
+@keyframes ref-in { from { opacity: 0; transform: translateY(6px) scale(.96); } }
 .drop-ready { outline: 2px solid var(--accent); outline-offset: 2px; }
 .chat-drop-zone { position: relative; }
 .chat-drop-hint { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 20;

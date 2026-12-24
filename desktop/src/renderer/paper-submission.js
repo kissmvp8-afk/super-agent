@@ -293,6 +293,8 @@
       if (head) note(parent, head);
       const rounds = paper.mockRounds || [];
       if (rounds.length > 1) note(parent, rounds.map((x, i) => (i ? '再审 ' + i : '初审') + '：严重意见 ' + x.serious + ' 条，共 ' + x.comments + ' 条').join('；'));
+      if (m.undone?.length) note(parent, '改完反而变差，已退回上一版：' + m.undone.map((x) => '「' + x.title + '」' + (x.why ? '（' + x.why + '）' : '')).join('；')
+        + (m.comments?.length ? '。其余章节的修改都留着。' : '。其余章节的修改都留着，没有别的要改。'));
       if (m.summary) preview(parent, '审稿总结', m.summary);
       if (m.panel?.length)
         preview(parent, '各位审稿人', m.panel.map((r) => r.name + '（' + r.by + '）：' + (r.comments ? r.comments + ' 条意见' : '没有意见') +

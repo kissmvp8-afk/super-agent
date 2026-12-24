@@ -30,10 +30,6 @@ function register({
     if (typeof key !== 'string') throw new Error('refused');
     return habitCall(() => habitStore.dismiss(key));
   });
-  handle('habits:remove', async text => {
-    if (typeof text !== 'string') throw new Error('refused');
-    return habitCall(() => habitStore.removeRule(text));
-  });
 
   handle('roles:save', async (input, replaces) => {
     if (replaces !== null && (typeof replaces !== 'string' || !customRoles.ROLE_ID.test(replaces))) throw new Error('refused');

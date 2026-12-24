@@ -26,8 +26,8 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * The app's own notifications (Web Push does not reach a WebView). Every so often (Android runs it about every 15 minutes, with a
- * network) it asks the computer what it has told since last time (phone.js, POST /api/inbox) at each address this phone is signed
- * in at, with that address's token, and shows each message as a notification. A tap opens the request it is about.
+ * network; about every minute while something is in progress, LiveTick) it asks the computer what it has told since last time
+ * (phone.js, POST /api/inbox) at each address this phone is signed in at, with that address's token, and shows each message as a notification. A tap opens the request it is about.
  *
  * Nothing else is sent; the computer decides what is worth telling (the same things as the phone page's Web Push).
  */
@@ -65,8 +65,7 @@ public class InboxJob extends JobService {
     @Override
     public boolean onStartJob(final JobParameters params) {
         new Thread(new Runnable() { public void run() {
-            try { check(getApplicationContext()); } catch (Exception e) { /* next time */ }
-            try { LiveTick.now(getApplicationContext()); } catch (Exception e) { /* 灵动岛: next time */ }
+            try { LiveTick.now(getApplicationContext(), true); } catch (Exception e) { /* next time */ }
             jobFinished(params, false);
         }}).start();
         return true;
@@ -76,7 +75,7 @@ public class InboxJob extends JobService {
     public boolean onStopJob(JobParameters params) { return true; }
 
     /** Ask each address this phone is signed in at, the one that worked last first, until one answers. */
-    static void check(Context c) throws Exception {
+    static void check(Context c, LiveUpdates.Look look) throws Exception {
         SharedPreferences p = prefs(c);
         if (!p.getBoolean("notify", false)) return;
         java.util.List<String> homes = new java.util.ArrayList<>();
@@ -94,7 +93,7 @@ public class InboxJob extends JobService {
             long seq = p.getLong("seq", 0);
             for (int i = 0; list != null && i < list.length(); i++) {
                 JSONObject m = list.getJSONObject(i);
-                show(c, origin, m);
+                if (!LiveUpdates.ring(c, look, m.optJSONArray("live"))) show(c, origin, m);
                 seq = Math.max(seq, m.optLong("seq", seq));
             }
             p.edit().putLong("seq", Math.max(seq, 0)).apply();

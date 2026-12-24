@@ -6,6 +6,11 @@ const { contextBridge, ipcRenderer } = require('electron');
 const job = value => value && typeof value === 'object'
   ? { provider: String(value.provider), model: value.model === null || value.model === undefined ? null : String(value.model) } : null;
 
+// One attachment as the page may send it. A recording goes as the pictures kept from it (renderer/video-frames.js), never whole.
+const attachment = i => (i.video ? { name: String(i.name || ''), note: String(i.note || ''), video: { seconds: Number(i.video.seconds),
+  frames: Array.isArray(i.video.frames) ? i.video.frames.map(f => ({ at: Number(f.at), dataUrl: String(f.dataUrl || '') })) : [] } }
+  : { dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') });
+
 contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   state: () => ipcRenderer.invoke('app:state'),
   reportClientError: (kind, message, stack) => ipcRenderer.invoke('diagnostics:report', String(kind || ''), String(message || ''), String(stack || '')),
@@ -34,7 +39,6 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   removeRole: id => ipcRenderer.invoke('roles:remove', String(id)),
   keepRule: (text, key) => ipcRenderer.invoke('habits:keep', String(text), key ? String(key) : null),
   dismissHabit: key => ipcRenderer.invoke('habits:dismiss', String(key)),
-  removeRule: text => ipcRenderer.invoke('habits:remove', String(text)),
   setCritics: ids => ipcRenderer.invoke('team:critics', Array.isArray(ids) ? ids.map(String) : []),
   setPlanRole: id => ipcRenderer.invoke('roles:plan', id ? String(id) : null),
   importTeam: text => ipcRenderer.invoke('roles:import-team', text ? String(text) : null),
@@ -69,7 +73,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   clearUpdates: () => ipcRenderer.invoke('updates:clear'),
   listRequests: () => ipcRenderer.invoke('requests:list'),
   submitRequest: (text, images, floor) => ipcRenderer.invoke('requests:submit', String(text),
-    Array.isArray(images) ? images.map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') })) : null,
+    Array.isArray(images) ? images.map(attachment) : null,
     typeof floor === 'string' ? floor : null),
   // the building (floor-actions.js): floors, research floors, training machines
   researchTopic: (action, input) => ipcRenderer.invoke('floors:topic', action, input),
@@ -177,7 +181,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onResearchOutput: callback => ipcRenderer.on('research:output', (_event, message) => callback(message)),
   listAttachments: request => ipcRenderer.invoke('attachments:list', String(request)),
   addAttachments: (request, images) => ipcRenderer.invoke('attachments:add', String(request),
-    Array.isArray(images) ? images.map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') })) : []),
+    Array.isArray(images) ? images.map(attachment) : []),
   removeAttachment: (request, id) => ipcRenderer.invoke('attachments:remove', String(request), String(id)),
   status: () => ipcRenderer.invoke('status:get'),
   outlineState: request => ipcRenderer.invoke('outline:state', String(request)),
@@ -275,7 +279,6 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
     kind: item.kind ? String(item.kind) : null, folder: String(item.folder || ''), at: Number(item.at) || 0, id: String(item.id || '') } : {}),
   memoryUndo: id => ipcRenderer.invoke('memory:undo', String(id)),
   onMemoryLearned: cb => ipcRenderer.on('memory:learned', (_event, message) => cb(message)),
-  forgetPreference: text => ipcRenderer.invoke('memory:forget', String(text)),
   shareLesson: text => ipcRenderer.invoke('memory:share-lesson', String(text)),
   forgetGotcha: text => ipcRenderer.invoke('memory:forget-gotcha', String(text)),
   projectHub: () => ipcRenderer.invoke('project:hub'),
@@ -293,7 +296,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   unsnoozeRequest: request => ipcRenderer.invoke('project:unsnooze', String(request || '')),
   setSwarm: (request, n) => ipcRenderer.invoke('swarm:set', String(request || ''), n === 'off' || n === 0 || n === false || n === null ? 0 : Number(n)),
   sendCoordinator: (text, images, floor, ref = null) => ipcRenderer.invoke('coordinator:send', String(text || ''),
-    Array.isArray(images) ? images.map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') })) : null,
+    Array.isArray(images) ? images.map(attachment) : null,
     typeof floor === 'string' ? floor : null, ref),
   assistantAct: (message, pick = null) => ipcRenderer.invoke('assistant:act', String(message || ''), pick === null || pick === undefined ? null : Number(pick)),
   assistantPrep: (message, pick) => ipcRenderer.invoke('assistant:prep', String(message || ''), pick && typeof pick === 'object' ? {
@@ -326,7 +329,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   ideaCard: (action, scope, ref, options) => ipcRenderer.invoke('ideas:card', action, scope, ref, options),
   askAssistant: (text, folder, history, ref = null, files = null) => ipcRenderer.invoke('assistant:ask', String(text), typeof folder === 'string' ? folder : null,
     Array.isArray(history) ? history.slice(-30).map(m => ({ role: m && m.role === 'me' ? 'me' : 'ai', text: String((m && m.text) || '').slice(0, 1000), idea: Boolean(m && m.idea) })) : [], ref,
-    Array.isArray(files) ? files.map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || '') })) : typeof files === 'string' ? files : null),
+    Array.isArray(files) ? files.map(attachment) : typeof files === 'string' ? files : null),
   foundProject: (seed, repo, topic = null) => ipcRenderer.invoke('assistant:found', seed && typeof seed === 'object' ? {
     name: String(seed.name || ''), who: String(seed.who || ''), core: String(seed.core || ''), skip: String(seed.skip || ''), size: String(seed.size || ''),
     repo: String(seed.repo || '') } : null, typeof repo === 'string' ? repo : null, topic),

@@ -403,6 +403,31 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .send::after { content: ''; position: absolute; inset: -4px; }
 .send:disabled { opacity: .28; scale: .9; }
 
+/* photos, recordings, files: the + inside the box, and what was picked in a row over the words */
+.composer .box:has(> .add) { flex-wrap: wrap; padding-left: 6px; }
+.composer .box:has(> .add) textarea { min-width: 0; }
+.add { position: relative; flex: none; display: grid; place-items: center; width: 34px; height: 38px; margin-right: -4px; color: var(--muted); }
+.add::after { content: ''; position: absolute; inset: -4px 0; }
+.add svg { width: 20px; height: 20px; }
+.add:active { color: var(--text); scale: .88; }
+.add:disabled { opacity: .4; }
+.ref-strip:not([hidden]) { display: flex; flex: 0 0 100%; gap: 8px; overflow-x: auto; padding: 6px 4px 2px; scrollbar-width: none; }
+.ref-thumb { position: relative; flex: none; display: flex; align-items: center; gap: 8px; max-width: 250px; padding: 5px 4px 5px 5px; border-radius: 14px; background: var(--soft); font-size: 13px;
+  animation: ref-in var(--motion-base) var(--ease-spring) backwards; }
+.ref-thumb img { width: 40px; height: 40px; border-radius: 10px; object-fit: cover; }
+.ref-file { display: grid; place-items: center; min-width: 40px; height: 40px; border-radius: 10px; background: var(--panel); font-size: 11px; color: var(--muted); }
+.ref-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ref-kept { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ref-thumb .memory-x { position: relative; flex: none; width: 28px; height: 28px; font-size: 17px; color: var(--muted); }
+.ref-thumb .memory-x::after { content: ''; position: absolute; inset: -8px -4px; }
+.ref-watching { padding: 10px 14px; color: var(--ink-soft); overflow: hidden; white-space: nowrap;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 22%, var(--soft)) calc(var(--part, 0) * 100%), var(--soft) 0); }
+.chat-drop-hint { display: none; }
+.me-files { align-self: flex-end; margin: -6px 4px 0; max-width: 80%; font-size: 13px; color: var(--muted); text-align: right; overflow-wrap: anywhere; }
+@keyframes ref-in { from { opacity: 0; transform: translateY(6px) scale(.96); } }
+.shot { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, .86); outline: none; }
+.shot img { max-width: 100%; max-height: 100%; border-radius: 12px; }
+
 /* ---- sheets from the bottom: 等你拿主意, and the confirm ---- */
 /* behind a sheet the page steps back (app.js back/backTo set its scale and corners as the sheet comes and goes, and as it is dragged) */
 html.sheet-up, html.sheet-up body { background: #000; }
@@ -468,13 +493,10 @@ html.sheet-up, html.sheet-up body { background: #000; }
 .bar > :is(#new-chat, .link, .isle) { grid-row: 1; }
 .bar:has(#isle:not([hidden])) .link { grid-column: 1; justify-self: end; }   /* the light steps left, beside the capsule */
 .isle-live { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.isle-live[hidden], .isle-wait[hidden] { display: none; }
+.isle-live[hidden] { display: none; }
 .isle-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .isle-num i { font-style: normal; font-weight: 400; color: rgba(245, 244, 242, .55); margin-left: 2px; }
 .isle-two { width: 10px; height: 10px; border-radius: 50%; background: rgba(245, 244, 242, .55); flex: none; }
-.isle-wait { display: inline-flex; align-items: center; gap: 5px; }
-.isle-wait i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-.isle-wait b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .isle-say { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .isle.saying { min-width: 150px; }
 .isle.saying > :not(.isle-say) { display: none; }
@@ -489,10 +511,6 @@ html.sheet-up, html.sheet-up body { background: #000; }
 .isle .if-cell.done { fill: #f5f4f2; }
 /* 点开：每个项目一行 */
 .isle-body { display: flex; flex-direction: column; gap: 2px; }
-.isle-go { display: flex; align-items: center; gap: 10px; width: 100%; margin-bottom: 8px; padding: 12px 14px; border: 0; border-radius: var(--r-m);
-  background: var(--need-bg); color: var(--text); font: 500 15px var(--font-sans); text-align: left; }
-.isle-go-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-.isle-go-arrow { margin-left: auto; color: var(--muted); font-size: 20px; line-height: 1; }
 .isle-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 4px; border: 0; border-bottom: .5px solid var(--sep); background: none;
   color: var(--text); font: inherit; text-align: left; }
 .isle-row:last-child { border-bottom: 0; }

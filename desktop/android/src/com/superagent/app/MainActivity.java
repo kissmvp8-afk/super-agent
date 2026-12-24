@@ -3,13 +3,16 @@ package com.superagent.app;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -41,10 +44,13 @@ public class MainActivity extends Activity {
     static final String SETUP = "https://" + ASSETS + "/setup.html";
     static final int CAMERA_ASK = 1;
     static final int NOTIFY_ASK = 2;
+    static final int FILES_ASK = 3;
 
     WebView web;
     SharedPreferences prefs;
     PermissionRequest waitingCamera;
+    ValueCallback<Uri[]> waitingFiles;   // the page's 「＋」, until the person has picked (or not)
+    Uri photo;                            // where the camera puts the picture taken from there
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -302,6 +308,20 @@ public class MainActivity extends Activity {
     }
 
     class Chrome extends WebChromeClient {
+        /** 「＋」 in the page's box: photos, recordings and files from the phone, or a picture taken now. The page checks the kinds. */
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> done, FileChooserParams params) {
+            if (waitingFiles != null) waitingFiles.onReceiveValue(null);
+            waitingFiles = done;
+            Intent pick = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+            Intent chooser = Intent.createChooser(pick, null);
+            Intent camera = cameraIntent();
+            if (camera != null) chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[] { camera });
+            try { startActivityForResult(chooser, FILES_ASK); } catch (ActivityNotFoundException e) { givePicked(null); }
+            return true;
+        }
+
         @Override
         public void onPermissionRequest(final PermissionRequest req) {
             runOnUiThread(new Runnable() { public void run() {
@@ -315,6 +335,45 @@ public class MainActivity extends Activity {
                 requestPermissions(new String[] { Manifest.permission.CAMERA }, CAMERA_ASK);
             }});
         }
+    }
+
+    /** The phone's camera, writing into the gallery. Android 10+ (no storage permission needed there), once the camera is allowed. */
+    Intent cameraIntent() {
+        photo = null;
+        if (android.os.Build.VERSION.SDK_INT < 29 || checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return null;
+        try {
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, "photo-" + System.currentTimeMillis() + ".jpg");
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+            photo = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+        } catch (RuntimeException e) { return null; }
+        if (photo == null) return null;
+        return new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, photo)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    }
+
+    void givePicked(Uri[] picked) {
+        // no picture was taken: the empty place made for it in the gallery goes again
+        if (photo != null && (picked == null || !Arrays.asList(picked).contains(photo))) {
+            try { getContentResolver().delete(photo, null, null); } catch (RuntimeException e) { /* it stays, empty */ }
+        }
+        photo = null;
+        if (waitingFiles != null) waitingFiles.onReceiveValue(picked);
+        waitingFiles = null;
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        if (code != FILES_ASK) { super.onActivityResult(code, result, data); return; }
+        Uri[] picked = null;
+        if (result == RESULT_OK) {
+            if (data != null && data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                picked = new Uri[data.getClipData().getItemCount()];
+                for (int i = 0; i < picked.length; i++) picked[i] = data.getClipData().getItemAt(i).getUri();
+            } else if (data != null && data.getData() != null) picked = new Uri[] { data.getData() };
+            else if (photo != null) picked = new Uri[] { photo };
+        }
+        givePicked(picked);
     }
 
     @Override

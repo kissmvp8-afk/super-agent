@@ -107,6 +107,23 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     assert.equal(await page.locator('#assistant-thread').evaluate(n => n.scrollTop), 0, 'incoming reply preserves reading position');
     fs.writeFileSync(hold, '1');
     await page.evaluate(() => sendMotion('现在接着说'));
+    // A line that grows while the bubbles still slide (the list looks far taller then) is followed too: hold them mid-way to be sure.
+    await page.locator('#assistant-thread .thinking').waitFor();
+    const slid = await page.evaluate(async () => {
+      const list = document.querySelector('#assistant-thread'), line = list.querySelector('.thinking'), frame = () => new Promise(requestAnimationFrame);
+      const shift = line.previousElementSibling.previousElementSibling.animate([{ translate: '0 1900px' }, { translate: '0 0' }], { duration: 1000 });
+      shift.pause();
+      const inflated = list.scrollHeight - list.scrollTop - list.clientHeight;
+      const more = document.createElement('div'); more.style.height = '51px'; line.append(more);
+      await frame(); await frame(); await frame();
+      shift.cancel();
+      for (const a of list.getAnimations({ subtree: true })) if (a.id.startsWith('talk-')) a.finish();
+      const gap = list.scrollHeight - list.scrollTop - list.clientHeight;
+      more.remove();
+      return { inflated, gap };
+    });
+    assert.ok(slid.inflated > 140, 'the sliding bubble makes the list look taller: ' + slid.inflated);
+    assert.ok(slid.gap < 5, 'the line that grew meanwhile is in view: ' + slid.gap);
     await expect.poll(() => page.locator('#assistant-thread').evaluate(n => n.scrollHeight - n.scrollTop - n.clientHeight)).toBeLessThan(5);
     // the line of what is being done grows by itself a moment later: still at the end (macOS CI found it 51 px short, 2026-12-23)
     await page.waitForFunction(() => document.querySelector('#assistant-thread .thinking')?.offsetHeight > 60);
