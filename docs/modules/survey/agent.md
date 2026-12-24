@@ -7,6 +7,7 @@
 | 用户遇到的事 | 在哪里改 |
 | --- | --- |
 | 研究目标被误引为文献实测 | [field-papers.js](../../../desktop/src/field-papers.js) 的 `checkMeasurements` 按原文或网页核对量值、单位与条件，过滤已标记撤稿的来源。测试 `field-papers.test.js`。 |
+| 判断里的数字和出处对不上 | 只改那一处，不整份重写（2026-12-24 实机测试后，用户选定）：[measurement-fix.js](../../../desktop/src/measurement-fix.js) 的 `settle` 拿 `measurementIssues` 列出的每一处，打开被引论文的全文找这个数（平时只存摘录，摘录里没有不等于原文没有），把找到的原句交给「精读」那位 AI 只改这一句。改好的句子要再过一遍核对，抄的原句要真在全文里，记在材料的 `checked`；打不开、查不到或改完仍对不上，就在数字后面标「待核实」，不再调用 AI，并照旧交给用户决定。卡片写「补查「…」的原文」「重写「…」这一处」。测试 `measurement-fix.test.js`。 |
 | 怎样比较选题、保留反查依据 | [research-framing.js](../../../desktop/src/research-framing.js) 的 `validateFraming` 支持 PICO、SPIDER、SPICE、PCC 和工程构题。通过 `survey:framing-options/update` 读取字段、保存 FINER 五维、Miles 七类空白与跨词反查，也可登记草稿或跳过理由。状态在当前文稿的 `framing`。研究负责人判断值不值得做时随 FIELD_JSON 一并起草（`FRAMING_PROMPT`、`fromAI`）：跨词反查只保留本次调研实际执行过的检索式，齐全记为完成，否则留草稿；AI 起草的带 `by`，人保存过的不会被覆盖。 |
 | 选题有没有价值、会不会撞车 | [topic-value.js](../../../desktop/src/topic-value.js)（2026-12-22）：研究负责人随 FIELD_JSON 交 `value`，新颖性、重要性、可行性、被抢先风险各 1～5 分，出处须是本次读过的材料（`parseValue`，无出处的高分按 3 分记）；新颖性要列最相近工作。点评方按审稿人口径唱反调并打分（`CRITIC_VALUE_PROMPT`、`criticValue`）。[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `fieldReview` 先取 OpenAlex 逐年发文数作参考（`fieldTrend`），再用「拟新增的贡献」不限年份查一次，由另一家 AI 逐篇判断撞车（`collisionCandidates/collisionPrompt/parseCollision`）。点评和撞车检查这家没做成（报错、超时、没给明确结论）就换别家补上，始终避开做主判断的那家，都不行才交给用户（[provider-relay.js](../../../desktop/src/provider-relay.js) 的 `reviewWithRelay`，2026-12-24，测试 `test/critic-stand-in.test.js`）。`gate` 汇总：任一项低于 3 分、两家差 2 分以上、撞车判为已做过、空白都没出处或漏交评分，`Documents.fieldFirst` 不自动往下，卡片不替用户推荐继续（`pending-cards.js`）。结果在 `field.value/criticValue/collision/trend/valueGate` 和领域现状报告「选题价值评估」一节。测试 `topic-value.test.js`。 |
 | 怎样重建检索与纳排过程 | [Documents.fieldFirst](../../../desktop/src/documents.js) 逐次持久化查询、成功或失败、缓存命中、筛选理由和各批次去重数。`survey:export-prisma-s` 导出同名 JSON 与 Markdown。库内总命中取自数据库响应，与本次取回条数分列。旧项目缺少历史或来源未返回总数时，导出保留为未知。 |
@@ -33,7 +34,7 @@
 从仓库根目录运行调研回归：
 
 ```sh
-node --test desktop/test/survey-topic-needs.test.js desktop/test/field-papers.test.js desktop/test/research-literature.test.js desktop/test/deep-research.test.js desktop/test/scholar-guard.test.js
+node --test desktop/test/survey-topic-needs.test.js desktop/test/field-papers.test.js desktop/test/research-literature.test.js desktop/test/deep-research.test.js desktop/test/scholar-guard.test.js desktop/test/measurement-fix.test.js
 node --test desktop/test/research-guidance.test.js desktop/test/ai-web-search.test.js
 node --test desktop/test/research-design-gates.test.js desktop/test/survey-providers.test.js
 ```

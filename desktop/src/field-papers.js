@@ -657,6 +657,7 @@ function lines(notes) {
       + (n.compute && n.compute !== '未知' ? '\n  算力/硬件：' + n.compute : '')
       + (n.assumptions && n.assumptions !== '未知' ? '\n  前提假设：' + n.assumptions : '')
       + (n.excerpt ? '\n  可核对原文：' + n.excerpt : '')
+      + (n.checked?.length ? '\n  补查全文：' + n.checked.join(' … ') : '')
       + '\n  关系：' + n.relevance)).join('\n');
 }
 
@@ -732,56 +733,67 @@ function scopeIn(text, re, claim = false) {
 const WISH = /用户|任务|要求|希望|想要|需要|要(?:缩短|降低|减少|提高|提升|压|达)|再(?:缩短|降低|减少|提高|提升)|差距|还差|距离?目标|离目标/;
 const UNREACHED = /(?:没有|尚无|暂无|未有|未见|没见)[^，,]{0,6}(?:论文|研究(?!者|人员)|工作|文献|方法|报道|人)|无人|尚未|还没|未能|没能|未达/;
 const OBSERVED = /实测|已测|测得|测量结果|结果表明|已经?(?:达到|做到|实现)|(?:做|达|降|缩短|压)到了|observed|measured|achieved/i;
-function checkMeasurements(judged, notes, goal, items = []) {
-  const units = new Map([
-    ['m/s', /米\s*[／/]\s*秒|m\s*\/\s*s\b|met(?:er|re)s? per second\b/gi],
-    ['cm/s', /厘米\s*[／/]\s*秒|cm\s*\/\s*s\b|centimet(?:er|re)s? per second\b/gi],
-    ['m', /米(?!\s*[／/])|met(?:er|re)s?\b(?! per second)|m\b(?!\s*\/)/gi],
-    ['cm', /厘米(?!\s*[／/])|centimet(?:er|re)s?\b(?! per second)|cm\b(?!\s*\/)/gi], ['mm', /毫米(?!\s*[／/])|millimet(?:er|re)s?\b|mm\b(?!\s*\/)/gi],
-    ['s', /秒|seconds?\b|s\b/gi], ['%', /%|％|percent\b/gi],
-    ['episode', /回合|episodes?\b/gi], ['trial', /次(?:试验|实验)|trials?\b/gi], ['step', /步|steps?\b/gi],
-  ]);
-  function quantities(text) {
-    const found = [];
-    // The number must immediately precede its unit; never match the end of a different number or identifier.
-    for (const [unit, words] of units) {
-      const re = new RegExp('(?<![\\w.+−-])([+−-]?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?)\\s*(?:' + words.source + ')', 'gi');
-      for (const match of String(text).matchAll(re)) found.push({ key: Number(match[1].replace('−','-')) + ' ' + unit, text: match[0], index: match.index });
-    }
-    return found;
+const UNITS = new Map([
+  ['m/s', /米\s*[／/]\s*秒|m\s*\/\s*s\b|met(?:er|re)s? per second\b/gi],
+  ['cm/s', /厘米\s*[／/]\s*秒|cm\s*\/\s*s\b|centimet(?:er|re)s? per second\b/gi],
+  ['m', /米(?!\s*[／/])|met(?:er|re)s?\b(?! per second)|m\b(?!\s*\/)/gi],
+  ['cm', /厘米(?!\s*[／/])|centimet(?:er|re)s?\b(?! per second)|cm\b(?!\s*\/)/gi], ['mm', /毫米(?!\s*[／/])|millimet(?:er|re)s?\b|mm\b(?!\s*\/)/gi],
+  ['s', /秒|seconds?\b|s\b/gi], ['%', /%|％|percent\b/gi],
+  ['episode', /回合|episodes?\b/gi], ['trial', /次(?:试验|实验)|trials?\b/gi], ['step', /步|steps?\b/gi],
+]);
+function quantities(text) {
+  const found = [];
+  // The number must immediately precede its unit; never match the end of a different number or identifier.
+  for (const [unit, words] of UNITS) {
+    const re = new RegExp('(?<![\\w.+−-])([+−-]?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?)\\s*(?:' + words.source + ')', 'gi');
+    for (const match of String(text).matchAll(re)) found.push({ key: Number(match[1].replace('−','-')) + ' ' + unit, number: match[1], unit, text: match[0], index: match.index });
   }
-  const paperTexts = notes.map(n => !n.retracted && n.excerpt ? [n.excerpt, n.data, n.result, n.limits, n.method].join('\n') : '');
+  return found;
+}
+// Every figure that its source does not back, each with where it stands: field (and i in a list), the clause, the value, the papers and
+// pages the clause cites. `checked` on a paper or page holds what measurement-fix.js later found in its full text.
+function measurementIssues(judged, notes, goal, items = []) {
+  const issues = [];
+  const paperTexts = notes.map(n => !n.retracted && (n.excerpt || n.checked?.length) ? [n.excerpt, n.data, n.result, n.limits, n.method, ...(n.checked || [])].join('\n') : '');
   const paperValues = paperTexts.map(t => new Set(t ? quantities(t).map(v => v.key) : []));
+  const pageText = i => [i.abstract, ...(i.checked || [])].filter(Boolean).join('\n');
   const target = new Set(quantities(goal).map(v => v.key));
-  for (const line of [judged.landscape, ...judged.done, ...judged.gaps, judged.reason, judged.suggestion]) {
-    for (const clause of String(line || '').split(/[。；;!?！？\n]/)) {
+  const said = [{ field: 'landscape', line: judged.landscape }, ...(judged.done || []).map((line, i) => ({ field: 'done', i, line })),
+    ...(judged.gaps || []).map((line, i) => ({ field: 'gaps', i, line })), { field: 'reason', line: judged.reason }, { field: 'suggestion', line: judged.suggestion }];
+  for (const { field, i: at, line } of said) {
+    for (const piece of String(line || '').matchAll(/[^。；;!?！？\n]+/g)) {
+      const clause = piece[0];
       const refs = [...clause.matchAll(/\[(\d+)\]/g)].map(m => Number(m[1]) - 1);
       const named = items.filter(i => (i.link && clause.includes(i.link)) || (i.title && clause.includes(i.title)));
       const cited = refs.length || named.length;
-      const web = (cited ? named : items).filter(i => !i.retracted && i.abstract);
+      const web = (cited ? named : items).filter(i => !i.retracted && pageText(i));
       for (const value of quantities(clause)) {
         // A goal can supply a planned value or a task constraint, never a reported observation.
         const part = clause.slice(0, value.index).split(/[，,]/).at(-1) + clause.slice(value.index).split(/[，,]/)[0];
         const proposed = /目标|门槛|拟测|计划|建议|拟设|target|threshold|propos|aim to/i.test(part);
         const unreached = UNREACHED.test(part);
         const observed = !unreached && OBSERVED.test(part);
-        if (!observed && proposed && (line === judged.suggestion || target.has(value.key))) continue;
+        if (!observed && proposed && (field === 'suggestion' || target.has(value.key))) continue;
         // The goal's own number, in a sentence that claims no result for it. Beside a citation it must also read as the wish.
         if (!observed && target.has(value.key) && (!cited || unreached || WISH.test(part))) continue;
         // Even an uncited measurement needs a matching non-retracted source with the right conditions.
         const holders = (cited ? refs : [...paperValues.keys()]).filter(i => paperValues[i]?.has(value.key))
-          .map(i => paperTexts[i]).concat(web.filter(i => quantities(i.abstract).some(v => v.key === value.key)).map(i => i.abstract));
+          .map(i => paperTexts[i]).concat(web.map(pageText).filter(t => quantities(t).some(v => v.key === value.key)));
+        const where = { field, ...(at === undefined ? {} : { i: at }), start: piece.index, clause, value, refs, named };
         if (holders.length) {
           const wider = SCOPES.filter(([, re]) => scopeIn(clause, re, true) && !holders.some(t => scopeIn(t, re))).map(([name]) => name);
-          if (wider.length) return '调研判断把「' + value.text + '」写成了「' + wider.join('、') + '」条件下的实测，但出处只在别的条件下测得。请保留出处的原始条件，把「'
-            + wider.join('、') + '」写成待验证';
+          if (wider.length) issues.push({ ...where, wider, message: '调研判断把「' + value.text + '」写成了「' + wider.join('、') + '」条件下的实测，但出处只在别的条件下测得。请保留出处的原始条件，把「'
+            + wider.join('、') + '」写成待验证' });
           continue;
         }
-        return '调研判断中的「' + value.text + '」在对应出处未找到可核对的实测值，请补充出处或修正结论';
+        issues.push({ ...where, message: '调研判断中的「' + value.text + '」在对应出处未找到可核对的实测值，请补充出处或修正结论' });
       }
     }
   }
-  return '';
+  return issues;
+}
+function checkMeasurements(judged, notes, goal, items = []) {
+  return measurementIssues(judged, notes, goal, items)[0]?.message || '';
 }
 function critiquePrompt(goal, notes, judged, extra = {}) {
   const extraCounter = extra.counterFindings ? '\n独立反证检索补充结果（请重点对照是否推翻主判断）：\n' + String(extra.counterFindings).slice(0, 4000) : '';
@@ -873,5 +885,5 @@ function queriesFrom(text) {
     .map(q => clean(q, 120)).filter(q => /[a-z]/i.test(q)))].slice(0, 6);
 }
 
-module.exports = { relevantFirst, VERDICTS, verdictPrompt, parseVerdict, critiquePrompt, parseCritique, landscapeMarkdown, forPrompt, scholarPage, fromScholar, indexesFor, KEY_IDS, KEYED, find, study, studyInPasses, readOne, checkMeasurements, merge, rank, fromReport, webSourcesFromReport, verifyReportLinks, table, lines, queryPrompt, counterQueryPrompt, queriesFrom, abstractFrom, arxivId, doiOf,
+module.exports = { relevantFirst, VERDICTS, verdictPrompt, parseVerdict, critiquePrompt, parseCritique, landscapeMarkdown, forPrompt, scholarPage, fromScholar, indexesFor, KEY_IDS, KEYED, find, study, studyInPasses, readOne, checkMeasurements, measurementIssues, quantities, merge, rank, fromReport, webSourcesFromReport, verifyReportLinks, table, lines, queryPrompt, counterQueryPrompt, queriesFrom, abstractFrom, arxivId, doiOf,
   INDEXES, INDEX_NAMES, SITES, YEARS, FIRST_BATCH, CLASSIC_MIN_CITES };

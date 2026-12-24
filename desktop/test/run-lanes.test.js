@@ -38,6 +38,11 @@ test('reading, then judging: finished lanes keep one line each, and what is unkn
   assert.equal(judging.state, 'write');
   assert.equal(lane(judging, 'read').endedAt, T + 60e3);
   assert.equal(judging.answer, undefined, 'no conclusion before there is one');
+  assert.equal(judging.words, '在判断值不值得做');
+  const measure = state => ({ step: '重写「94.5%」这一处', trail: [{ id: 'measure', label: '重写「94.5%」这一处', state }] });
+  const fixing = state => survey(doc({ ...base, stages: { ...base.stages, judge: T + 60e3 }, status: 'running', stage: 'judge', live: measure(state) }, more)).words;
+  assert.equal(fixing('doing'), '在重写「94.5%」这一处', 'the card says which figure is being put right');
+  assert.equal(fixing('done'), '在判断值不值得做');
 });
 
 test('an AI search that failed says why', () => {
