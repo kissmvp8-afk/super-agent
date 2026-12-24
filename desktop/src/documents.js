@@ -40,7 +40,8 @@ function handoff(template, data) {
   const comparison = (data.checks || []).map(c => c.option + '：' + c.reason + '（' + c.source + '：「' + c.quote + '」）');
   const body = (template === 'writing' ? data.title + '\n\n' + data.document : '推荐「' + data.chosen + '」。' + data.reason + '\n'
     + data.discarded.map(o => '暂不选「' + o.title + '」：' + o.tradeoff).join('\n')) + (comparison.length ? '\n核对依据：\n' + comparison.join('\n') : '');
-  const sources = '\n出处：' + data.sources.join('、');
+  const sources = '\n出处：' + data.sources.join('、')
+    + (data.ownNotes?.length ? '\n另参考项目笔记（待验证，不算出处）：' + data.ownNotes.join('、') : '');
   const limit = 4000;
   if (body.length + sources.length <= limit) return body + sources;
   const srcBudget = Math.min(sources.length, 1000);
@@ -567,11 +568,14 @@ class Documents extends FloorRuns {
             : require('./paper-sources').resolveSources(data, [s.folder, this.vaultOf?.(s.folder)], null);
           const checked = await evidence.surveySources(s.draft.sources, this.manager.papers?.(s) || [], resolve);
           if (!checked.records.length || checked.missing.length) {
-            if (!await this.supplementSurvey(s, '要判断「' + s.goal.slice(0, 160) + '」，需补可打开的对照依据。当前未读到：' + checked.missing.slice(0, 3).join('、'))) return;
+            if (!await this.supplementSurvey(s, '要判断「' + s.goal.slice(0, 160) + '」，需补可打开的对照依据。'
+              + (checked.missing.length ? '当前未读到：' + checked.missing.slice(0, 3).join('、') : '目前只引用了项目自己的笔记'))) return;
             continue;
           }
           records = checked.records;
           s.draft.sources = records.map(r => r.source);
+          // kept apart from the sources: a retried review no longer finds them there
+          if (checked.notes.length) s.draft.ownNotes = checked.notes;
         }
         const { maker, checker, model, checkerModel } = this.who(s.author,s.template,s.step);
         let provider = s.step === 'draft' ? maker : checker;
@@ -587,6 +591,8 @@ class Documents extends FloorRuns {
         const prompt = (survey ? require('./research-guidance').METHODS + '\n' : '') + templates.say(t, s.step, { goal: s.goal + agreed(s), stairs: this.context(s.folder, id),
           feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + (/用户补充：/.test(s.feedback) ? goOnNote(s.feedback) : '') + extraNotes + this.manager.context(s.folder, id)
           + (records.length ? '\n实际读到的原文，按 S 编号核对：' + JSON.stringify(records) : '')
+          + (s.step === 'review' && s.draft?.ownNotes?.length ? '\n稿子还引用了项目自己的笔记：' + JSON.stringify(s.draft.ownNotes)
+            + '。它们是软件整理的，不是论文，没有原文可找：不要因此退回或填 evidenceGap，只靠它们支撑的说法按「待验证」看待。' : '')
           + (s.step === 'review' && s.reviewRedo ? '\n上一次复核没有做完：' + s.reviewRedo + '。这次请补全再给结论。' : '')
           + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) + exp : '')
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
