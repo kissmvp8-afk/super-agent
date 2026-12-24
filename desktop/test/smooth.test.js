@@ -58,3 +58,12 @@ test('the usual install folders are there before the login shell has answered', 
   addUsualFolders({ env, home });
   assert.equal(env.PATH, list.join(':'), 'asked twice, nothing doubles');
 });
+
+test('a running clock is not a change to animate; a new number or word still is', () => {
+  const window = {};
+  new Function('window', fs.readFileSync(path.join(RENDERER, 'redraw.js'), 'utf8'))(window);
+  const { ticked } = window.Settle;
+  for (const [was, now] of [['12 秒', '13 秒'], ['59 秒', '1 分'], ['1 分 59 秒', '2 分'], ['2 分', '2 分 1 秒'], ['1分59秒', '2分'], ['59 分 59 秒', '1 小时'], ['已用 9 秒', '已用 10 秒'],
+    ['已耗时 00:09 · 最近输出 2 秒前', '已耗时 00:10 · 最近输出 3 秒前']]) assert.equal(ticked(was, now), true, was + ' → ' + now);
+  for (const [was, now] of [['12', '13'], ['1.2 万', '1.3 万'], ['72 分', '75 分'], ['13 秒', '好了'], ['正在做', '1 秒'], ['写 12 秒', '查 1 秒'], ['—', '0 秒']]) assert.equal(ticked(was, now), false, was + ' → ' + now);
+});

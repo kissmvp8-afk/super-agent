@@ -9,11 +9,18 @@
 //   - what changed on it is animated instead: it starts with the old element's class, style, hidden and SVG values, and is then
 //     given its own, so its CSS transitions carry it from the old state to the new one (a branch turning green, a ring filling
 //     up, a card moving to its new place on the whiteboard, a part folding away);
-//   - a short text that changed (a number, a status word) plays a small "swap" (class .changed);
+//   - a short text that changed (a number, a status word) plays a small "swap" (class .changed); a running clock (「12 秒」 to
+//     「13 秒」) does not: it changes every second, and fading each time reads as blinking (2026-12-24);
 // and the endless loops (something "breathing" while it is worked on) keep their rhythm across redraws instead of restarting.
 // An element without a match is new and arrives normally. Nothing here runs when the system asks for less motion: motion.css
 // switches the motion off and a match is then simply left as it is.
 window.Settle = {};
+// Only the time in it moved on: the same words around a duration (「已用 1 分 59 秒」 to 「已用 2 分」, 「00:09」 to 「00:10」). A bare 「72 分」 is a score.
+window.Settle.ticked = (was, now) => {
+  const TIME = /\d+:\d\d|\d+\s*(?:秒|分钟?|小时|天)/g, SURE = /\d+:\d\d|\d\s*(?:秒|分钟|小时)/;
+  const rest = t => t.replace(TIME, '').replace(/\s+/g, '');
+  return (SURE.test(was) || SURE.test(now)) && /\d/.test(was) && /\d/.test(now) && rest(was) === rest(now);
+};
 window.Settle.observe = function ({ ownSelector, skipHidden, restoreStyle }) {
   const ignoredTarget = skipHidden ? ownSelector + ', [hidden]' : ownSelector;
   const put = (node, attr, value) => {
@@ -92,7 +99,7 @@ window.Settle.observe = function ({ ownSelector, skipHidden, restoreStyle }) {
       // a text that changed in place (textContent = ...): a number ticking, a status word changing
       if (parent.nodeType === 1 && !g.removed.some(n => n.nodeType === 1) && !added.some(n => n.nodeType === 1)) {
         const before = g.removed.map(n => n.textContent).join('');
-        if (before && before !== parent.textContent && leaf(parent)) changedText.push(parent);
+        if (before && before !== parent.textContent && leaf(parent) && !window.Settle.ticked(before, parent.textContent)) changedText.push(parent);
         continue;
       }
       const old = new Map();
@@ -110,7 +117,7 @@ window.Settle.observe = function ({ ownSelector, skipHidden, restoreStyle }) {
         if (now !== was) { mine[attr] = now; differs = true; put(n, attr, was); }
       }
       if (differs) restore.push([n, mine]);
-      if (leaf(n) && o.children.length === 0 && o.textContent && o.textContent !== n.textContent) changedText.push(n);
+      if (leaf(n) && o.children.length === 0 && o.textContent && o.textContent !== n.textContent && !window.Settle.ticked(o.textContent, n.textContent)) changedText.push(n);
     }
     if (pairs.length) {
       void document.body.offsetWidth;                    // the matches now stand as the old ones did

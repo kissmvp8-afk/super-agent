@@ -77,6 +77,13 @@ async function main() {
       await card.getByRole('button', { name: '停下' }).waitFor();
       assert.deepEqual(log.shift(), ['go', 'b1', PAPER]);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out sideways');
+      const clock = await page.evaluate(async () => {   // the clock jumps from second to second: nothing fades on it (2026-12-24)
+        const b = document.querySelector('.rn-num b'), seen = { ticks: 0, moving: 0 };
+        const watch = new MutationObserver(() => { seen.ticks++; seen.moving += b.getAnimations().length; });
+        watch.observe(b, { childList: true });
+        await new Promise(done => setTimeout(done, 2300)); watch.disconnect(); return seen;
+      });
+      assert.ok(clock.ticks >= 1 && clock.moving === 0, JSON.stringify(clock));
       on = { running: true }; await show('writing'); await snap('手机-3-写作');
       on = { running: false }; await show('research'); await card.getByText('采用「加打滑惩罚」').waitFor(); await snap('手机-4-实验');
       // something said after it: one line, opened again by a tap
