@@ -12,6 +12,7 @@ const evidence = require('./research-evidence');
 const templates = require('./templates');
 const { splitReport } = require('./floor-mail');
 const { runWithRelay, requireReport } = require('./provider-relay');
+const { goOnNote } = require('./stop-words');
 const deepResearch = require('./deep-research');
 const fieldPapers = require('./field-papers');
 
@@ -72,6 +73,16 @@ function compactFieldLive(raw) {
     ...(trail.length ? { trail } : {}),
   };
 }
+
+// 「按新角度继续」: the new angle is the question from here on. It used to be only in the feedback, which the next review or lookup writes
+// over, so the AI held on to the old question and asked the person to agree once more (2026-12-24).
+function takeAngle(s) {
+  if (s.field?.answer !== 'go' || s.field.verdict !== 'pivot' || !s.field.suggestion || s.askedGoal) return false;
+  s.askedGoal = s.goal;
+  s.goal = s.field.suggestion + '（原题：' + s.askedGoal.replace(/\s+/g, ' ').trim().slice(0, 200) + '）';
+  return true;
+}
+const agreed = s => (s.askedGoal ? '\n用户已经同意从原题换成现在这个角度，直接按新角度做，不用再征求同意。' : '');
 
 class Documents extends FloorRuns {
   constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperCode = null, paperEyes = null, paperCompile = undefined, paperPages = null, paperFind = null, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null, swarmSplits = null, planOnlyFor = null, tokensOf = null }) {
@@ -439,7 +450,7 @@ class Documents extends FloorRuns {
     if (s.field?.status !== 'asked' && s.field?.status !== 'stopped') throw new Error('这一层现在不需要你决定');
     if (go) {
       s.field.status = 'done'; s.field.answer = 'go';
-      if (s.field.suggestion && s.field.verdict === 'pivot') s.feedback = '用户同意换角度：' + s.field.suggestion;
+      if (takeAngle(s)) s.feedback = '用户同意换角度：' + s.field.suggestion;
       s.status = 'running'; s.error = null;
       this.save(s);
       this.resume(id);
@@ -542,6 +553,7 @@ class Documents extends FloorRuns {
       if (s.paper) return await paperWork.advance(this,s,signal);
       const t = templates.load(s.template);
       const survey = s.template === 'survey';
+      if (survey) takeAngle(s);   // agreed to before the question was changed with it
       if (survey && s.step === 'publish' && !s.draft?.checks) s.step = 'review';
       if (!(await this.researchFirst(s, signal))) return;
       if (!(await this.fieldFirst(s, signal))) return;
@@ -572,8 +584,8 @@ class Documents extends FloorRuns {
         const exp = s.step === 'draft' && typeof this.experienceFor === 'function'
           ? (this.experienceFor(s.folder, s.goal, s.paper ? 'paper' : 'review') || '')
           : '';
-        const prompt = (survey ? require('./research-guidance').METHODS + '\n' : '') + templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
-          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + extraNotes + this.manager.context(s.folder, id)
+        const prompt = (survey ? require('./research-guidance').METHODS + '\n' : '') + templates.say(t, s.step, { goal: s.goal + agreed(s), stairs: this.context(s.folder, id),
+          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + (/用户补充：/.test(s.feedback) ? goOnNote(s.feedback) : '') + extraNotes + this.manager.context(s.folder, id)
           + (records.length ? '\n实际读到的原文，按 S 编号核对：' + JSON.stringify(records) : '')
           + (s.step === 'review' && s.reviewRedo ? '\n上一次复核没有做完：' + s.reviewRedo + '。这次请补全再给结论。' : '')
           + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) + exp : '')
@@ -583,9 +595,9 @@ class Documents extends FloorRuns {
         const run=async(job,extra='')=>{
           const relayCfg = this.relay ? this.relay({ exclude, level: job.level }) : { candidates: [], allow: () => false };
           const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
-            run:pid=>{
+            run:(pid,again='')=>{
               usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
-              return this.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,stage:s.step==='review'?'check':'draft',...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
+              return this.runAI(pid,prompt+extra+again,{mode:'plan',model:usedModel,signal,stage:s.step==='review'?'check':'draft',...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
               activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:path.basename(s.folder)+' · '+s.goal.slice(0,32)+' · '+stepName})
               .then(r=>requireReport(r,'DOCUMENT_JSON',pid));
             },

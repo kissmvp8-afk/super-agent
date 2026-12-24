@@ -10,6 +10,7 @@ const { RoomLog, protectedIds } = require('./room-log');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const stopWords = require('./stop-words');
 const designChat = require('./design-chat');
 const answerParts = require('./renderer/answer-parts');
 
@@ -578,7 +579,7 @@ class ProjectStore {
   attachSupplement(folder, request, source) {
     const p = this._ensure(folder);
     const notes = p.supplements[request] ||= [];
-    const fresh = !notes.some(n => n.id === source.id);
+    const fresh = !notes.some(n => n.id === source.id) && !stopWords.onlyStop(source.text);   // 「停下」 is done (stop-work.js), never kept as something to build
     if (fresh) notes.push({ id: source.id, text: source.text });
     const ask = this.routeQuestion(folder, source.id);
     if (ask) ask.routeAnswered = 'add';
@@ -603,9 +604,12 @@ class ProjectStore {
     return this.projects[folder]?.fastLanes?.[request] === true;
   }
 
-  supplementContext(folder, request) {
-    const notes = this.projects[folder]?.supplements?.[request];
-    return notes?.length ? '\n\n用户补充：\n' + notes.map(n => n.text).join('\n') : '';
+  // forAI: goes into a prompt. The work only runs when nobody holds it, so a 「停下」 kept among the notes (2026-12-24: every later run
+  // answered 「已暂停」 to it) no longer counts, and the AI is told so.
+  supplementContext(folder, request, { forAI = false } = {}) {
+    const notes = (this.projects[folder]?.supplements?.[request] || []).filter(n => !stopWords.onlyStop(n.text));
+    const text = notes.map(n => n.text).join('\n');
+    return notes.length ? '\n\n用户补充：\n' + text + (forAI ? stopWords.goOnNote(text) : '') : '';
   }
 
   markSuggestionsLaunched(folder, messageId, requests) {
