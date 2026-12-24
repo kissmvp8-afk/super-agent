@@ -3,7 +3,7 @@
 // Extra detail for the desktop board only. No logs, prompts, commands, approval details or raw measurements.
 const { floorSteps } = require('./floor-steps');
 const { results } = require('./research-feedback');
-const { documentOperations } = require('./project-live-progress');
+const { documentOperations } = require('./document-operations');
 const { jobFor } = require('./floor-office');
 const { clause, headline } = require('./text-cut');
 

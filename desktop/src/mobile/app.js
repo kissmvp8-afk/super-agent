@@ -295,17 +295,27 @@
   // something is said: that and its answer go below it (RunCard.at); over:
   // where it ended, folded once you have said something after it, gone after a day.
   const runPinned = new Map();
+  // m: the answer it is drawn in, when an answer reports it (:::steps); one task has one card open, the newest (the same as on the computer)
+  function runActions(run, key, p, floor, m = null) {
+    const said = Math.max(0, ...chat.filter(x => x.role === 'me').map(x => window.TalkBreak.timeOf(x) || 0)), when = m ? window.TalkBreak.timeOf(m) : 0;
+    const pin = runPinned.get(key), act = (what, body) => api(what, { project: p.id, request: run.request, ...body }).then(refresh, error => toast(error.message));
+    if (m && window.RunCard.told(run.request, m.id, when)) setTimeout(() => { drawChat(); window.AnswerView.refresh(); });
+    const newest = window.RunCard.newest(run.request), over = window.RunCard.over(run);
+    const stale = m ? newest !== m.id || (over && run.endedAt > when) : run.past || (newest !== null && !over);   // it ended after this was said: the end of it stands on its own
+    return { isFolded: pin === undefined ? Boolean(stale) || (said > when && window.RunCard.folded(run, said)) : !pin,
+      fold: yes => { runPinned.set(key, !yes); drawChat(); window.AnswerView.refresh(); }, stop: () => act('run-stop'), go: () => act('run-go'), drop: lane => act('run-drop', { lane }),
+      ask: () => { ask.value = '接着「' + p.name + '」刚才的' + run.title + '，'; grow(); ask.focus(); }, read: () => openBoardAt(p.id, floor),
+      near: () => { const v = $('chat-view'); return !m && v.scrollHeight - v.scrollTop - v.clientHeight < 160; }, follow: () => { const v = $('chat-view'); v.scrollTop = v.scrollHeight; } };
+  }
   function runCards() {
-    const said = Math.max(0, ...chat.filter(m => m.role === 'me').map(m => window.TalkBreak.timeOf(m) || 0)), out = [];
+    const out = [];
     const talk = chat.map(m => ({ at: window.TalkBreak.timeOf(m), who: m.role === 'me' ? 'me' : 'reply' }));
     for (const p of projects) for (const f of p.brief?.floors || []) for (const r of f.rooms || []) {
       const run = r.run, over = run && window.RunCard.over(run);
       if (!run || (over && Date.now() - run.endedAt > 24 * 3600e3)) continue;
-      const key = 'run:' + run.key, pin = runPinned.get(key), act = (what, body) => api(what, { project: p.id, request: run.request, ...body }).then(refresh, error => toast(error.message));
-      window.RunCard.show(key, { ...run, sub: p.name + ' · ' + run.sub }, { isFolded: pin === undefined ? window.RunCard.folded(run, said) : !pin,
-        fold: yes => { runPinned.set(key, !yes); drawChat(); }, stop: () => act('run-stop'), go: () => act('run-go'), drop: lane => act('run-drop', { lane }),
-        ask: () => { ask.value = '接着「' + p.name + '」刚才的' + run.title + '，'; grow(); ask.focus(); }, read: () => openBoardAt(p.id, f.id),
-        near: () => { const v = $('chat-view'); return v.scrollHeight - v.scrollTop - v.clientHeight < 160; }, follow: () => { const v = $('chat-view'); v.scrollTop = v.scrollHeight; } });
+      if (run.waits) continue;   // 等你的 is in 「等你」, not said twice
+      const key = 'run:' + run.key;
+      window.RunCard.show(key, { ...run, sub: p.name + ' · ' + run.sub }, runActions(run, key, p, f.id));
       const box = el('div', 'turn run-turn');
       box.dataset.id = key;
       box.append(window.RunCard.slot(key));
@@ -455,6 +465,11 @@
     const targetFloor = ref?.floor || (!hasRef ? m?.forwarded?.floor || null : null);
     const targetReq = ref?.request || null;
     if (!targetFloor && !targetReq) return null;
+    // the task's own card came with the list of projects: nothing more to ask the computer for
+    if (targetReq) for (const p of projects) {
+      if (projectId && p.id !== projectId) continue;
+      for (const f of p.brief?.floors || []) { const run = (f.rooms || []).find(r => r.id === targetReq)?.run; if (run) return { request: targetReq, steps: [{ name: run.title }], run, project: p, floor: f.id }; }
+    }
     let pools = [];
     if (projectId) {
       if (boardData[projectId]?.floors) pools = [boardData[projectId].floors];
@@ -470,7 +485,8 @@
       if (!fl && targetReq) fl = floors.find(x => x?.steps?.request === targetReq) || null;
       if (!fl || !fl.steps || !Array.isArray(fl.steps.steps) || !fl.steps.steps.length) continue;
       if (targetReq && fl.steps.request && fl.steps.request !== targetReq) continue;
-      return fl.steps;
+      const project = projects.find(p => boardData[p.id]?.floors === floors) || null;
+      return { ...fl.steps, run: (project && (fl.rooms || []).find(r => r.id === fl.steps.request)?.run) || null, project, floor: fl.id };
     }
     return null;
   }
@@ -502,11 +518,13 @@
   // 边写边长的回答（answer-view.js，和电脑同一份）：写的时候长在灰卡片里，写完就地变成这条回答；旧的回答一次画好
   function answerIn(m, fresh) {
     const V = window.AnswerView, key = 'chat:' + m.id, source = m.body || m.text;
+    let here = null;   // where the steps just read stand
     const ctx = {
       ...V.talk(m, { grew: followChat, said: () => chat.slice(chat.indexOf(m) + 1).filter(x => x.role === 'me').map(x => x.text),
         say: text => askAssistant(text, m.from && m.forwarded ? m.forwarded.project : null, true),
         draft: text => { ask.value = text; grow(); ask.focus(); } }),
-      floorSteps: ref => mobileFloorSteps(ref, m),
+      floorSteps: ref => (here = mobileFloorSteps(ref, m)),
+      runCard: (run, key) => runActions(run, key, here.project, here.floor, m),
     };
     if (fresh && V.get('chat:drafting') && m === chat.at(-1)) V.rename('chat:drafting', key);
     if (fresh && !V.get(key)) V.open(key, ctx).write(source, true); else V.show(key, source, ctx);

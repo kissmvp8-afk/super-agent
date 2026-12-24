@@ -1710,7 +1710,7 @@
   // The floors of the open project; with more than one floor, the requests shown are those of the picked floor.
   var roomRefreshSeq = 0;
   async function loadFloors({ hub = false } = {}) {
-    const folder = state.project?.folder, rev = liveRevision;
+    const folder = state.project?.folder;
     const seq = roomRefreshSeq = (roomRefreshSeq || 0) + 1;
     let result, room, nextHub;
     try {
@@ -1719,7 +1719,6 @@
     } catch { /* the project may have closed */ }
     if (folder !== state.project?.folder || seq !== roomRefreshSeq) return false;
     if (nextHub?.folder !== folder) nextHub = null;
-    if (nextHub && projectHub?.folder === folder && rev !== liveRevision) nextHub.liveProgress = projectHub.liveProgress;
     takeFloors(folder, result, room, nextHub);
     loadBackstage();
     return Boolean(nextHub);
@@ -2370,13 +2369,21 @@
   }
   // 并行过程卡：做完以后你又说了别的，它自己折成一行；点开过的不再折
   const runPinned = new Map();   // key -> 你点开（true）还是折起（false）的
-  function runNode(e) {
-    const f = e.floor, run = e.run, id = run.request;
-    const said = Math.max(0, ...[...roomRecords(), ...(projectHub?.messages || [])].filter(m => m.role === 'user').map(m => window.TalkBreak.timeOf(m) || 0));
+  // m: the answer it is drawn in, when an answer reports it (:::steps). One task has one card open: the newest report of it, else its own.
+  function runActions(run, key, f, m = null) {
+    const id = run.request, pin = runPinned.get(key), when = m ? window.TalkBreak.timeOf(m) : 0;
+    const said = Math.max(0, ...[...roomRecords(), ...(projectHub?.messages || [])].filter(x => x.role === 'user').map(x => window.TalkBreak.timeOf(x) || 0));
+    if (m && window.RunCard.told(id, m.id, when)) setTimeout(() => { if (state.project) renderProjectHub(); window.AnswerView.refresh(); });   // the one before folds
+    const newest = window.RunCard.newest(id), over = window.RunCard.over(run);
+    const stale = m ? newest !== m.id || (over && run.endedAt > when) : run.past || (newest !== null && !over);   // it ended after this was said: the end of it stands on its own
     const act = async fn => { try { await fn(); await loadFloors(); } catch (error) { showToast(plainError(error)); } };
-    window.RunCard.show(e.key, run, { isFolded: runPinned.get(e.key) === undefined ? window.RunCard.folded(run, said) : !runPinned.get(e.key),
-      fold: yes => { runPinned.set(e.key, !yes); renderProjectHub(); }, stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
-      ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true) });
+    return { isFolded: pin === undefined ? Boolean(stale) || (said > when && window.RunCard.folded(run, said)) : !pin,
+      fold: yes => { runPinned.set(key, !yes); renderProjectHub(); window.AnswerView.refresh(); }, stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
+      ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => !m && nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true) };
+  }
+  function runNode(e) {
+    const f = e.floor, run = e.run;
+    window.RunCard.show(e.key, run, runActions(run, e.key, f));
     const box = el('div', 'hub-msg floor has-ava room-run'), head = el('div', 'hub-msg-head');
     box.dataset.id = e.key;
     head.append(floorTag(f));
@@ -6765,12 +6772,10 @@
   }, Math.max(400, turning())); };
   if (api.onFloorsChanged) api.onFloorsChanged(message => {
     teamChanged(message);
-    scheduleLiveProgress(message?.folder);
     floorsSoon(); if (documentOpen && message?.request === documentOpen) renderDocument();
   });
   if (api.onResearchChanged) api.onResearchChanged(message => {
     teamChanged(message);
-    scheduleLiveProgress(message?.folder);
     if (researchOpen && researchView && message && message.request === researchView.request) researchView.refresh();
     stageView?.refresh('lab');
     floorsSoon();
@@ -7581,13 +7586,18 @@
     if (progress) ui.outlineRunningText.textContent = progress.label;
   }
   setInterval(() => {
-    if (!document.hidden && (current && !ui.outlineRunning.hidden || !atHome && !$('project-live-progress').hidden))
+    if (!document.hidden && current && !ui.outlineRunning.hidden)
       window.PlanningDisplay.clocks();
   }, 1000);
+  let planSaid = '';
   api.onPlannerProgress(message => {
     const { request, text, ended, project } = message;
     if (project && state.project?.id !== project) return;
-    if (!current) { if (!atHome) scheduleLiveProgress(); return; }
+    if (!current) {   // the outline's own step on its 过程卡; the words it prints meanwhile change nothing there
+      const now = request + (ended ? '' : message.label);
+      if (now !== planSaid) { planSaid = now; floorsSoon(); }
+      return;
+    }
     if (request !== current.id) return;
     if (text) {
       outlineLogBuffer = (outlineLogBuffer + text).slice(-20000);
@@ -8058,7 +8068,7 @@
     if (!fl || !fl.steps || !Array.isArray(fl.steps.steps) || !fl.steps.steps.length) return null;
     if (ref?.request && fl.steps.request && fl.steps.request !== ref.request) return null;
     if (!hasRef && msgRequest && fl.steps.request && fl.steps.request !== msgRequest) return null;
-    return fl.steps;
+    return { ...fl.steps, run: (fl.rooms || []).find(r => r.id === fl.steps.request)?.run || null };
   }
   function writeDraft() {
     for (const place of roomSide && roomSide === projectDraft.floor ? ['', '@side'] : ['']) {
@@ -8116,7 +8126,7 @@
       picked: lead => saidAfter(m, floor).find(t => t.startsWith(lead))?.slice(lead.length) ?? null,
       pills: node => window.ThreadLinks?.pillsIn(node, [...requestsById.values()], openById),
       series: seriesOf,
-      floorSteps: ref => liveFloorSteps(ref, floor, m?.request || null) };
+      floorSteps: ref => liveFloorSteps(ref, floor, m?.request || null), runCard: (run, key) => runActions(run, key, floorOf.get(run.request) || f || null, m) };
   }
   const answersMet = new Set();   // answers already on the page: one that came whole a moment ago is written out, once
   // The words of one answer. The bubble it was being written in hands its view over, so nothing on it starts again.
@@ -8428,37 +8438,6 @@
     if (item && folder === state.project?.folder) return openOutline(item, false, planningOnly === true);
   }
 
-  let liveTimer = null, liveRevision = 0;
-  function scheduleLiveProgress(changedFolder) {
-    const folder = state.project?.folder;
-    if (!folder || current || atHome || changedFolder && changedFolder !== folder || !api.projectLiveProgress) return;
-    if (liveTimer) return;
-    liveTimer = setTimeout(async () => {
-      liveTimer = null;
-      const rev = ++liveRevision;
-      try {
-        const result = await api.projectLiveProgress();
-        if (rev !== liveRevision || !result || result.folder !== state.project?.folder || result.folder !== projectHub?.folder) return;
-        projectHub.liveProgress = result.liveProgress;
-        renderHubProgress();
-      } catch { /* A new project or a closing backend will publish its own snapshot. */ }
-    }, 180);
-  }
-  // a request being done in lanes: its card in the room says it all
-  const lanesOn = request => (floorsData.floors || []).some(f => (f.rooms || []).some(r => r.id === request && r.run && !window.RunCard.over(r.run)));
-  function renderHubProgress() {
-    const root = $('project-live-progress');
-    const folder = state.project?.folder;
-    const rows = !atHome && !current && folder && folder === projectHub?.folder && !pickedFloor() ? (projectHub.liveProgress || []).filter(r => !lanesOn(r.request)) : [];   // 分几路时看并行过程卡，不再列一遍
-    const layers = new Set(floorsData.floors.map(f => f.template));
-    root.dataset.research = String(layers.has('research') && (layers.has('survey') || layers.has('writing')));
-    window.PlanningDisplay.hub(root, rows, async row => {
-      if (state.project?.folder !== folder) return;
-      if (row.template === 'planning') return openById(row.request, true);
-      if (!floorsData.floors.some(f => f.id === row.floor)) await loadFloors();
-      if (state.project?.folder === folder && floorsData.floors.some(f => f.id === row.floor)) selectFloor(row.floor);
-    });
-  }
   async function loadProjectHub() {
     loadRepoStrip();
     if (!state.project || !api.projectHub) {
@@ -8469,10 +8448,8 @@
     }
     try {
       const folder = state.project.folder;
-      const rev = liveRevision;
       const hub = await api.projectHub();
       if (folder !== state.project?.folder || hub && hub.folder !== folder) return;
-      if (hub && projectHub?.folder === folder && rev !== liveRevision) hub.liveProgress = projectHub.liveProgress;
       if (takeHub(folder, hub)) syncStage();
       renderProjectOverview();
       renderProjectHub();
@@ -8893,7 +8870,6 @@
 
   function renderProjectHub() {
     if (!ui.projectHub || window.ResearchCharts.afterDrag(ui.projectHub, renderProjectHub)) return;
-    renderHubProgress();
     const msgs = (projectHub && projectHub.messages) || [];
     // Full-height conversation with the Project Assistant directly above the composer; hidden only when empty (on chat tab)
     // or while talking directly to a picked floor.

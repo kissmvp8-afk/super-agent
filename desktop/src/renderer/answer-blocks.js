@@ -19,6 +19,7 @@
     enter(part, [{ gridTemplateRows: '0fr', opacity: 0 }, { gridTemplateRows: '1fr', opacity: 1 }], { duration: 'float' });
   }
   // values a person dragged, kept while the app runs
+  let cards = 0;   // the 过程卡 drawn in answers so far: each its own
   const held = new Map();
   function hold(tools, i, value) {
     const k = tools.view.key + ':' + tools.at + ':' + i;
@@ -321,144 +322,40 @@
       return { update(items) { items.forEach((it, i) => { if (it.whole && cs[i] === undefined) { const c = cells(it.text); cs[i] = control(ctl, [c[0], c[1], c[2], c[3] || a.unit || ''].join('|'), tools, i, run); const row = ctl.lastElementChild; if (cs[i] && row) row.style.setProperty('--dot', ink(i)); run(); } }); } };
     },
 
-    // 先后：名字 | 做完 / 在做 / 等你 / 没开始，或一个时间 | 说明；带 floor=<id>/request=<id> 或楼层进度卡自动绑定实时步骤
+    // 先后：名字 | 做完 / 在做 / 等你 / 没开始，或一个时间 | 说明。画成过程卡（run-card.js，2026-12-24 用户「以后汇报都用这个吧」）：
+    // 带 floor=<id> / request=<id>，或写的就是某一层的进度时，是那条需求真实的卡，随做随长；自己拟的安排是一张只有步骤的卡
     steps(host, block, tools) {
-      const STEP_KEYS = ['论文', '值不值得', '方案', '复核', '调研', '报告', '实验', '写作', '模块', '大纲', '路线图', '训练', '结论', '审稿', '核稿', '交付', '研究'];
-      const LIVE_STATE = { done: '', doing: '在做', wait: '等你', stuck: '卡住', todo: '没开始' };
-      const baseName = s => String(s || '').split(/\s*[·：:]\s*/)[0].trim();
-      const namesOverlap = (a, b) => Boolean(a && b && (a.includes(b) || b.includes(a) || STEP_KEYS.some(k => a.includes(k) && b.includes(k))));
-      const explicit = Boolean(block.attrs?.floor || block.attrs?.request);
-      const titleMatch = /进度|步骤/.test(block.title || '');
-      const titleBar = make('div', 'an-title'), titleText = make('span', '', block.title || ''), liveTag = make('span', 'an-live-tag', '实时更新');
-      titleBar.append(titleText);
-      titleBar.hidden = !block.title;
-      const list = make('ol', 'an-steps'), rows = [];
-      host.append(titleBar, list);
-      const state = s => (/跳过|完|done|✓/.test(s) ? 'done' : /在做|正在|doing/.test(s) ? 'doing' : /卡|stuck/.test(s) ? 'stuck' : /等|wait/.test(s) ? 'wait' : '');
-      let staticItems = [], bound = explicit, liveSig = '';
+      const KEYS = ['论文', '值不值得', '方案', '复核', '调研', '报告', '实验', '写作', '模块', '大纲', '路线图', '训练', '结论', '审稿', '核稿', '交付', '研究'];
+      const base = s => String(s || '').split(/\s*[·：:]\s*/)[0].trim();
+      const alike = (a, b) => Boolean(a && b && (a.includes(b) || b.includes(a) || KEYS.some(k => a.includes(k) && b.includes(k))));
+      const explicit = Boolean(block.attrs?.floor || block.attrs?.request), key = 'say:' + (++cards), title = block.title || '';
+      const state = s => (/跳过|完|done|✓/.test(s) ? 'done' : /在做|正在|doing/.test(s) ? 'busy' : /卡|stuck/.test(s) ? 'failed' : /等|wait/.test(s) ? 'ask' : 'wait');
+      const LIVE = { done: 'done', doing: 'busy', wait: 'ask', stuck: 'failed' };
+      let written = [], bound = explicit;
 
-      function ensureRow(i, animate) {
-        let r = rows[i];
-        if (!r) {
-          r = rows[i] = { el: make('li'), n: make('b'), s: make('time'), t: make('span'), liveEl: null, liveSig: '' };
-          r.el.append(r.n, r.s, r.t);
-          list.append(r.el);
-          if (animate) tools.enter(r.el, RISE);
-        }
-        return r;
-      }
-
-      function resolveLive() {
+      function real() {
         const fn = tools.view.ctx.floorSteps;
         if (typeof fn !== 'function') return null;
         const data = explicit ? fn({ floor: block.attrs.floor || null, request: block.attrs.request || null }) : fn(null);
         if (!data || !Array.isArray(data.steps) || !data.steps.length) return null;
-        if (explicit || bound || titleMatch) return data;
-        const liveBases = data.steps.map(s => baseName(s?.name)).filter(Boolean);
-        let hits = 0;
-        for (const it of staticItems) {
-          const itemBase = baseName(cells(it.text)[0]);
-          if (itemBase && liveBases.some(b => namesOverlap(itemBase, b))) hits++;
-        }
-        return hits >= 2 ? data : null;
+        if (bound || /进度|步骤/.test(title)) return data;
+        const names = data.steps.map(s => base(s?.name)).filter(Boolean);
+        return written.filter(it => { const n = base(cells(it.text)[0]); return n && names.some(b => alike(n, b)); }).length >= 2 ? data : null;
       }
-
-      function paintLiveDetail(r, k, step) {
-        const lv = step.live && typeof step.live === 'object' ? step.live : null;
-        const isActive = k === 'doing' || k === 'wait' || k === 'stuck';
-        const trail = Array.isArray(lv?.trail) ? lv.trail.filter(x => x && x.label) : [];
-        const stepText = typeof lv?.step === 'string' ? lv.step.trim() : '';
-        const basisText = typeof lv?.basis === 'string' ? lv.basis.trim() : '';
-        const actionText = typeof lv?.action === 'string' && lv.action.trim() && lv.action.trim() !== stepText ? lv.action.trim() : '';
-        const whoText = typeof lv?.who === 'string' ? lv.who.trim() : '';
-        const hasLive = Boolean(lv && (isActive ? (stepText || basisText || actionText || trail.length) : (k === 'done' && (basisText || trail.length))));
-        if (!hasLive) {
-          if (r.liveEl) { r.liveEl.remove(); r.liveEl = null; r.liveSig = ''; }
-          return false;
-        }
-        const rowSig = JSON.stringify([k, stepText, whoText, actionText, basisText, trail]);
-        if (!r.liveEl) { r.liveEl = make('div', 'an-step-live'); r.el.append(r.liveEl); }
-        if (rowSig === r.liveSig) return true;
-        r.liveSig = rowSig;
-        r.liveEl.className = 'an-step-live' + (k ? ' is-' + k : '');
-        const parts = [];
-        if (stepText || (isActive && (whoText || actionText))) {
-          const nowRow = make('div', 'an-step-now');
-          if (stepText) nowRow.append(make('span', 'an-step-phase', isActive && !/^(当前|正在)/.test(stepText) ? '当前：' + stepText : stepText));
-          if (whoText) nowRow.append(make('span', 'an-step-who', whoText));
-          if (isActive && actionText) nowRow.append(make('span', 'an-step-action', actionText));
-          parts.push(nowRow);
-        }
-        if (basisText) parts.push(make('div', 'an-step-basis', basisText));
-        if (trail.length) {
-          const trailEl = make('div', 'an-step-trail');
-          trailEl.setAttribute('role', 'list');
-          for (const item of trail) {
-            const subState = ['done', 'doing', 'todo'].includes(item.state) ? item.state : 'todo';
-            const sub = make('div', 'an-step-sub s-' + subState);
-            sub.setAttribute('role', 'listitem');
-            const body = make('div', 'an-sub-body');
-            const head = make('div', 'an-sub-head');
-            head.append(make('span', 'an-sub-label', item.label));
-            if (item.who) head.append(make('span', 'an-sub-who', item.who));
-            body.append(head);
-            if (item.basis) body.append(make('span', 'an-sub-basis', item.basis));
-            sub.append(make('i', 'an-sub-dot'), body);
-            trailEl.append(sub);
-          }
-          parts.push(trailEl);
-        }
-        r.liveEl.replaceChildren(...parts);
-        return true;
+      function paint() {
+        const data = real();
+        let run, ctx = {};
+        if (data) {
+          bound = true;
+          run = data.run;
+          if (run) ctx = tools.view.ctx.runCard?.(run, key) || {};
+          else run = window.RunCard.plan(title, data.steps.map(s => { const at = s.name.indexOf(' · '); return { name: at < 0 ? s.name : s.name.slice(0, at), state: LIVE[s.state] || 'wait', note: at < 0 ? s.live?.step || '' : s.name.slice(at + 3) }; }));
+        } else if (host.firstChild && bound) return;   // it was the real one: a moment without it changes nothing
+        else run = window.RunCard.plan(title, written.map(it => { const [name, s = '', note = ''] = cells(it.text), st = state(s); return { name, state: st, note, tag: /^(做完|完成|在做|正在做|没开始|等你|卡住)?$/.test(s.trim()) ? '' : s }; }));
+        const node = window.RunCard.show(key, run, ctx);
+        if (node.parentNode !== host) host.replaceChildren(node);
       }
-
-      function renderLive(data) {
-        const listSteps = data.steps.filter(s => s && typeof s.name === 'string');
-        if (!listSteps.length) return false;
-        const sig = JSON.stringify(listSteps.map(s => [s.name, s.state, s.progressLabel || '', s.who || '', s.live || null]));
-        const hasDoing = listSteps.some(s => s.state === 'doing');
-        if (hasDoing) { if (liveTag.parentNode !== titleBar) titleBar.append(liveTag); }
-        else if (liveTag.parentNode) liveTag.remove();
-        if (!block.title && data.title && !titleText.textContent) titleText.textContent = data.title;
-        titleBar.hidden = !titleText.textContent && !hasDoing;
-        if (sig === liveSig) return true;
-        const initial = !liveSig && rows.length === 0;
-        liveSig = sig;
-        listSteps.forEach((step, i) => {
-          const r = ensureRow(i, initial);
-          const rawName = String(step.name || ''), sep = rawName.indexOf(' · ');
-          const primary = sep >= 0 ? rawName.slice(0, sep) : rawName;
-          const summary = sep >= 0 ? rawName.slice(sep + 3) : '';
-          const k = ['done', 'doing', 'wait', 'stuck'].includes(step.state) ? step.state : '';
-          r.n.textContent = primary;
-          r.el.className = k;
-          r.s.textContent = k === 'done' ? '' : k === 'doing' && step.trouble?.quiet ? '重试中' : (LIVE_STATE[step.state] ?? '没开始');
-          const drewLive = paintLiveDetail(r, k, step);
-          r.t.textContent = summary || (!drewLive && (k === 'doing' || k === 'wait' || k === 'stuck') && step.progressLabel ? step.progressLabel : '');
-        });
-        while (rows.length > listSteps.length) rows.pop().el.remove();
-        return true;
-      }
-
-      function sync() {
-        const data = resolveLive();
-        if (data) { bound = true; renderLive(data); return; }
-        if (liveTag.parentNode) { liveTag.remove(); titleBar.hidden = !titleText.textContent; }
-      }
-
-      return { sync, update(items) {
-        staticItems = items;
-        const data = resolveLive();
-        if (data) { bound = true; renderLive(data); return; }
-        if (liveTag.parentNode) { liveTag.remove(); titleBar.hidden = !titleText.textContent; }
-        items.forEach((it, i) => {
-          const [name, s = '', note = ''] = cells(it.text);
-          const r = ensureRow(i, true);
-          if (r.liveEl) { r.liveEl.remove(); r.liveEl = null; r.liveSig = ''; }
-          r.n.textContent = name; r.t.textContent = note;
-          if (it.whole || it.text.split('|').length > 2) { const k = state(s); r.el.className = k; r.s.textContent = k === 'done' ? '' : s; }
-        });
-      } };
+      return { sync: paint, update(items) { written = items; paint(); } };
     },
 
     // 对照：第一行是各方案的名字，后面一行一个维度；好的那格前面加 *

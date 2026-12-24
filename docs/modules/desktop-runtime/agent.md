@@ -26,4 +26,4 @@ node --test desktop/test/architecture.test.js desktop/test/diagnostics.test.js
 (cd desktop && xvfb-run -a node test/ownership-e2e.js)
 ```
 
-`outline:progress` 在阶段切换时立即通知页面，并合并连续的输出事件。`project:live-progress` 仅读取当前项目的账本与运行中的工作。项目卡整理失败时，`idea_parse_retry` 只记录尝试次数、错误类别和卡片类型。[主进程](../../../desktop/src/main.js) · [规划快照](../../../desktop/src/planning-progress.js)
+`outline:progress` 在阶段切换时立即通知页面，并合并连续的输出事件。阶段一变，页面就重读楼层，过程卡跟着长。项目卡整理失败时，`idea_parse_retry` 只记录尝试次数、错误类别和卡片类型。[主进程](../../../desktop/src/main.js) · [规划快照](../../../desktop/src/planning-progress.js)

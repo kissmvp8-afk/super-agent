@@ -449,7 +449,7 @@ async function syncCliLogins({ onlyProvider = null, allowOffline = false } = {})
 
 // What the page reads to draw itself: answered from what the app has stored, so it need not wait for the login shell (aiKnown). Every
 // other call may start a program and does wait.
-const READS = new Set(['app:state', 'ask:ready', 'requests:list', 'projects:list', 'project:switch', 'project:hub', 'project:live-progress',
+const READS = new Set(['app:state', 'ask:ready', 'requests:list', 'projects:list', 'project:switch', 'project:hub', 
   'floors:list', 'floors:backstage', 'room:page', 'status:get', 'ideas:card', 'isle:desk', 'isle:desk-on', 'share:auto', 'app-update:status']);
 function handle(channel, fn) {
   ipcMain.handle(channel, async (event, ...args) => {
@@ -3617,6 +3617,7 @@ function registerActions() {
       }) : null;
       return {
         ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
+        ...(item.outline?.at ? { outlinedAt: item.outline.at * 1000 } : {}),   // 过程卡 begins there (run-lanes.js)
         startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
         ...(sw ? { swarm: sw, ...(swarmStore.scope(item.id) ? { swarmScope: swarmStore.scope(item.id) } : {}) } : {}),   // sent with /swarm N (floor-steps.js / swarm-view.js)
         ...(Array.isArray(item.modules) && item.modules.length ? { modules: item.modules.slice(0, 200).map(m => ({ index: m.index, name: String(m.name || '').slice(0, 60), state: m.state,
@@ -3648,7 +3649,7 @@ function registerActions() {
     const floors=building.floors.list(folder,views.map(v=>v.id));
     const brief=buildingBrief({ floors, views, unavailable, board, track: folder,   // track: the floor steps' timings (floor-steps.js)
       officeExperts: office ? ids => building.experts.residents(folder, ids) : null,
-      maxParallel, troubleOf: (id, module) => troubles?.of(id, module) || null, heldOf: id => heldWork.has(id),
+      maxParallel, troubleOf: (id, module) => troubles?.of(id, module) || null, heldOf: id => heldWork.has(id), planningOf: id => planningProgress.snapshot(folder, id),
       throttled: throttledInfo.length ? throttledInfo : null,
       machineOf: id => building?.research?.machineStore?.get?.(id) || null,
       ...projectStore.standing(folder), document: id => building.documents.peek(id), research: id => {
@@ -3656,8 +3657,6 @@ function registerActions() {
         return state?.folder === folder ? state : null;
       }, researchRunning: id => building.research.running(id),
       running: id => Boolean(worker.current(id) || planning.has(id) || building.research.running(id) || building.documents.running(id)) });
-    const activities = [...activeOfficeSteps, ...building.documentActivity].filter(a => a.folder === folder);
-    brief.liveProgress = require('./project-live-progress').liveProgress(planningProgress.list(folder), brief.floors, activities);
     if (enrich) brief.floors=brief.floors.map(view=>building.enrich(folder,floors.find(f=>f.id===view.id),view));
     return brief;
   }
@@ -3891,8 +3890,7 @@ function registerActions() {
   async function projectHubView(folder) {
     if (!folder || !projectStore) return null;
     const p = projectStore.get(folder);
-    const { overview, requests } = await projectOverview(folder);
-    const { liveProgress } = projectBrief(folder, requests, false, false, false);
+    const { overview } = await projectOverview(folder);
     const coordinatorJob = coordinatorJobFor(folder);
     return {
       folder,
@@ -3906,18 +3904,12 @@ function registerActions() {
       ...(() => { try { const recovered = designs?.recover(folder); return {designs: recovered?.designs || [], designError: recovered?.issue || null}; } catch { return {designs: [], designError: '设计稿暂时读不到，请重开项目后再试。'}; } })(),
       archived: Boolean(ideas.archived(projectId(folder))),
       busy: coordRunning.has(folder),
-      liveProgress, overview,
+      overview,
       coordinatorJob,
       agents: agentsShown(),
     };
   }
 
-  handle('project:live-progress', async () => {
-    const folder = projectInfo()?.folder;
-    if (!folder) return null;
-    const items = await phoneActions.listRequests(folder);
-    return { folder, liveProgress: projectBrief(folder, items, false, false, false).liveProgress };
-  });
   handle('project:hub', async () => {
     const project = projectInfo();
     if (!project) return null;

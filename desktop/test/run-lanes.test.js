@@ -175,3 +175,63 @@ test('where a running card stands: last while nobody talks, above whatever is sa
   assert.deepEqual(above([reply(2100), me(1001)]), [], 'in any order');
   assert.deepEqual(above([me(900), me(2000), reply(2100), me(5000), reply(5200)], 5100), [900, 2000, 2100, 5000, 5200], 'stopped and gone on with: from there on');
 });
+
+// ---- 一件接一件做的活（2026-12-24「以后汇报都用这个吧」）
+const { serial, card } = require('../src/run-lanes');
+const brief = l => [l.title, l.state, l.end || ''];
+
+test('one step after another is a card too: a lane a step, what each rests on opened by a tap', () => {
+  const steps = { request: 's1', title: '调研', steps: [
+    { name: 'Gemini 研究报告 · 已跳过', state: 'done' }, { name: '读最新论文 · 已读 2 篇', state: 'done', took: 65000 },
+    { name: '判断值不值得做', state: 'doing', since: T, live: { step: '四维评估', who: 'ChatGPT（Codex）', trail: [
+      { id: 'trend', label: '查趋势', state: 'done', basis: '依据：近 3 年稳步增长' }, { id: 'assess', label: '四维评估', state: 'doing', scores: [{ k: '新颖性', n: 3 }] }, { id: 'gate', label: '汇总', state: 'todo' }] } },
+    { name: '比较方案', state: 'todo' }] };
+  const run = serial('survey', steps, { id: 's1', text: '题目', startedAt: T }, { running: true });
+  assert.deepEqual([run.key, run.serial, run.title, run.split, run.state, run.words], ['steps:s1', true, '调研', '分 4 步', 'run', '第 3 / 4 步']);
+  assert.deepEqual(run.lanes.map(brief), [['Gemini 研究报告', 'done', '已跳过'], ['读最新论文', 'done', '已读 2 篇'], ['判断值不值得做', 'busy', ''], ['比较方案', 'wait', '']]);
+  assert.equal(run.lanes[1].took, 65000);
+  assert.equal(run.lanes[2].ai, 'ChatGPT');
+  assert.deepEqual(run.lanes[2].steps.map(s => [s.text, s.state, s.more, s.scores?.[0].n]), [['查趋势', 'done', '近 3 年稳步增长', undefined], ['四维评估', 'now', undefined, 3]]);
+  assert.equal(serial('survey', { steps: [{ name: 'a', state: 'todo' }] }, { id: 'x', startedAt: T }, {}), null, 'nothing has begun');
+  assert.equal(serial('survey', steps.steps && { steps: [{ name: 'a', state: 'doing' }] }, { id: 'x' }, { running: true }), null, 'nobody knows when it began');
+});
+
+test('one step after another: waiting for you, stopped by you, and done', () => {
+  const got = state => ({ title: '第 2 轮', steps: [{ name: '改配置', state: 'done' }, { name: '你确认路线图', state }] }), room = { id: 'e', text: '刹得更短', startedAt: T };
+  const asks = serial('research', got('wait'), { ...room, need: true }, {});
+  assert.deepEqual([asks.state, asks.words, asks.waits, asks.sub, asks.lanes[1].state], ['run', '等你处理', true, '第 2 轮', 'ask']);
+  const held = serial('research', got('doing'), room, { held: true });
+  assert.deepEqual([held.state, ...held.lanes.map(l => l.state)], ['stopped', 'done', 'dropped']);
+  const done = serial('research', got('done'), { ...room, done: true, endedAt: T + 5000, summary: '缩短了 12%' }, {});
+  assert.deepEqual([done.state, done.endedAt, done.answer.lead, done.full], ['done', T + 5000, '缩短了 12%', true]);
+});
+
+test('one step after another: modules and chapters keep their own log, rounds before are one line', () => {
+  const mods = [{ index: 0, name: '首页', state: 'done', wrote: '存在本机', log: [step('write', 'claude', 0, 5)] }, { index: 1, name: '保存', state: 'writing', log: [step('write', 'codex', 5, null)] }];
+  const build1 = card('build', { id: 'b1', text: '记账', view: { id: 'b1', modules: mods }, startedAt: T }, () => ({ steps: [{ name: '首页', part: 'module:0', state: 'done' }, { name: '保存', part: 'module:1', state: 'doing' }] }), { running: true });
+  assert.equal(build1.length, 1);
+  assert.equal(build1[0].key, 'build:b1', 'the same card if two modules go side by side later');
+  assert.deepEqual(build1[0].lanes.map(l => [l.id, l.state, l.end || l.steps[0].text]), [['m0', 'done', '存在本机'], ['m1', 'busy', '写代码']]);
+  const rounds = serial('research', { title: '第 2 轮', past: [{ n: 1, title: '加惩罚', best: true, label: '距离', value: .612345 }], steps: [{ name: '跑训练', state: 'doing' }] }, { id: 'e', startedAt: T }, { running: true });
+  assert.deepEqual(brief(rounds.lanes[0]), ['前面 1 轮', 'done', '最好的是第 1 轮，距离 0.6123']);
+  assert.equal(rounds.split, '分 1 步');
+});
+
+test('after several ways at once the steps go on in a card of their own, and the one before folds', () => {
+  const field = { status: 'done', stage: 'judge', startedAt: T, searchAt: T, endedAt: T + 9000, stages: { read: T + 4000, judge: T + 6000 }, read: 2, verdict: 'worth', reason: '有空白', searchTeam: [{ name: 'a', provider: 'codex', status: 'done', startedAt: T, elapsed: 3000, queries: ['x'], count: 3 }] };
+  const doc = { template: 'survey', request: 's1', goal: '题目', field, prismaSearch: [], prismaScreening: [] };
+  const [first, next] = card('survey', { id: 's1', text: '题目', document: doc, startedAt: T }, () => ({ steps: [{ name: '比较方案', state: 'doing' }] }), { running: true });
+  assert.deepEqual([first.past, next.from, next.serial], [true, T + 9000, true]);
+  assert.equal(RunCard.folded(first, 0), true);
+  assert.equal(RunCard.folded(first, 0, true), false, 'opened by you');
+});
+
+test('a task has one card open: the newest report of it', () => {
+  assert.equal(RunCard.told('q', 'm1', 100), true);
+  assert.equal(RunCard.told('q', 'm1', 100), false, 'drawn again');
+  assert.equal(RunCard.told('q', 'm2', 200), true);
+  assert.equal(RunCard.told('q', 'm1', 100), false);
+  assert.equal(RunCard.newest('q'), 'm2');
+  const plan = RunCard.plan('这周', [{ name: 'a', state: 'done' }, { name: 'b', state: 'wait', tag: '09:30', note: '说明' }]);
+  assert.deepEqual([plan.state, RunCard.chipOf(plan), RunCard.oneLine(plan), plan.lanes[1].tag], ['run', '1 / 2', '这周 · 2 步', '09:30']);
+});

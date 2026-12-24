@@ -58,7 +58,7 @@ node --test desktop/test/research.test.js desktop/test/research-cycles.test.js d
 node --test desktop/test/scientific-engine.test.js desktop/test/training-storage.test.js desktop/test/research-preflight.test.js
 ```
 
-项目进度条读取实际运行的 Mock Review、待确认路线图的伦理声明、当前实验轮次与消融变体。需要个人批准花费或补齐正式伦理批件时，可从总管直接进入研究层。[楼层步骤](../../../desktop/src/floor-steps.js) · [项目进度](../../../desktop/src/project-live-progress.js)
+聊天里的过程卡读取实际运行的 Mock Review、待确认路线图的伦理声明、当前实验轮次与消融变体。需要个人批准花费或补齐正式伦理批件时，可从总管直接进入研究层。[楼层步骤](../../../desktop/src/floor-steps.js) · [过程卡](../../../desktop/src/run-lanes.js)
 
 **白板上的实验记录**　[collaboration.js](../../../desktop/src/collaboration.js) 的 `checks` 显示事前预审、本机预注册草稿、样本量、当轮清单与结论复核等已有记录。[floor-steps.js](../../../desktop/src/floor-steps.js) 对软件直接换种子重跑的轮次省去改代码和审改动步骤。自动冻结失败会记入 `designAudit.preregistration`，研究页提示补救。个人派活反馈见[派活模块](../dispatch/agent.md)。
 

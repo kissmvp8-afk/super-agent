@@ -2726,7 +2726,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     'rebuttal-route', 'rebuttal-revise', 'member-skip', 'member-retry']);
   async function documentAction(p, request, action, input) {
     if (STARTS.has(action)) goAhead(request);
-    const operations = require('./project-live-progress').documentOperations;
+    const operations = require('./document-operations').documentOperations;
     if (!Object.hasOwn(operations, action)) return performDocumentAction(p, request, action, input);
     const activity = { folder: p.folder, request, step: action, startedAt: Date.now() };
     documentActivity.add(activity);

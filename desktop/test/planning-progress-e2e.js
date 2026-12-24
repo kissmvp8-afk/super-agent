@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium, expect } = require('playwright/test');
 const { PlanningProgress } = require('../src/planning-progress');
-const { liveProgress } = require('../src/project-live-progress');
+const { serial } = require('../src/run-lanes');
 
 async function main() {
   const browser = await chromium.launch({
@@ -39,6 +39,9 @@ async function main() {
     const folder = 'fixture',
       request = 'room-plan',
       project = { folder, name: '合成演示项目' };
+    // each task is a 过程卡 in the talk; the one being planned opens its outline
+    const card1 = (template, id, steps, more = {}) =>
+      serial(template, { request: id, steps }, { id, text: '合成任务 ' + id, startedAt: +time, ...more }, { running: !more.need });
     const floor = (template, label, state, idx) => ({
       id: template,
       template,
@@ -47,7 +50,7 @@ async function main() {
       state: 'active',
       ready: true,
       requests: [template],
-      rooms: [{ id: template }],
+      rooms: [{ id: template, run: card1(template, template, [{ name: label, state, since: +time }], { need: state === 'wait' }) }],
       steps: { request: template, steps: [{ name: label, state, since: +time }] },
     });
     const floors = [
@@ -64,6 +67,10 @@ async function main() {
     const job = ledger.begin(folder, request, request, 'draft');
     project.id = ledger.snapshot(folder, request).project;
     const prepare = events.at(-1);
+    floors.push({
+      ...floor('build', '写大纲', 'doing', 0), id: 'build', name: '开发层', level: 4, requests: [request],
+      rooms: [{ id: request, run: card1('build', request, [{ name: '写大纲', state: 'doing' }, { name: '你批准', state: 'todo' }], { planning: { ...prepare, label: '整理要求' } }) }],
+    });
     const missing = ['给谁用', '怎么算成功'];
     const card = {
       id: 'card',
@@ -76,14 +83,14 @@ async function main() {
       missing,
     };
     await page.addInitScript(
-      ({ project, request, floors, rows, prepare, card }) => {
+      ({ project, request, floors, prepare, card }) => {
         const callbacks = {};
         window.fixtureProgress = (e) => {
           window.fixtureSnapshot = e;
           callbacks.onPlannerProgress?.(e);
         };
         window.fixtureSnapshot = prepare;
-        const items = [request, ...floors.map((f) => f.id)].map((id) => ({
+        const items = [request, ...floors.map((f) => f.id).filter((id) => id !== 'build')].map((id) => ({
           id,
           text: '合成任务 ' + id,
           state: 'pending',
@@ -110,7 +117,7 @@ async function main() {
           folder: project.folder,
           name: project.name,
           messages: [{ id: 'm', at: 1, role: 'coordinator', text: '请核对卡片。', projectCard: card }],
-          liveProgress: rows,
+          room: { entries: [{ id: 'm', at: 1, seq: 1, role: 'coordinator', to: null, text: '请核对卡片。', projectCard: card }] },
           brief: {},
           overview: null,
           pacing: {},
@@ -118,6 +125,7 @@ async function main() {
         };
         const api = {
           state: async () => state,
+          askReady: async () => [],
           listRequests: async () => items,
           listFloors: async () => ({ floors, templates: {} }),
           listProjects: async () => ({
@@ -126,7 +134,6 @@ async function main() {
           }),
           status: async () => ({ plain: '' }),
           projectHub: async () => hub,
-          projectLiveProgress: async () => hub,
           outlineState: async () => ({
             request,
             running: true,
@@ -154,19 +161,20 @@ async function main() {
           },
         });
       },
-      { project, request, floors, rows: liveProgress(ledger.list(folder), floors), prepare, card }
+      { project, request, floors, prepare, card }
     );
     await page.goto('http://127.0.0.1/src/renderer/index.html');
-    const root = page.locator('#project-live-progress'),
+    const run = (words) => page.locator('.rn-card', { hasText: words }),
       plan = page.locator('#outline-progress');
     const push = async (e) => page.evaluate((event) => window.fixtureProgress(event), e);
     try {
       await page.locator('.project-open').first().click({ timeout: 6000 });
-      await expect(root).toBeVisible();
-      await expect(root.locator('.research-pipeline .active')).toHaveText(['调研层', '研究层', '写作层']);
-      await expect(root.locator('.progress-status')).toHaveText('等你拍板');
-      await expect(page.locator('.project-intake')).toContainText('尚未交给规划（还差 2 项）');
-      await root.getByText('查看大纲').click();
+      await expect(page.locator('.rn-card')).toHaveCount(4);
+      await expect(run('合成任务 research').locator('.rn-chip')).toHaveText('等你处理');
+      await expect(run(request).locator('.rn-step .rn-tx')).toHaveText('整理要求');
+      await expect(page.locator('#project-live-progress')).toHaveCount(0);
+      await expect(page.locator('.project-intake')).toContainText('还待明确：给谁用、怎么算成功');
+      await run(request).locator('.rn-q').click();
       await expect(plan.locator('[aria-current="step"]')).toContainText('准备');
       await expect(plan.locator('li')).toHaveCount(4);
       await expect(page.locator('#outline-log')).toBeHidden();
@@ -187,7 +195,7 @@ async function main() {
       await expect(plan.locator('[aria-current="step"]')).toContainText('会审 · Claude');
       await expect(plan.locator('.progress-slow')).toBeHidden();
       await page.locator('#outline-back').click();
-      await root.getByText('查看大纲').click();
+      await run(request).locator('.rn-q').click();
       await expect(plan.locator('[aria-current="step"]')).toContainText('会审 · Claude');
       await expect(plan.locator('.progress-clock')).toContainText(/已耗时 00:3\d/);
       await expect(page.locator('#outline-log')).toBeHidden();
@@ -198,14 +206,13 @@ async function main() {
       await page.locator('#outline-cancel').click();
       assert.equal(await page.evaluate(() => window.fixtureCancelled), request);
       await page.locator('#outline-back').click();
-      await root.locator('.progress-row').filter({ hasText: '等你拍板' }).getByText('查看楼层').click();
-      await expect(root).toBeHidden();
-      await expect(page.locator('#mention-chips')).toContainText('研究');
+      await run('合成任务 research').getByRole('button', { name: '去处理' }).click();
+      await expect(run('合成任务 research')).toBeHidden();
       assert.deepEqual(errors, []);
       console.log(
         'PASS · Chromium ' +
           browser.version() +
-          ' · 四阶段、心跳、慢响应、收起日志、切页恢复、科研管线、跳转、项目卡与取消'
+          ' · 四阶段、心跳、慢响应、收起日志、切页恢复、一条任务一张过程卡、跳转、项目卡与取消'
       );
     } catch (error) {
       const details = await page.locator('#error,#projects-error,#outline-error').allTextContents();

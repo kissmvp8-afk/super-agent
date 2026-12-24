@@ -300,6 +300,11 @@ function fieldScoresText(val) {
     .map(([k, label]) => label + ' ' + val[k].score + '分')
     .join(' / ');
 }
+// the same scores as numbers, drawn as small rows of dots in the 过程卡 (run-card.js)
+function scoresOf(val) {
+  const scores = Object.entries(FIELD_DIMS).filter(([k]) => Number.isFinite(val?.[k]?.score)).map(([k, label]) => ({ k: label, n: val[k].score }));
+  return scores.length ? { scores } : {};
+}
 function normalizeFieldLive(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const step = clip(raw.step || '', 80);
@@ -356,6 +361,7 @@ function fieldDoneSummary(f) {
     id: 'assess',
     label: '主判断与四维价值评估',
     state: 'done',
+    ...scoresOf(f.value),
     basis: clip((VERDICT[f.verdict] || '已判断') + (leadScores ? '（' + leadScores + '）' : '') + (f.reason ? '：' + f.reason : ''), 240),
     ...(f.by ? { who: aiName(f.by) } : {}),
   });
@@ -364,6 +370,7 @@ function fieldDoneSummary(f) {
       id: 'critic',
       label: '独立点评唱反调与复核',
       state: 'done',
+      ...scoresOf(f.criticValue || f.critic?.value),
       basis: clip((f.critic.agree === true ? '同意' : f.critic.agree === false ? '有异议' : '未明确表态')
         + (criticScores ? '（' + criticScores + '）' : '') + (f.critic.note ? '：' + f.critic.note : ''), 240),
       ...(f.critic.by ? { who: aiName(f.critic.by) } : {}),

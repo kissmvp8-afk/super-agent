@@ -950,15 +950,17 @@ class OutlineLedger:
         return None if row is None else dict(row)
 
     def list_statuses(self, request_ids):
-        """Only the version number and approval flag are needed on the conversation page."""
+        """Only the version number, the approval flag and when the first outline came are needed on the conversation page."""
         rows = self.db.execute('''
             SELECT requested.value AS id,
                    (SELECT MAX(version) FROM outline_versions WHERE request_id = requested.value) AS version,
+                   (SELECT MIN(created_at) FROM outline_versions WHERE request_id = requested.value) AS first_at,
                    (SELECT review FROM outline_panels WHERE request_id = requested.value AND version =
                     (SELECT MAX(version) FROM outline_versions WHERE request_id = requested.value)) AS review,
                    EXISTS(SELECT 1 FROM outline_approvals WHERE request_id = requested.value) AS approved
             FROM json_each(?) AS requested''', (json.dumps(request_ids),))
         return {r['id']: {'versions': r['version'] or 0, 'approved': bool(r['approved']),
+                          **({'at': r['first_at']} if r['first_at'] else {}),   # 过程卡: when the outline was first there
                           **({'review': json.loads(r['review'])} if r['review'] else {})} for r in rows}
 
     def office_planners(self, request_ids):

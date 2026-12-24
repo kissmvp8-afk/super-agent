@@ -83,12 +83,11 @@ async function main() {
     await page.evaluate(() => window.superAgent.sendCoordinator('/research 四足机器人在湿滑地面怎么刹得更短'));
     const card = page.locator('.rn-card'), lane = title => card.locator('.rn-lane', { has: page.locator('.rn-title[aria-label="' + title + '"]') });
 
-    // 1. one card, a lane per angle and one for the libraries; the strip above the input does not repeat it
+    // 1. one card, a lane per angle and one for the libraries
     await card.waitFor({ timeout: 40000 });
     await lane(ANGLES[2].title).waitFor({ timeout: 40000 });
     for (const a of ANGLES) await lane(a.title).waitFor();
     await page.locator('.rn-step', { hasText: 'OpenAlex 找到' }).waitFor();
-    assert.equal(await page.locator('#project-live-progress').isVisible(), false);
     const mine = await card.evaluate(n => { n._same = true; return true; });
     assert.ok(mine);
     assert.equal(await page.locator('.hub-stream > *').last().evaluate(n => n.classList.contains('room-run')), true, 'while it runs it stays the last thing in the room');

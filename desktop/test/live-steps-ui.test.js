@@ -44,7 +44,9 @@ function createDom() {
     get children() { return this.childNodes.filter(n => n.tagName !== '#TEXT'); }
     get childElementCount() { return this.children.length; }
     get firstElementChild() { return this.children[0] || null; }
+    get nextElementSibling() { const k = this.parentNode?.children || []; return k[k.indexOf(this) + 1] || null; }
     get lastElementChild() { return this.children[this.children.length - 1] || null; }
+    get firstChild() { return this.childNodes[0] || null; }
     get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
     get nextSibling() {
       if (!this.parentNode) return null;
@@ -60,6 +62,7 @@ function createDom() {
       if (this.tagName === '#TEXT') return this._text;
       return this.childNodes.map(c => c.textContent).join('');
     }
+    set innerHTML(v) { const n = new Node(/<(\w+)/.exec(v)?.[1] || 'span'); n.className = /class="([^"]*)"/.exec(v)?.[1] || ''; this.content = { firstChild: n }; }   // <template> only
     set textContent(v) {
       if (this.tagName === '#TEXT') { this._text = String(v ?? ''); return; }
       for (const c of this.childNodes) c.parentNode = null;
@@ -190,7 +193,7 @@ function createDom() {
     getComputedStyle,
     AnswerParts: parts,
     Motion: { calm: () => true, ms: () => 0, ease: () => 'linear', animate: () => null },
-    AiFace: { fill: el => el, svg: () => null },
+    AiFace: { fill: el => el, svg: () => null, nameOf: x => x },
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     addEventListener() {},
     requestAnimationFrame: () => 0,
@@ -205,11 +208,16 @@ function createDom() {
     ResizeObserver: class { observe() {} disconnect() {} },
     CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
     matchMedia: window.matchMedia,
-    setTimeout, clearTimeout, setInterval, clearInterval,
+    setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, performance, Intl,
     Date, JSON, Math, Map, Set, Array, Object, Number, String, Boolean, RegExp, Error, Promise,
   };
   return { window, document, ctx, run: file => vm.runInNewContext(read(file), ctx) };
 }
+
+// what a process card shows of each step: its name, its state, what is under it, how it came out
+const laneOf = r => ({ name: r.querySelector('.rn-title').textContent, state: /is-(\w+)/.exec(r.className.replace(/is-open/, ''))[1], steps: r.querySelectorAll('.rn-step .rn-tx').map(x => x.textContent), end: r.querySelector('.rn-end')?.textContent || '' });
+const lanesOf = host => host.querySelectorAll('.rn-lane').map(laneOf);
+const run = lanes => ({ key: 'steps:r', request: 'r', serial: true, icon: 'search', title: '调研', sub: '一步接一步', question: '题目', split: '分 ' + lanes.length + ' 步', state: 'run', startedAt: Date.now() - 1000, lanes });
 
 test('AnswerParts.read parses floor= and @floorId live bindings without polluting block title', () => {
   const [a] = parts.read(':::steps 调研进度 floor=f1 request=req-9\n判断值不值得做 | 在做 | 评估中\n:::', true);
@@ -232,163 +240,70 @@ test('AnswerParts.read parses floor= and @floorId live bindings without pollutin
   assert.deepEqual(d.attrs, { unit: '米', goal: '0.5' });
 });
 
-test('AnswerBlocks.draw.steps binds live floorSteps and updates sub-step, basis, action, and trail in place', () => {
-  const env = createDom();
-  env.run('renderer/answer-blocks.js');
-
-  let liveData = {
-    request: 'req-1',
-    title: '调研进度',
-    steps: [
-      { name: 'Gemini 研究报告 · 已跳过', state: 'done' },
-      { name: '读最新论文 · 已读 2 篇', state: 'done' },
-      {
-        name: '判断值不值得做',
-        state: 'doing',
-        progressLabel: '主判断与四维价值评估',
-        live: {
-          step: '主判断与四维价值评估',
-          basis: '依据：已读 2 篇论文（全文 2 篇）、开源线索 1 条；按新颖性/重要性/可行性/被抢先风险与 FINER 评估',
-          action: '正在核实飞行员疲劳数据集获取方式',
-          who: 'ChatGPT (Codex)',
-          trail: [
-            { id: 'trend', label: '查方向近年发文趋势', state: 'done', basis: '近 3 年稳步增长' },
-            { id: 'assess', label: '主判断与四维价值评估', state: 'doing', basis: '评估新颖性与可行性', who: 'Codex' },
-            { id: 'critic', label: '独立点评唱反调与复核', state: 'todo' },
-          ],
-        },
-      },
-      { name: '比较方案', state: 'todo' },
-    ],
-  };
-
-  const calls = [];
-  let enters = 0;
-  const host = env.document.createElement('div');
+const draw = (env, key, source, ctx) => {
+  const host = env.document.createElement('div'), [block] = parts.read(source, true);
   env.document.body.append(host);
-  const [block] = parts.read(':::steps 调研进度 floor=f1 request=req-1\n判断值不值得做 | 在做 | 旧快照\n:::', true);
-  const inst = env.window.AnswerBlocks.draw.steps(host, block, {
-    view: {
-      key: 'msg:1',
-      ctx: {
-        floorSteps(ref) { calls.push(ref); return liveData; },
-      },
-    },
-    at: 0,
-    enter: () => { enters++; },
-  });
-
+  const inst = env.window.AnswerBlocks.draw.steps(host, block, { view: { key, ctx }, at: 0, enter() {} });
   inst.update(block.items, true);
+  return { host, inst };
+};
+
+test('a progress report is the task\'s own process card, and grows in place', () => {
+  const env = createDom();
+  env.run('renderer/run-card.js');
+  env.run('renderer/answer-blocks.js');
+  const calls = [], asked = [];
+  let data = { request: 'req-1', steps: [{ name: 'x', state: 'doing' }], run: run([
+    { id: 'a', title: '读最新论文', state: 'done', steps: [], end: '已读 2 篇' },
+    { id: 'b', title: '判断值不值得做', state: 'busy', ai: 'ChatGPT', steps: [{ id: 't', icon: 'think', text: '四维评分', state: 'done', more: '初判：很长的一段', scores: [{ k: '新颖性', n: 2 }, { k: '可行性', n: 4 }] }] },
+    { id: 'c', title: '比较方案', state: 'wait', steps: [] }]) };
+  const { host, inst } = draw(env, 'msg:1', ':::steps 调研进度 floor=f1 request=req-1\n判断值不值得做 | 在做 | 旧快照\n:::',
+    { floorSteps(ref) { calls.push(ref); return data; }, runCard: (r, key) => { asked.push(key); return {}; } });
   assert.deepEqual({ ...calls[0] }, { floor: 'f1', request: 'req-1' });
-  assert.equal(host.querySelector('.an-live-tag')?.textContent, '实时更新');
-  const rows = host.querySelectorAll('.an-steps li');
-  assert.equal(rows.length, 4);
-  assert.equal(rows[0].className, 'done');
-  assert.equal(rows[0].querySelector('b').textContent, 'Gemini 研究报告');
-  assert.equal(rows[0].querySelector('time').textContent, '');
-  assert.equal(rows[0].querySelector('span').textContent, '已跳过');
+  assert.match(asked[0], /^say:/);
+  assert.deepEqual(lanesOf(host).map(l => [l.name, l.state, l.end]), [['读最新论文', 'done', '已读 2 篇'], ['判断值不值得做', 'busy', ''], ['比较方案', 'wait', '']]);
+  assert.equal(host.querySelectorAll('.rn-score').length, 2, 'scores are drawn');
+  assert.equal(host.querySelectorAll('.rn-score')[0].querySelectorAll('.on').length, 2);
+  const line = host.querySelector('.rn-tap'), row = host.querySelectorAll('.rn-lane')[1];
+  assert.equal(line.getAttribute('aria-expanded'), 'false');
+  line.click();
+  assert.equal(line.getAttribute('aria-expanded'), 'true', 'the long words open at a tap');
+  assert.equal(host.querySelector('.rn-more').textContent, '初判：很长的一段');
 
-  const activeLi = rows[2];
-  assert.equal(activeLi.className, 'doing');
-  assert.equal(activeLi.querySelector('time').textContent, '在做');
-  assert.match(activeLi.querySelector('.an-step-now').textContent, /主判断与四维价值评估/);
-  assert.equal(activeLi.querySelector('.an-step-who').textContent, 'ChatGPT (Codex)');
-  assert.equal(activeLi.querySelector('.an-step-action').textContent, '正在核实飞行员疲劳数据集获取方式');
-  assert.match(activeLi.querySelector('.an-step-basis').textContent, /已读 2 篇论文/);
-  assert.equal(activeLi.querySelectorAll('.an-step-sub').length, 3);
-  const initialEnters = enters;
-
-  // Unchanged sync does not re-animate or rebuild DOM
-  const liveBoxBefore = activeLi.querySelector('.an-step-live');
+  data = { ...data, run: run([data.run.lanes[0], { ...data.run.lanes[1], steps: [...data.run.lanes[1].steps, { id: 'u', icon: 'check', text: '独立点评', state: 'now' }] }, { id: 'n', title: '补查', state: 'wait', steps: [] }, data.run.lanes[2]]) };
   inst.sync();
-  assert.equal(enters, initialEnters);
-  assert.equal(host.querySelectorAll('.an-steps li')[2], activeLi);
-  assert.equal(activeLi.querySelector('.an-step-live'), liveBoxBefore);
+  assert.equal(host.querySelectorAll('.rn-lane')[1], row, 'the same row goes on');
+  assert.deepEqual(lanesOf(host).map(l => l.name), ['读最新论文', '判断值不值得做', '补查', '比较方案'], 'a step gained in the middle stands in the middle');
+  assert.equal(host.querySelector('.rn-tap').getAttribute('aria-expanded'), 'true', 'what you opened stays open');
 
-  // Live sub-step advances from assess -> critic: updates in place without recreating <li>
-  liveData = {
-    ...liveData,
-    steps: liveData.steps.map((s, idx) => idx !== 2 ? s : {
-      ...s,
-      live: {
-        step: '独立点评唱反调与复核',
-        basis: '由 Claude 独立核查引用出处、反例与开源替代，并另行四维打分',
-        action: '比对公开开源替代方案',
-        who: 'Claude',
-        trail: [
-          { id: 'trend', label: '查方向近年发文趋势', state: 'done', basis: '近 3 年稳步增长' },
-          { id: 'assess', label: '主判断与四维价值评估', state: 'done', basis: '初判 4/4/3/4' },
-          { id: 'critic', label: '独立点评唱反调与复核', state: 'doing', who: 'Claude' },
-        ],
-      },
-    }),
-  };
+  data = { ...data, run: run([data.run.lanes[0]]) };
   inst.sync();
-  assert.equal(host.querySelectorAll('.an-steps li')[2], activeLi, 'reuses the exact <li> node in place');
-  assert.equal(enters, initialEnters, 'does not replay row enter animations on live update');
-  assert.match(activeLi.querySelector('.an-step-now').textContent, /独立点评唱反调与复核/);
-  assert.equal(activeLi.querySelector('.an-step-who').textContent, 'Claude');
-  assert.match(activeLi.querySelector('.an-step-basis').textContent, /Claude 独立核查/);
-
-  // Step finishes with a judgment summary basis: live tag clears, done step keeps summary basis
-  liveData = {
-    ...liveData,
-    steps: liveData.steps.map((s, idx) => idx === 2 ? {
-      name: '判断值不值得做 · 值得做',
-      state: 'done',
-      live: { basis: '四维均 ≥4，两家分差 <2，无已做过撞车', trail: [{ id: 'gate', label: '汇总选题价值关口', state: 'done', basis: '通过' }] },
-    } : s),
-  };
+  assert.equal(lanesOf(host).length, 1, 'steps that are gone leave');
+  data = null;
   inst.sync();
-  assert.equal(host.querySelector('.an-live-tag'), null, 'live tag hides once no step is doing');
-  assert.equal(activeLi.className, 'done');
-  assert.equal(activeLi.querySelector('time').textContent, '');
-  assert.ok(activeLi.querySelector('.an-step-live').classList.contains('is-done'));
-  assert.match(activeLi.querySelector('.an-step-basis').textContent, /四维均 ≥4/);
+  assert.equal(lanesOf(host).length, 1, 'a moment without it changes nothing');
 });
 
-test('AnswerBlocks.draw.steps smart fallback binds floor progress cards but never overwrites unrelated custom steps', () => {
+test('without a card on the books the steps are drawn from the floor; a plan of its own is never overwritten', () => {
   const env = createDom();
+  env.run('renderer/run-card.js');
   env.run('renderer/answer-blocks.js');
+  const floorLive = { request: 'req-2', steps: [
+    { name: 'Gemini 研究报告 · 已跳过', state: 'done' }, { name: '读最新论文 · 已读 3 篇', state: 'done' },
+    { name: '判断值不值得做', state: 'doing', live: { step: '不限年份撞车检查' } }, { name: '比较方案', state: 'todo' }] };
+  const ctx = { floorSteps: () => floorLive };
+  const byTitle = draw(env, 'm1', ':::steps 调研进度\nGemini 研究报告 | 跳过 | 已跳过\n判断值不值得做 | 在做 | 评估\n:::', ctx).host;
+  assert.equal(lanesOf(byTitle).length, 4);
+  assert.deepEqual(lanesOf(byTitle)[2].steps, ['不限年份撞车检查']);
+  const byNames = draw(env, 'm2', ':::steps 当前情况\n阅读最新论文 | 做完 | 已读 2 篇\n判断值不值得做 | 在做 | 评估中\n比较技术方案 | 没开始\n:::', ctx).host;
+  assert.deepEqual(lanesOf(byNames)[2].steps, ['不限年份撞车检查']);
 
-  const floorLive = {
-    request: 'req-2',
-    steps: [
-      { name: 'Gemini 研究报告 · 已跳过', state: 'done' },
-      { name: '读最新论文 · 已读 3 篇', state: 'done' },
-      { name: '判断值不值得做', state: 'doing', live: { step: '不限年份撞车检查', basis: '按拟新增贡献查撞车' } },
-      { name: '比较方案', state: 'todo' },
-    ],
-  };
-
-  // 1) Screenshot-style message without floor= attr: title mentions 进度 -> binds live
-  const host1 = env.document.createElement('div');
-  const [b1] = parts.read(':::steps 调研进度\nGemini 研究报告 | 跳过 | 已跳过\n阅读最新论文 | 做完 | 已读 2 篇\n判断值不值得做 | 在做 | 可行性与创新性评估\n:::', true);
-  const inst1 = env.window.AnswerBlocks.draw.steps(host1, b1, { view: { key: 'm1', ctx: { floorSteps: () => floorLive } }, at: 0, enter() {} });
-  inst1.update(b1.items, true);
-  assert.equal(host1.querySelector('.an-live-tag')?.textContent, '实时更新');
-  assert.match(host1.querySelector('.an-step-basis').textContent, /按拟新增贡献查撞车/);
-
-  // 2) Generic title without 进度/步骤, but >= 2 overlapping static step names -> binds live
-  const host2 = env.document.createElement('div');
-  const [b2] = parts.read(':::steps 当前情况\n阅读最新论文 | 做完 | 已读 2 篇\n判断值不值得做 | 在做 | 评估中\n比较技术方案 | 没开始\n:::', true);
-  const inst2 = env.window.AnswerBlocks.draw.steps(host2, b2, { view: { key: 'm2', ctx: { floorSteps: () => floorLive } }, at: 0, enter() {} });
-  inst2.update(b2.items, true);
-  assert.equal(host2.querySelector('.an-live-tag')?.textContent, '实时更新');
-  assert.match(host2.querySelector('.an-step-now').textContent, /不限年份撞车检查/);
-
-  // 3) Unrelated custom plan (这周的安排) -> MUST NOT be overwritten
-  const host3 = env.document.createElement('div');
-  const [b3] = parts.read(':::steps 这周的安排\n周一买菜 | 跳过 | 已跳过\n周二开会 | 在做 | 核对预算\n周三体检 | 没开始\n:::', true);
-  const inst3 = env.window.AnswerBlocks.draw.steps(host3, b3, { view: { key: 'm3', ctx: { floorSteps: () => floorLive } }, at: 0, enter() {} });
-  inst3.update(b3.items, true);
-  inst3.sync();
-  assert.equal(host3.querySelector('.an-live-tag'), null);
-  const rows3 = host3.querySelectorAll('.an-steps li');
-  assert.deepEqual(rows3.map(li => li.querySelector('b').textContent), ['周一买菜', '周二开会', '周三体检']);
-  assert.equal(rows3[0].className, 'done', 'static 跳过 maps to done');
-  assert.equal(rows3[0].querySelector('time').textContent, '');
-  assert.equal(rows3[1].className, 'doing');
+  const { host, inst } = draw(env, 'm3', ':::steps 这周的安排\n周一买菜 | 跳过 | 已跳过\n周二开会 | 在做 | 核对预算\n周三体检 | 09:30\n:::', ctx);
+  inst.sync();
+  assert.deepEqual(lanesOf(host).map(l => [l.name, l.state]), [['周一买菜', 'done'], ['周二开会', 'busy'], ['周三体检', 'wait']]);
+  assert.equal(host.querySelectorAll('time')[2].textContent, '09:30');
+  assert.ok(host.querySelector('.rn-card').classList.contains('is-plan'));
+  assert.equal(host.querySelector('.rn-chip').textContent, '1 / 3');
 });
 
 test('BoardFeed.steps forwards live object cleanly while omitting it when absent', () => {
@@ -407,12 +322,11 @@ test('BoardFeed.steps forwards live object cleanly while omitting it when absent
   assert.deepEqual(out.steps[1].live, live);
 });
 
-test('FloorSteps, StepFlow, BoardDetail, PlanningDisplay, and PhoneTree render live sub-step and basis cleanly', () => {
+test('FloorSteps, StepFlow, BoardDetail and PhoneTree render live sub-step and basis cleanly', () => {
   const env = createDom();
   env.run('renderer/floor-steps.js');
   env.run('renderer/step-flow.js');
   env.run('renderer/board-detail.js');
-  env.run('renderer/planning-progress.js');
   env.run('mobile/tree.js');
 
   const live = {
@@ -441,17 +355,7 @@ test('FloorSteps, StepFlow, BoardDetail, PlanningDisplay, and PhoneTree render l
   assert.match(bdRoot.querySelector('.wbd-live-basis')?.textContent || '', /已读 5 篇论文/);
   assert.equal(bdRoot.querySelector('.wbd-empty'), null, 'must not show empty placeholder when st.live has content');
 
-  // 4) PlanningDisplay.hub
-  const pdRoot = env.document.createElement('div');
-  env.window.PlanningDisplay.hub(pdRoot, [{
-    template: 'survey', floor: 'f1', request: 'r1', name: '判断值不值得做',
-    stepIndex: 3, stepTotal: 6, state: 'doing', providerName: 'ChatGPT',
-    substep: '主判断与四维价值评估', basis: '已读 5 篇论文，按四维评分评估',
-  }], () => {});
-  assert.equal(pdRoot.querySelector('.progress-substep')?.textContent, '主判断与四维价值评估');
-  assert.equal(pdRoot.querySelector('.progress-basis')?.textContent, '已读 5 篇论文，按四维评分评估');
-
-  // 5) PhoneTree (s.run must NOT hide s.live.step / s.live.basis)
+  // 4) PhoneTree (s.run must NOT hide s.live.step / s.live.basis)
   const ptHost = env.document.createElement('div');
   const pt = env.window.PhoneTree.mount(ptHost);
   pt.update('p1', { floors: [floor], root: { name: '测试项目' } });
@@ -463,6 +367,7 @@ test('FloorSteps, StepFlow, BoardDetail, PlanningDisplay, and PhoneTree render l
 
 test('AnswerView.refresh() pushes live step updates into mounted chat :::steps views in place', () => {
   const env = createDom();
+  env.run('renderer/run-card.js');
   env.run('renderer/answer-blocks.js');
   env.run('renderer/answer-view.js');
 
@@ -478,10 +383,9 @@ test('AnswerView.refresh() pushes live step updates into mounted chat :::steps v
   const source = '目前正在评估选题。\n:::steps 调研进度 @f1\n读最新论文 | 做完 | 已读 2 篇\n判断值不值得做 | 在做 | 评估中\n:::';
   const view = env.window.AnswerView.show('msg:live', source, { floorSteps: () => currentSteps });
   env.document.body.append(view.el);
-  assert.match(view.el.querySelector('.an-step-now').textContent, /查方向近年发文趋势/);
-  assert.match(view.el.querySelector('.an-step-basis').textContent, /OpenAlex/);
+  assert.deepEqual(lanesOf(view.el)[1].steps, ['查方向近年发文趋势']);
 
-  const liBefore = view.el.querySelectorAll('.an-steps li')[1];
+  const before = view.el.querySelectorAll('.rn-lane')[1];
   currentSteps = {
     request: 'req-live',
     steps: [
@@ -491,10 +395,8 @@ test('AnswerView.refresh() pushes live step updates into mounted chat :::steps v
     ],
   };
   env.window.AnswerView.refresh();
-  assert.equal(view.el.querySelectorAll('.an-steps li')[1], liBefore);
-  assert.match(view.el.querySelector('.an-step-now').textContent, /独立点评唱反调与复核/);
-  assert.equal(view.el.querySelector('.an-step-who').textContent, 'Claude');
-  assert.match(view.el.querySelector('.an-step-basis').textContent, /Claude 独立核查/);
+  assert.equal(view.el.querySelectorAll('.rn-lane')[1], before);
+  assert.deepEqual(lanesOf(view.el)[1].steps, ['独立点评唱反调与复核']);
 });
 
 test('FloorSteps, BoardDetail, and StepFlow deduplicate 当前子步/判断依据/查证依据 facts when live is rendered while keeping other facts', () => {
@@ -534,7 +436,7 @@ test('FloorSteps, BoardDetail, and StepFlow deduplicate 当前子步/判断依�
   assert.match(sfRoot.querySelector('.sf-result')?.textContent || '', /新颖 4/);
 });
 
-test('answer-view.css reduced-motion rule covers pseudo-elements including .an-live-tag::before', () => {
+test('answer-view.css reduced-motion rule covers pseudo-elements', () => {
   const css = read('renderer/answer-view.css');
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^{]*\{[^}]*\.an-part \*::before/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^{]*\{[^}]*\.an-part \*::after/);
@@ -793,6 +695,7 @@ test('app.js liveFloorSteps binds coordinator :::steps floor=f1 request=r1 clean
   setFloorsData(floorsData);
 
   const env = createDom();
+  env.run('renderer/run-card.js');
   env.run('renderer/answer-blocks.js');
   env.run('renderer/answer-view.js');
 
@@ -818,18 +721,14 @@ test('app.js liveFloorSteps binds coordinator :::steps floor=f1 request=r1 clean
 
   const blocks = view.el.querySelectorAll('.an-b-steps');
   assert.equal(blocks.length, 3);
-  assert.equal(blocks[0].querySelector('.an-live-tag')?.textContent, '实时更新');
-  assert.match(blocks[0].querySelector('.an-step-now')?.textContent || '', /查方向近年发文趋势/);
-  assert.match(blocks[0].querySelector('.an-step-basis')?.textContent || '', /OpenAlex/);
+  assert.deepEqual(lanesOf(blocks[0])[1].steps, ['查方向近年发文趋势']);
   // Explicit floor=f2 MUST NOT be blocked by coordMsg.request = 'r-coord'
-  assert.equal(blocks[1].querySelector('.an-live-tag')?.textContent, '实时更新');
-  assert.match(blocks[1].querySelector('.an-step-now')?.textContent || '', /第 1 轮基线训练/);
+  assert.deepEqual(lanesOf(blocks[1])[0].steps, ['第 1 轮基线训练']);
   // Untagged :::steps in coordinator chat (f = null) MUST stay static
-  assert.equal(blocks[2].querySelector('.an-live-tag'), null);
-  assert.equal(blocks[2].querySelector('.an-steps li b')?.textContent, '整理笔记');
+  assert.deepEqual(lanesOf(blocks[2]).map(l => l.name), ['整理笔记']);
 
   // Simulated takeFloors() -> AnswerView.refresh() updates coordinator :::steps in place
-  const liBefore = blocks[0].querySelectorAll('.an-steps li')[1];
+  const before = blocks[0].querySelectorAll('.rn-lane')[1];
   floorsData = {
     ...floorsData,
     floors: floorsData.floors.map(f => f.id !== 'f1' ? f : {
@@ -845,10 +744,8 @@ test('app.js liveFloorSteps binds coordinator :::steps floor=f1 request=r1 clean
   };
   setFloorsData(floorsData);
   env.window.AnswerView.refresh();
-  assert.equal(blocks[0].querySelectorAll('.an-steps li')[1], liBefore, 'updates coordinator :::steps <li> in place');
-  assert.match(blocks[0].querySelector('.an-step-now')?.textContent || '', /独立点评唱反调与复核/);
-  assert.equal(blocks[0].querySelector('.an-step-who')?.textContent, 'Claude');
-  assert.match(blocks[0].querySelector('.an-step-basis')?.textContent || '', /Claude 核查反例/);
+  assert.equal(blocks[0].querySelectorAll('.rn-lane')[1], before, 'updates in place');
+  assert.deepEqual(lanesOf(blocks[0])[1].steps, ['独立点评唱反调与复核']);
 });
 
 test('historical floor reply with m.request=r1 is NOT overwritten when floor moves to r2', () => {
@@ -879,6 +776,7 @@ test('historical floor reply with m.request=r1 is NOT overwritten when floor mov
   });
 
   const env = createDom();
+  env.run('renderer/run-card.js');
   env.run('renderer/answer-blocks.js');
   env.run('renderer/answer-view.js');
 
@@ -889,8 +787,7 @@ test('historical floor reply with m.request=r1 is NOT overwritten when floor mov
   // 1) While f1 is still on r1, the floor reply binds live
   const liveOldView = env.window.AnswerView.show('msg:fl-old', oldSource, oldCtx);
   env.document.body.append(liveOldView.el);
-  assert.equal(liveOldView.el.querySelector('.an-live-tag')?.textContent, '实时更新');
-  assert.match(liveOldView.el.querySelector('.an-step-now')?.textContent || '', /旧课题四维评估/);
+  assert.deepEqual(lanesOf(liveOldView.el)[1].steps, ['旧课题四维评估']);
 
   // 2) Floor moves on to a brand-new request r2
   setFloorsData({
@@ -907,16 +804,14 @@ test('historical floor reply with m.request=r1 is NOT overwritten when floor mov
     }],
   });
 
-  // Mounted historical reply clears live badge and MUST NOT be overwritten with r2 steps
+  // Mounted historical reply MUST NOT be overwritten with r2 steps
   env.window.AnswerView.refresh();
-  assert.equal(liveOldView.el.querySelector('.an-live-tag'), null, 'live badge clears once floor moves to r2');
   assert.doesNotMatch(liveOldView.el.textContent, /全新课题检索|新课题文献检索/);
   assert.match(liveOldView.el.textContent, /旧课题四维评估/);
 
   // 3) Historical reply mounted AFTER floor already moved to r2 preserves its static snapshot
   const reloadedOldView = env.window.AnswerView.show('msg:fl-old-reload', oldSource, oldCtx);
   env.document.body.append(reloadedOldView.el);
-  assert.equal(reloadedOldView.el.querySelector('.an-live-tag'), null);
   assert.doesNotMatch(reloadedOldView.el.textContent, /全新课题检索|新课题文献检索/);
   assert.match(reloadedOldView.el.textContent, /旧快照/);
 

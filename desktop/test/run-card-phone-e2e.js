@@ -35,19 +35,28 @@ const DATA = {
       { title: '换大一点的网络', done: true, met: 0, total: 1, metrics: { d: .61 }, provider: 'codex', endedAt: T + 78e3, log: [{ step: 'change', at: T }, { step: 'run', at: T + 9e3 }] },
       { title: '地面摩擦随机化', failed: '显存不够', provider: 'codex', endedAt: T + 30e3, log: [{ step: 'change', at: T }, { step: 'run', at: T + 9e3 }] }] } }] } },
 };
+// one step after another, and the 总管 asked how it goes: its report is the same card (:::steps, 2026-12-24)
+const ONE = { request: 's2', title: '调研', steps: [
+  { name: 'Gemini 会员研究报告 · 你已跳过', state: 'done' }, { name: '读最新论文 · 已读 4 篇', state: 'done', took: 48e3 },
+  { name: '判断值不值得做', state: 'doing', since: T + 48e3, live: { step: '独立点评唱反调与复核', who: 'Claude', trail: [
+    { id: 'trend', label: '查方向近年发文趋势', state: 'done', basis: '依据：近一年发文多了两成，还在往上走' },
+    { id: 'assess', label: '四维评分', state: 'done', basis: '依据：已读 4 篇论文，全文 3 篇；湿滑地面没有公开的测法，这一块是空白', scores: [{ k: '新颖性', n: 4 }, { k: '重要性', n: 4 }, { k: '可行性', n: 3 }, { k: '先发优势', n: 2 }] },
+    { id: 'critic', label: '独立点评', state: 'doing' }] } },
+  { name: '比较方案', state: 'todo' }, { name: '独立复核', state: 'todo' }] };
+const one = () => runLanes.card('survey', { id: 's2', text: '湿滑地面怎么刹得更短', startedAt: T }, () => ONE, { running: true }).at(-1);
 const NAMES = { survey: '调研层', build: '开发层', writing: '写作层', research: '研究层' };
 
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-run-phone-')), shots = process.env.SHOTS || null, log = [];
   if (shots) fs.mkdirSync(shots, { recursive: true });
   let kind = 'survey', on = { running: true };
-  const brief = () => { const run = runLanes.of(kind, DATA[kind], on).at(-1), id = run.request;
-    return { goal: '', total: 1, done: 0, waiting: 0, working: 1, floors: [{ id: 'f1', level: 1, name: NAMES[kind], template: kind, state: 'active', steps: null, rooms: [{ id, text: run.question, running: true, words: '在做', run }] }] }; };
+  const brief = () => { const run = kind === 'one' ? one() : runLanes.of(kind, DATA[kind], on).at(-1), id = run.request;
+    return { goal: '', total: 1, done: 0, waiting: 0, working: 1, floors: [{ id: 'f1', level: 1, name: NAMES[kind] || '调研层', template: kind === 'one' ? 'survey' : kind, state: 'active', steps: null, rooms: [{ id, text: run.question, running: true, words: '在做', run }] }] }; };
   const state = { project: { name: '湿地刹车', folder: PAPER }, working: [] };
   const app = { appState: async () => state, listProjects: async () => [{ folder: PAPER, name: '湿地刹车', current: true, items: [], brief: brief() }], listRequests: async () => [], briefFor: () => brief(),
-    boardFor: async () => ({ name: '湿地刹车', floors: [], asked: [] }), asks: () => [], folderFor: async id => (id === projectId(PAPER) ? PAPER : null), ownsRequest: async (folder, id) => folder === PAPER && ['s1', 'b1'].includes(id),
+    boardFor: async () => ({ name: '湿地刹车', floors: kind === 'one' ? [{ ...brief().floors[0], steps: ONE }] : [], asked: [] }), asks: () => [], folderFor: async id => (id === projectId(PAPER) ? PAPER : null), ownsRequest: async (folder, id) => folder === PAPER && ['s1', 's2', 'b1'].includes(id),
     haltRequest: async (...a) => { log.push(['stop', ...a]); on = { running: false, held: true }; }, goOnRequest: async (...a) => { log.push(['go', ...a]); on = { running: true }; }, dropLane: async (...a) => { log.push(['drop', ...a]); },
-    guideIdea: async () => ({ reply: '好。', choices: [], links: [] }) };
+    guideIdea: async () => (kind === 'one' ? { reply: '正在判断。', body: '正在判断值不值得做，还差独立点评。\n:::steps 调研进度 floor=f1 request=s2\n判断值不值得做 | 在做\n:::', choices: [], links: [] } : { reply: '好。', choices: [], links: [] }) };
   const link = new PhoneLink({ dataDir: dir, actions: app, interfaces: { lo: [{ family: 'IPv4', internal: false, address: '127.0.0.1' }] } });
   await link.start(0, '127.0.0.1');
   const browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
@@ -107,6 +116,23 @@ async function main() {
       await page.getByText('好。', { exact: true }).last().waitFor(); await snap('手机-5-折起');
       await page.locator('.rn-one').tap();
       await page.locator('.rn-card:not(.is-folded)').waitFor();
+      // one step after another: a card too; asked how it goes, the report is that card and the one before folds: one task, one card open
+      kind = 'one'; on = { running: true }; link.notify('requests', 'x');
+      await card.getByText('一步接一步').waitFor(); await snap('手机-6-单线');
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.fill('#ask', '现在到哪了'); await page.tap('#send');
+      const report = page.locator('.an-b-steps .rn-card');
+      await report.locator('.rn-score').first().waitFor();
+      await page.locator('.run-turn .rn-card.is-folded', { hasText: '一步接一步' }).waitFor({ state: 'attached' });
+      assert.equal(await card.filter({ hasText: '一步接一步' }).and(page.locator('.rn-card:not(.is-folded)')).count(), 1, 'one task, one card open');
+      const why = report.locator('.rn-tap', { hasText: '四维评分' });
+      await why.tap();
+      assert.equal(await why.getAttribute('aria-expanded'), 'true');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out sideways');
+      await snap('手机-7-问进度');
+      await report.getByRole('button', { name: '停下' }).tap();
+      for (let i = 0; i < 40 && !log.length; i++) await page.waitForTimeout(50);
+      assert.deepEqual(log.shift(), ['stop', 's2', PAPER]);
       assert.deepEqual(errors, []);
       await page.context().close();
     }

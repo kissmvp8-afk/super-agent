@@ -1070,6 +1070,9 @@ class BackendTests(unittest.TestCase):
         pending, _ = self.call('request.submit', text='只登记')
         listed, _ = self.call('request.list')
         self.assertEqual([row['id'] for row in listed], [rid, draft['id'], pending['id']])
+        self.assertEqual(['at' in row['outline'] for row in listed], [True, True, False])
+        for row in listed:
+            row['outline'].pop('at', None)
         self.assertEqual([row['outline'] for row in listed], [{'versions': 1, 'approved': True},
                                                                {'versions': 1, 'approved': False},
                                                                {'versions': 0, 'approved': False}])

@@ -1324,7 +1324,7 @@ class PhoneLink {
         const counts = new Map();
         for (const it of district.items) counts.set(it.project, (counts.get(it.project) || 0) + 1);
         const list = (await projectViews(a, raw, state)).map(({ id, name, current, archived, brief, views, working }) => {
-          if (brief) return { id, name, current, archived, liveProgress: brief.liveProgress || [], total: brief.total, done: brief.done, waiting: counts.get(id) || 0, working: brief.working, brief: { ...districtBrief(brief), waiting:counts.get(id) || 0 } };
+          if (brief) return { id, name, current, archived, total: brief.total, done: brief.done, waiting: counts.get(id) || 0, working: brief.working, brief: { ...districtBrief(brief), waiting:counts.get(id) || 0 } };
           return { id, name, current, archived, total: views.length, done: views.filter(v => v.stage === 'finished' || v.stage === 'applied').length,
             waiting: counts.get(id) || 0, working };
         });
