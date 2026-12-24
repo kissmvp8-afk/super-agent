@@ -32,6 +32,8 @@ function documentFacts(d, tickets = []) {
   if (step) out.push('停在哪一步：' + step);
   if (list(d.unread).length) out.push('复核时没读到原文的出处：' + d.unread.slice(0, 12).map(u => cut(u.source, 160) + (u.why ? '（' + cut(u.why, 160) + '）' : '')).join('；'));
   if (f?.pdfToolMissing) out.push('读论文那次，这台电脑缺少读取 PDF 正文的工具（Poppler 的 pdftotext），PDF 论文因此只能读到摘要或读不到。这是当时的记录：之后装过工具或换过新版的话，要重读一遍才算数');
+  const unread = f?.unread && require('./public-document').unreadWords?.(f.unread);   // the reader that comes with the app says why itself (PR 435)
+  if (unread) out.push('没读到原文的论文，原因：' + cut(unread, 400));
   if (Number.isFinite(f?.papers)) out.push('读论文的情况：选了 ' + f.papers + ' 篇，读到 ' + (f.read || 0) + ' 篇，其中全文 ' + (f.fulltext || 0) + ' 篇');
   const thin = list(f?.reading).filter(r => r.depth !== '全文');
   if (thin.length) out.push('没读到全文的：' + thin.slice(0, 10).map(r => cut(r.title || r.link, 100) + '（' + (r.depth || '未读到') + '）').join('；'));
