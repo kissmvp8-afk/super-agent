@@ -66,8 +66,9 @@ function quoted(record, raw) {
   return fq.length >= 8 && fold(record.text).text.includes(fq);
 }
 
-function surveyChecks(draft, review, records) {
-  const checks = draft.options.map(({ title }) => {
+// One row per option, null where the reviewer's quote is not in the source.
+function checkedRows(draft, review, records) {
+  return draft.options.map(({ title }) => {
     const row = Array.isArray(review.checks) && review.checks.find(c => c?.option === title);
     const record = row && records.find(r => r.id === row.source);
     if (!quoted(record, row?.quote) || !words(row.reason)) return null;
@@ -75,6 +76,9 @@ function surveyChecks(draft, review, records) {
     const term = words(row.term) || title;
     return { option: title, source: record.source, quote, reason: words(row.reason), ...(quote.includes(term) ? { term } : {}) };
   });
+}
+function surveyChecks(draft, review, records) {
+  const checks = checkedRows(draft, review, records);
   return checks.every(Boolean) ? checks : null;
 }
 
@@ -126,4 +130,4 @@ function decisions(raw, receipts) {
   });
 }
 
-module.exports = { linkIn, sourceKey, proposalSummary, evidenceGap, ownNote, surveySources, surveyChecks, comparisonGap, ticketEvidence, paperClaim, unsupportedClaims, decisions };
+module.exports = { linkIn, sourceKey, proposalSummary, evidenceGap, ownNote, surveySources, checkedRows, surveyChecks, comparisonGap, ticketEvidence, paperClaim, unsupportedClaims, decisions };

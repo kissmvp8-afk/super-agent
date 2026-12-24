@@ -23,7 +23,7 @@
 
 ## 研究与调研之间
 
-调研写稿的 `supplementSurvey` 可对不同问题继续递单，同一个问题不会重复索取。研究步骤收到文献回单后发现新问题，会追加到 `evidenceReview.questions`，已读回单继续保留。
+调研写稿的 `supplementSurvey` 可对不同问题继续递单，同一个问题不会重复索取。查过仍没有，或已补查 6 个问题时，把这一处标「待核实」继续交付，不停下。研究步骤收到文献回单后发现新问题，会追加到 `evidenceReview.questions`，已读回单继续保留。
 
 资料不可得时，`evidenceDecisions` 可以返回：
 
