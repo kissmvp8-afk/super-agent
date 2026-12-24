@@ -586,6 +586,7 @@ class Documents extends FloorRuns {
           const resolve = data => this.surveyTexts ? this.surveyTexts(s.folder, data)
             : require('./paper-sources').resolveSources(data, [s.folder, this.vaultOf?.(s.folder)], null);
           const checked = await evidence.surveySources(s.draft.sources, this.manager.papers?.(s) || [], resolve);
+          if (checked.unread.length) s.unread = checked.unread; else delete s.unread;   // what a stop is explained with (stop-reasons.js)
           // no sources left on the draft: what it cited could not be read and is already marked 待核实
           if (s.draft.sources.length && (!checked.records.length || checked.missing.length)) {
             const unread = checked.missing.slice(0, 3).join('、');
