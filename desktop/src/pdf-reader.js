@@ -19,12 +19,14 @@ async function extract(bytes) {
   } catch (error) {
     return { error: 'tool', detail: String(error?.message || error).slice(0, 300) };
   }
+  // pdf.js refuses a folder that does not end in "/", so Windows paths are written with forward slashes too.
+  const folder = name => path.join(root, name).replaceAll(path.sep, '/') + '/';
   try {
     const doc = await pdfjs.getDocument({
       data: new Uint8Array(bytes),
-      cMapUrl: path.join(root, 'cmaps') + path.sep,   // Chinese, Japanese and Korean fonts
+      cMapUrl: folder('cmaps'),   // Chinese, Japanese and Korean fonts
       cMapPacked: true,
-      standardFontDataUrl: path.join(root, 'standard_fonts') + path.sep,
+      standardFontDataUrl: folder('standard_fonts'),
       disableFontFace: true,
       useSystemFonts: false,
       verbosity: 0,
