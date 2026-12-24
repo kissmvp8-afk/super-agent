@@ -3049,6 +3049,7 @@
           sActs.append(button('导入本地资料（PDF/文档/数据）', 'link', async () => {
             try {
               const res = await api.importFloorMaterial();
+              if (res?.note) showToast(res.note);
               if (res && !res.canceled && res.relPath && !files.includes(res.relPath)) {
                 files.push(res.relPath);
                 drawDocChips();

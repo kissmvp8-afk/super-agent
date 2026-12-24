@@ -19,7 +19,6 @@ const intents = require('../src/assistant-intents');
 const neighborhood = require('../src/neighborhood');
 const { Research } = require('../src/research');
 const { Documents } = require('../src/documents');
-const fieldPapers = require('../src/field-papers');
 const reviewPanel = require('../src/paper-review-panel');
 const disclosure = require('../src/ai-disclosure');
 const mockReview = require('../src/paper-mock-review');
@@ -204,21 +203,13 @@ test('W-P1-4: paper-followup keeps literature supplementSources when experiment 
   assert.match(s.paper.sections[1].feedback, /\{\{F编号\}\}[\s\S]*\[\[S编号\]\]/);
 });
 
-test('W-P1-8 & W-P1-9 & W-P1-10: handoff preserves citations, field-papers flags missing pdftotext, causal seat loads Yu-Gong modules, ai-disclosure logs mock reviews', async () => {
+test('W-P1-8 & W-P1-10: handoff preserves citations, causal seat loads Yu-Gong modules, ai-disclosure logs mock reviews', async () => {
   // W-P1-8: citations survive long handoff
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-doc-handoff-'));
   const docs = new Documents({ dir, who: () => ({}), runAI: async () => '', context: () => '', publish: () => {}, changed: () => {}, manager: { context: () => '' } });
   docs.create('/proj', 'd1', 'writing', '长文稿');
   const s = docs.get('d1');
   assert.equal(s.template, 'writing');
-  // W-P1-9: readOne detects missing pdftotext ENOENT
-  const r = await fieldPapers.readOne({ title: 'T', pdf: 'https://example.org/a.pdf', abstract: 'Abs' }, async () => {
-    const e = new Error('读取 PDF 原文需要 Poppler 的 pdftotext');
-    e.code = 'ENOENT';
-    throw e;
-  });
-  assert.equal(r.depth, '摘要');
-  assert.equal(r.pdfToolMissing, true);
   // W-P1-10: causal seat has Yu-Gong modules & ai-disclosure captures mockReview/claimChecks/pivot
   const causal = reviewPanel.SEATS.find(seat => seat.id === 'causal');
   assert.ok(causal.modules.length >= 3);

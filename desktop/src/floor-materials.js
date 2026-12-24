@@ -158,6 +158,7 @@ async function formatNotesPrompt(folder, notes, vault = null) {
       for (const f of fsList) {
         const snippet = excerpts.get(f);
         if (snippet) parts.push(`资料 ${f} 节选：\n${snippet}`);
+        else if (/\.pdf$/i.test(f)) parts.push(`资料 ${f} 的文字软件没能读出来，不要当作已经读过`);
       }
     }
     if (parts.length) lines.push('- ' + parts.join('\n  '));
