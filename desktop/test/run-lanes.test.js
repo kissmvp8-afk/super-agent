@@ -40,6 +40,12 @@ test('reading, then judging: finished lanes keep one line each, and what is unkn
   assert.equal(judging.answer, undefined, 'no conclusion before there is one');
 });
 
+test('an AI search that failed says why', () => {
+  const run = error => survey(doc({ status: 'running', stage: 'judge', stages: { find: T, judge: T + 9e3 }, searchTeam: [{ provider: 'antigravity', status: 'failed', startedAt: T, elapsed: 9000, ...(error ? { error } : {}) }] }, { prismaSearch: [event('openalex', 2)] }));
+  assert.equal(lane(run('Antigravity 的额度用完了'), 'ai:antigravity').end, '没搜成：Antigravity 的额度用完了。用别的几路的结果');
+  assert.equal(lane(run(), 'ai:antigravity').end, '没搜成。用别的几路的结果');
+});
+
 test('done: the verdict and its reasons; a reason is tied to the reading only when it cites it', () => {
   const run = survey(doc({ status: 'asked', stages: { find: T, read: T + 1e3, judge: T + 5e3 }, endedAt: T + 9e3, at: T + 9e3, read: 12, fulltext: 9, found: 40, verdict: 'worth', reason: '还没人做到',
     done: ['有人估计摩擦系数 [2]'], gaps: ['没有公开基准'], tokens: 5000 }, { prismaSearch: [event('openalex', 2)] }));
