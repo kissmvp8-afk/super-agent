@@ -260,6 +260,7 @@ let shelf = null;   // projects taken off the list and put back (project-shelf.j
 let quotaStarts = null;         // 花了多少: each request's quota readings from when its work started ({file, data: {request: {at, readings}}})
 let roleStore = null;           // the user's own roles (custom-roles.js)
 let ideaInbox = null;           // the ideas and project cards (idea-inbox.js)
+let haltNotes = null;           // 停住了马上在聊天里说一声 (halt-notes.js)
 let mender = null;              // 出错时让 AI 诊断、换办法 (mender.js)
 let heldWork = null;            // what the person said to stop, until they say to go on (held-work.js)
 let troubles = null;            // 出错先自己修，修不好才出图 (trouble-actions.js)
@@ -982,9 +983,11 @@ async function runAI(id, prompt, options = {}) {
   if (mend?.note) prompt += mend.note;
   if (mend?.provider) ({ id, options } = { id: mend.provider, options: { ...options, model: mend.model, effort: undefined, resume: undefined, secret: secretOf(mend.provider) } });
   tellStandIn(id, options);
+  haltNotes?.began(id, options);
   try {
     const result = await runAIServed(id, prompt, options);
     signedOut.delete(id);
+    haltNotes?.ran(result?.actualProvider || id, options, typeof result === 'string' ? result : result?.tail || result?.output || '');
     mender?.ran(options, { provider: result?.actualProvider || id, tail: typeof result === 'string' ? result : result?.output || result?.tail || '' });
     return result;
   } catch (error) {
@@ -1504,7 +1507,7 @@ function registerActions() {
     },
     confirmExternal, openArtifact: async file => { const error = await shell.openPath(file); if (error) throw new Error(error); },
     expertServices: {
-      supplements: (folder, request) => projectStore?.supplementContext(folder, request) || '',
+      supplements: (folder, request) => projectStore?.supplementContext(folder, request, { forAI: true }) || '',
       isProfessional: (folder, floor) => projectStore.professionalMode(folder, floor?.id || 'f-default'),
       projectGoal: folder => projectStore?.standing(folder).goal,
       askTaste: async (expert, choices, project) => {
@@ -2170,7 +2173,7 @@ function registerActions() {
         ...(preferences.length ? { preferences } : {}), ...(kind === 'draft' || kind === 'revise' ? { policy: dispatchPolicy() } : {}) });
       if(kind==='draft'||kind==='revise') {await building.takeover.preview(project.folder); ask.prompt+=building.takeover.context(project.folder,'build');}
       ask.prompt += building.experts.prompt(project.folder, request, floor?.template || 'build', [floor?.goal, item.text].filter(Boolean).join(' '));
-      ask.prompt += projectStore.supplementContext(project.folder, request);
+      ask.prompt += projectStore.supplementContext(project.folder, request, { forAI: true });
       ask.prompt += ideaActions.plannerNotes(building.experts,project.folder,request,planRole);
       if (controller.signal.aborted) throw new Error('已取消');
       let usedJob, result;
@@ -3118,8 +3121,26 @@ function registerActions() {
         : quickAnswer(prompt, { folder, purpose: '诊断报错', timeout: 60000 });
     },
   });
+  haltNotes = new (require('./halt-notes').HaltNotes)({
+    file: path.join(app.getPath('userData'), 'halt-notes.json'),
+    name: id => { try { return providers.provider(id).name.replace(/（.*）$/, ''); } catch { return 'AI'; } },
+    clean: text => require('./redaction').scrubText(text)?.text || '',
+    put: (folder, request, text, halt) => {
+      if (!settings.everyProject.includes(folder)) return null;
+      const floor = realFloor(folder, building.floors.floorOf(folder, request)?.id);
+      const said = floor ? building.floors.say(folder, floor.id, { role: 'floor', text, request, halt })
+        : projectStore.appendMessage(folder, { role: 'coordinator', kind: 'halt', text, requestId: request, halt });
+      send(floor ? 'floors:changed' : 'coordinator:changed', { folder });
+      return said?.id || null;
+    },
+    change: (folder, id, patch) => {
+      const m = projectStore.roomLog.update(folder, id, patch);
+      if (m) send(m.to ? 'floors:changed' : 'coordinator:changed', { folder });
+    },
+    toast: (text, folder, request) => send('trouble:news', { text, request, folder }),
+  });
   troubles = require('./trouble-actions').register({
-    mender, handle, dir: app.getPath('userData'), send, tellPhone, projectInfo, goOn, runOutline, held: id => heldWork.has(id), goAhead,
+    halts: haltNotes, mender, handle, dir: app.getPath('userData'), send, tellPhone, projectInfo, goOn, runOutline, held: id => heldWork.has(id), goAhead,
     providers: () => providers.PROVIDERS, connected: connectedAgents, quotas: () => Object.fromEntries(quota.LIVE.map(id => [id, liveQuota.reading(id)])),
     building: () => building, call: callIn, permitted: (folder, request) => Boolean(permits.covering(folder, request)),
     planning: request => planning.has(request), projects: () => settings.projects.filter(directoryExists),
@@ -3127,7 +3148,7 @@ function registerActions() {
       : process.platform === 'darwin' ? shell.openExternal('x-apple.systempreferences:com.apple.settings.Storage') : shell.openPath(app.getPath('home'))),
   });
 
-  setTimeout(() => troubles.start(() => phoneActions.listProjects({ allRooms: true })).catch(() => {}), 20e3).unref?.();   // what was arranged before the app closed goes on
+  setTimeout(() => troubles.start(() => phoneActions.listProjects({ allRooms: true })).catch(() => {}).then(() => haltNotes.start(key => troubles.desk.list(key.split('|')[0]).length > 0)), 20e3).unref?.();   // what was arranged before the app closed goes on
 
   // 总管主动对齐 (align.js): one part of the project changed, the rest of the work going on is brought in line with it.
   aligner = new (require('./align').Aligner)({
@@ -4142,7 +4163,7 @@ function registerActions() {
   }
   // ---- 「停下」「继续」 (stop-work.js) ----
   const planningOf = (folder, request) => [...planning].filter(([k, c]) => c.folder === folder && (k === request || k.startsWith(request + '\u0000'))).map(([, c]) => c);
-  const realFloor = (folder, floor) => (floor && building.floors.data.projects[folder]?.floors.find(f => f.id === floor)) || null;   // not the placeholder ground floor
+  function realFloor(folder, floor) { return (floor && building.floors.data.projects[folder]?.floors.find(f => f.id === floor)) || null; }   // not the placeholder ground floor
   const tellFloor = (folder, floor, text) => {
     if (realFloor(folder, floor)) { building.floors.say(folder, floor, { role: 'floor', text, request: null }); send('floors:changed', { folder }); tellPhone('requests', null); }
     else { projectStore.appendMessage(folder, { role: 'coordinator', kind: 'answer', text }); send('coordinator:changed', { folder }); }
@@ -4150,6 +4171,7 @@ function registerActions() {
   const stopWork = require('./stop-work').make({
     held: heldWork, requests: folder => stillOpen(folder), floorFor: (folder, id) => floorFor(folder, id), template: (folder, id) => floorTemplate(folder, id),
     building: () => building, worker, troubles: () => troubles, ask: options => askDialog.showMessageBox(window, options), tell: tellFloor,
+    keep: (folder, id, text) => projectStore.attachSupplement(folder, id, { id: require('node:crypto').randomUUID(), text }),
     planning: { of: planningOf, run: (folder, request, a) => { runOutline(request, a.kind, a.note, a.who, folder, a.decisions, a.userWords).catch(() => {}); } },   // failing is reported by the planner (troubles)
     office: { of: (folder, id) => [...requestRuns].filter(r => r.request === id), halt: (folder, id) => { for (const r of requestRuns) if (r.request === id) r.controller.abort(); } },
     goOnBuild: async (folder, request) => {
@@ -4196,8 +4218,16 @@ function registerActions() {
     return { created: null, hub: await projectHubView(folder), reply, state: appState(), action: null };
   }
   async function hearStop(project, said, floor) {
-    const folder = project.folder, heard = stopWords.hear(said);
-    if (!heard || realFloor(folder, floor)?.template === 'ops') return null;   // a routine floor has its own 暂停 / 恢复
+    const folder = project.folder, at = realFloor(folder, floor)?.template;
+    if (at === 'ops') return null;   // a routine floor has its own 暂停 / 恢复
+    const heard = stopWords.hear(said) || (stopWords.onlyStop(said) ? { do: 'stop', kind: stopWords.kindIn(said) } : null);
+    if (!heard) {
+      // 「恢复调研……同意按新角度继续」: the kind of floor it names is the one it is for, whichever box it was typed in
+      const on = stopWords.goesOn(said);
+      if (!on) return null;
+      const res = await stopWork.resume(folder, { floor: on.kind && at !== on.kind ? null : floor, kind: on.kind, angle: on.angle, note: said });
+      return res.did ? stopReply(project, said, floor, res.text) : null;
+    }
     if (heard.after && !heldWork.list(folder).length) return null;
     const where = { floor, kind: floor ? null : heard.kind, training: heard.training };
     if (heard.do === 'resume') {
@@ -4213,8 +4243,9 @@ function registerActions() {
     const target = open.some(r => r.id === decision.targetRequestId) ? decision.targetRequestId : null, where = { floor, request: target };
     const done = text => ({ ...decision, action: 'answer', reply: text, choice: null, stopped: true });
     if (decision.action === 'stop' && stopWords.mentionsStop(said) && !stopWords.asksStopped(said)) return done((await stopWork.stop(folder, where)).text);
-    if (decision.action === 'resume' && /继续|恢复|接着|重新|开始|go on|resume/i.test(said)) return done((await stopWork.resume(folder, where)).text);
+    if (decision.action === 'resume' && /继续|恢复|接着|重新|开始|go on|resume/i.test(said)) return done((await stopWork.resume(folder, { ...where, angle: stopWords.goesOn(said)?.angle, note: stopWords.hear(said) ? null : said })).text);
     if (['stop', 'resume'].includes(decision.action)) return done(await stopWork.standing(folder, floor));   // a question, not an order
+    if (decision.action === 'route_existing' && stopWords.mentionsStop(said) && !stopWords.asksStopped(said) && stopWords.onlyStop(decision.instruction)) return done((await stopWork.stop(folder, where)).text);   // 「用户要求暂停」 is not something to add to it
     if (decision.action !== 'answer' || !stopWords.mentionsStop(said) || !stopWords.claimsStopped(decision.reply)) return decision;
     if (stopWords.asksStopped(said) || coordinator.isQuestion(said)) return done(await stopWork.standing(folder, floor));
     const res = await stopWork.stop(folder, where);
@@ -4843,7 +4874,7 @@ function registerActions() {
         const fallback = coordinatorJobFor(project.folder, [], { tier: 'fast', preferFast: true });
         const answer = await quickAnswer(prompt, { folder: project.folder, purpose: project.name + ' · 判断补充还是新需求', fallback });
         return answer === null ? 'unsure' : answer;
-      });
+      }, id => floorTemplate(project.folder, id));
       stopIfAsked();
     }
     if (route && route.choice !== 'talk') {
@@ -4878,7 +4909,7 @@ function registerActions() {
         await supplyFloor(project.folder, target.id, cleanText);
         reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'supplement', requestId: target.id,
           text: '好，这句补进「' + coordinator.quoteTitle(target.text) + '」了，那边会接着改。',
-          route: { requestId: target.id, title: target.text.slice(0, 60), instruction: cleanText } });
+          route: { ...landedAt(project.folder, target), landed: true, instruction: cleanText } });
         tellPhone('requests', target.id);
       } else {
         if (withImages) attachments?.save(source.id, images);
@@ -4889,7 +4920,7 @@ function registerActions() {
       send('coordinator:changed', { folder: project.folder });
       return { created: null, hub: await projectHubView(project.folder), reply, state: appState() };
     }
-    projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
+    const source = projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
 
     // 1. Instant natural-language orchestration tuning (zero AI latency).
     // A setting changes only when the whole message is a short setting command. A sentence that is mostly a task
@@ -5008,6 +5039,13 @@ function registerActions() {
       const target = requests.find(r => r.id === decision.targetRequestId);
       if (target) {
         if (images?.length) attachments.save(target.id,images);
+        // Still being done: the words go into it, as they do from its floor. Before 2026-12-24 only the reply said so and nothing was kept.
+        const still = openForRouting(project.folder, requests).some(r => r.id === target.id);
+        if (still && !(coordinator.isQuestion(cleanText) && !coordinator.isPoliteRequest(cleanText)) && !coordinator.bareGoOn(cleanText)) {
+          projectStore.attachSupplement(project.folder, target.id, { id: source.id, text: decision.instruction || cleanText });
+          await supplyFloor(project.folder, target.id, decision.instruction || cleanText);
+          tellPhone('requests', target.id);
+        }
         replyMsg = projectStore.appendMessage(project.folder, {
           role: 'coordinator',
           kind: 'route',
@@ -5165,7 +5203,7 @@ function registerActions() {
       const claims = /已(?:经)?(?:补进|补充|记下|记进|新建|新开|创建|加进|另起)/.test(decision.reply || '');
       decision = { ...decision, action: 'answer', reply: decision.reply && !claims ? decision.reply : floorTalk.plainStatus(view) };
     }
-    let created = null, request = null, reply = decision ? decision.reply : floorTalk.plainStatus(view);
+    let created = null, request = null, landed = null, reply = decision ? decision.reply : floorTalk.plainStatus(view);
     if (decision?.action === 'create_request') {
       created = await submitRequest(folder, decision.requestText || cleanText, images, f.id, cleanText, null, decision.mode === 'fast' ? 'fast' : 'plan');
       request = created.id;
@@ -5176,10 +5214,11 @@ function registerActions() {
       projectStore.attachSupplement(folder, target.id, { id: mine.id, text: supplementText });
       await supplyFloor(folder, target.id, supplementText);
       request = target.id;
+      landed = landedAt(folder, target);
       reply = reply || '已补进「' + coordinator.quoteTitle(target.text) + '」。';
     }
     const replyRequest = request || view?.steps?.request || null;
-    const floorReply = building.floors.say(folder, f.id, { role: 'floor', ...spoken('', { reply, known: decision?.known }), who, request: replyRequest });
+    const floorReply = building.floors.say(folder, f.id, { role: 'floor', ...spoken('', { reply, known: decision?.known }), who, ...(landed ? { landed } : {}), request: replyRequest });
     changed();
     return { created, reply: null, floorReply, state: appState() };
   }
@@ -5187,6 +5226,12 @@ function registerActions() {
   // A supplement added to a request of a research, survey or writing floor reaches that floor's run at once (a stuck one starts
   // again with it); a supplement said in the project chat or picked on a route-ask card is handed over the same way as one said on
   // the floor itself (2026-12-01: only the floor's own talk did this, the other two only wrote it down).
+  // where a sentence that was added to a request landed: written under the reply, whatever the AI said itself (halt-line.css .landed)
+  function landedAt(folder, target) {
+    const f = realFloor(folder, building.floors.floorOf(folder, target.id)?.id), level = f && floorLevel(folder, f);
+    return { requestId: target.id, title: target.text.slice(0, 60), floor: f ? (level ? level + 'F ' : '') + f.name : '' };
+  }
+
   async function supplyFloor(folder, request, note) {
     const f = building.floors.floorOf(folder, request);
     if (!f) return;

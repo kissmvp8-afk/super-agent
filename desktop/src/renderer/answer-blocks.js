@@ -432,7 +432,7 @@
           const k = ['done', 'doing', 'wait', 'stuck'].includes(step.state) ? step.state : '';
           r.n.textContent = primary;
           r.el.className = k;
-          r.s.textContent = k === 'done' ? '' : (LIVE_STATE[step.state] ?? '没开始');
+          r.s.textContent = k === 'done' ? '' : k === 'doing' && step.trouble?.quiet ? '重试中' : (LIVE_STATE[step.state] ?? '没开始');
           const drewLive = paintLiveDetail(r, k, step);
           r.t.textContent = summary || (!drewLive && (k === 'doing' || k === 'wait' || k === 'stuck') && step.progressLabel ? step.progressLabel : '');
         });

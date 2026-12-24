@@ -22,7 +22,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,119}$/;
 const FLOOR = /^floor:f-[A-Za-z0-9-]{1,80}$/;
 const PATCH = new Set(['text', 'at', 'route', 'routeAsk', 'routeFloor', 'routeAnswered', 'creatingRequest',
   'action', 'prep', 'suggestions', 'needs', 'memoryOffer', 'memoryKept', 'links', 'covers', 'design',
-  'chosen', 'answered', 'done', 'swarmPending', 'choiceAnswered']);
+  'chosen', 'answered', 'done', 'swarmPending', 'choiceAnswered', 'halt']);
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const plain = o => o && typeof o === 'object' && !Array.isArray(o);
 const copy = o => JSON.parse(JSON.stringify(o));
@@ -63,7 +63,7 @@ function cleanEntry(raw, fallbackAt = 0) {
   for (const k of ['suggestions', 'links']) if (own(v, k)) v[k] = (Array.isArray(v[k]) ? v[k] : []).filter(plain);
   if (own(v, 'tuningApplied')) v.tuningApplied = (Array.isArray(v.tuningApplied) ? v.tuningApplied : []).filter(x => typeof x === 'string');
   if (own(v, 'covers')) v.covers = (Array.isArray(v.covers) ? v.covers : []).filter(x => typeof x === 'string');
-  for (const k of ['route', 'routeAsk', 'githubOffer']) if (own(v, k) && !plain(v[k])) delete v[k];
+  for (const k of ['route', 'routeAsk', 'githubOffer', 'halt', 'landed']) if (own(v, k) && !plain(v[k])) delete v[k];
   if (own(v, 'projectCard') && typeof v.projectCard !== 'string') delete v.projectCard;
   v.role = ['user', 'coordinator', 'report', 'floor'].includes(raw.role) ? raw.role : v.from === 'user' ? 'user' : v.to ? 'floor' : 'coordinator';
   return v;

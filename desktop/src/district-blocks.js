@@ -38,7 +38,7 @@ function floorRow(f) {
   return {
     id: String(f.id || ''), level: Number.isInteger(f.level) ? f.level : null, name: clip(f.name, 20), template: clip(f.template || 'build', 12),
     tone: floorTone(f, states), steps: states, ...(list.length > MAX_STEPS ? { more: list.length - MAX_STEPS } : {}),
-    now: live ? clip(live.name, 40) : '', nowState: live ? live.state : '',
+    now: live ? clip(live.name, 40) : '', nowState: live ? live.state : '', ...(live?.state === 'doing' && live.trouble?.quiet ? { retrying: true } : {}),
     ...(run ? { who: { ai: clip(run.ai || run.provider, 20), ...(run.model ? { model: clip(run.model, 40) } : {}), ...(run.effort ? { effort: clip(run.effort, 12) } : {}) } } : {}),
   };
 }
@@ -133,7 +133,7 @@ function cleanBlocks(list) {
       working: count(b.working), waiting: count(b.waiting), ...(money(b.spent) ? { spent: money(b.spent) } : {}), ...(b.unavailable ? { unavailable: true } : {}), ...(b.missing ? { missing: true } : {}),
       floors: (Array.isArray(b.floors) ? b.floors : []).slice(0, MAX_FLOORS).map(f => ({ id: id(f.id), level: Number.isInteger(f.level) ? f.level : null, name: str(f.name, 20),
         template: str(f.template, 12), tone: TONES.has(f.tone) ? f.tone : 'todo', steps: (Array.isArray(f.steps) ? f.steps : []).slice(0, MAX_STEPS).map(s => (STEP_STATES.has(s) ? s : 'todo')),
-        ...(count(f.more) ? { more: count(f.more) } : {}), now: str(f.now, 40), nowState: STEP_STATES.has(f.nowState) ? f.nowState : '',
+        ...(count(f.more) ? { more: count(f.more) } : {}), now: str(f.now, 40), nowState: STEP_STATES.has(f.nowState) ? f.nowState : '', ...(f.retrying === true ? { retrying: true } : {}),
         ...(f.who && typeof f.who === 'object' ? { who: { ai: str(f.who.ai, 20), ...(f.who.model ? { model: str(f.who.model, 40) } : {}), ...(f.who.effort ? { effort: str(f.who.effort, 12) } : {}) } } : {}) })),
       ...(count(b.moreFloors) ? { moreFloors: count(b.moreFloors) } : {}) };
     if (b.type === 'needs') return { type: 'needs', items: (Array.isArray(b.items) ? b.items : []).slice(0, MAX_NEEDS).map(i => ({ project: id(i.project), name: str(i.name, 40),

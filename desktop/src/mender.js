@@ -12,7 +12,7 @@ const KEEP_RUNS = 12, KEEP_REQUESTS = 60;
 const WRITING = new Set(['draft', 'experiment', 'code']);   // the stages that write, as against those that judge
 const MARK = /<<<MEND_JSON\s*([\s\S]*?)\s*MEND_JSON>>>/;
 // only the person can supply these: another try, by whichever AI, ends the same way
-const PERSON = /请先(?:在|连接|选|填|确认|点|写)|请重新选|需要另一家|还没有连上|需要连接另一家|没有开工授权|已经改派给别的/;
+const PERSON = /请先(?:在|连接|选|填|确认|点|写)|请重新选|需要另一家|还没有连上|需要连接另一家|没有开工授权|已经改派给别的|只回答「已暂停」/;
 
 // How many ways are left to try. `spent`: what the floor itself had an AI repair before it stopped (a crashed run is fixed twice there).
 const left = ({ cause, tried = [], spent = 0 }) => (cause === 'check' ? (tried.includes(REWRITE) ? 0 : 1)

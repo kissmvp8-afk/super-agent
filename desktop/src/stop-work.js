@@ -4,6 +4,7 @@
 //       等到真停住了才说「已停下」；SETTLE_MS 内没停住就照实说，停住以后再补一句。
 //       有训练在跑：别的先停，训练出一张卡问一次，点了才停；不点就让它跑完，跑完也停在那里（research.js resting）。
 //   resume(folder, { floor, request, kind })           放开并从停的那一步接着做；没说过「停下」、自己停着的也接上。
+//       angle：说了「同意按新角度继续」，等着的那张「换个角度」卡就当点了；note：这句话还带着别的要求，记给接着做的那件，正在跑的也记。
 //   状态：live(folder, id) 还有没有活在跑；standing(folder, floor) 给对话里的 AI 看的一句实话。
 // 两个都返回 { did, text }：did 为 false 时什么都没动。
 
@@ -15,8 +16,8 @@ const names = list => list.slice(0, 4).map(r => '「' + cut(r.text) + '」').joi
 // deps: held (HeldWork); requests(folder) -> open requests [{id,text}]; floorFor(folder,id); template(folder,id); building(); worker;
 // planning: { of(folder,id) -> [AbortController with .args], run(folder,id,args) }; office: { of(folder,id) -> steps, halt(folder,id) };
 // troubles() -> trouble-actions api; goOnBuild(folder,id) -> starts an approved request again; ask(options) -> showMessageBox;
-// tell(folder, floor, text): a line said later; changed(folder)
-function make({ held, requests, floorFor, template, building, worker, planning, office, troubles = () => null, goOnBuild, ask, tell, changed = () => {},
+// keep(folder, id, text): a sentence kept as the request's supplement; tell(folder, floor, text): a line said later; changed(folder)
+function make({ held, requests, floorFor, template, building, worker, planning, office, troubles = () => null, goOnBuild, ask, tell, keep = () => {}, changed = () => {},
   settleMs = SETTLE_MS, pollMs = 100, againMs = 10000, wait = ms => new Promise(done => setTimeout(done, ms)) }) {
   const trained = (folder, id) => template(folder, id) === 'research' && Boolean(building().research.training?.(id));
 
@@ -117,18 +118,28 @@ function make({ held, requests, floorFor, template, building, worker, planning, 
   }
   async function resume(folder, where = {}) {
     const all = await scope(folder, where);
-    const mine = all.filter(r => held.has(r.id) || idle(folder, r.id));
+    const asksAngle = all.filter(r => { const f = where.angle && template(folder, r.id) === 'survey' ? building().documents.get(r.id)?.field : null; return f?.status === 'asked' && f.verdict === 'pivot' && f.suggestion; });
+    const angled = asksAngle.length === 1 ? asksAngle[0] : null;   // with several asking, each on its own card
+    const mine = all.filter(r => held.has(r.id) || r === angled || idle(folder, r.id));
+    const running = mine.length ? [] : all.filter(r => going(folder, r.id));
+    if (running.length === 1 && where.note) {
+      keep(folder, running[0].id, where.note);
+      return { did: true, text: names(running) + '正在做，没有停着。你这句记下了，它从下一步起照着做。' };
+    }
+    if (running.length) return { did: false, text: names(running) + '正在做，没有停着，不用恢复。' + (where.note ? '这句是补给哪一条的，说一下名字我就记进去。' : '') };
     if (!mine.length) return { did: false, text: (where.floor ? '这一层' : '这个项目') + '现在没有停着的活；等你拿主意的，在它的卡片上选。' };
     const on = [], asks = [], failed = [];
     for (const r of mine) {
       const was = held.release(r.id), b = building(), kind = template(folder, r.id);
       try {
+        if (where.note) keep(folder, r.id, where.note);
         if (was?.plan) { planning.run(folder, r.id, was.plan); on.push(r); continue; }
         if (kind === 'research') {
           if (b.research.running(r.id) || !b.research.get(r.id)?.ask) { b.research.goOn(r.id); on.push(r); } else asks.push(r);
         } else if (DOC.has(kind)) {
           const d = b.documents.get(r.id);
-          if (d && ['asked'].includes(d.field?.status)) asks.push(r);
+          if (r === angled) { b.documents.answerField(folder, r.id, true); on.push(r); }
+          else if (d && ['asked'].includes(d.field?.status)) asks.push(r);
           else { b.documents.start(r.id); on.push(r); }
         } else if (await goOnBuild(folder, r.id)) on.push(r);
         else asks.push(r);

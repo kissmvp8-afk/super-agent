@@ -116,7 +116,8 @@ function stageMaterials(projectFolder, files, targetFolder) {
 
 async function formatNotesPrompt(folder, notes, vault = null) {
   if (!Array.isArray(notes) || !notes.length) return '';
-  const items = notes.slice(-8);
+  const { onlyStop, goOnNote } = require('./stop-words');
+  const items = notes.filter(n => n.files?.length || !onlyStop(n.note)).slice(-8);   // an old 「停下」 is not a note on the work
   const allFiles = [...new Set(items.flatMap(n => normalizeFiles(n.files)))];
   const excerpts = new Map();
   if (folder && allFiles.length) {
@@ -161,7 +162,7 @@ async function formatNotesPrompt(folder, notes, vault = null) {
     }
     if (parts.length) lines.push('- ' + parts.join('\n  '));
   }
-  return lines.length ? '\n\n用户补充的资料与说明：\n' + lines.join('\n') : '';
+  return lines.length ? '\n\n用户补充的资料与说明：\n' + lines.join('\n') + goOnNote(items.map(n => n.note || '').join('\n')) : '';
 }
 
 module.exports = { MATERIAL_DIR, MaterialError, cleanNoteText, normalizeFiles, importMaterial, stageMaterials, formatNotesPrompt };

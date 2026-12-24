@@ -30,9 +30,9 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
   const errors = [], shots = process.env.SUPER_AGENT_DESK_SHOTS;
   // the window goes behind another program and comes back, as the system would say it
   const main = event => app.evaluate(({ BrowserWindow }, event) => BrowserWindow.getAllWindows().find(w => /renderer\/index\.html$/.test(w.webContents.getURL())).emit(event), event);
-  const deskState = () => app.evaluate(({ BrowserWindow }) => {
+  const deskState = () => app.evaluate(({ BrowserWindow, screen }) => {
     const w = BrowserWindow.getAllWindows().find(w => /desk-isle\.html$/.test(w.webContents.getURL()));
-    return w ? { visible: w.isVisible(), focusable: w.isFocusable(), top: w.isAlwaysOnTop(), bounds: w.getBounds() } : null;
+    return w ? { visible: w.isVisible(), focusable: w.isFocusable(), top: w.isAlwaysOnTop(), bounds: w.getBounds(), workTop: screen.getDisplayMatching(w.getBounds()).workArea.y } : null;
   });
   const until = async (test, what) => { for (let i = 0; i < 80; i++) { const v = await deskState(); if (test(v)) return v; await new Promise(r => setTimeout(r, 100)); } throw new Error(what + '：' + JSON.stringify(await deskState())); };
   try {
@@ -56,6 +56,8 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
     assert.equal(small.focusable, false, 'it never takes the keyboard from the program in front');
     assert.equal(small.top, true);
     await desk.locator('.isle-live .k-curve').waitFor();
+    // close under the menu bar (2026-12-24), level with the buttons in the title bar of the program under it
+    assert.equal(small.bounds.y + await desk.locator('#isle').evaluate(e => e.offsetTop) - small.workTop, 6);
     assert.match(await desk.locator('.isle-live').innerText(), /0\.58/);
     assert.equal(await desk.locator('.isle-more').isVisible(), true, 'the second piece of work is a drop beside it');
     assert.equal(await desk.evaluate(() => typeof window.superAgent), 'undefined', "the app's own API is not there");

@@ -11,7 +11,7 @@ const PAGE = path.join(__dirname, 'renderer', 'desk-isle.html');
 const PAGE_URL = pathToFileURL(PAGE).href;
 const AWAY_MS = 700;        // switching past the window for a moment does not bring it out
 const ANSWER_MS = 20000;
-const WIDTH = 560, HEIGHT = 540, SMALL = 64, TOP = 6;
+const WIDTH = 560, HEIGHT = 540, SMALL = 64;   // the page leaves 6px above the capsule (desk-isle.css), for its glow and for the card to unfold in
 const words = (v, n) => String(v ?? '').slice(0, n);
 
 // Only what the capsule draws goes over to its page.
@@ -36,7 +36,7 @@ function register({ handle, send, getWindow, settings, electron: { BrowserWindow
     if (!alive()) return;
     const main = getWindow(), at = main && !main.isDestroyed() ? screen.getDisplayMatching(main.getBounds()) : screen.getPrimaryDisplay();
     const { x, y, width } = at.workArea;
-    desk.setBounds({ x: Math.round(x + (width - WIDTH) / 2), y: y + TOP, width: WIDTH, height: size === 'small' ? SMALL : HEIGHT });
+    desk.setBounds({ x: Math.round(x + (width - WIDTH) / 2), y, width: WIDTH, height: size === 'small' ? SMALL : HEIGHT });
   }
   function create() {
     ready = false;

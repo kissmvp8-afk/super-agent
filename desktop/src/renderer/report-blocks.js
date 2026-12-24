@@ -150,7 +150,7 @@
         li.append(go);
         if (f.now) {
           const now = el('div', 'rb-now is-' + (f.nowState || 'doing'));
-          now.append(el('span', 'rb-now-k', STATE_WORDS[f.nowState] || '在做'), el('span', 'rb-now-t', f.now));
+          now.append(el('span', 'rb-now-k', f.retrying ? '重试中' : STATE_WORDS[f.nowState] || '在做'), el('span', 'rb-now-t', f.now));
           const w = who(f.who);
           if (w) now.append(w);
           li.append(now);

@@ -7,7 +7,7 @@
   const MODES = ['all', 'brief', 'result'];
   const LABELS = { all: '全部', brief: '精简', result: '只看结果' };
   // what stays on the main line whatever the mode
-  const kept = e => !e || !e.floor || e.coord || e.run || e.ticket || e.joint || (e.said && (e.said.role === 'user' || e.said.report));
+  const kept = e => !e || !e.floor || e.coord || e.run || e.ticket || e.joint || (e.said && (e.said.role === 'user' || e.said.report || e.said.halt || e.said.landed));
   const isSaid = e => Boolean(e.said && e.said.role !== 'user');
   // entries: the room in order, as app.js builds it ({ coord } | { floor, said|handoff|backstage|ticket|joint }).
   // Returns the same entries, with folded runs replaced by { fold: { key, floor, entries, from, to, said, backstage, handoffs } }.

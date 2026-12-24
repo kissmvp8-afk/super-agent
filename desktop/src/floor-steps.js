@@ -517,7 +517,7 @@ function documentSteps(template, d, running) {
     if (d.status === 'done') return { title: '论文', steps: all.map((n, i) => Object.assign(line(n, 'done'), chapterFacts(p.sections[i]).length ? { facts: chapterFacts(p.sections[i]) } : {},
       runOf(p.sections[i]?.runInfo) ? { run: runOf(p.sections[i].runInfo) } : {},
       sectionTree(p.sections[i], 'done') ? { tree: sectionTree(p.sections[i], 'done') } : {})) };
-    const now = d.status === 'waiting' ? (p.sections[p.index]?.proof?.decision === 'REVIEW' ? 'wait' : 'stuck') : busy ? 'doing' : 'todo';
+    const now = d.status === 'waiting' ? (p.sections[p.index]?.proof?.decision === 'REVIEW' ? 'wait' : d.waitingForTicket ? 'doing' : 'stuck') : busy ? 'doing' : 'todo';
     // Chapters are written side by side (paper-work.js writeChapters): each line shows its own chapter, not just its place.
     // While they run, the first chapter still to do may be one that waits (a summary waits for the others): lead with one being written.
     const writing = new Set(busy && Array.isArray(p.active) ? p.active : []);
@@ -548,7 +548,7 @@ function documentSteps(template, d, running) {
   }
   if (d.status === 'done') return { title: template === 'writing' ? '写作' : '调研', steps: names.map((n, i) => Object.assign(line(n, 'done'), documentFacts(d, i).length ? { facts: documentFacts(d, i) } : {})) };
   const at = d.step === 'publish' ? 2 : d.step === 'review' ? 1 : 0;
-  const now = d.status === 'waiting' ? (d.waitingForTicket ? 'wait' : 'stuck') : busy ? 'doing' : 'todo';
+  const now = d.status === 'waiting' ? (d.waitingForTicket ? 'doing' : 'stuck') : busy ? 'doing' : 'todo';
   const steps = walk(names, at, now);
   if (at === 0 && d.drafts > 0) steps[0].name += '（第 ' + (d.drafts + 1) + ' 稿）';
   const loopOf = d2 => {   // 复核往返: each draft the reviewer sent back, then where the last one stands
@@ -667,13 +667,14 @@ function current(rooms) {
 const base = name => String(name).split(' · ')[0].replace(/（[^）]*）$/, '').trim();
 
 // One sentence over the list, in the voice of the floor: what comes first and after, or what it is on now and what is next.
-function lead(steps) {
+function lead(steps, waits = false) {
   const i = steps.findIndex(s => s.state !== 'done');
   if (i < 0) return '全部做完了。';
   const s = steps[i], next = steps.slice(i + 1).find(x => x.state !== 'done');
   const then = next ? base(next.name) : '';
   if (s.state === 'wait') return '等你处理「' + base(s.name) + '」' + (then ? '，之后接着' + then : '') + '。';
   if (s.state === 'stuck') return '「' + base(s.name) + '」卡住了，需要你看一下。';
+  if (s.state === 'doing' && waits) return '在等要用的资料，拿到就接着' + base(s.name) + '。';
   if (s.state === 'doing' && s.trouble) return s.trouble.head + (s.trouble.mending ? '，AI 在修。' : '，我在自己再试。');
   if (s.state === 'doing') return '正在' + base(s.name) + (then ? '，接下来' + then : '') + '。';
   return (i === 0 ? '还没开始：先' : '暂停在这里：下一步') + base(s.name) + (then ? '，再' + then : '') + '。';
@@ -752,7 +753,7 @@ function annotate(template, steps, room) {
     const m = /^(module|chapter):(\d+)$/.exec(st.part);
     st.value = m ? (m[1] === 'module' ? '模块' + (Number(m[2]) + 1) : '第' + (Number(m[2]) + 1) + '章') : base(st.name);   // what /model takes
     parts.push({ part: st.part, value: st.value,
-      title: (m?.[1] === 'chapter' ? '第 ' + (Number(m[2]) + 1) + ' 章' + base(st.name).replace(/^写/, '') : base(st.name).replace(/^做/, '')).slice(0, 40), note: [STATE_WORD[st.state] || '', mine].filter(Boolean).join(' · '), ...(m ? { check: true } : {}) });
+      title: (m?.[1] === 'chapter' ? '第 ' + (Number(m[2]) + 1) + ' 章' + base(st.name).replace(/^写/, '') : base(st.name).replace(/^做/, '')).slice(0, 40), note: [st.state === 'doing' && st.trouble?.quiet ? '重试中' : STATE_WORD[st.state] || '', mine].filter(Boolean).join(' · '), ...(m ? { check: true } : {}) });
   }
   // modules of an outline not started yet (or still waiting for the OK): nameable before the work begins
   const v = room.view;
@@ -1376,6 +1377,15 @@ function mergeActivityLive(template, steps, room, machine = null) {
   }
 }
 
+// How the request in hand stands when nothing waits for you, one answer for everywhere that says it in a word (board-feed.js STANDING)
+function standingOf(template, room, steps, trouble) {
+  if (room.paused || (template === 'research' && room.research?.status === 'stopped')) return 'paused';
+  if (room.running) return 'work';
+  if (trouble?.quiet) return 'retry';
+  if ((room.document || room.research)?.waitingForTicket) return 'ticket';
+  return steps.some(s => s.state !== 'todo') ? 'rest' : 'todo';
+}
+
 function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.now(), maxParallel = null, machineOf = null, throttled = null, adjustments = null, troubleOf = () => null }) {
   let out = null;
   if (template === 'ops' && r) out = { request: null, ...routine(r) };
@@ -1428,6 +1438,7 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       request: room.id,
       title: (out.title || (text.length > 24 ? text.slice(0, 23) + '…' : text)) + (room.paused && !/（已暂停）$/.test(out.title || '') ? '（已暂停）' : ''),
       ...(room.paused || (template === 'research' && room.research?.status === 'stopped') ? { paused: true } : {}),
+      standing: standingOf(template, room, out.steps, troubleOf(room.id)),
       steps: out.steps,
       ...(room.swarm ? { swarm: room.swarm } : {}),
       ...(sv ? { swarmView: sv } : {}),
@@ -1440,7 +1451,7 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       ...(spent ? { cost: spent } : {}),
     };
   }
-  out.lead = lead(out.steps).replace(/^还没开始：先/, out.paused ? '暂停在这里：下一步' : '$&');
+  out.lead = lead(out.steps, out.standing === 'ticket').replace(/^还没开始：先/, out.paused ? '暂停在这里：下一步' : '$&');
   return key ? track(String(key), out, now) : out;
 }
 
