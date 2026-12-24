@@ -61,6 +61,14 @@ async function main() {
     assert.match(seen.git, /^git version 2\./);
     assert.ok(seen.bash && fs.existsSync(seen.bash), 'Git Bash for Claude Code');
     assert.ok(seen.prefix.startsWith(path.join(work, 'user-data')), 'AI programs install into the app\'s own folder');
+    // papers are read by the reader inside the package, Chinese character maps included; nothing else is installed
+    const papers = ['braking-units.pdf', 'chinese-font.pdf'].map(f => fs.readFileSync(path.join(__dirname, 'fixtures', f)).toString('base64'));
+    const texts = await app.evaluate(({ app: electronApp }, files) => {
+      const { pdfText } = process.mainModule.require(electronApp.getAppPath() + '/src/public-document.js');
+      return Promise.all(files.map(f => pdfText(Buffer.from(f, 'base64'))));
+    }, papers);
+    assert.match(texts[0], /0\.45 m/);
+    assert.match(texts[1], /制动距离/);
     // the Python backend works: a request goes in and comes back
     await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
     const choose = page.locator('#projects-choose');

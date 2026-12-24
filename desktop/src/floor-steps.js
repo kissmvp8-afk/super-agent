@@ -21,6 +21,7 @@
 const { STEP_WORDS } = require('./research');
 const { swarmView } = require('./swarm-view');
 const { clause } = require('./text-cut');
+const { unreadWords } = require('./public-document');
 
 const ROUND = ['change', 'review', 'run', 'analyze', 'critique'];
 // A room whose data is collected by hand (research-records.js): the person enters each batch, then the same conclusion and critique.
@@ -445,6 +446,9 @@ function fieldLines(d) {
   }
   if (f.status === 'failed') return [line('读最新论文', 'stuck'), line('判断值不值得做', 'todo')];
   const read = line('读最新论文 · 读了 ' + (f.read ?? f.papers ?? 0) + ' 篇（全文 ' + (f.fulltext || 0) + ' 篇）', 'done');
+  // why some were read from the abstract only, or not at all
+  const unread = fact('没读到原文', unreadWords(f.unread));
+  if (unread) read.facts = [unread];
   const judge = f.status === 'asked'
     ? line('判断值不值得做 · ' + (f.thin ? '没读到论文，证据不足' : VERDICT[f.verdict] || '') + '，等你决定', 'wait')
     : f.status === 'stopped'

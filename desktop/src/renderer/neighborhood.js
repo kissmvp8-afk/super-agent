@@ -48,6 +48,7 @@ window.Neighborhood = (() => {
             try {
               const res = await window.superAgent.importFloorMaterial({ project: it.project });
               if (!res || res.canceled || !res.relPath) { busy(false); return; }
+              if (res.note) window.Isle.say(document.getElementById('isle'), res.note);
               await onDecide(it, { approve: true, files: [res.relPath], detail: say.value });
             } catch { busy(false); }
           });
