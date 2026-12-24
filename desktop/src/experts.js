@@ -114,6 +114,9 @@ function selectKnowledge(items = [], goal = '', limit = 6) {
   return [...chosen.map(row => row.item), ...items.slice(-pinnedCount)];
 }
 function measured(rule, d) {
+  // a survey whose lookups are used up lists what it could not back as 待核实 (documents.js openPoint) and may cite nothing
+  if (d.unsourced === true && rule === 'options') return d.options >= 2;
+  if (d.unsourced === true && rule === 'sources') return d.independent === true;
   switch (rule) {
     case 'options':
       return d.options >= 2 && d.sources?.length > 0;

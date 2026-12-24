@@ -4185,6 +4185,15 @@ function registerActions() {
     },
     changed: folder => { send('floors:changed', { folder }); send('coordinator:changed', { folder }); tellPhone('work', null); },
   });
+  // 停着的活为什么停、缺什么，给总管和各层的 AI 看
+  const stopReasons = require('./stop-reasons').make({
+    requests: async folder => openForRouting(folder, await callIn(folder, 'request.list', { all: true })), live: stopWork.live, held: id => heldWork.has(id),
+    floorOf: (folder, id) => { const at = floorFor(folder, id); return realFloor(folder, at) || { id: at, name: '', template: 'build' }; },
+    documentOf: id => building.documents.peek(id), researchOf: id => building.research.peek(id), troubleOf: id => troubles?.of(id) || null,
+    ticketsOf: (folder, id) => building.tickets.all(folder).filter(t => t.source === id),
+    workOf: (folder, request) => callIn(folder, 'work.state', { request }),
+    clean: text => require('./redaction').scrubText(require('./stop-reasons').hidePaths(text))?.text || '',
+  });
   // 并行过程卡上的「停下」「接着做」：和说一句是同一件事
   const oneRequest = async (request, act, folder = projectInfo()?.folder) => {
     if (!folder) throw new Error('请先选择一个项目文件夹');
@@ -4241,12 +4250,18 @@ function registerActions() {
     return stopReply(project, said, floor, (await stopWork.stop(folder, where)).text);
   }
   // What the AI answering decided about stopping, done by the app; and an answer that only says it stopped is never left standing.
-  async function stopDecision(folder, said, decision, floor, open) {
+  // why: stop-reasons.js 的那一段，有停着的活才有。问的是「为什么停了」时，AI 照它答的话留着，不换成一句「现在没有活在跑」。
+  async function stopDecision(folder, said, decision, floor, open, why = '') {
     if (!decision || decision.stopped) return decision;
     const target = open.some(r => r.id === decision.targetRequestId) ? decision.targetRequestId : null, where = { floor, request: target };
     const done = text => ({ ...decision, action: 'answer', reply: text, choice: null, stopped: true });
     if (decision.action === 'stop' && stopWords.mentionsStop(said) && !stopWords.asksStopped(said)) return done((await stopWork.stop(folder, where)).text);
     if (decision.action === 'resume' && /继续|恢复|接着|重新|开始|go on|resume/i.test(said)) return done((await stopWork.resume(folder, { ...where, angle: stopWords.goesOn(said)?.angle, note: stopWords.hear(said) ? null : said })).text);
+    const asks = coordinator.mayBeAsking(said) && !stopWords.asksStopped(said) && !coordinator.isPoliteRequest(said);   // 「停了吗」 is told what is so, below
+    // 「你想办法解决吧」: no word for going on in it, and the AI that read why it stopped decided to
+    if (decision.action === 'resume' && why && target && !asks && !heldWork.has(target)) return done((await stopWork.resume(folder, where)).text);
+    if (why && asks && decision.reply && ['answer', 'stop', 'resume'].includes(decision.action) && !(await stopWork.going(folder, floor)))
+      return { ...decision, action: 'answer', stopped: true, ...(decision.action === 'resume' ? { reply: decision.reply + '\n（还没有接着做。要我动手，说一声「继续」。）' } : {}) };
     if (['stop', 'resume'].includes(decision.action)) return done(await stopWork.standing(folder, floor));   // a question, not an order
     if (decision.action === 'route_existing' && stopWords.mentionsStop(said) && !stopWords.asksStopped(said) && stopWords.onlyStop(decision.instruction)) return done((await stopWork.stop(folder, where)).text);   // 「用户要求暂停」 is not something to add to it
     if (decision.action !== 'answer' || !stopWords.mentionsStop(said) || !stopWords.claimsStopped(decision.reply)) return decision;
@@ -4968,7 +4983,9 @@ function registerActions() {
     const avail = agents();
     const turnRoute = coordinator.classifyCoordinatorTurn(cleanText, { hasImages: Boolean(attachmentKey && attachments.hasImages(attachmentKey)), turns: pState.messages.length });
     const routeOpts = { tier: turnRoute.tier, preferFast: turnRoute.tier !== 'deep', vision: turnRoute.vision };
-    const job = !attachmentKey && coordinator.statusQueryScope(cleanText) === 'project' ? null
+    // something has stopped: 「卡在哪了」 is answered by the AI that is shown why, not by counting requests
+    const stopped = await stopReasons.text(project.folder).catch(() => '');
+    const job = !attachmentKey && !stopped && coordinator.statusQueryScope(cleanText) === 'project' ? null
       : coordinatorJobFor(project.folder, [], routeOpts);
     // Standing in for Gemini (not connected, or its quota nearly used up): said once per project and reason while the app runs.
     if (job && job.switched && standInTold.get(project.folder) !== job.switched) {
@@ -4999,7 +5016,7 @@ function registerActions() {
           rollingContext,
           userMessage: cleanText,
           proposeFirst: pState.pacing.proposeFirst,
-        }) + '\n软件查到的实情：' + await stopWork.standing(project.folder) + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
+        }) + '\n软件查到的实情：' + await stopWork.standing(project.folder) + (stopped ? '\n' + stopped : '') + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
         // One run per message. When this AI cannot answer, the next coordinator answers the same message (replyWithRelay), and the person is told who did.
         doing.say('在想怎么回你');
         const got = await replyWithRelay(job, failed => coordinatorJobFor(project.folder, [failed], routeOpts), async j => {
@@ -5021,8 +5038,9 @@ function registerActions() {
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
     if (!decision) {
       decision = coordinator.heuristicTriage({ text: cleanText, overview, proposeFirst: pState.pacing.proposeFirst });
+      if (stopped && decision.action === 'answer') decision.reply += '\n停着的：\n' + await stopReasons.plain(project.folder);
     }
-    decision = await stopDecision(project.folder, cleanText, decision, floor, requests);
+    decision = await stopDecision(project.folder, cleanText, decision, floor, requests, stopped);
     // A pure question or a bare 「继续」 is answered, never written down as a new task; polite requests ("能不能帮我把按钮改成蓝色？")
     // are allowed through when the coordinator AI decides create_request.
     if (decision.action === 'create_request' && coordinator.onlyAsks(cleanText)) {
@@ -5179,11 +5197,12 @@ function registerActions() {
     }
     doing.say('正在看这一层的进度');
     const view = projectBrief(folder, before.map(item => ({ ...item, pr: prState(item.id) }))).floors.find(x => x.id === f.id) || null;
+    const stopped = await stopReasons.text(folder, { floor: f.id }).catch(() => '');
     let job = null, decision = null;
     try { job = building.offices.job(floorTalk.leadKind(f.template), serverless(cleanText)); } catch { job = null; }
     if (job) {
       doing.say('正在请这一层的 AI 回你');
-      const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, standing: '软件查到的实情：' + await stopWork.standing(folder, f.id), userMessage: cleanText, roomLog: projectStore.roomLog, folder });
+      const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, standing: '软件查到的实情：' + await stopWork.standing(folder, f.id), stopped, userMessage: cleanText, roomLog: projectStore.roomLog, folder });
       const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
         const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话', serverTalk: cleanText,
           ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: CHAT_MS, silence: 90000 });
@@ -5199,14 +5218,14 @@ function registerActions() {
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
     const who = job ? (providers.PROVIDERS.find(x => x.id === job.provider) || { name: job.provider }).name : '';
     const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText, attachmentKey });
-    decision = await stopDecision(folder, cleanText, decision, f.id, open);
+    decision = await stopDecision(folder, cleanText, decision, f.id, open, stopped);
     // A pure question or a bare 「继续」 said on a floor is only answered; polite actionable requests are allowed through.
     if (decision && (decision.action === 'create_request' || decision.action === 'route_existing')
         && coordinator.onlyAsks(cleanText)) {
       const claims = /已(?:经)?(?:补进|补充|记下|记进|新建|新开|创建|加进|另起)/.test(decision.reply || '');
       decision = { ...decision, action: 'answer', reply: decision.reply && !claims ? decision.reply : floorTalk.plainStatus(view) };
     }
-    let created = null, request = null, landed = null, reply = decision ? decision.reply : floorTalk.plainStatus(view);
+    let created = null, request = null, landed = null, reply = decision ? decision.reply : floorTalk.plainStatus(view) + (stopped ? '\n' + await stopReasons.plain(folder, { floor: f.id }) : '');
     if (decision?.action === 'create_request') {
       created = await submitRequest(folder, decision.requestText || cleanText, images, f.id, cleanText, null, decision.mode === 'fast' ? 'fast' : 'plan');
       request = created.id;

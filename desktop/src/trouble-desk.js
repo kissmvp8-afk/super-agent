@@ -37,6 +37,7 @@ class TroubleDesk {
       const kept = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (kept && typeof kept === 'object' && !Array.isArray(kept)) for (const [k, r] of Object.entries(kept)) if (r && typeof r.request === 'string' && typeof r.message === 'string') this.data[k] = r;
     } catch { /* none kept yet */ }
+    this.cut = new Set(Object.values(this.data).filter(r => r.running));   // the app closed in the middle of these
   }
 
   save() {
@@ -77,12 +78,13 @@ class TroubleDesk {
   }
   stop(key) { const t = this.timers.get(key); if (t !== undefined) this.clearTimer(t); this.timers.delete(key); }
 
-  // the app has started again: what was arranged goes on (what is overdue shortly after, one by one, not all at once)
+  // the app has started again: what was arranged goes on (what is overdue shortly after, one by one, not all at once). Called a while
+  // after the start: what got stuck since then has its own timer or is being tried, and is left alone.
   resume() {
     let i = 0;
     for (const rec of Object.values(this.data)) {
-      if (rec.running) { delete this.data[rec.key]; continue; }   // the app closed in the middle of it: it says so again if it is stuck
-      if (rec.at) this.arm(rec, 15e3 + 5e3 * i++);
+      if (this.cut.has(rec)) { delete this.data[rec.key]; continue; }   // it says so again if it is stuck
+      if (rec.at && !this.timers.has(rec.key)) this.arm(rec, 15e3 + 5e3 * i++);
     }
   }
 

@@ -175,6 +175,7 @@
         const pick = button('导入本地资料（PDF/文档/数据）', 'link', async () => {
           try {
             const res = await api.importFloorMaterial();
+            if (res?.note) window.Isle.say(document.getElementById('isle'), res.note);
             if (res && !res.canceled && res.relPath && !supplyDraft.files.includes(res.relPath)) {
               supplyDraft.files.push(res.relPath);
               drawChips();

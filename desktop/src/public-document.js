@@ -1,6 +1,7 @@
 'use strict';
 const https = require('node:https');
 const dns = require('node:dns').promises;
+const path = require('node:path');
 const { execFile } = require('node:child_process');
 const MAX_PDF = 24 * 1024 * 1024;
 
@@ -26,21 +27,46 @@ function smartSliceDocument(rawText, limit = 18000) {
   return parts.join('').slice(0, limit);
 }
 
-// Extract text with its font mapping. An unreadable PDF must not become a source of scientific measurements.
-function pdfText(bytes, limit = 18000) {
-  if (bytes.length > MAX_PDF || bytes.subarray(0, 5).toString() !== '%PDF-') return Promise.resolve('');
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      'pdftotext',
-      ['-f', '1', '-l', '30', '-enc', 'UTF-8', '-', '-'],
-      { timeout: 10000, maxBuffer: 2 * 1024 * 1024, windowsHide: true },
+// Why a paper's own text was not read. error.unread and a note's `unread` carry the key; people see the words.
+const UNREAD = Object.freeze({
+  scan: '是扫描件，里面只有图片没有文字',
+  locked: '有密码锁着',
+  broken: '文件坏了，打不开',
+  big: '太大，没在限定时间内读完',
+  net: '网站没给出原文',
+  tool: '没读成：软件自带的 PDF 读取组件坏了，重新安装软件就好',
+});
+const unreadError = (why, detail) => Object.assign(new Error('这份 PDF ' + UNREAD[why]), { unread: why, ...(detail ? { detail } : {}) });
+// { scan: 2, net: 1 } -> 「2 篇是扫描件…，1 篇网站没给出原文」
+const unreadCounts = notes => notes.reduce((n, x) => (Object.hasOwn(UNREAD, x?.unread || '') ? { ...n, [x.unread]: (n[x.unread] || 0) + 1 } : n), {});
+const unreadWords = counts => Object.keys(UNREAD).filter(k => counts?.[k] > 0).map(k => counts[k] + ' 篇' + UNREAD[k]).join('；');
+
+// The text of a PDF, read by the reader the app carries (pdf-reader.js) in a process of its own, a few at a time.
+// '' means there is no text in it (a scan). An unreadable PDF rejects: it must not become a source of scientific measurements.
+const READERS = 3, READ_MS = 45000;
+let reading = 0;
+const queue = [];
+async function pdfText(bytes, limit = 18000) {
+  if (bytes.length > MAX_PDF) throw unreadError('big');
+  // A few bytes may come before the header, as every PDF viewer allows.
+  if (!bytes.subarray(0, 1024).includes('%PDF-')) throw unreadError('broken');
+  if (reading >= READERS) await new Promise(go => queue.push(go));
+  else reading++;
+  let out;
+  try { out = await runReader(bytes); }
+  finally { if (queue.length) queue.shift()(); else reading--; }
+  if (out.error) throw unreadError(out.error, out.detail);
+  return out.text.trim() ? smartSliceDocument(out.text, limit) : '';
+}
+function runReader(bytes) {
+  return new Promise(resolve => {
+    // In the app process.execPath is the app itself; ELECTRON_RUN_AS_NODE makes this copy plain Node.
+    const child = execFile(process.execPath, [path.join(__dirname, 'pdf-reader.js')],
+      { timeout: READ_MS, maxBuffer: 32 * 1024 * 1024, windowsHide: true, env: { ...process.env, NODE_OPTIONS: '', ELECTRON_RUN_AS_NODE: '1' } },
       (err, out) => {
-        if (!err && out && out.trim()) return resolve(smartSliceDocument(out, limit));
-        if (err?.code === 'ENOENT') return reject(new Error('读取 PDF 原文需要 Poppler 的 pdftotext'));
-        if (err) return reject(new Error('这份 PDF 的正文未能可靠读取，请补充可读的原文或摘要'));
-        return resolve('');
-      },
-    );
+        try { return resolve(JSON.parse(out)); } catch { /* it ended before answering */ }
+        resolve({ error: err?.killed ? 'big' : typeof err?.code === 'string' ? 'tool' : 'broken', detail: String(err?.message || '').slice(0, 300) });
+      });
     child.stdin.on('error', () => {});
     child.stdin.end(bytes);
   });
@@ -117,7 +143,7 @@ function readOfficial(address, redirects = 0, full = false, signal) {
         const chunks = [];
         res.on('data', (buf) => {
           bytes += buf.length;
-          if (bytes > (pdf || full ? MAX_PDF : 1024 * 1024)) req.destroy(new Error('文档过大，请选择具体的文档页'));
+          if (bytes > (pdf || full ? MAX_PDF : 1024 * 1024)) req.destroy(Object.assign(new Error('文档过大，请选择具体的文档页'), { unread: 'big' }));
           else chunks.push(buf);
         });
         res.on('error', reject);
@@ -155,4 +181,4 @@ async function readGithubCopy(source, full, signal, page) {
   }
   return readOfficial(page, 1, full, signal);
 }
-module.exports = { readOfficial, pdfText, smartSliceDocument, MAX_PDF };
+module.exports = { readOfficial, pdfText, UNREAD, unreadCounts, unreadWords, smartSliceDocument, MAX_PDF };

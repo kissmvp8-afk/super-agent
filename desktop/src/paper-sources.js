@@ -9,7 +9,7 @@ const clean = (text) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-async function localNote(label, roots) {
+async function localNote(label, roots, failed = () => {}) {
   const name = label.trim().replace(/^\[\[([^\]]+)\]\]$/, '$1');
   // Only a cited text note under the project or its chosen vault can be read.
   const parts = name.split('/');
@@ -27,12 +27,14 @@ async function localNote(label, roots) {
           continue;
         }
         if (st.isFile() && st.size <= 1024 * 1024) return clean(fs.readFileSync(file, 'utf8')).slice(0, 16000);
-      } catch {
+      } catch (error) {
+        if (/\.pdf$/i.test(basename) && !error?.code) failed(error);   // the file is there and its text could not be read
         /* disconnected vault or an unavailable citation */
       }
     }
   return '';
 }
+// data.why, when given, is filled with what went wrong for each source that has no text ({ S1: '…' }).
 async function resolveSources(data, roots, remote = readOfficial) {
   const texts = {};
   const pending = [...data.sources.entries()].filter(([i]) => !data.texts?.['S' + (i + 1)]);
@@ -41,13 +43,15 @@ async function resolveSources(data, roots, remote = readOfficial) {
       const [i, label] = pending.shift();
       const id = 'S' + (i + 1),
         link = require('./source-link').linkIn(label);
+      const failed = error => { if (data.why) data.why[id] = String(error?.message || error).slice(0, 300); };
       try {
-        const content = (await localNote(label, roots)) || (link?.startsWith('https://') && remote ? await remote(link) : '');
+        const content = (await localNote(label, roots, failed)) || (link?.startsWith('https://') && remote ? await remote(link) : '');
         if (content) {
           const filtered = scrubText(content);
           if (filtered?.text && !blockingKinds(filtered.text).length) texts[id] = clean(filtered.text).slice(0, 16000);
         }
-      } catch {
+      } catch (error) {
+        failed(error);
         /* a citation without readable evidence cannot pass chapter review */
       }
     }

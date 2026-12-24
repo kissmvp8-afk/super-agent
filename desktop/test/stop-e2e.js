@@ -20,6 +20,7 @@ function fakes(bin, pids) {
 if [ "$1" = "--version" ]; then echo "9.9.9 (${name === 'claude' ? 'Claude Code' : 'codex-cli'}, fake)"; exit 0; fi
 input=$(cat)
 case "$input" in
+  *补不到甲论文的原文*COORD_JSON*|*COORD_JSON*补不到甲论文的原文*) printf '%s\\n' '<<<REPLY' '调研已经停下了：甲论文是 PDF，读不到正文。' 'REPLY>>>' '<<<COORD_JSON' '${COORD}' 'COORD_JSON>>>'; exit 0 ;;
   *COORD_JSON*) printf '%s\\n' '<<<REPLY' '收到，已暂停，保留当前进度，等你通知再继续。' 'REPLY>>>' '<<<COORD_JSON' '${COORD}' 'COORD_JSON>>>'; exit 0 ;;
 esac
 echo $$ >> '${pids}'
@@ -135,6 +136,24 @@ async function main() {
     await say(at + ' 停下');
     await until('stopped', async () => /^已停下：/.test(await lastWords()));
     assert.deepEqual(running(), []);
+    // 7. it stopped on an error (2026-12-24: 「调研为什么停了」 was answered with 「记录里没写具体原因」): the AI is shown the reason, by the
+    // 总管 as well as on the floor, and its answer is not replaced by 「现在没有活在跑」
+    await app.close();
+    const docs = path.join(userData, 'documents'), file = fs.readdirSync(docs, { recursive: true }).map(f => path.join(docs, f)).find(f => f.endsWith('.json') && /"template":\s*"survey"/.test(fs.readFileSync(f, 'utf8')));
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), status: 'waiting', error: '已连续补查 6 个问题，仍补不到甲论文的原文' }));
+    fs.rmSync(path.join(userData, 'held-work.json'), { force: true });
+    app = await launch();
+    page = await app.firstWindow();
+    page.on('pageerror', e => errors.push(e.message));
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await open();
+    for (const text of ['调研为什么停了，缺什么？', '卡在哪了？']) {
+      const got = await page.evaluate(t => window.superAgent.sendCoordinator(t), text);
+      assert.match(got.reply.text, /^调研已经停下了：甲论文是 PDF/, text);
+    }
+    await say(at + ' 怎么停了？');
+    await until('the floor tells why too', async () => /甲论文是 PDF/.test(await lastWords()));
+    await shot('5-why');
     assert.deepEqual(errors, []);
     console.log('stop e2e ok');
   } catch (error) {
