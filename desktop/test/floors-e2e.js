@@ -527,6 +527,21 @@ async function main() {
       await app.evaluate(({dialog}, folder) => {
         dialog.showOpenDialog = async () => ({canceled:false, filePaths:[folder]});
       }, proProject);
+      // a reading of the list begun before the sentence below is sent answers after it: the request must stay on screen
+      await app.evaluate(({ipcMain}) => {
+        const handlers = ipcMain._invokeHandlers, list = handlers.get('requests:list');
+        let empty = 0;
+        globalThis.lateLists = 0;
+        handlers.set('requests:list', async (...args) => {
+          const items = await list(...args);
+          if (!items.length && ++empty > 1) {
+            globalThis.lateLists++;
+            await new Promise(resolve => setTimeout(resolve, 5000));
+            globalThis.lateLists--;
+          }
+          return items;
+        });
+      });
       await page.evaluate(() => window.superAgent.chooseProject());
       await page.reload();
       await page.locator('#projects-list').getByText('专业开发',{exact:true}).click();
@@ -534,6 +549,9 @@ async function main() {
       await page.locator('#input').fill(goal);
       await page.locator('#send').click();
       await page.locator('.message').filter({hasText:goal}).waitFor();
+      while (await app.evaluate(() => globalThis.lateLists)) await page.waitForTimeout(200);
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator('.message').filter({hasText:goal}).count(), 1, 'an older reading of the list does not take the new request away');
       const request = await page.evaluate(async text => (await window.superAgent.listRequests()).find(r => r.text === text).id, goal);
       await page.getByRole('button',{name:'打开专业模式',exact:true}).filter({visible:true}).click();
       await page.evaluate(id => window.superAgent.runPlanner(id,'draft',''),request);
