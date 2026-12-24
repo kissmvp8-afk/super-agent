@@ -990,6 +990,7 @@ async function runAI(id, prompt, options = {}) {
   } catch (error) {
     if (/需要重新登录/.test(String(error?.message || ''))) signedOut.set(id, { request: options.request || options.activity?.request || null, told: signedOut.get(id)?.told || false });
     mender?.ran(options, { provider: id, error });
+    if (error && typeof error === 'object') error.actualProvider = id;   // as on a result: who really ran (/model may have changed it)
     throw error;
   }
 }
