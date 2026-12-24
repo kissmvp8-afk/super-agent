@@ -138,23 +138,32 @@
 }
 #project-hub .hub-msg.drafting > .hub-msg-text:empty::before { content: '正在斟酌…'; font-family: var(--font-serif); }
 
-/* 复制 · 钉到白板 · 单聊 under what was said; they float up as a quiet pill tray when you point at it (always there for the keyboard) */
-.msg-acts { display: inline-flex; align-items: center; gap: 2px; margin: 6px 0 0 -4px; padding: 2px; border-radius: var(--r-pill);
+/* 复制 · 钉到白板 · 单聊 under what was said, as icons; they float up as a quiet pill tray when you point at it (always there for the keyboard) */
+.msg-acts { display: inline-flex; width: fit-content; justify-self: start; align-self: flex-start; align-items: center; gap: 2px; margin: 6px 0 0 -4px; padding: 2px; border-radius: var(--r-pill);
   background: var(--glass-strong); box-shadow: var(--rim), inset 0 0 0 1px color-mix(in srgb, var(--line) 78%, transparent), var(--shadow-1);
   opacity: 0; translate: 0 5px;
   transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-base) var(--ease-spring); }
 .hub-msg.has-ava:hover > .msg-acts, .msg-acts:focus-within { opacity: 1; translate: 0 0; }
 @media (hover: none) { .msg-acts { opacity: .72; translate: 0 0; } }
 .msg-acts .msg-act, .msg-acts .room-pin {
-  position: static; width: auto; height: 24px; padding: 0 9px; border: 0; border-radius: var(--r-pill); background: transparent; cursor: pointer;
-  display: inline-flex; align-items: center; opacity: 1; scale: 1;
-  font-family: var(--font-sans); font-size: var(--fs-xs); color: var(--muted);
+  position: static; width: 30px; height: 26px; padding: 0; border: 0; border-radius: var(--r-pill); background: transparent; cursor: pointer;
+  display: inline-grid; place-items: center; opacity: 1; scale: 1; box-shadow: none; color: var(--muted);
   transition: color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease-spring);
 }
 .msg-acts .msg-act:hover, .msg-acts .room-pin:hover { color: var(--text); background: color-mix(in srgb, var(--soft) 85%, transparent); scale: 1; }
 .msg-acts .msg-act:active, .msg-acts .room-pin:active { scale: .93; }
 .msg-acts .msg-act.done, .msg-acts .room-pin.done { color: color-mix(in srgb, var(--gold) 70%, var(--text)); opacity: 1; }
+.msg-acts .msg-act.failed { color: var(--danger); }
 .hub-msg.asks > .msg-acts { margin-left: 0; }
+/* what happened shows on the icon itself: 复制 gives way to a tick or a cross; the pin leans until it is on the 白板, then stands up filled */
+.msg-acts .ico { grid-area: 1 / 1; width: 16px; height: 16px;
+  transition: opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring), rotate var(--motion-base) var(--ease-spring),
+    translate var(--motion-base) var(--ease-spring), fill-opacity var(--motion-base) var(--ease); }
+.msg-copy .is-ok, .msg-copy .is-no, .msg-copy:is(.done, .failed) .ico:first-child { opacity: 0; scale: .4; }
+.msg-copy.done .is-ok, .msg-copy.failed .is-no { opacity: 1; scale: 1; stroke-width: 2.1; }
+.msg-acts .room-pin .ico { rotate: 38deg; fill: currentColor; fill-opacity: 0; }
+.msg-acts .room-pin:hover .ico { rotate: 20deg; translate: 0 -1px; }
+.msg-acts .room-pin.done .ico { rotate: 0deg; translate: 0 1px; fill-opacity: 1; }
 
 /* ---------- an empty room ---------- */
 #chat > .chat-scroll > .empty {
@@ -228,9 +237,6 @@ main.staged > #chat { --empty-lift: 24vh; }
     translate var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease); }
 .composer-tools .chat-file-add:hover, .composer-tool:hover, .empty-say:hover { translate: 0 -1px; }
 .composer-tools .chat-file-add:active, .composer-tool:active, .empty-say:active, .msg-acts .msg-act:active, .msg-acts .room-pin:active { scale: .94; translate: 0 0; }
-/* 已复制 / 钉上了: the word settles in gold */
-.msg-acts .msg-act.done, .msg-acts .room-pin.done { animation: act-done var(--motion-base) var(--ease-spring); }
-@keyframes act-done { from { scale: .85; } }
 
 /* the 「正在…」 line by the box opens and closes its own height instead of jumping */
 #chat #composer #composer-doing { interpolate-size: allow-keywords; overflow: hidden;
