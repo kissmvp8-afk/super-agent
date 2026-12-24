@@ -8,6 +8,7 @@
 //   of(template, { view, document, research }, on) -> [run]    on：{ running, held }，held = 你说过停下
 // 只有一路，或者还没分工就结束了：null，照旧用步骤清单。
 const { INDEX_NAMES } = require('./field-papers');
+const { unreadWords } = require('./public-document');
 const { aiLabel } = require('./swarm-view');
 const fork = require('./research-fork');
 const { primaryMetric } = require('./research-report');
@@ -67,9 +68,9 @@ function survey(d) {
   if (stages.read) {
     const busy = live && f.stage === 'read', notes = (Array.isArray(d.prismaScreening) ? d.prismaScreening : []).filter(mine).filter(n => n.depth && n.depth !== '未读到');
     const steps = notes.map((n, i) => ({ id: 'p' + i, icon: 'read', text: clip(n.title || n.source, 64), state: 'done' }));
-    const read = f.read || 0;
+    const read = f.read || 0, unread = unreadWords(f.unread);
     if (busy) steps.push({ id: 'now', icon: 'read', text: '在读原文，读完 ' + read + (f.total ? ' / ' + f.total : '') + ' 篇', state: 'now' });
-    lanes.push({ id: 'read', title: '读论文', state: state('read'), startedAt: stages.read, ...(busy ? {} : { endedAt: stages.judge || endedAt || Date.now(), end: '读了 ' + read + ' 篇' + (f.fulltext ? '，' + f.fulltext + ' 篇是全文' : '') }), steps });
+    lanes.push({ id: 'read', title: '读论文', state: state('read'), startedAt: stages.read, ...(busy ? {} : { endedAt: stages.judge || endedAt || Date.now(), end: '读了 ' + read + ' 篇' + (f.fulltext ? '，' + f.fulltext + ' 篇是全文' : '') + (unread ? '。没读到原文的：' + unread : '') }), steps });
   }
   if (lanes.length < 2 && !(live && !judging)) return null;
   const refs = text => (/\[\d+\]/.test(text) && lanes.some(l => l.id === 'read') ? { lane: 'read' } : {});

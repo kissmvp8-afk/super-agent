@@ -3049,6 +3049,7 @@
           sActs.append(button('导入本地资料（PDF/文档/数据）', 'link', async () => {
             try {
               const res = await api.importFloorMaterial();
+              if (res?.note) showToast(res.note);
               if (res && !res.canceled && res.relPath && !files.includes(res.relPath)) {
                 files.push(res.relPath);
                 drawDocChips();
@@ -3096,13 +3097,19 @@
   }
 
   // after: a page change still on its way; what is read meanwhile is drawn once it has settled (pageTurn)
+  // Two readings can overlap (the one at start-up, then a sentence just sent), and the earlier may answer last with a list that lacks
+  // the request just made: once a later reading is drawn, an earlier one draws nothing.
+  let readings = 0, readingDrawn = 0;
   async function refresh({ after = null } = {}) {
+    const reading = ++readings;
     const next = await api.state();
     let items = null;
     if (next.project) {
       try { items = await api.listRequests(); } catch (error) { ui.error.textContent = plainError(error); }
     }
     if (after) { await after; if (next.project?.folder !== state.project?.folder) return; }   // gone on to another project meanwhile
+    if (reading < readingDrawn) return;
+    readingDrawn = reading;
     state = next;
     let hubTaken = false;
     renderMain();
@@ -3113,6 +3120,7 @@
         stageItems = items;
         renderHeader();
         hubTaken = await loadFloors({ hub: true });
+        if (reading !== readingDrawn) return;
         lastItems = items; itemsFolder = state.project?.folder || null;
         items = floorItems(items);
         renderMessages(items);

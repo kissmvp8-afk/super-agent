@@ -2,3 +2,4 @@
 # Windows runners where git converts text to CRLF by default.
 desktop/src/data/** text=auto eol=lf
 desktop/test/fixtures/** text=auto eol=lf
+desktop/test/fixtures/*.pdf binary

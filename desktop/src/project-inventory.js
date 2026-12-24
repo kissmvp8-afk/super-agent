@@ -185,14 +185,15 @@ async function scan(folder, { github, tests, assets } = {}) {
         st.size <= 2 * 1024 * 1024 &&
         bytes + st.size <= 8 * 1024 * 1024
       ) {
+        const { pdfText, UNREAD } = require('./public-document');
         try {
-          const txt = await require('./public-document').pdfText(
+          const txt = await pdfText(
             (await readOrdinary(f, 2 * 1024 * 1024)) || Buffer.alloc(0)
           );
           if (txt) info.survey.notes.push({ path: p, text: clean(txt).slice(0, 1400) });
-          else gaps.push(p + ' 的原文还需要核对');
-        } catch {
-          gaps.push(p + ' 未能读取文字');
+          else gaps.push(p + ' ' + UNREAD.scan);
+        } catch (error) {
+          gaps.push(p + ' ' + (UNREAD[error.unread] || '未能读取文字'));
         }
         bytes += st.size;
       }

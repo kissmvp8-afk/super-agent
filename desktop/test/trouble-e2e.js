@@ -38,6 +38,7 @@ case " $* " in *" acceptEdits "*) ${gate}
 `, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'codex'), `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9 (fake)"; exit 0; fi
+if [ "$1" = "debug" ]; then exit 1; fi   # asked for its list of models: reading the input here holds the first run for 20 seconds
 input=$(cat)
 ${panelFixture()}
 case "$input" in
@@ -59,8 +60,9 @@ async function main() {
   fakes(bin, broken);
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
   fs.writeFileSync(path.join(project, 'README.md'), '记账\n');
+  // Claude is chosen for the outline: left open, it goes to whoever did less lately (fair-share.js), which counts how long this machine took
   fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project], available: ['claude', 'codex'],
-    connected: { claude: true, codex: true }, roles: { plan: 'claude', write: 'claude', review: 'codex', ui: null }, pinnedRoles: [], handsOff: 'easy' }));
+    connected: { claude: true, codex: true }, roles: { plan: 'claude', write: 'claude', review: 'codex', ui: null }, pinnedRoles: ['plan'], handsOff: 'easy' }));
   const shots = process.env.SUPER_AGENT_E2E_SHOTS || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
   const app = await _electron.launch({ executablePath: require(path.join(DESKTOP, 'node_modules', 'electron')), args: ['--no-sandbox', ...(shots ? ['--force-device-scale-factor=2'] : []), DESKTOP], cwd: DESKTOP,

@@ -4,7 +4,7 @@ const { clean, fold } = require('./paper-sources');
 const { words } = require('./research-rooms');
 
 // Treat the abstract/PDF/catalogue URLs for a paper as one source. Local names are case sensitive.
-const { linkIn, sourceKey } = require('./source-link');
+const { linkIn, doiOf, sourceKey } = require('./source-link');
 
 
 function proposalSummary({ goal, notes, thresholds, conclusion, options, verdict, problems }) {
@@ -25,6 +25,15 @@ function evidenceGap(report, prose) {
   return words(line);
 }
 
+// The project's own notes (research-method.js surveyText, field-papers.js forPrompt) and the hypothesis numbers in them. The AIs read
+// them in their prompt and sometimes list them as sources; there is no original to open, so nobody is sent to look for one
+// (2026-12-24 实测: three of these cost the survey a literature order). A label with a link or DOI is a real source.
+const OWN_NOTE = /^(?:本|当前|这个)?(?:项目)?(?:自己)?(?:的|内|里)?\s*[《「【“"[]*(?:研究工作笔记|(?:开工前的?)?领域现状(?=$|[\s》」】”"\]（(：:，,、。·—-])|(?:研究|科研|登记的)?假设\s*(?:编号)?\s*[：:#]?\s*(?:H-?[0-9a-f]+|\d+)(?![\w%])|H-[0-9a-f]{8}(?!\w))/i;
+function ownNote(label) {
+  const name = String(label ?? '').trim();
+  return !linkIn(name) && !doiOf(name) && OWN_NOTE.test(name);
+}
+
 async function surveySources(labels, papers, resolve) {
   const unique = new Map();
   for (const label of labels) if (!unique.has(sourceKey(label))) unique.set(sourceKey(label), label);
@@ -34,17 +43,19 @@ async function surveySources(labels, papers, resolve) {
     const stored = papers.find(p => p.excerpt && sourceKey(p.link) === sourceKey(source));
     if (stored) texts['S' + (i + 1)] = stored.excerpt;
   }
-  Object.assign(texts, await resolve({ sources, texts }));
-  const records = [], missing = [], seen = new Set();
+  const why = {};
+  Object.assign(texts, await resolve({ sources, texts, why }));
+  const records = [], missing = [], unread = [], notes = [], seen = new Set();
   for (const [i, source] of sources.entries()) {
-    const text = clean(texts['S' + (i + 1)]);
-    if (!text) missing.push(source);
+    const id = 'S' + (i + 1), text = clean(texts[id]);
+    if (!text && ownNote(source)) notes.push(source);
+    else if (!text) { missing.push(source); unread.push({ source, ...(why[id] ? { why: why[id] } : {}) }); }
     else if (!seen.has(text)) {
       seen.add(text);
       records.push({ id: 'S' + (records.length + 1), source, text: text.slice(0, Math.min(4000, Math.floor(24000 / sources.length))) });
     }
   }
-  return { records, missing };
+  return { records, missing, unread, notes };
 }
 
 function quoted(record, raw) {
@@ -55,8 +66,9 @@ function quoted(record, raw) {
   return fq.length >= 8 && fold(record.text).text.includes(fq);
 }
 
-function surveyChecks(draft, review, records) {
-  const checks = draft.options.map(({ title }) => {
+// One row per option, null where the reviewer's quote is not in the source.
+function checkedRows(draft, review, records) {
+  return draft.options.map(({ title }) => {
     const row = Array.isArray(review.checks) && review.checks.find(c => c?.option === title);
     const record = row && records.find(r => r.id === row.source);
     if (!quoted(record, row?.quote) || !words(row.reason)) return null;
@@ -64,6 +76,9 @@ function surveyChecks(draft, review, records) {
     const term = words(row.term) || title;
     return { option: title, source: record.source, quote, reason: words(row.reason), ...(quote.includes(term) ? { term } : {}) };
   });
+}
+function surveyChecks(draft, review, records) {
+  const checks = checkedRows(draft, review, records);
   return checks.every(Boolean) ? checks : null;
 }
 
@@ -115,4 +130,4 @@ function decisions(raw, receipts) {
   });
 }
 
-module.exports = { linkIn, sourceKey, proposalSummary, evidenceGap, surveySources, surveyChecks, comparisonGap, ticketEvidence, paperClaim, unsupportedClaims, decisions };
+module.exports = { linkIn, sourceKey, proposalSummary, evidenceGap, ownNote, surveySources, checkedRows, surveyChecks, comparisonGap, ticketEvidence, paperClaim, unsupportedClaims, decisions };
