@@ -1671,6 +1671,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const { searchPlan, linkCheck, found, platformResult, aiTried, notes, watched, openReviewCritiques } = gathered;
       if (resumed) onStage({ found: found.found, down: found.down, ...(resumed.shown || {}) });
       const queries = [...searchPlan.queries], counterQueries = [...searchPlan.counterQueries];
+      const originalTexts = new Map();   // 核对数字时打开过的全文，重评时不再下载
       const history = [];
       let read = notes.filter(n => n.depth !== '未读到').length;
       const lead = offices.job('research');
@@ -1776,18 +1777,20 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           const sc = formatValueScores(j.value);
           return '初判「' + vWord + '」' + (sc ? '（' + sc + '）' : '') + (j.value?.contribution ? '；拟新增贡献：' + String(j.value.contribution).slice(0, 60) : '');
         };
-        let issue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
+        const issue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
         if (issue) {
-          const issueCount = Math.max(1, String(issue).split(/[；;。\n]/).filter(x => x.trim()).length);
-          const mBasis = '依据：有 ' + issueCount + ' 处数值/条件待对照原文校准（' + String(issue).slice(0, 90) + '）';
+          // 只改对不上的那一处（measurement-fix.js）：先补查那篇原文，查不到标「待核实」，不整份重写
           upsertJudge('assess', '主判断与四维价值评估', { state: 'done', basis: assessSummary(judged), ...(leadName ? { who: leadName } : {}) });
-          upsertJudge('measure', '核对实测数字与条件', { state: 'doing', basis: mBasis, ...(leadName ? { who: leadName } : {}) }, 'assess');
-          emitJudge('judge', { step: '核对实测数字与条件', basis: mBasis, who: leadName });
-          judged = fp.parseVerdict(await offices.call(lead, prompt + '\n上一版的问题：' + issue
-            + '。实测数字与条件只能按出处写；没有测过的写成待验证，不删掉已经有依据的局部结论。', s.folder, s.request, '核对领域判断', signal, 'plan'), material);
-          issue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
-          if (issue) judged = { ...judged, measurementIssue: issue, reason: judged.reason + '（核对提示：' + issue + '）' };
-          upsertJudge('measure', '核对实测数字与条件', { state: 'done', basis: issue ? '仍有数值/条件待人工复核' : '已按原文完成实测数字与条件校准', ...(leadName ? { who: leadName } : {}) }, 'assess');
+          const step = (label, basis, state = 'doing') => {
+            const who = providerLabel(runner?.provider);
+            upsertJudge('measure', label, { state, basis, ...(who ? { who } : {}) }, 'assess');
+            if (state === 'doing') emitJudge('judge', { step: label, basis, who });
+          };
+          const fixed = await require('./measurement-fix').settle({ judged, notes, items: platformResult.items, goal: s.goal, papers: watched, texts: originalTexts, signal,
+            read: url => require('./public-document').readOfficial(url, 0, true, signal), ai: prompt => light(prompt, '改对不上的数字'), onStep: step });
+          judged = fixed.judged;
+          if (fixed.unverified.length) judged = { ...judged, measurementIssue: fixed.unverified.join('、') + ' 待核实', reason: judged.reason + '（' + fixed.unverified.map(v => '「' + v + '」').join('、') + '在原文里没核对上，待核实）' };
+          step('核对实测数字与条件', fixed.summary, 'done');
         }
         // 价值打分是放行的前提：漏了或格式不对就请研究负责人补一次，仍没有就交给用户
         if (!judged.value) {

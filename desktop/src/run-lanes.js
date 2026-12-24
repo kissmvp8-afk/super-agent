@@ -40,6 +40,7 @@ function survey(d) {
   if (d?.template !== 'survey' || !f || !f.startedAt || f.followup || f.offline) return null;
   const stopped = !d.field, finished = ['done', 'asked', 'stopped'].includes(f.status), failed = f.status === 'failed';
   const judging = f.stage === 'judge' || f.stage === 'collision', live = !stopped && !finished && !failed;
+  const fixing = f.live?.trail?.some(t => t.id === 'measure' && t.state === 'doing') ? '在' + f.live.step : '';   // 数字对不上：写明在查哪一处、改哪一处
   const endedAt = live ? null : f.endedAt || f.at || null, stages = f.stages || {};
   const mine = e => { const at = ms(e.date); return at !== null && at >= f.startedAt && (!endedAt || at <= endedAt + 1000); };
   const events = (Array.isArray(d.prismaSearch) ? d.prismaSearch : []).filter(mine);
@@ -77,7 +78,7 @@ function survey(d) {
   return { key: 'survey:' + d.request + ':' + f.startedAt, request: d.request, icon: 'search', title: '调研', sub: '几路同时查', question: clip(d.goal, 120),
     split: '拆成 ' + lanes.length + ' 路同时查',
     state: stopped ? 'stopped' : failed ? 'failed' : finished ? 'done' : judging ? 'write' : lanes.length ? 'run' : 'plan',
-    ...(live && judging ? { words: f.stage === 'collision' ? '在查有没有人做过' : '在判断值不值得做' } : {}),
+    ...(live && judging ? { words: f.stage === 'collision' ? '在查有没有人做过' : fixing || '在判断值不值得做' } : {}),
     startedAt: f.startedAt, ...(endedAt ? { endedAt } : {}), unit: '来源', ...(Number.isFinite(f.found) ? { sources: f.found } : {}),
     ...(f.tokens ? { tokens: f.tokens } : {}), lanes, ...(finished ? { full: true } : {}),
     ...(finished && f.verdict ? { answer: { title: f.thin ? '证据不够' : VERDICT[f.verdict] || '结论', lead: clip(f.reason, 400), points } } : {}) };
