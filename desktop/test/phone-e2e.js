@@ -80,6 +80,11 @@ function fakeApp(root) {
   const workOf = id => works.find(w => w.item.id === id);
   const app = {
     log,
+    askWithFiles: async (text, project, history, ref, files) => {
+      if (typeof files !== 'string') require('../src/attachments').validateAttachments(files);
+      log.push(['files', text, project, typeof files === 'string' ? files : files.map(f => f.name + (f.video ? ' ' + f.video.frames.length : ''))]);
+      return typeof files === 'string' ? { reply: '收到' } : { reply: '第 2 秒点了保存，放进哪个项目？', attachmentKey: 'chat-1', choices: [{ project: projectId(LEDGER), name: '记账小工具' }] };
+    },
     works: async () => works.map(w => w.item),
     workShot: async id => workOf(id)?.shot || null,
     workSite: async id => ({ state: 'ready', site: workOf(id).site }),
@@ -252,6 +257,29 @@ async function main() {
       assert.match(await page.locator('#chat .handed').innerText(), /已发送给[\s\S]*记账小工具 · 1 楼 · 开发层/);
       assert.deepEqual(app.log.filter(l => l[0] === 'coordinator'), [['coordinator', '记账小工具的保存按钮颜色改错了，换回原来的蓝色', LEDGER]]);
       await snap('2-handed');
+
+      // 照片、录屏、文件（2026-12-23）: 「＋」, the recording goes as the moments kept here on the phone; the project picked gets the same files
+      await page.setInputFiles('#ask-picker', [{ name: 'recording.webm', mimeType: 'video/webm', buffer: fs.readFileSync(path.join(__dirname, 'fixtures', 'recording.webm')) }, { name: '需求.md', mimeType: 'text/markdown', buffer: Buffer.from('保存后要有提示') }]);
+      await page.locator('#ask-files .is-video', { hasText: '0:06 · 4 张画面' }).waitFor();
+      assert.equal(await page.locator('#ask-files .ref-thumb').count(), 2);
+      assert.equal(await page.locator('#send').isEnabled(), true, 'files alone can be sent');
+      await page.fill('#ask', '点保存没反应，看录屏');
+      await snap('2c-files');
+      await page.locator('#ask-files .is-video img').click();
+      await page.locator('.shot img').waitFor();
+      await snap('2d-moments');
+      await page.locator('.shot').click();
+      await page.locator('.shot').waitFor({ state: 'detached' });
+      await page.click('#send');
+      await page.locator('#chat .pick', { hasText: '记账小工具' }).click();
+      await page.locator('#chat .ai', { hasText: '收到' }).waitFor();
+      assert.deepEqual(app.log.filter(l => l[0] === 'files'), [['files', '点保存没反应，看录屏', null, ['recording.webm 4', '需求.md']], ['files', '点保存没反应，看录屏', projectId(LEDGER), 'chat-1']]);
+      assert.equal(await page.locator('#ask-files').isHidden(), true);
+      assert.match(await page.locator('#chat .me-files').innerText(), /recording\.webm、需求\.md/);
+      assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage }))).includes('base64'));
+      await page.setInputFiles('#ask-picker', { name: 'a.exe', mimeType: 'application/octet-stream', buffer: Buffer.from('x') });
+      await page.locator('#ask-files').waitFor({ state: 'hidden' });
+      await snap('2e-sent');
 
       // an answer that draws: pictures grow in the grey card while it is written, stay where they grew, and a way picked is said by you
       const errs = []; page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });

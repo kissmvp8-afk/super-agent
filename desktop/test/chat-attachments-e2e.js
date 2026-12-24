@@ -71,7 +71,7 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     };
     const nativeDrop = async (selector, files, accepted = true) => {
       const drag = await nativeHover(selector, files);
-      if (accepted) await expect(page.locator('.chat-drop-hint:visible')).toHaveText('松开即可添加文件或图片');
+      if (accepted) await expect(page.locator('.chat-drop-hint:visible')).toHaveText('松开即可添加图片、录屏或文件');
       await cdp.send('Input.dispatchDragEvent', {type:'drop',...drag});
       await expect(page.locator('.chat-drop-hint:visible')).toHaveCount(0);
     };
@@ -111,8 +111,25 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     assert.equal(reads.at(-1).files[1].bytes,png);
     assert.equal(await page.evaluate(()=>localStorage.getItem('assistant.talk').includes('base64')),false);
     assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0);
+    // A recording (2026-12-23): gone through here, kept as the moments that change, each with its time; the AI gets the pictures.
+    await nativeDrop('#assistant-input',[path.join(__dirname,'fixtures','recording.mp4')]);
+    await expect(page.locator('#assistant-refs .ref-thumb.is-video')).toContainText('0:06 · 4 张画面');
+    await page.screenshot({path:path.join(root,'recording.png')});
+    await page.locator('#assistant-refs .ref-thumb.is-video img').click();
+    await expect(page.locator('#shot-modal')).toBeVisible();
+    await page.waitForTimeout(400);
+    await page.screenshot({path:path.join(root,'recording-sheet.png')});
+    await page.locator('#shot-modal').click({position:{x:5,y:5}});
+    await page.locator('#assistant-send').click();
+    await expect(page.locator('#assistant-refs')).toBeHidden();
+    await expect.poll(()=>fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse).at(-1).files.map(f=>f.name)).toEqual(['ref-1-01.jpg','ref-1-02.jpg','ref-1-03.jpg','ref-1-04.jpg']);
+    assert.match(fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse).at(-1).input,/录屏（recording\.mp4），长 0:06\.0/);
+    await expect(page.locator('#assistant-thread .assistant-turn.ai.thinking')).toHaveCount(0);
+    await drop('#assistant-form',[{name:'坏的.mp4',text:'not a video'}]);
+    await expect(page.locator('.isle-flash-text')).toContainText('放不出来');
+    await expect(page.locator('#assistant-refs')).toBeHidden();
     // The large message area is a drop target too. A header is not; dropping there must never navigate.
-    await nativeDrop('#assistant-thread .assistant-turn.ai',[nativeText]);
+    await nativeDrop('#assistant-thread .assistant-turn.ai:last-child',[nativeText]);
     await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(1);
     await page.getByRole('button',{name:'移除 说明.md',exact:true}).click();
     const beforeUrl = page.url();

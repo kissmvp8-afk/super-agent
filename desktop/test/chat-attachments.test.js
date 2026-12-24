@@ -141,3 +141,47 @@ test('关系未定时只暂存旧卡与本轮附件给 AI 看，不修改任何�
   assert.deepEqual(store.readMeta(old),oldMeta);
   assert.deepEqual(store.readMeta(fresh),freshMeta);
 });
+
+const jpeg = n => 'data:image/jpeg;base64,' + Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, n)]).toString('base64');
+const recording = (name = '点保存.mov', more = {}) => ({ name, video: { seconds: 65.5, frames: [{ at: 0, dataUrl: jpeg(1) }, { at: 2.4, dataUrl: jpeg(2) }, { at: 65.4, dataUrl: jpeg(3) }], ...more } });
+test('a recording is kept as its pictures with their times, travels to a request, and the AI gets them in order', t => {
+  const { root, store } = fixture(t), key = store.capture([png, recording()]);
+  assert.equal(store.hasImages(store.capture([recording()])), true, 'it needs an AI that can see');
+  store.attachFrom(key, 'req-1');
+  store.save('req-2', store.list(key));   // handed on the way main.js does: what list gives can be saved again
+  for (const id of ['req-1', 'req-2']) {
+    const target = path.join(root, id); fs.mkdirSync(target);
+    const prompt = store.stageInto(id, target);
+    assert.match(prompt, /录屏（点保存\.mov），长 1:05\.5/);
+    assert.match(prompt, /0:00\.0 \.super-agent-refs\/ref-2-01\.jpg\n  0:02\.4 \S+ref-2-02\.jpg\n  1:05\.4 \S+ref-2-03\.jpg/);
+    const refs = path.join(target, '.super-agent-refs');
+    assert.deepEqual(fs.readdirSync(refs).sort(), ['ref-1.png', 'ref-2-01.jpg', 'ref-2-02.jpg', 'ref-2-03.jpg']);
+    assert.equal(fs.readFileSync(path.join(refs, 'ref-2-02.jpg')).toString('base64'), jpeg(2).split(',')[1]);
+  }
+  // cleanup knows its pictures are named, and removing it removes them all
+  const dir = store.dirFor('req-1'), when = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+  for (const f of fs.readdirSync(dir)) fs.utimesSync(path.join(dir, f), when, when);
+  store.sweep({ keep: new Set(['req-1']) });
+  assert.equal(store.list('req-1')[1].video.frames.length, 3);
+  store.remove('req-1', store.list('req-1')[1].id);
+  assert.equal(fs.readdirSync(dir).filter(f => f.endsWith('.jpg')).length, 0);
+});
+test('a recording is refused whole, unreadable, out of order, too long or with too many pictures', t => {
+  const { store } = fixture(t);
+  for (const bad of [file('整段.mp4', 'raw video'), recording('假的.pdf'), recording('a.mp4', { frames: [] }), recording('a.mp4', { seconds: 9999 }),
+    recording('a.mp4', { frames: [{ at: 3, dataUrl: jpeg(1) }, { at: 1, dataUrl: jpeg(2) }] }), recording('a.mp4', { frames: [{ at: 0, dataUrl: png.dataUrl }] }),
+    recording('a.mp4', { frames: Array(13).fill({ at: 0, dataUrl: jpeg(1) }) })]) {
+    assert.throws(() => store.save('req', [bad]), /[一-鿿]/);
+    assert.deepEqual(store.list('req'), []);
+  }
+});
+test('which moments of a recording are kept: the changes, the first and last, never more than allowed', () => {
+  const { pick } = require('../src/renderer/video-frames.js');
+  const look = (at, v) => ({ at, grey: new Uint8Array(100).fill(v) });
+  assert.deepEqual(pick([0, 1, 2, 3, 4, 5].map(i => look(i, i < 3 ? 0 : 200)), 12), [0, 3, 5]);
+  const busy = Array.from({ length: 100 }, (_, i) => look(i, i % 2 ? 0 : 200)), kept = pick(busy, 12);
+  assert.equal(kept.length, 12); assert.equal(kept[0], 0); assert.equal(kept.at(-1), 99);
+  assert.ok(kept.every((k, i) => !i || k > kept[i - 1]));
+  assert.ok(Math.max(...kept.slice(1).map((k, i) => k - kept[i])) < 30, 'no long stretch goes missing');
+  assert.deepEqual(pick([look(0, 1)], 12), [0]);
+});

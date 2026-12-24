@@ -391,7 +391,7 @@
     const grown = Boolean(window.AnswerView.get('chat:drafting')?.source);   // it was written on the page: it is already there
     const turn = el('div', 'turn');
     turn.dataset.id = m.id;
-    if (m.role === 'me') { turn.append(el('div', 'me', m.text)); if (fresh) turn.dataset.fresh = 'me'; return turn; }
+    if (m.role === 'me') { turn.append(el('div', 'me', m.text)); if (m.files?.length) turn.append(el('div', 'me-files', '附件：' + m.files.join('、'))); if (fresh) turn.dataset.fresh = 'me'; return turn; }
     if (m.forwarded) turn.append(handedLine(m.forwarded));   // 已发送给谁：在你那句话和回答之间
     const ai = el('div', 'ai');
     if (m.from) ai.append(el('div', 'from', '「' + m.from + '」的总管'));
@@ -428,7 +428,7 @@
     }
     if ((m.choices || []).length) {   // 认不准是哪个项目：几个选项，点一个就交给那个项目的总管
       const picks = el('div', 'picks');
-      for (const c of m.choices) picks.append(button('pick', c.name, () => { m.choices = []; saveChat(); askAssistant(c.ask || m.asked, c.project); }));
+      for (const c of m.choices) picks.append(button('pick', c.name, () => { m.choices = []; saveChat(); askAssistant(c.ask || m.asked, c.project, false, m.files || null); }));
       turn.append(picks);
     }
     if (fresh && !calm() && !grown) bubbleIn(turn);
@@ -609,9 +609,11 @@
   }
 
   // project: the board's project when said from the 白板 (or the one picked after 「放进哪个项目？」): straight to its 总管
-  async function askAssistant(text, project = null, said = false) {
+  // files: what was picked with it (chat-attachments.js), or the computer's handle of files it already has
+  async function askAssistant(text, project = null, said = false, files = null) {
     if (thinking || !text) return;
-    if (!project || said || tab === 'board') chat.push({ role: 'me', id: 'm' + Date.now().toString(36), text, at: Date.now() });
+    const picked = Array.isArray(files) && files.length ? files : null;
+    if (!project || said || tab === 'board') chat.push({ role: 'me', id: 'm' + Date.now().toString(36), text, at: Date.now(), ...(picked ? { files: picked.map(f => f.name) } : {}) });
     if (!$('notify').hidden) { store.set('notifyAsked', true); drawNotify(); }   // seen once: from now on it is the bell in the bar
     thinking = true;
     doingStart();
@@ -620,13 +622,18 @@
     try {
       const history = chat.slice(0, -1).slice(-30).map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
       const card = chat.at(-2)?.card;
-      const res = await api('assistant', project ? { text, project } : { text, history, ref: card && { id: card.id, version: card.version } });
+      const res = await api('assistant', { ...(project ? { text, project } : { text, history, ref: card && { id: card.id, version: card.version } }),
+        ...(files ? { files: picked ? picked.map(f => (f.video ? { name: f.name, video: f.video } : { name: f.name, dataUrl: f.dataUrl })) : files } : {}) });
       chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), at: Date.now(), text: res.reply, body: res.body || null, guessed: res.guessed || [], ways: res.ways || null, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
-        card: res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], blocks: res.blocks || [], forwarded: res.forwarded || null, asked: text,
+        card: res.card || null, files: res.files || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], blocks: res.blocks || [], forwarded: res.forwarded || null, asked: text,
         work: doingNow ? doingNow.rec.list() : null });
       if (res.forwarded || res.made) refresh();
     } catch (error) {
       chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), at: Date.now(), text: error instanceof Away ? '电脑不在线，等它上线再问我。' : error.message });
+      if (picked) {   // not sent: the files and the words go back in the box for another try
+        askFiles.restore(picked);
+        if (!ask.value.trim() && text !== FILES_ONLY) { ask.value = text; grow(); }
+      }
     }
     thinking = false;
     doingEnd();
@@ -650,20 +657,36 @@
 
   // the box: 聊天 asks the 小区总管; on the 白板 the words go to the project on show
   function sendBox() {
-    const text = ask.value.trim();
-    if (!text || thinking) return;
+    const files = askFiles.items(), text = ask.value.trim() || (files.length ? FILES_ONLY : '');
+    if (!text || thinking || askFiles.reading()) return;
     launchFrom(ask, 0);
     ask.value = '';
+    askFiles.clear();
     grow();
     const p = tab === 'board' ? boardProject() : null;
     if (tab !== 'chat') setTab('chat');
-    askAssistant(text, p ? p.id : null);
+    askAssistant(text, p ? p.id : null, false, files.length ? files : null);
   }
+  const FILES_ONLY = '请看看这些附件，里面是什么内容？';   // what is asked when only files are sent
+  var askFiles = null;   // var: grow may run before the line below
+  function showPicture(src, name) {
+    const box = el('div', 'shot'), img = document.createElement('img');
+    img.src = src; img.alt = name;
+    box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', name); box.tabIndex = -1;
+    const close = () => { if (calm()) return box.remove(); box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: Motion.ms('fast'), easing: EASE_IN }).finished.then(() => box.remove(), () => box.remove()); };
+    box.addEventListener('click', close);
+    box.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    box.append(img); document.body.append(box); box.focus();
+    if (!calm()) { box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: Motion.ms('base') }); img.animate([{ scale: .92 }, { scale: 1 }], { duration: Motion.ms('slow'), easing: SPRING }); }
+  }
+  askFiles = window.ChatAttachments.bind({ form: $('composer'), strip: $('ask-files'), input: ask, picker: $('ask-picker'), add: $('ask-add'),
+    changed: () => grow(), error: toast, preview: showPicture });
   function grow() {
     ask.style.height = 'auto';
     ask.style.height = Math.min(ask.scrollHeight, 140) + 'px';
-    $('send').disabled = !ask.value.trim() || thinking;
-    $('app').classList.toggle('writing', Boolean(ask.value));   // the round button beside the box makes room while there are words in it
+    const files = askFiles?.items().length > 0, reading = Boolean(askFiles?.reading());
+    $('send').disabled = (!ask.value.trim() && !files) || reading || thinking;
+    $('app').classList.toggle('writing', Boolean(ask.value) || files || reading);   // the round button beside the box makes room while there are words in it
   }
   ask.addEventListener('input', grow);
   ask.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover: hover)').matches) { e.preventDefault(); sendBox(); } });

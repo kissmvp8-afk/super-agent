@@ -114,6 +114,10 @@
         <button id="tab-works" class="works-btn glass" type="button" aria-label="作品" aria-controls="works-view" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 11h9M13 4v16M13 14h7"/></svg></button>
         <form id="composer" class="composer" autocomplete="off">
           <div class="box">
+            <!-- 照片、录屏、文件（2026-12-23 用户选「能发，和电脑一样」）：录屏在手机上截成画面再传到电脑 -->
+            <div id="ask-files" class="ref-strip" hidden></div>
+            <input id="ask-picker" type="file" multiple hidden>
+            <button id="ask-add" class="add" type="button" aria-label="添加图片、录屏或文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
             <textarea id="ask" rows="1" maxlength="4000" placeholder="问进度，或说想改哪里" aria-label="跟小区总管说"></textarea>
             <button id="send" class="send" type="submit" aria-label="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
           </div>
@@ -190,6 +194,9 @@
   <script src="lab.js"></script>
   <script src="work-face.js"></script>
   <script src="works.js"></script>
+  <script src="attachment-types.js"></script>
+  <script src="video-frames.js"></script>
+  <script src="chat-attachments.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

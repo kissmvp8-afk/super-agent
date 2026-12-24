@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none'">
+        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob:; font-src 'self'; connect-src 'none'; frame-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none'">
   <title>Super Agent</title>
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
   <link rel="stylesheet" href="fonts.css">
@@ -159,7 +159,7 @@
         <form id="assistant-form" class="assistant-form">
           <div id="assistant-refs" class="ref-strip" hidden aria-label="附带的文件和图片"></div>
           <input id="assistant-file-picker" type="file" multiple hidden>
-          <button id="assistant-file-add" type="button" class="link chat-file-add" aria-label="添加文件或图片" title="添加文件或图片"><svg class="ico" aria-hidden="true"><use href="#i-paperclip"/></svg></button>
+          <button id="assistant-file-add" type="button" class="link chat-file-add" aria-label="添加图片、录屏或文件" title="添加图片、录屏或文件"><svg class="ico" aria-hidden="true"><use href="#i-paperclip"/></svg></button>
           <textarea id="assistant-input" rows="1" aria-keyshortcuts="Enter" maxlength="4000" placeholder="说个灵感，或者问问项目进度…"></textarea>
           <button id="assistant-send" class="assistant-send" type="submit" aria-label="问小区总管" disabled><svg class="ico" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
         </form>
@@ -235,7 +235,7 @@
           <input id="ref-picker" type="file" multiple hidden>
           <textarea id="input" rows="2" maxlength="20000" aria-keyshortcuts="Enter" placeholder="想做什么直接说，句首打 @ 交给某一层，打 / 用命令"></textarea>
           <div class="composer-tools">
-            <button id="ref-add" type="button" class="link chat-file-add" aria-label="添加文件或图片" title="添加文件或图片"><svg class="ico" aria-hidden="true"><use href="#i-paperclip"/></svg></button>
+            <button id="ref-add" type="button" class="link chat-file-add" aria-label="添加图片、录屏或文件" title="添加图片、录屏或文件"><svg class="ico" aria-hidden="true"><use href="#i-paperclip"/></svg></button>
             <button type="button" class="composer-tool" data-insert="@" title="交给某一层：句首打 @">@ 层</button>
             <button type="button" class="composer-tool" data-insert="/" title="用命令：句首打 /">/ 命令</button>
             <span class="composer-hint" aria-hidden="true">回车发送 · Shift + 回车换行</span>
@@ -672,6 +672,7 @@
   <script src="app-update.js"></script>
   <script src="../attachment-types.js"></script>
   <script src="../slash-commands.js"></script>
+  <script src="video-frames.js"></script>
   <script src="chat-attachments.js"></script>
   <script src="room.js"></script>
   <script src="room-records.js"></script>

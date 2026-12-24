@@ -34,6 +34,8 @@ const BoardFeed = require('./renderer/board-feed');
 const { homeCards } = require('./pending-cards');
 const { statusQueryScope } = require('./coordinator');
 const doing = require('./doing');
+const ATTACHMENTS = require('./attachment-types');
+const { AttachmentError } = require('./attachments');
 const works = require('./works-site');
 const { Push, checkSubscription } = require('./push');
 
@@ -44,6 +46,7 @@ const PAGE_FILES = new Map([
   'index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'sw.js',
   '../renderer/tokens.css',   // the computer's design tokens: the board's own styles read them; the phone's style.css comes after
   '../renderer/motion.js',   // the shared motion times and curves for scripts (Web Animations), read from the page's tokens
+  '../attachment-types.js', '../renderer/video-frames.js', '../renderer/chat-attachments.js',   // 照片、文件、录屏（2026-12-23）：和电脑同一份；录屏在手机上截好画面再传
   '../renderer/chat-surface.css',   // shared, static conversation backdrop; theme/accessibility settings come from each page
   '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
   '../renderer/trouble-figure.js', '../renderer/trouble-figure.css',   // 出错的「断线」图
@@ -108,6 +111,8 @@ function pageEncoding(header = '') {
 }
 const PAIR_MINUTES = 5;
 const MAX_BODY = 16 * 1024;
+const MAX_UPLOAD = MAX_BODY + ATTACHMENTS.maxFiles * Math.ceil(ATTACHMENTS.maxBytes / 3 + ATTACHMENTS.maxFrames) * 4 + 64 * 1024;   // a sentence with files (base64)
+const BODY_SECONDS = 15, UPLOAD_SECONDS = 300;   // how long a request may take to arrive; photos over a phone's network need longer
 const MAX_PHONES = 8;
 const MAX_STREAMS = 16;
 const FLOOR_TAG = Object.freeze({ survey: '【调研层】', research: '【研究层】', writing: '【写作层】' });
@@ -121,7 +126,7 @@ const PUSH_DELAY = 4000;   // a change is looked at for notifications this long 
 const ASK_WAIT = 20000;    // a permission request (chat-ask.js) still unanswered this long is told: you may be at the computer, about to click it
 const HANDS_OFF = Object.freeze(['watch', 'easy', 'full']);   // 我盯着 / 省心托管 / 全交给 AI (settings.js)
 const SECURITY_HEADERS = Object.freeze({
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob:; connect-src 'self'; "
     + "frame-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
@@ -753,7 +758,7 @@ class PhoneLink {
     const listen = at => new Promise((resolve, reject) => {
       const server = http.createServer((req, res) => this._serve(req, res).catch(error => this._fail(res, error)));
       server.headersTimeout = 10000;
-      server.requestTimeout = 15000;
+      server.requestTimeout = UPLOAD_SECONDS * 1000;   // the longest any request may take; _body holds the ordinary ones to BODY_SECONDS
       server.once('error', reject);
       server.listen(at, host, () => { server.off('error', reject); resolve(server); });
     });
@@ -970,21 +975,37 @@ class PhoneLink {
     res.end(JSON.stringify(body));
   }
 
-  async _body(req) {
+  async _body(req, upload = false) {
     if (!/^application\/json\b/.test(req.headers['content-type'] || '')) throw new PhoneLinkError(415, '请求格式不对');
     let size = 0;
     const chunks = [];
-    for await (const chunk of req) {
-      size += chunk.length;
-      if (size > MAX_BODY) throw new PhoneLinkError(413, '内容太长了');
-      chunks.push(chunk);
-    }
+    const slow = setTimeout(() => req.destroy(), (upload ? UPLOAD_SECONDS : BODY_SECONDS) * 1000);
+    try {
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > (upload ? MAX_UPLOAD : MAX_BODY)) throw new PhoneLinkError(413, upload ? '附件太大了，请分几次发' : '内容太长了');
+        chunks.push(chunk);
+      }
+    } finally { clearTimeout(slow); }
     try {
       const value = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
       return value;
     } catch {
       throw new PhoneLinkError(400, '请求格式不对');
+    }
+  }
+
+  async _askWithFiles(a, b, files) {
+    if (typeof a.askWithFiles !== 'function') throw new PhoneLinkError(404, '不支持的操作');
+    const text = typeof b.text === 'string' ? b.text.trim() : '';
+    if (!text) throw new PhoneLinkError(400, '请先写下你想问什么');
+    if (text.length > MAX_TEXT) throw new PhoneLinkError(400, '内容太长了（最多 ' + MAX_TEXT + ' 个字），请分几次发');
+    const history = (Array.isArray(b.history) ? b.history : []).filter(m => m && typeof m.text === 'string').slice(-30)
+      .map(m => ({ role: m.role === 'me' ? 'me' : 'ai', text: m.text.slice(0, 1000), idea: Boolean(m.idea) }));
+    try { return await a.askWithFiles(text, typeof b.project === 'string' ? b.project : null, history, b.ref, files); } catch (error) {
+      if (error instanceof AttachmentError) throw new PhoneLinkError(400, error.message);   // its own words: which file, and why
+      throw error;
     }
   }
 
@@ -1130,8 +1151,8 @@ class PhoneLink {
     const phone = this._phone(req);
     if (url.pathname === '/api/events' && req.method === 'GET') return this._stream(req, res, phone);
     if (req.method !== 'POST') throw new PhoneLinkError(405, '不支持的操作');
-    const body = await this._body(req);
     const name = url.pathname.slice(5);
+    const body = await this._body(req, name === 'assistant');   // the one thing a phone sends files with
     // Asking a coordinator: while it works, the asking phone hears what it is doing now (doing.js), on its own event stream.
     const result = phone && (name === 'assistant' || name === 'submit')
       ? await doing.track(now => this._toPhone(phone.id, { kind: 'doing', ...now }), () => this._act(name, body, phone))
@@ -1413,11 +1434,13 @@ class PhoneLink {
       }
       case 'assistant': {   // the first page's box: { text, project? } (project: the one picked after "放进哪个项目？")
         if (!a.listProjects) throw new PhoneLinkError(404, '不支持的操作');
-        const out = await askAssistant(a, { text: b.text, project: b.project, history: b.history, ref:b.ref }, { fail: (status, words) => new PhoneLinkError(status, words) });
+        const files = b.files === undefined || b.files === null ? null : b.files;   // what the phone picked, or the handle of files already here
+        const out = files ? await this._askWithFiles(a, b, files)
+          : await askAssistant(a, { text: b.text, project: b.project, history: b.history, ref:b.ref }, { fail: (status, words) => new PhoneLinkError(status, words) });
         if (out.made) this.notify('requests', out.made);
         // the phone never sees a folder
-        return { reply: out.reply, ...(out.body ? { body: out.body, guessed: out.guessed || [] } : {}), ...(out.ways ? { ways: out.ways } : {}), ...(out.from ? { from: out.from } : {}), ...(out.idea ? { idea: true, by: out.by, seed: out.seed, ...(out.card ? {card:out.card} : {}) } : {}),
-          links: out.links.map(({ folder, ...l }) => l), choices: out.choices.map(({ folder, ...c }) => c),
+        return { reply: out.reply, ...(out.attachmentKey ? { files: out.attachmentKey } : {}), ...(out.body ? { body: out.body, guessed: out.guessed || [] } : {}), ...(out.ways ? { ways: out.ways } : {}), ...(out.from ? { from: out.from } : {}), ...(out.idea ? { idea: true, by: out.by, seed: out.seed, ...(out.card ? {card:out.card} : {}) } : {}),
+          links: (out.links || []).map(({ folder, ...l }) => l), choices: (out.choices || []).map(({ folder, ...c }) => c),
           ...(out.blocks?.length ? { blocks: cleanBlocks(out.blocks) } : {}), ...(out.forwarded ? { forwarded: out.forwarded } : {}) };
       }
       case 'assistant-found': {   // { seed }: the person agreed to make the seed a project
