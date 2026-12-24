@@ -34,17 +34,18 @@ async function surveySources(labels, papers, resolve) {
     const stored = papers.find(p => p.excerpt && sourceKey(p.link) === sourceKey(source));
     if (stored) texts['S' + (i + 1)] = stored.excerpt;
   }
-  Object.assign(texts, await resolve({ sources, texts }));
-  const records = [], missing = [], seen = new Set();
+  const why = {};
+  Object.assign(texts, await resolve({ sources, texts, why }));
+  const records = [], missing = [], unread = [], seen = new Set();
   for (const [i, source] of sources.entries()) {
     const text = clean(texts['S' + (i + 1)]);
-    if (!text) missing.push(source);
+    if (!text) { missing.push(source); unread.push({ source, ...(why['S' + (i + 1)] ? { why: why['S' + (i + 1)] } : {}) }); }
     else if (!seen.has(text)) {
       seen.add(text);
       records.push({ id: 'S' + (records.length + 1), source, text: text.slice(0, Math.min(4000, Math.floor(24000 / sources.length))) });
     }
   }
-  return { records, missing };
+  return { records, missing, unread };
 }
 
 function quoted(record, raw) {

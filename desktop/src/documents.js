@@ -566,6 +566,7 @@ class Documents extends FloorRuns {
           const resolve = data => this.surveyTexts ? this.surveyTexts(s.folder, data)
             : require('./paper-sources').resolveSources(data, [s.folder, this.vaultOf?.(s.folder)], null);
           const checked = await evidence.surveySources(s.draft.sources, this.manager.papers?.(s) || [], resolve);
+          if (checked.unread.length) s.unread = checked.unread; else delete s.unread;   // what a stop is explained with (stop-reasons.js)
           if (!checked.records.length || checked.missing.length) {
             if (!await this.supplementSurvey(s, '要判断「' + s.goal.slice(0, 160) + '」，需补可打开的对照依据。当前未读到：' + checked.missing.slice(0, 3).join('、'))) return;
             continue;
