@@ -273,7 +273,7 @@
 /* narrow windows: less room between the title and the buttons */
 @media (max-width: 900px) { .isle { max-width: calc(100vw - 360px); } }
 
-/* 过渡（2026-12-17）：胶囊里的「做完这一步就停」现在会出现又消失，整颗胶囊也会在没事可说时收起：出现和收起都要有过渡 */
+/* 过渡（2026-12-17）：胶囊里的「正在停下」现在会出现又消失，整颗胶囊也会在没事可说时收起：出现和收起都要有过渡 */
 @media (prefers-reduced-motion: no-preference) {
   .isle { transition: opacity var(--motion-base) var(--ease), scale var(--motion-base) var(--isle-spring), display var(--motion-base) allow-discrete; }
   .isle[hidden] { display: none; opacity: 0; scale: .9; }

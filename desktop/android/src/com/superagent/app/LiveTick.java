@@ -23,15 +23,19 @@ public class LiveTick extends BroadcastReceiver {
         final Context app = c.getApplicationContext();
         final PendingResult done = goAsync();
         new Thread(new Runnable() { public void run() {
-            try { now(app); } finally { done.finish(); }
+            try { now(app, true); } finally { done.finish(); }
         }}, "live-updates").start();
     }
 
-    /** Look now (on this thread), and again in about a minute if something is in progress or waiting. */
-    static void now(Context c) {
+    /**
+     * Look now (on this thread), and again in about a minute if something is in progress or waiting. inbox: also ask what the
+     * computer has told since last time, after the look, so what already waits on a Live Update rings there (LiveUpdates.ring).
+     */
+    static void now(Context c, boolean inbox) {
         synchronized (LiveTick.class) {
             LiveUpdates.Look look = LiveUpdates.look(c);
             LiveUpdates.finish(c, look);
+            if (inbox) try { InboxJob.check(c, look); } catch (Exception e) { /* next time */ }
             if (look.first != 0) next(c);
         }
     }
@@ -40,7 +44,7 @@ public class LiveTick extends BroadcastReceiver {
     static void soon(final Context c) {
         if (!InboxJob.prefs(c).getBoolean("notify", false)) return;
         final Context app = c.getApplicationContext();
-        new Thread(new Runnable() { public void run() { now(app); } }, "live-updates").start();
+        new Thread(new Runnable() { public void run() { now(app, false); } }, "live-updates").start();
     }
 
     static void next(Context c) {

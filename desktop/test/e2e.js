@@ -405,12 +405,7 @@ read answer
     await page.locator('#helpers').waitFor({ state: 'hidden' });
     await fromSide(page.locator('#settings-button'));
     await page.locator('#weekly-bill', { hasText: '近 7 天还没有派过活' }).waitFor();
-    await page.locator('#dispatch-history summary').click();
-    await page.locator('#dispatch-scores p', { hasText: 'Claude（sonnet） · 执行 · 文档 · 较难。证据不足。首次执行通过复核 1 次' }).waitFor();
-    for (const text of ['规划 · 实验方案 · 较难。证据不足。用户采纳 1 次', '执行 · 照单执行 · 普通。证据不足。首次执行通过复核 1 次',
-      '复核 · 实验结论 · 较难。参与 1 轮复核。复核质量还没有独立验证']) {
-      await page.locator('#dispatch-scores p', { hasText: text }).waitFor();
-    }
+    assert.equal(await page.locator('#dispatch-history').count(), 0, 'how the AIs did is on 排行榜 only');
     const dial = page.getByRole('radiogroup', { name: '派活偏好' });
     const balanced = dial.getByRole('radio', { name: '均衡' });
     assert.ok(await balanced.isChecked());
@@ -421,8 +416,6 @@ read answer
     await page.locator('#dispatch-words', { hasText: '月度上限' }).waitFor();
     await dial.getByText('均衡', { exact: true }).click();
     await page.waitForFunction(async () => (await window.superAgent.state()).dispatchMode === 'balanced');
-    assert.ok(await page.locator('#dispatch-history').evaluate(d => d.open));
-    await page.locator('#dispatch-history summary').click();
     await page.locator('#budget-limit').fill('0');
     await page.locator('#budget-form button').click();
     await page.locator('#budget-total', { hasText: '已到上限' }).waitFor();
@@ -707,18 +700,8 @@ read answer
     await page.getByRole('button', { name: '收起技术细节' }).click();
     // The user changes who writes module 2: Opus instead of Sonnet (a new version, like any other change).
     await pick(1);
-    await page.locator('.card.module[data-index="1"] .who-change').click();
-    await page.locator('.who-form select').first().selectOption('claude|opus');
-    await page.locator('.who-form').getByRole('button', { name: '保存' }).click();
-    await page.getByText('第 9 版 · 你修改的').waitFor();
-    assert.match(await whoDoes(1), /^由谁来做：Claude（Opus · 思考强度 中） 写/);
-    await page.locator('.card.module[data-index="1"]').scrollIntoViewIfNeeded();    await shot('6-dispatch.png');
-    // 转轮: every module has its own line under 写 and 查; a line picked, the drums are for that module only. Opus and back.
     const lineOf = name => page.locator('.sd-line', { hasText: name });
     const drum = stage => page.locator(`.sd-drum[data-stage="${stage}"]`);
-    await lineOf('记一笔账').locator('.sd-name').click();
-    await page.locator('.sd-scope', { hasText: '只改「记一笔账（含删除）」' }).waitFor();
-    assert.equal(await drum('plan').getAttribute('aria-disabled'), 'true');
     const turnTo = async (stage, key) => {
       await drum(stage).focus();
       for (let i = 0; i < 12; i++) {
@@ -728,6 +711,21 @@ read answer
       }
       throw new Error('the drum never reached ' + key);
     };
+    await page.locator('.sd-scope', { hasText: '只改「按月看总数' }).waitFor();
+    await turnTo('write', 'claude|opus');
+    await page.getByText('第 9 版 · 你修改的').waitFor();
+    assert.match(await whoDoes(1), /^由谁来做：Claude（Opus · 思考强度 中） 写/);
+    // the pencil on the card is for whose requirements it follows only: no list of AIs a second time
+    await page.locator('.card.module[data-index="1"] .who-change').click();
+    await page.locator('.who-form').getByText('前端设计师').first().waitFor({ state: 'attached' });
+    assert.equal(await page.locator('.who-form .model-pick option[value="claude|opus"]').count(), 0);
+    await page.locator('.card.module[data-index="1"]').scrollIntoViewIfNeeded();
+    await shot('6-dispatch.png');
+    await page.locator('.who-form').getByRole('button', { name: '取消' }).click();
+    // 转轮: every module has its own line under 写 and 查; a line picked, the drums are for that module only. Opus and back.
+    await lineOf('记一笔账').locator('.sd-name').click();
+    await page.locator('.sd-scope', { hasText: '只改「记一笔账（含删除）」' }).waitFor();
+    assert.equal(await drum('plan').getAttribute('aria-disabled'), 'true');
     await turnTo('write', 'claude|opus');
     await lineOf('记一笔账').locator('.sd-chip.is-mine', { hasText: 'Opus' }).waitFor();
     await page.getByText('第 10 版 · 你修改的').waitFor();   // several steps on the way, one version
@@ -752,8 +750,6 @@ read answer
     await page.getByRole('button', { name: '大纲没问题，开工' }).click();
     await page.locator('[data-fold="plan"] .leaf-spine .seal').waitFor();   // approved: the seal is on the spine, the book turns to 动工
     await page.locator('#work-lanes .lane[data-index="0"]').waitFor();
-    await page.locator('#office-toggle').click();   // the office is behind its button (remembered)
-    await page.locator('#office-slot .bd-room[data-index="0"]').waitFor();
     const startDetail = (await app.evaluate(() => globalThis.__details))[0];
     assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（GPT-6.2 Sol）（按角色「账目核对员」） 检查；复用 记账表格/);
     assert.match(startDetail, /模块 2 按月看总数：Claude（Opus · 思考强度 中） 写/);
@@ -773,21 +769,12 @@ read answer
 
     // 7. The work: module by module (each module waits for the one before it: `after` in the outline), in the app's own work copy. Module 1's first check asks for a change; module 2 has a
     // "screenshot" criterion and module 3 a "person" one, so each waits for the user.
-    // The office building (building.js) took the place of the progress tree: a room per module, the experts' room, the gate.
     // the request's page is a folding book: what is on another leaf is reached by its spine
     const fold = async key => { const leaf = page.locator(`#request-book > [data-fold="${key}"]`); if (!/is-open/.test(await leaf.getAttribute('class'))) await leaf.locator('.leaf-spine').click(); await leaf.locator('.leaf-page').waitFor(); };
-    const roomOf = i => page.locator(`#office-slot .bd-room[data-index="${i}"]`);
-    const branch = i => roomOf(i).locator('.bd-head');   // a click on a room opens its module below
-    assert.equal(await page.locator('#side-right, #right-toggle, #tree').count(), 0, 'no progress tree any more');
-    // While module 2 is written (the fake Claude waits for the test), its room's lamp is yellow and Claude types at its desk;
-    // Codex, who checks it next, sits beside it.
-    await page.locator('#office-slot .bd-room[data-index="0"][data-state="done"]').waitFor();
-    await page.locator('#office-slot .bd-room[data-index="1"][data-state="working"]').waitFor();
-    await roomOf(1).locator('.bd-fig.working', { hasText: 'Claude·写代码' }).waitFor();
-    await roomOf(1).locator('.bd-fig:not(.working)', { hasText: 'ChatGPT·检查' }).waitFor();
-    assert.equal(await page.locator('#office-slot .bd-fig.working').count(), 1, 'only the one at work types');
-    await page.locator('#office-slot .bd-experts .bd-fig', { hasText: '前端设计师' }).waitFor();   // the user's experts in their room
-    await page.locator('#office-slot .bd-lobby .bd-fig', { hasText: '门卫·项目助手' }).waitFor();
+    const branch = i => page.locator(`#work-lanes .lane[data-index="${i}"]`);   // a click on a lane opens its module below
+    assert.equal(await page.locator('#side-right, #right-toggle, #tree, #office-toggle, #office-slot').count(), 0, 'no progress tree and no office beside the lanes any more');
+    // While module 2 is written (the fake Claude waits for the test), its lane is the one at work.
+    await page.locator('#work-lanes .lane[data-index="1"][data-state="working"]').waitFor();
     assert.equal(await page.locator('#work-lanes .lane[data-state="working"]').count(), 1);
     await page.locator('#work-lanes .lane[data-index="0"][data-state="done"] .lane-end', { hasText: '好了' }).waitFor();
     await page.locator('#work-elapsed').waitFor();
@@ -798,7 +785,7 @@ read answer
     // cards still open the request is not finished, and nothing offers to put it into the project folder.
     await page.getByText('都做完了。有 2 个决定是按推荐先做的，确认后就能放进项目。').waitFor({ timeout: 60000 });
     await fold('work');
-    for (const i of [0, 1, 2]) await page.locator(`#office-slot .bd-room[data-index="${i}"][data-state="done"]`).waitFor();
+    for (const i of [0, 1, 2]) await page.locator(`#work-lanes .lane[data-index="${i}"][data-state="done"]`).waitFor();
     assert.equal(await page.getByRole('button', { name: '放进我的项目文件夹' }).count(), 0, 'no way into the project folder while cards are open');
     const decisions = page.locator('#decisions');
     await fold('check');   // the cards one at a time; the pips go back and forth
@@ -828,8 +815,6 @@ read answer
     await decisions.scrollIntoViewIfNeeded();
     await shot('7b-accept.png');
     await fold('work');
-    // nothing waits at the gate: the gatekeeper has no "!" (the cards are on the request's page)
-    assert.equal(await page.locator('#office-slot .bd-lobby .bd-fig .bd-alert').count(), 0);
     await branch(0).click();   // module 1's progress: written, sent back once, written again, passed
     await detail.getByText('模块 1：记一笔账（含删除）').waitFor();
     await detail.getByText(/第 1 轮 · 检查（ChatGPT（Codex） · GPT-6.2 Sol）：发现问题，退回修改/).waitFor();
@@ -899,33 +884,12 @@ read answer
     await decisions.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: '放进我的项目文件夹' }).waitFor();
     await fold('work');
-    // The request's page: the office building says who does what and how far each module is. No table repeats it.
     const team = page.locator('#work-team');
-    const experts = page.locator('#office-slot .bd-experts');
-    const info = page.locator('#office-slot .bd-info');
-    assert.equal(await page.locator('.work-team-grid, .team-legend').count(), 0, 'no table beside the office');
-    const lit = () => page.locator('#office-slot .bd-room.lit').evaluateAll(rows => rows.map(r => r.dataset.index));
-    // a role the planning AI made for this request sits in the experts' room; a click says where it was used and lights those rooms
-    await experts.locator('.bd-fig', { hasText: '账目核对员' }).click();
-    const pop = info.locator('.office-pop');
-    await pop.getByText('这次在 模块 1 里用到它（房间亮起来了）').waitFor();
-    assert.deepEqual(await lit(), ['0']);
-    await pop.getByRole('button', { name: '留在团队' }).click();   // kept: now one of the user's roles
-    await pop.getByText('这是规划 AI 为这次需求建的。').waitFor({ state: 'detached' });
-    assert.ok((await page.evaluate(() => window.superAgent.state())).customRoles.some(r => r.name === '账目核对员'));
-    // the front-end designer works only in module 3: only that room lights up; a second click closes it and the rooms go plain
-    const designer = experts.locator('.bd-fig', { hasText: '前端设计师' });
-    await designer.click();
-    await pop.getByText('负责：做页面：无障碍、配色统一').waitFor();
-    await pop.getByText(/这次在 模块 3 里用到它/).waitFor();
-    assert.deepEqual(await lit(), ['2']);
-    await designer.click();
-    await info.waitFor({ state: 'hidden' });
-    assert.deepEqual(await lit(), []);
-    await designer.click();
-    await page.locator('#office-slot').scrollIntoViewIfNeeded();
-    await shot('9a-work-team.png');
-    await designer.click();
+    // a role the planning AI made for this request can be kept for later ones, where the outline names it
+    await fold('plan');
+    await page.locator('.card.grown .grown-role', { hasText: '账目核对员' }).getByRole('button', { name: '留在团队' }).click();
+    await page.waitForFunction(async () => (await window.superAgent.state()).customRoles.some(r => r.name === '账目核对员'));
+    await fold('work');
     const talk = team.locator('.talk');
     await talk.getByText('2 条 · 经中台转交，对方正在干活就马上收到').waitFor();
     await talk.locator('.talk-item', { hasText: '金额统一按“分”存成整数' }).getByText('已读').waitFor();
@@ -964,31 +928,6 @@ read answer
     await talk.getByRole('button', { name: '同步到 Obsidian' }).waitFor();
     assert.ok(fs.existsSync(overview));
     fs.rmSync(vault, { recursive: true, force: true });
-    // A message that arrives while the page is open flies along the corridor as a paper plane, from the room that wrote it to the
-    // one that gets it; one already seen never flies again on a redraw.
-    const replay = async (dir, scheme) => {   // the last message "arrives" again: draw the building without it, then with it
-      await page.emulateMedia({ colorScheme: scheme });
-      await page.evaluate(() => {
-        const v = document.querySelector('#office-slot .office-host').buildingView, { key, model } = v.current();
-        v.update({ ...model, messages: model.messages.slice(0, -1) }, { key });
-        v.update(model, { key });
-      });
-      await page.locator('#office-slot .bd-plane').waitFor();
-      const flying = await page.locator('#office-slot .bd-plane').count();
-      if (shots && dir) {
-        await page.evaluate(() => document.querySelectorAll('.bd-plane').forEach(p => p.getAnimations().forEach(a => { a.pause(); a.currentTime = 550; })));
-        await page.locator('#office-slot').screenshot({ path: path.join(shots, dir + '.png') });
-        await page.evaluate(() => document.querySelectorAll('.bd-plane').forEach(p => p.getAnimations().forEach(a => a.finish())));
-      }
-      await page.locator('#office-slot .bd-plane').waitFor({ state: 'detached' });
-      return flying;
-    };
-    assert.equal(await replay('plane-light', 'light'), 1, 'a new message flies');
-    await replay('plane-dark', 'dark');
-    await page.emulateMedia({ colorScheme: process.env.SUPER_AGENT_E2E_DARK ? 'dark' : 'light' });   // back to the scheme this run is in
-    await designer.click();   // a redraw
-    assert.equal(await page.locator('.bd-plane').count(), 0, 'a redraw never replays a flight');
-    if (await info.isVisible()) await designer.click();
     assert.deepEqual(fs.readdirSync(project), [], 'nothing is in the project folder before the user says so');
     await shot('9-finished.png');
 
@@ -1138,9 +1077,9 @@ read answer
     await page.locator('#input').fill(later);
     await page.getByRole('button', { name: '发送' }).click();
     await page.locator('.message .text', { hasText: later }).waitFor();
-    // 项目记忆: what the user likes is remembered for the next project, shown under the box, forgotten with one click
-    await page.locator('#memory-line .memory-chip', { hasText: '蓝色系' }).waitFor();
-    await page.locator('#memory-line .memory-chip', { hasText: '手机上也要好用' }).waitFor();
+    // what the user likes is remembered for the next project, on the 记忆 page only (no second list under the box)
+    await page.waitForFunction(async () => { const said = JSON.stringify(await window.superAgent.memoryPage()); return said.includes('蓝色系') && said.includes('手机上也要好用'); });
+    assert.equal(await page.locator('#memory-line .memory-chip', { hasText: '蓝色系' }).count(), 0);
     await shot('9d-memory.png');
     // The left panel only finds the way: 首页, each project in one line (a dot for how it stands), the app's own things at its foot.
     if (width >= 1000) {
@@ -1305,12 +1244,12 @@ read answer
     await row('codex').locator('.pill', { hasText: '打不开' }).waitFor({ state: 'detached' });
 
     // 10. Roles and the public library: add a role someone shared; share your own (desensitized, reviewed, a native confirmation).
-    // A common role, added from the drawer; the rule kept earlier is listed and can be taken away.
+    // A common role, added from the drawer.
     await page.getByRole('button', { name: '从常用角色挑' }).click();
     await page.locator('#starter-roles .public-role', { hasText: '安全员' }).getByRole('button', { name: '加进团队' }).click();
     await page.locator('.station[data-step="check"] .role-chip', { hasText: '安全员' }).waitFor();
     await page.locator('#starter-roles .public-role', { hasText: '安全员' }).getByText('已在你的团队里').waitFor();
-    await page.locator('#team-rules .rule-chip', { hasText: '数据只存在这台电脑上，不上传' }).waitFor();
+    assert.ok(JSON.stringify(await page.evaluate(() => window.superAgent.memoryPage())).includes('数据只存在这台电脑上，不上传'), 'the rule kept earlier is on the 记忆 page');
     await page.locator('#custom-roles-step').scrollIntoViewIfNeeded();
     await shot('12a-team-grown.png');
     // A role split among several AIs: 前端规划师 (Claude designs, Gemini reviews, ChatGPT checks the interfaces). Each job shows its
@@ -1408,7 +1347,7 @@ read answer
       'chooseProviders', 'cleaning', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'diagnosticsStatus',
       'designAdd', 'designAttachments', 'designChoose', 'designImage', 'designList', 'designPin',
       'dismissFloorRelay', 'dismissHabit', 'districtName', 'downloadAppUpdate', 'editOutline', 'expertOffice', 'exportDiagnostics', 'exportRole',
-      'fastStart', 'fetchModel', 'fieldVerdict', 'floorDocument', 'floorRoom', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver',
+      'fastStart', 'fetchModel', 'fieldVerdict', 'floorDocument', 'floorRoom', 'forgetGotcha', 'foundProject', 'githubDeliver',
       'githubFeedback', 'githubMerge', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubReturnFeedback', 'githubTake',
       'githubView', 'dropLane', 'goOnRequest', 'haltRequest', 'ideaCard', 'importFloorMaterial', 'importTeam', 'input', 'isleActed', 'isleDesk', 'isleDeskOn', 'keepRule', 'launchFinished', 'launchSuggestions', 'liftThrottle',
       'listAttachments', 'listFinished', 'listFloors', 'listMachines', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'machinePower',
@@ -1419,7 +1358,7 @@ read answer
       'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openBrowser', 'openFinished', 'openInEditor', 'openLink', 'openPatrolDisk',
       'openReleasePage', 'openTerminal', 'outlineState', 'papers', 'paperLeft', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote',
       'phoneRemoteOpen', 'memoryForget', 'memoryPage', 'memoryUndo', 'works', 'workShot', 'workOpen', 'workClose', 'workSay', 'workFolder', 'workPdf', 'workSave', 'workShare', 'workTakeBack', 'workCopy', 'onWorkState', 'modelLeaderboard', 'modelSamples', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'projectLiveProgress', 'publicRoles',
-      'rateResearch', 'readStory', 'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeProject', 'removeRole', 'removeRule', 'renameFloor',
+      'rateResearch', 'readStory', 'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeProject', 'removeRole', 'renameFloor',
       'reopenFloor', 'reportClientError', 'reportDiff', 'researchAblationStart', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchJoint', 'researchRecord',
       'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',
       'resolveFloorReopen', 'restoreProject', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'roomPage', 'routeChoice', 'routine',

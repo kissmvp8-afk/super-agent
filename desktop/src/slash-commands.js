@@ -10,7 +10,7 @@
 //     /swarm [N] [哪一步] 要做的事：N 个子代理同时干（默认 3，最多 6）；哪一步：多模块 / 分章 / 多方案 / 多种子；/swarm off 改回一件一件做
 //     /model /effort 可以细到某一步：「/model 模块2 opus」「/effort 第3章 检查 high」「/model 改配置 sol」（partWord）
 //   · 状态与协作：/status、/floor、/memory、/remember、/mode、/watch、/easy、/full、/help
-//   · 视图与设置（仅电脑端）：/board、/pin、/building、/team、/experts、/inventory、/ai、/settings
+//   · 视图与设置（仅电脑端）：/board、/pin、/team、/experts、/inventory、/ai、/settings
 // 两端共用：页面用 window.SlashCommands，主进程 require。
 (function (root) {
   const SWARM_DEFAULT = 3, SWARM_MAX = 6;
@@ -60,7 +60,7 @@
     { name: 'survey', kind: 'action', group: 'survey', floors: ['survey'], title: '调研与文献', hint: '/survey depth deep',
       keywords: '文献 调研 构题 补文献 prisma 深度 gemini framing cite depth',
       note: '细分调研动作：new 新建 · frame 看构题 · cite 补文献单 · depth 深度 · gemini' },
-    { name: 'research', kind: 'action', group: 'survey', floors: ['survey'], title: '先查资料', hint: '/research 选哪个向量数据库',
+    { name: 'research', short: true, kind: 'action', group: 'survey', floors: ['survey'], title: '先查资料', hint: '/research 选哪个向量数据库',
       keywords: '调研 查资料 文献综述 survey literature',
       note: '快捷建一条调研层任务（等同 /survey new），带出处交结论' },
 
@@ -71,7 +71,7 @@
     { name: 'exp', kind: 'action', group: 'research', floors: ['research'], title: '实验控制', hint: '/exp ablation',
       keywords: '实验 研究 消融 复现 种子 重试 预审 功效 录数据 新方向 联合 转向 结束 ablation seed retry mock-review power record direction joint pivot end',
       note: '细分研究层动作：seed 换种子 · retry 重试 · ablation 消融 · mock-review 预审 · power · record · direction · pivot · end' },
-    { name: 'rerun', kind: 'action', group: 'research', floors: ['research'], go: true, title: '重跑实验', hint: '/rerun 换种子',
+    { name: 'rerun', short: true, kind: 'action', group: 'research', floors: ['research'], go: true, title: '重跑实验', hint: '/rerun 换种子',
       keywords: '重跑 复现 换种子 卡住 seed retry reproduce',
       note: '研究层快捷重跑：卡住就重试（含路线图），跑完（含已达标）可换新种子复现' },
     { name: 'machine', kind: 'action', group: 'research', floors: ['research'], go: true, title: '训练机与槽位', hint: '/machine status',
@@ -90,7 +90,7 @@
     { name: 'export', kind: 'action', group: 'export', floors: ['writing', 'research', 'survey'], title: '导出与同步', hint: '/export repro',
       keywords: '导出 同步 简报 pdf latex zip 可复现 匿名 prisma prereg 预注册 obsidian brief repro',
       note: '按格式导出科研制品：brief 简报 · pdf · zip 投稿包 · repro 可复现包 · prisma · prereg 预注册 · obsidian' },
-    { name: 'report', kind: 'action', group: 'export', go: true, title: '导出进展页', hint: '/report',
+    { name: 'report', short: true, kind: 'action', group: 'export', go: true, title: '导出进展页', hint: '/report',
       keywords: '进展页 简报 html 汇报 brief',
       note: '主进程直接导出 HTML 研究进展页（电脑与手机端均可真实执行）' },
 
@@ -104,15 +104,15 @@
     { name: 'memory', kind: 'action', group: 'workspace', title: '记忆与规矩', hint: '/memory rule 结论必须标出处',
       keywords: '记忆 偏好 决策 团队规矩 习惯 忘记 remember rule list forget',
       note: '管理项目决策与团队规矩：add 记项目决策 · rule 记团队规矩 · list 查看 · forget 忘掉' },
-    { name: 'remember', kind: 'action', group: 'workspace', title: '记住偏好', hint: '/remember 注释一律用中文',
+    { name: 'remember', short: true, kind: 'action', group: 'workspace', title: '记住偏好', hint: '/remember 注释一律用中文',
       keywords: '记住 偏好 决策 memory',
       note: '快捷写入一条项目决策记忆（等同 /memory add）' },
     { name: 'mode', kind: 'action', group: 'workspace', title: '托管与节奏', hint: '/mode notify action',
       keywords: '托管 模式 通知 汇报 专业模式 建议 watch easy full notify brief detailed propose pro',
       note: '细调协作节奏：watch/easy/full 托管 · notify 通知 · brief/detailed 汇报 · propose 先列建议 · pro 专业模式' },
-    { name: 'watch', kind: 'say', group: 'workspace', say: '我盯着', title: '我盯着', keywords: '托管 确认', note: '每一步都等你确认' },
-    { name: 'easy', kind: 'say', group: 'workspace', say: '省心托管', title: '省心托管', keywords: '托管 省心', note: '小事 AI 自己定，大事问你' },
-    { name: 'full', kind: 'say', group: 'workspace', say: '全交给 AI', title: '全交给 AI', keywords: '托管 自动', note: '除了花钱，都让 AI 定' },
+    { name: 'watch', short: true, kind: 'say', group: 'workspace', say: '我盯着', title: '我盯着', keywords: '托管 确认', note: '每一步都等你确认' },
+    { name: 'easy', short: true, kind: 'say', group: 'workspace', say: '省心托管', title: '省心托管', keywords: '托管 省心', note: '小事 AI 自己定，大事问你' },
+    { name: 'full', short: true, kind: 'say', group: 'workspace', say: '全交给 AI', title: '全交给 AI', keywords: '托管 自动', note: '除了花钱，都让 AI 定' },
     { name: 'help', kind: 'action', group: 'workspace', go: true, title: '命令帮助', hint: '/help research',
       keywords: '帮助 清单 用法 说明 docs commands',
       note: '列出当前楼层最常用的 / 命令与子命令示例' },
@@ -602,8 +602,11 @@
   }
 
   // The commands a client can offer: filters desktop-only commands on mobile, and prioritizes commands for the active floor when query is empty.
+  // short: 另一条命令的快捷写法（/research = /survey new）。照样能打，但菜单、/help 和总管的速查里只列正主；打全了名字才出来。
   function offered(query, { panels = true, mobile = false, floorTemplate = null } = {}) {
+    const q = String(query || '').trim().toLowerCase();
     const list = match(query).filter(c => {
+      if (c.short && c.name !== q) return false;
       if (!panels && c.kind === 'panel') return false;
       if (mobile && (c.desktopOnly || c.kind === 'panel')) return false;
       return true;

@@ -29,6 +29,9 @@ QR scanner, so nobody has to find the page again or add it to the home screen by
   front, then about every minute while something is in progress (`LiveTick`, an inexact non-waking alarm), and InboxJob
   asks every ~15 minutes. A finished task says 已交付 for half an hour; a swiped-away one stays away until it changes
   (`LiveDismissed`). If Android 16 says Live Updates are off for the app, one notification says where the switch is.
+  On Android 16 with Live Updates allowed, a message from the computer about something whose Live Update is already up adds no
+  second notification: the Live Update itself rings once (`LiveUpdates.ring`; the message's `live` names it). Every other phone
+  gets the ordinary notification as before.
   Built against API 23, so the Android 16 parts are extras set by their string keys; no foreground service (the API 23
   manifest cannot declare the type Android 14 asks for).
   To check on a phone: `adb shell dumpsys notification --noredact | grep -A3 com.superagent.app` should show

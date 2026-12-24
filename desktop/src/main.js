@@ -306,7 +306,7 @@ const providerNames = () => Object.fromEntries(providers.PROVIDERS.map(p => [p.i
 // 每周账单: what the last 7 days cost (about), what that saved, who did best.
 function weeklyBill() {
   const names = Object.fromEntries(providers.PROVIDERS.map(p => [p.id, p.name]));
-  return { ...costs.weeklyBill(usage ? usage.runs : [], scorecard, { names }), cells: scorecard?.cells.report() || [] };
+  return costs.weeklyBill(usage ? usage.runs : [], scorecard, { names });
 }
 
 // 花了多少: the quota readings when a request's work first started (kept on this computer; compared with the readings at the end).
@@ -2751,7 +2751,7 @@ function registerActions() {
       send('phone:changed', { kind: 'work', request });
       return result;
     },
-    stopWork: async (request, folder) => worker.stop(request, 'stopped', folder || projectInfo()?.folder),
+    stopWork: (request, folder) => stopPressed(request, folder || projectInfo()?.folder),
     decide: async (request, module, criterion, passed, reason, folder) => {
       folder ||= projectInfo()?.folder;
       await callIn(folder, 'work.decide', { request, module, criterion, passed, reason });
@@ -3081,7 +3081,7 @@ function registerActions() {
 
   handle('work:stop', async request => {
     if (typeof request !== 'string') throw new Error('refused');
-    return worker.stop(request, 'stopped', projectInfo()?.folder ?? null);
+    return stopPressed(request, projectInfo()?.folder);
   });
 
   handle('work:stop-all', async () => {
@@ -3810,11 +3810,6 @@ function registerActions() {
     tell: (folder, text) => phoneActions.sendCoordinator(text, folder), log: error => diagnosticsLog.record('works', { error }) });
 
   // ---- 项目记忆 (memory.js) -------------------------------------------------------------------------------------------------
-  handle('memory:forget', async text => {
-    if (typeof text !== 'string') throw new Error('refused');
-    try { memory.forget(text); } catch (error) { if (error instanceof PreferenceError) throw new Error(error.message); throw error; }
-    return appState();
-  });
   handle('memory:share-lesson', async text => {
     const p = projectInfo();
     if (!p || typeof text !== 'string' || !lessonsOf(p.folder).includes(text)) throw new Error('没有找到这条经验，请刷新后再试');
@@ -4180,6 +4175,11 @@ function registerActions() {
     goOnRequest: (request, folder) => oneRequest(request, (at, where) => stopWork.resume(at, where), folder),
     dropLane: (request, lane, folder) => building.dropLane(folder, request, lane),
   });
+  // The 停下 button of a request, here and on the phone: the same stop as saying it, for that request only
+  async function stopPressed(request, folder) {
+    if (!folder) throw new Error('请先选择一个项目文件夹');
+    return stopWork.stop(folder, { request });
+  }
   // what was said and what the app did about it, in the floor's conversation or the 总管's
   async function stopReply(project, said, floor, text) {
     const folder = project.folder, f = realFloor(folder, floor);
@@ -4571,7 +4571,7 @@ function registerActions() {
         building: a.show ? '白板打开了，每一层做到哪、谁在做都在上面。' : '白板收起来了。',
         inventory: '我先把项目里已有的进度盘点一遍，结果在下面，你看对不对。',
         experts: '专家席打开了：可以看谁在席、调整或请新专家。',
-        office: a.floor ? '这是' + name(a.floor) + '的办公室。' : '哪一层的办公室？说「看看研究层办公室」。',
+        office: a.floor ? '白板打开了，' + name(a.floor) + '每一步是谁在做都画着。' : '哪一层的办公室？说「看看研究层办公室」。',
         topic: '研究课题会一键盖调研、研究、写作三层，确认后从调研开工。' + (a.goal ? '' : '先说一句课题目标。'),
         'export-brief': '正在导出研究进展页。',
         settings: '设置打开了：派活和花钱、笔记和论文、手机、浏览器都在里面。',

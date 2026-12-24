@@ -31,6 +31,13 @@ test('/swarm takes how many and the task; the other commands become a sentence t
   assert.equal(sMatches[0], 'swarm');
   for (const name of ['status', 'stop', 'survey', 'snooze', 'settings']) assert.ok(sMatches.includes(name), name);
   assert.equal(slash.match('').length, slash.COMMANDS.length);
+  const short = slash.COMMANDS.filter(c => c.short).map(c => c.name).sort();
+  assert.deepEqual(short, ['easy', 'full', 'remember', 'report', 'rerun', 'research', 'watch'], '另一条命令的快捷写法，菜单里不列');
+  for (const name of short) {
+    assert.ok(!slash.offered('').some(c => c.name === name) && !slash.offered(name.slice(0, 3)).some(c => c.name === name), name);
+    assert.equal(slash.offered(name, { floorTemplate: 'research' })[0]?.name, name, name + ' typed whole is still offered first');
+    assert.equal(slash.expand('/' + name).command, name);
+  }
   assert.ok(slash.COMMANDS.every(c => /^[a-z]+$/.test(c.name) && c.title && c.note));
 });
 

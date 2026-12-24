@@ -67,7 +67,7 @@ function engine(t, extra = {}) {
     documents: { running: id => id === 's1' && live.has(id), get: id => (id === 's1' ? { status: live.has(id) ? 'running' : 'idle' } : null), stop: id => { log.push('stop ' + id); end(id); }, start: id => { log.push('go ' + id); live.add(id); } },
     stopResearch: (_f, id) => { log.push('stop ' + id); end(id); },
   };
-  const w = make({ held, building: () => building, requests: async () => Object.keys(kinds).map(id => ({ id, text: '事情' + id })), floorFor: (_f, id) => floorOf[id], template: (_f, id) => kinds[id],
+  const w = make({ held, building: () => building, requests: async () => Object.keys(kinds).filter(id => !(extra.delivered || []).includes(id)).map(id => ({ id, text: '事情' + id })), floorFor: (_f, id) => floorOf[id], template: (_f, id) => kinds[id],
     worker: { current: id => id === 'b1' && live.has(id), kill: async id => { log.push('kill ' + id); end(id); } },
     planning: { of: (_f, id) => (plan.has(id) ? [plan.get(id)] : []), run: (_f, id, args) => log.push('plan ' + id + ' ' + args.kind) },
     office: { of: () => [], halt: () => {} }, troubles: () => ({ desk: { list: id => (extra.retry === id ? [{ at: 1 }] : []) }, cancel: id => log.push('cancel ' + id) }),
@@ -91,6 +91,19 @@ test('stop: the whole project stops at once, only what was going is held, and �
   assert.equal(on.did, true);
   assert.deepEqual(f.log.sort(), ['build b1', 'go r1', 'go s1', 'plan b2 revise']);
   assert.deepEqual(f.held.list('/p'), []);
+});
+
+test('stop: the button on a request stops that one only, 「继续」 in the conversation takes it up; a change after the delivery stops too', async t => {
+  const f = engine(t, { live: ['s1', 'b1'] });
+  assert.match((await f.w.stop('/p', { request: 'b1' })).text, /^已停下：「事情b1」/);
+  assert.deepEqual([...f.live], ['s1']);
+  assert.deepEqual(f.held.list('/p'), ['b1']);
+  assert.match((await f.w.resume('/p')).text, /事情b1/);
+  assert.deepEqual(f.held.list('/p'), []);
+
+  const g = engine(t, { live: ['b1'], delivered: ['b1'] });   // no longer among what is not finished
+  await g.w.stop('/p', { request: 'b1' });
+  assert.ok(g.log.includes('kill b1'), g.log.join());
 });
 
 test('stop: one floor only, nothing running is said plainly, and work with no approval left asks for a click', async t => {

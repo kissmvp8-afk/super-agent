@@ -59,7 +59,7 @@ test('modular-actions: role-actions, github-actions, and preview-actions registe
     shell: { openExternal: async () => {} },
     getWindow: () => null,
     settings: { setCritics: () => {}, setPlanRole: () => {} },
-    habitStore: { keep: () => {}, dismiss: () => {}, removeRule: () => {} },
+    habitStore: { keep: () => {}, dismiss: () => {} },
     roleStore: { get: () => null, list: () => [], save: () => ({ id: 'r-0000000000000001', steps: [] }) },
     localLibrary: {},
     catalog: {},
@@ -117,7 +117,7 @@ test('modular-actions: role-actions, github-actions, and preview-actions registe
   });
 
   const expected = [
-    'habits:keep', 'habits:dismiss', 'habits:remove',
+    'habits:keep', 'habits:dismiss',
     'roles:save', 'roles:remove', 'team:critics', 'roles:plan', 'roles:import-team', 'roles:export',
     'roles:share', 'roles:public', 'roles:adopt',
     'module:share', 'link:open',

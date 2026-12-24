@@ -65,7 +65,6 @@
 .leaf-page .outline-body > .card, .leaf-page > .work-team, .leaf-page > .tech, .leaf-page > #outline-empty, .leaf-page > .running, .leaf-page > .detail { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; padding: 18px 0 4px; }
 .leaf-page .outline-body > .card:first-child, .leaf-page > .leaf-head + .card { border-top: 0; padding-top: 0; }
 .work-scope { margin-top: 8px; }
-.office-toggle { font-size: var(--fs-s); }
 
 /* 动工：一个模块一行，AI 站在它走到的地方 */
 .work-lanes { display: flex; flex-direction: column; }

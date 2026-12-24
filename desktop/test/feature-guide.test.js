@@ -14,10 +14,11 @@ const { role } = require('../src/roles');
 const { ProjectStore } = require('../src/project-store');
 const coordinatorChoice = require('../src/coordinator-choice');
 
-test('the guide names every command the person can type, so a new command needs no edit here', () => {
+test('the guide names every command in the menu, so a new command needs no edit here', () => {
   const guide = featureGuide.guide();
   for (const c of slashCommands.COMMANDS) {
-    if (c.kind === 'panel') assert.doesNotMatch(featureGuide.cheatSheet(), new RegExp('/' + c.name + ' '), c.name + ' opens locally');
+    if (c.short) assert.doesNotMatch(featureGuide.cheatSheet(), new RegExp('/' + c.name + ' ' + c.title), c.name + ' is a short way of writing another');
+    else if (c.kind === 'panel') assert.doesNotMatch(featureGuide.cheatSheet(), new RegExp('/' + c.name + ' '), c.name + ' opens locally');
     else assert.match(guide, new RegExp('/' + c.name + ' ' + c.title), c.name);
   }
   assert.match(featureGuide.cheatSheet(), /\/settings 设置.*［仅电脑］/);

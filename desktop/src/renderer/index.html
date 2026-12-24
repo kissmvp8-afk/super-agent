@@ -221,7 +221,7 @@
       <!-- (2026-12-02) the assistant speaks first: one or two things you could say now, from what the project is waiting for -->
       <div id="say-ideas" class="say-ideas" hidden aria-label="可以这样说"></div>
       <div class="composer-aux">
-        <div id="memory-line" class="memory-line" hidden aria-label="记得你的习惯"></div>
+        <div id="memory-line" class="memory-line" hidden aria-label="本项目避坑"></div>
         <div id="quota-rings" class="quota-rings" aria-label="各家 AI 的剩余额度" hidden></div>
       </div>
       <form id="composer" class="composer">
@@ -290,12 +290,10 @@
           </div>
         </div></section>
         <section data-fold="work" data-name="动工"><div class="leaf-page">
-          <header class="leaf-head"><h3>动工</h3><button id="office-toggle" class="link office-toggle" type="button" aria-pressed="false" aria-controls="office-slot">看办公室</button></header>
+          <header class="leaf-head"><h3>动工</h3></header>
           <p id="work-closing" class="hint" hidden>正在做完当前这一步，做完就关闭软件。</p>
           <!-- moves to the leaf the work is on (动工 / 验收 / 成品): what is going on, and the one button that carries it on -->
           <div id="work-status" class="work-status" hidden></div>
-          <!-- the office building (each module a room, the experts' room, the project assistant at the door): drawn by building.js -->
-          <section id="office-slot" class="office-slot" hidden aria-label="办公室"></section>
           <!-- one lane per module (work-lanes.js): 写 查 好, the AI at work stands where the module is; a click opens its details under it -->
           <div id="work-lanes" class="work-lanes"></div>
           <pre id="work-log" class="log" hidden></pre>
@@ -400,10 +398,6 @@
       <ul id="dispatch-choices" class="dispatch-choices" hidden></ul>
       </div>
       <div id="weekly-bill" class="bill" role="status"></div>
-      <details id="dispatch-history" class="bill-details" hidden>
-        <summary>近 90 天的同类工作成绩</summary>
-        <div id="dispatch-scores"></div>
-      </details>
       </div>
       </div>
     </section>
@@ -469,7 +463,6 @@
     <section id="custom-roles-step" class="cr-sec wide" hidden>
       <h3>团队<small>不管也会自动分工</small></h3>
       <div id="team-flow" class="team-flow" aria-label="规划、执行和复核的岗位"></div>
-      <div id="team-rules" class="team-rules" hidden></div>
       <div id="role-detail" class="role-detail" hidden></div>
       <div id="custom-role-form" class="card form" hidden></div>
       <div id="team-box" class="card form team-box" hidden></div>

@@ -234,13 +234,6 @@
   .wb-map.is-web .wb-node::before { transition: opacity var(--motion-base) var(--ease), scale var(--motion-slow) var(--ease-spring); }
   .wb[data-zoom="far"] .wb-map.is-web .wb-node.doing::before { animation: wb-dot-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
   @keyframes wb-dot-breath { 50% { scale: 1.25; } }
-  .wb-replay-play { transition: scale var(--motion-base) var(--ease-spring); }
-  .wb-replay-play svg { transition: opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
-  .wb-replay-knob { transition: scale var(--motion-base) var(--ease-spring); }
-  .wb-replay:not(.is-scrubbing) .wb-replay-fill { transition: width var(--motion-base) var(--ease); }
-  .wb-replay:not(.is-scrubbing) .wb-replay-knob { transition: left var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring); }
-  .wb-replay { animation: wb-replay-in var(--motion-slow) var(--ease-spring) both; }
-  @keyframes wb-replay-in { from { opacity: 0; translate: -50% 12px; } }
   .wb .wb-map.is-web { transition: filter var(--motion-slow) var(--ease); }
   @keyframes wb-hand { 0% { stroke-dashoffset: 1; opacity: 0; } 6% { opacity: 1; } 48% { stroke-dashoffset: 0; opacity: 1; } 70% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
   /* transform, not scale: the scale property comes before the motion path and would stretch the path itself */
@@ -311,36 +304,6 @@
 .wb-full.is-float .wb-focus { background: var(--wf-glass); color: var(--wf-label); box-shadow: var(--wf-lift); font-family: var(--wf-font); backdrop-filter: blur(24px) saturate(1.8); -webkit-backdrop-filter: blur(24px) saturate(1.8); }
 .wb-full.is-float .wb-focus-back { background: var(--wf-label); color: var(--wf-card); font-family: var(--wf-font); }
 
-/* 时间回放：底部一条磨砂玻璃播放条 */
-.wb-replay { position: absolute; left: 50%; bottom: 18px; z-index: 25; display: flex; align-items: center; gap: 12px; width: min(560px, calc(100% - 140px)); padding: 8px 16px 8px 8px;
-  translate: -50% 0; border-radius: var(--r-pill); background: var(--wf-glass); box-shadow: var(--wf-rim), var(--wf-lift); font-family: var(--wf-font); color: var(--wf-label);
-  backdrop-filter: blur(24px) saturate(1.8); -webkit-backdrop-filter: blur(24px) saturate(1.8); }
-.wb-replay[hidden] { display: none; }
-.wb-replay-play { position: relative; flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
-  background: var(--wf-label); color: var(--wf-card); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 2px 8px rgba(0, 0, 0, .16); }
-.wb-replay-play svg { grid-area: 1 / 1; width: 14px; height: 14px; fill: currentColor; }
-.wb-replay-play svg + svg, .wb-replay-play.is-playing svg:first-child { opacity: 0; scale: .5; }
-.wb-replay-play.is-playing svg + svg { opacity: 1; scale: 1; }
-.wb-replay-track { position: relative; flex: 1; height: 22px; cursor: pointer; touch-action: none; outline: none; }
-.wb-replay-track::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 4px; translate: 0 -50%; border-radius: 2px; background: var(--wf-fill); }
-.wb-replay-fill { position: absolute; left: 0; top: 50%; height: 4px; width: calc(var(--p, 1) * 100%); translate: 0 -50%; border-radius: 2px; background: var(--wf-label); opacity: .75; }
-.wb-replay-knob { position: absolute; top: 50%; left: calc(var(--p, 1) * 100%); width: 16px; height: 16px; translate: -50% -50%; border-radius: 50%; background: #fff;
-  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 2px 7px rgba(0, 0, 0, .24); }
-@media (hover: hover) { .wb-replay-track:hover .wb-replay-knob { scale: 1.12; } }
-.wb-replay.is-scrubbing .wb-replay-knob { scale: 1.25; box-shadow: 0 0 0 3px color-mix(in srgb, var(--wf-doing) 28%, transparent), 0 3px 10px rgba(0, 0, 0, .28); }
-.wb-replay-track:focus-visible .wb-replay-knob { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wf-doing) 55%, transparent); }
-.wb-replay-ticks { position: absolute; inset: 0; pointer-events: none; }
-.wb-tick { position: absolute; top: 2px; width: 3px; height: 6px; translate: -50% 0; border-radius: 1.5px; }
-.wb-tick.swarm { background: var(--wf-swarm); }
-.wb-tick.hand { top: auto; bottom: 2px; background: var(--wf-hand); }
-.wb-tick.pick { top: 50%; width: 7px; height: 7px; translate: -50% -50%; rotate: 45deg; border-radius: 1.5px; background: var(--wf-card); box-shadow: inset 0 0 0 1.5px var(--wf-doing); }
-.wb-replay-when { flex: none; min-width: 64px; text-align: right; font-size: var(--fs-s); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--wf-2); }
-.wb-replay.is-past .wb-replay-when { color: var(--wf-doing); }
-/* 回放时整张网略带一层回忆的色调 */
-.wb.is-replay .wb-map.is-web { filter: saturate(.85); }
-@media (hover: hover) { .wb-replay-play:hover { scale: 1.06; } }
-.wb-replay-play:active { scale: .92; }
-
 /* the board inside the floating window: fine engineering dot-grid over system grey; every word in the system font */
 .wb-full.is-float .wb, .wb-full.is-float .stage-map .wb {
   background-color: var(--wf-bg);
@@ -349,8 +312,5 @@
 }
 .wb-full.is-float .wb-node, .wb-full.is-float .wb-node *, .wb-full.is-float .wb-detail, .wb-full.is-float .wb-detail * { font-family: var(--wf-font); }
 
-@media (max-width: 600px) {
-  .wb-replay { width: calc(100% - 24px); bottom: 12px; }
-}
 /* dark mode: what is being done is pale gold and a swarm is copper, so the words on them are dark */
 @media (prefers-color-scheme: dark) { .wb-fab-count, .wb-map.is-web .wb-lane-no.live, .wb-hub.live { color: #14110a; } }

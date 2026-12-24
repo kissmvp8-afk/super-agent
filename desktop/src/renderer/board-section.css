@@ -23,9 +23,6 @@
 }
 #board-full .wb-title { font-family: var(--font-serif); font-size: var(--fs-l); font-weight: 400; letter-spacing: .3em; }
 #board-full .wb-map.is-web .wb-node.k-root { background: var(--accent); color: var(--accent-text); }
-#board-full .wb-replay-play { background: var(--accent); color: var(--accent-text); }
-#board-full .wb-replay-fill { background: var(--gold); opacity: 1; }
-#board-full .wb-replay-knob { background: var(--panel); box-shadow: 0 0 0 1.5px var(--gold), var(--shadow-1); }
 
 /* three ways to look: 剖面 / 蛛网 / 蜂群协作 */
 #board-full .wb-modes { grid-template-columns: repeat(3, 1fr); border-radius: var(--r-pill); }
