@@ -2158,9 +2158,13 @@
       const f = (floorsData.floors || []).find(x => x.id === t.floor);
       if (f) out.push({ at: t.at || 0, key: 'bs:' + t.id, floor: f, backstage: t });
     }
-    // 分几路同时做的活：一张并行过程卡（run-card.js）。在跑时一直排在最后，看得见；停下或做完就留在那一刻
-    const latest = Math.max(0, ...roomRecords().map(m => window.TalkBreak.timeOf(m) || 0)) + 1;
-    for (const f of floorsData.floors || []) for (const r of f.rooms || []) for (const run of [...(r.ranBefore || []), ...(r.run ? [r.run] : [])]) out.push({ at: window.RunCard.over(run) ? run.endedAt : Math.max(run.startedAt, latest), key: 'run:' + run.key, floor: f, run });
+    // 分几路同时做的活：一张并行过程卡（run-card.js）。在跑时跟在最后，有人说话了就留在那句话上面，新回复总在它下面看得见
+    const talk = [...roomRecords().filter(m => m.to === null).map(m => ({ at: window.TalkBreak.timeOf(m), asked: m.askedAt, seq: m.seq, who: m.role === 'user' ? 'me' : 'reply' })),
+      ...out.map(e => ({ at: e.at, asked: e.said?.askedAt, seq: e.seq, floor: e.floor.id, who: e.said?.role === 'user' ? 'me' : e.ticket || e.joint || e.said?.report ? 'reply' : e.said ? 'floor' : 'note' }))];
+    for (const f of floorsData.floors || []) {
+      const said = talk.map(m => (m.who === 'floor' ? { ...m, who: m.floor === f.id ? 'note' : 'reply' } : m));   // its own floor's words on the way are part of the work
+      for (const r of f.rooms || []) for (const run of [...(r.ranBefore || []), ...(r.run ? [r.run] : [])]) out.push({ at: window.RunCard.at('run:' + run.key, run, said), key: 'run:' + run.key, floor: f, run });
+    }
     return out;
   }
   // var: renderProjectHub may run before this line on start-up

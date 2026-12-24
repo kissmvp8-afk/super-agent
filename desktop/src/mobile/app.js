@@ -291,11 +291,13 @@
   let chat = store.get('assistant', []);
   let thinking = false;
   let launch = null;   // where the words you are sending are on screen, until the next drawing of the chat flies them up (sendFlight)
-  // 并行过程卡 (renderer/run-card.js): what is being done several ways at once, in any project. Going on: at the end of the chat; over:
+  // 并行过程卡 (renderer/run-card.js): what is being done several ways at once, in any project. Going on: at the end of the chat, until
+  // something is said: that and its answer go below it (RunCard.at); over:
   // where it ended, folded once you have said something after it, gone after a day.
   const runPinned = new Map();
   function runCards() {
     const said = Math.max(0, ...chat.filter(m => m.role === 'me').map(m => window.TalkBreak.timeOf(m) || 0)), out = [];
+    const talk = chat.map(m => ({ at: window.TalkBreak.timeOf(m), who: m.role === 'me' ? 'me' : 'reply' }));
     for (const p of projects) for (const f of p.brief?.floors || []) for (const r of f.rooms || []) {
       const run = r.run, over = run && window.RunCard.over(run);
       if (!run || (over && Date.now() - run.endedAt > 24 * 3600e3)) continue;
@@ -305,8 +307,9 @@
         ask: () => { ask.value = '接着「' + p.name + '」刚才的' + run.title + '，'; grow(); ask.focus(); }, read: () => openBoardAt(p.id, f.id),
         near: () => { const v = $('chat-view'); return v.scrollHeight - v.scrollTop - v.clientHeight < 160; }, follow: () => { const v = $('chat-view'); v.scrollTop = v.scrollHeight; } });
       const box = el('div', 'turn run-turn');
+      box.dataset.id = key;
       box.append(window.RunCard.slot(key));
-      out.push({ at: over ? run.endedAt : Infinity, box });
+      out.push({ at: window.RunCard.at(key, run, talk), box });
     }
     return out.sort((a, b) => a.at - b.at || 0);
   }
@@ -336,8 +339,10 @@
     nodes.push(...cards.map(c => c.box));
     if (thinking) { doingNode = doingTurn(); nodes.push(doingNode); }
     const list = $('chat'), view = $('chat-view');
-    const before = list.childElementCount, oldTop = view.scrollTop;
+    const before = list.childElementCount, oldTop = view.scrollTop, atEnd = view.scrollHeight - oldTop - view.clientHeight < 160;
+    const stood = new Map([...list.children].filter(n => n.dataset.id).map(n => [n.dataset.id, n.getBoundingClientRect().top])), wasLast = list.lastElementChild?.dataset.id;
     window.AnswerView.swap(list, nodes);
+    const newLast = list.lastElementChild?.dataset.id !== wasLast;   // an answer in the place of 「正在…」, a card that ended: as many as before, but another one at the end
     const sent = list.querySelector('[data-fresh="me"]');
     if (sent) {   // what you just said: it flies up out of the box into its place (sendFlight)
       delete sent.dataset.fresh;
@@ -346,12 +351,19 @@
       return;
     }
     launch = null;
-    if (on && list.childElementCount !== before) requestAnimationFrame(() => {
+    glide(list, stood);
+    if (on && (list.childElementCount !== before || (newLast && atEnd))) requestAnimationFrame(() => {
       // an answer drawn as pictures is read from its top (the question just above it); anything else from the bottom
       const last = list.lastElementChild;
       const top = last && last.querySelector('.rb') && !thinking ? Math.max(0, last.offsetTop - parseFloat(getComputedStyle(view).paddingTop)) : view.scrollHeight;
       view.scrollTo({ top, behavior: calm() ? 'instant' : 'smooth' });
     });
+  }
+  // what changed its place slides there (a 并行过程卡 that is over goes down to where it ended, the talk below it moves up)
+  function glide(list, stood) {
+    if (calm() || document.hidden) return;
+    const moved = [...list.children].filter(n => stood.has(n.dataset.id)).map(n => [n, stood.get(n.dataset.id) - n.getBoundingClientRect().top]);
+    for (const [n, dy] of moved) if (Math.abs(dy) > 1) n.animate([{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }], { duration: Motion.ms('slow'), easing: EASE_OUT });
   }
   // 发出去的那一下（2026-12-19 用户：「消息发出时的动效一定要做好」）。像 iMessage：你打的字不是消失再在上面出现，而是同一句话从输入框里
   // 升起来，一路长出暖棕色的气泡，落到对话的最底下，带一点弹性停住；前面的对话同时被它顶上去（同一条弹簧，一起动）；总管的灰卡片

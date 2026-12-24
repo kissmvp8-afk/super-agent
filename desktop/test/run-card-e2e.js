@@ -95,6 +95,18 @@ async function main() {
     assert.ok(await page.locator('#chat-scroll').evaluate(n => n.scrollHeight - n.scrollTop - n.clientHeight) < 140, 'the room follows the growing card');
     await shot('1-分路');
 
+    // 1b. (2026-12-24) you ask something while it runs: the question and the answer stay below the card, in sight, also through redraws
+    await page.evaluate(() => { window._slid = []; const was = Element.prototype.animate; Element.prototype.animate = function (f, o) { if (o?.id === 'talk-shift') window._slid.push(this.dataset.id); return was.call(this, f, o); }; });
+    await page.fill('#input', '今天做得怎么样，有什么要注意的吗');
+    await page.locator('#input').press('Enter');
+    const reply = page.locator('.hub-stream .hub-msg.coordinator:not(.drafting)', { hasText: '好的，我记下了。' }).last();
+    await reply.waitFor({ timeout: 20000 });
+    await shot('1b-问一句', 1200);
+    await page.waitForTimeout(1500);
+    const order = () => page.locator('.hub-stream').evaluate(n => [...n.children].map(c => (c.classList.contains('room-run') ? 'card' : c.classList.contains('user') ? 'me' : c.classList.contains('coordinator') ? 'reply' : '')).filter(Boolean));
+    assert.deepEqual((await order()).filter((x, i, a) => x !== a[i - 1]), ['me', 'reply', 'card', 'me', 'reply']);
+    const inSight = () => reply.evaluate(n => { const r = n.getBoundingClientRect(), v = document.querySelector('#chat-scroll').getBoundingClientRect(); return r.top >= v.top && r.bottom <= v.bottom; });
+    assert.equal(await inSight(), true, 'the answer can be read without scrolling');
     // 2. 「先放下」 the lane that does not come back: the others finish, the survey goes on
     await lane(ANGLES[2].title).locator('.rn-headrow').hover();
     await shot('2-先放下', 300);
@@ -110,6 +122,8 @@ async function main() {
     await page.locator('.rn-why', { hasText: '湿滑地面没有公开的测法' }).waitFor();
     assert.equal(await card.evaluate(n => n._same), true, 'redraws keep the same card');
     assert.equal(await card.count(), 1);
+    assert.deepEqual((await order()).filter((x, i, a) => x !== a[i - 1]).slice(0, 5), ['me', 'reply', 'me', 'reply', 'card'], 'over, it goes down to where it ended');
+    assert.ok(await page.evaluate(() => window._slid.some(id => id?.startsWith('run:'))), 'and it slides there');
     await shot('5-做好了', 2500);
     await page.locator('.rn-why:not(:disabled)').first().click();
     assert.equal(await lane('读论文').getAttribute('class').then(c => /is-open/.test(c)), true, 'a cited reason opens the lane it came from');
