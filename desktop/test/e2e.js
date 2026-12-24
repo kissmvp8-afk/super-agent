@@ -1472,6 +1472,12 @@ read answer
     const picked = await choose(separate.reply.routeAsk.message, 'new');
     await assert.rejects(choose(separate.reply.routeAsk.message, 'new'), /已经选过了/);
     assert.equal((await page.evaluate(() => window.superAgent.listRequests())).find(r => r.id === picked.request).text, '导出按周统计');
+    // (2026-12-24) a question with more said after it is answered: no 「补进还是另起」 card, nothing written down
+    const listed = () => page.evaluate(() => window.superAgent.listRequests().then(rows => rows.map(r => r.id + r.text)));
+    const beforeAsk = await listed();
+    const onlyAnswer = await page.evaluate(() => window.superAgent.sendCoordinator('「导出按周统计」的标题写了什么字？只回答我，不要改计划，也不要新开任务。'));
+    assert.equal(onlyAnswer.reply.kind, 'answer', JSON.stringify(onlyAnswer.reply));
+    assert.deepEqual(await listed(), beforeAsk);
     // /swarm said where the assistant asks 「新开还是补充」: the request the answer picks gets it, and the assistant says so
     const swarmAsk = await page.evaluate(() => window.superAgent.sendCoordinator('/swarm 9 导出也按月统计'));
     assert.equal(swarmAsk.reply.kind, 'route-ask');
