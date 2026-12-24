@@ -152,6 +152,23 @@ test('research: out of memory goes back to the AI and asks for the paid run agai
   assert.equal(p.api.of('r1').head, '实验室连不上');
 });
 
+test('resume, a while after the start, leaves what got stuck since then alone', async () => {
+  const file = path.join(dir(), 't.json');
+  const before = world(file, () => new Promise(() => {}));   // closed in the middle of a try
+  before.desk.seen(stuck(NET, { request: 'old' }));
+  await before.pass(WAITS[0]);
+  const w = world(file);
+  w.desk.seen(stuck(NET));
+  w.desk.seen(stuck(NET, { request: 'r2' }));
+  await w.pass(WAITS[0] - 1000);
+  w.desk.resume();
+  assert.equal(w.desk.get('research', 'old'), null);
+  await w.pass(1000);
+  assert.deepEqual(w.tried.map(x => x[0]), ['research|r1', 'research|r2'], 'on time, not put off');
+  w.desk.resume();
+  assert.equal(w.desk.get('research', 'r1').running, true, 'still being tried');
+});
+
 test('待你处理: nothing while the app mends it; then one card with the picture and the button', () => {
   const at = (quiet, extra = {}) => ({ type: 'module', request: 'r1', module: 1, cause: 'net', kind: 'retry', head: '网断了', go: '再试一次', remote: true, quiet, ...extra });
   const projects = [{ folder: '/p', name: 'p', brief: { floors: [] }, items: [{ id: 'r1', text: '做网页', work: {}, waitingModules: [{ index: 1, name: '首页', state: 'failed' }] }] }];
