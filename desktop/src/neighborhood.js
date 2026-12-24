@@ -205,7 +205,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
 function districtBrief(brief) {
   const { pace, ...rest } = brief;
   return { ...rest, floors: rest.floors.map(({ chat, ...f }) => {
-    const active = f.rooms.filter(room => room.need || room.running || room.retrying || room.fetching);
+    const active = f.rooms.filter(room => room.need || room.running || room.retrying || room.fetching || room.paused);
     return { ...f, roomCount: f.rooms.length, rooms: (active.length ? active : f.rooms.slice(0, 1)).map(({ ranBefore, ...room }) => room) };
   }) };
 }

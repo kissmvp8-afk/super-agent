@@ -144,7 +144,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   },
   dropLane: (request, lane) => ipcRenderer.invoke('floors:drop-lane', String(request), String(lane)),
   haltRequest: request => ipcRenderer.invoke('work:halt', String(request)),
-  goOnRequest: request => ipcRenderer.invoke('work:go-on', String(request)),
+  goOnRequest: (request, folder = null) => ipcRenderer.invoke('work:go-on', String(request), folder === null ? null : String(folder)),
   importFloorMaterial: (input = {}) => ipcRenderer.invoke('floors:import-material', { project: input?.project }),
   researchApproveRun: (request, version, options = null) => ipcRenderer.invoke('research:approve-run', String(request), version, options ? JSON.parse(JSON.stringify(options)) : null),
   researchRetry: (request, input = null) => ipcRenderer.invoke('research:retry', String(request), input ?? null),

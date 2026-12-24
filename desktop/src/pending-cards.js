@@ -187,7 +187,7 @@ function cardFor(it, raw) {
     case 'budget':
       return make(it.label + '。' + (it.text || ''), [opt('去确认', '打开花钱设置，在那里批准或拒绝。', OPEN)], 0, '花钱的事每次都要你亲自确认。');
     case 'stuck':
-      if (it.go) return make(it.label + '。', [opt('去点「' + it.go + '」', '打开它，点「' + it.go + '」。', OPEN)], 0, it.text ? it.text + '。' : '');
+      if (it.go) return make(it.label + '。', [opt(it.go, '从停下的地方接着做。', { do: 'go-on' }), opt('去看看', '打开它，看停在哪。', OPEN)], 0, it.text ? it.text + '。' : '');
     // falls through
     default:
       return make(it.label + (it.text ? '：' + it.text : '') + '。', [opt('去处理', '打开要你处理的地方。', OPEN)], 0, '要你本人看一下。');
@@ -228,10 +228,10 @@ function mentionsPending(reply) {
 }
 
 // 存进对话前再过一遍：只留认得的字段、限长（project-store.js 存的是这份）。
-const ACTS = new Set(['open', 'answer', 'board', 'choose', 'fix']);
+const ACTS = new Set(['open', 'answer', 'board', 'choose', 'fix', 'go-on']);
 function cleanAct(a) {
   if (!a || !ACTS.has(a.do)) return null;
-  if (a.do === 'open' || a.do === 'fix') return { do: a.do };
+  if (['open', 'fix', 'go-on'].includes(a.do)) return { do: a.do };
   if (a.do === 'answer') return Number.isSafeInteger(a.card) && a.card > 0 && Number.isInteger(a.choice) && a.choice >= 0 && a.choice <= 3
     ? { do: 'answer', card: a.card, choice: a.choice, why: a.why === true } : null;
   const v = a.value;

@@ -117,7 +117,26 @@ async function main() {
     await until('stopped', async () => /^已停下：/.test(await lastWords()));
     assert.deepEqual(running(), []);
 
-    // 6. it stopped on an error (2026-12-24: 「调研为什么停了」 was answered with 「记录里没写具体原因」): the AI is shown the reason, by the
+    // 6. 「继续」 in the island (2026-12-24): one tap, in the app's capsule and in the one on the desktop, from the first page too
+    await page.locator('#nav-home').click();
+    await page.locator('#isle-held .isle-go').click();
+    await until('the island set it going', () => running().length);
+    await page.locator('#isle-held').waitFor({ state: 'hidden' });
+    await open();
+    await say(at + ' 停下');
+    await until('stopped', async () => /^已停下：/.test(await lastWords()));
+    await page.locator('#isle-held .isle-go').waitFor();
+    const opened = app.waitForEvent('window');
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => /renderer\/index\.html$/.test(w.webContents.getURL())).emit('blur'));
+    const desk = await opened;
+    desk.on('pageerror', e => errors.push('desk: ' + e.message));
+    await desk.locator('.isle-held .isle-go').click();
+    await until('the capsule on the desktop set it going', () => running().length);
+    await desk.locator('.isle-held').waitFor({ state: 'hidden' });
+    await say(at + ' 停下');
+    await until('stopped', async () => /^已停下：/.test(await lastWords()));
+    assert.deepEqual(running(), []);
+    // 7. it stopped on an error (2026-12-24: 「调研为什么停了」 was answered with 「记录里没写具体原因」): the AI is shown the reason, by the
     // 总管 as well as on the floor, and its answer is not replaced by 「现在没有活在跑」
     await app.close();
     const docs = path.join(userData, 'documents'), file = fs.readdirSync(docs, { recursive: true }).map(f => path.join(docs, f)).find(f => f.endsWith('.json') && /"template":\s*"survey"/.test(fs.readFileSync(f, 'utf8')));

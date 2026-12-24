@@ -111,7 +111,9 @@ test('stop: one floor only, nothing running is said plainly, and work with no ap
   assert.match((await f.w.stop('/p', { floor: 'f2' })).text, /这一层现在没有在跑的活/);
   await f.w.stop('/p', { floor: 'f0' });
   assert.deepEqual([...f.live], ['s1']);
-  assert.match((await f.w.resume('/p', { floor: 'f0' })).text, /「事情b1」等你在卡片上点一下/);
+  const res = await f.w.resume('/p', { floor: 'f0' });
+  assert.match(res.text, /「事情b1」等你在卡片上点一下/);
+  assert.equal(res.asks, 1, 'the island then takes the person there');
 });
 
 test('stop: what has not ended yet is never called stopped; it is said once it has', async t => {

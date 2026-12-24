@@ -4201,7 +4201,10 @@ function registerActions() {
     return act(folder, { request });
   };
   handle('work:halt', request => oneRequest(request, (folder, where) => stopWork.stop(folder, where)));
-  handle('work:go-on', request => oneRequest(request, (folder, where) => stopWork.resume(folder, where)));
+  handle('work:go-on', (request, folder = null) => {   // folder: from the island, for a project that is not the open one
+    if (folder !== null && !knownFolder(folder)) throw new Error('refused');
+    return oneRequest(request, (at, where) => stopWork.resume(at, where), folder ?? undefined);
+  });
   Object.assign(phoneActions, {   // the same card in the phone's chat
     haltRequest: (request, folder) => oneRequest(request, (at, where) => stopWork.stop(at, where), folder),
     goOnRequest: (request, folder) => oneRequest(request, (at, where) => stopWork.resume(at, where), folder),
