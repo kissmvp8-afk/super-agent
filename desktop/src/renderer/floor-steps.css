@@ -3,10 +3,6 @@
    style.css has the same names); every value has a fallback so the phone can load this file as it is. */
 
 /* a request brought into view (floor-steps.js jump) */
-/* the sub-step in hand and what it rests on, under a planning row (planning-progress.js) */
-.progress-detail { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: var(--fs-xs, 12px); line-height: 1.5; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
-.progress-substep { color: var(--ink-soft, var(--text)); font-weight: 500; }
-.progress-basis { color: var(--muted); }
 .fs-flash { animation: fs-flash 1.6s var(--ease-out, ease) 1; }
 @keyframes fs-flash { 0%, 35% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); } 100% { box-shadow: 0 0 0 3px transparent; } }
 @media (prefers-reduced-motion: reduce) { .fs-flash { animation: none; } }

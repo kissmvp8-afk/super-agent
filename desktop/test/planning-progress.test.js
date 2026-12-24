@@ -3,8 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { PlanningProgress, readableSummary, reviewRunner } = require('../src/planning-progress');
 const { convene } = require('../src/planning-review');
-const { liveProgress } = require('../src/project-live-progress');
-const { floorSteps } = require('../src/floor-steps');
+const { operationName } = require('../src/document-operations');
 const { outlineView } = require('../src/phone');
 
 function fixture() {
@@ -118,103 +117,24 @@ test('summaries and optional logs filter JSON noise, code, credentials and paths
   );
 });
 
-const stepsFor = (template, id, state, running = true, extra = {}) => ({
-  id: 'floor-' + id,
-  template,
-  name: '/fixture-private/name',
-  rooms: [{ id }],
-  steps: floorSteps({
-    template,
-    rooms: [{ id, [template === 'research' ? 'research' : 'document']: state, running }],
-    ...extra,
-  }),
+test('what is looked over or exported after the steps has a plain name; anything else has none', () => {
+  assert.equal(operationName('mock-review'), '独立红队预审（Mock Review）');
+  assert.equal(operationName('export-zip'), '导出归档');
+  assert.equal(operationName('/fixture-private/x'), '');
 });
 
-test('project and phone share a read-only list of planning, survey, research and writing, including decisions', () => {
-  const { ledger } = fixture();
-  ledger.begin('fixture', 'outline', 'outline', 'draft').stage('draft', 'codex');
-  const floors = [
-    stepsFor('survey', 's', { step: 'review', status: 'running' }),
-    stepsFor(
-      'research',
-      'r',
-      { roadmap: {}, confirmed: false, status: 'waiting', ask: { kind: 'roadmap' } },
-      false
-    ),
-    stepsFor(
-      'writing',
-      'w',
-      {
-        status: 'waiting',
-        paper: { index: 0, sections: [{ title: '/fixture-private/chapter', proof: { decision: 'REVIEW' } }] },
-      },
-      false
-    ),
-    stepsFor('writing', 'finished', { step: 'publish', status: 'done' }, false),
-  ];
-  const rows = liveProgress(ledger.list('fixture'), floors);
-  assert.deepEqual(
-    rows.map((r) => [r.template, r.state]),
-    [
-      ['planning', 'doing'],
-      ['survey', 'doing'],
-      ['research', 'wait'],
-      ['writing', 'wait'],
-    ]
-  );
-  assert.equal(rows[1].stepIndex, 2);
-  assert.equal(rows[3].name, '证据与图表核查');
-  assert.doesNotMatch(JSON.stringify(rows), /fixture-private|chapter/);
-  const room = { step: 'draft', status: 'running' };
-  const previous = stepsFor('survey', 'clock', room, true, { key: 'clock', now: 1000 });
-  const first = liveProgress([], [previous])[0];
-  assert.equal(first.since, null);
-  assert.equal(first.observedAt, 1000);
-  const next = stepsFor('survey', 'clock', { ...room, step: 'review' }, true, { key: 'clock', now: 3000 });
-  assert.equal(liveProgress([], [next])[0].since, 3000);
-});
-
-test('special stages come from the active operation, outstanding ethics gate or current ablation round', () => {
-  const condition = {
-    roadmap: { compliance: { involvesHuman: true } },
-    confirmed: false,
-    ask: { kind: 'roadmap' },
-  };
-  const r = stepsFor('research', 'r', condition, false);
-  const w = stepsFor('writing', 'w', { status: 'done' }, false);
-  const activities = [
-    { request: 'r', step: 'mock-review', startedAt: 123 },
-    { request: 'w', step: 'export-zip', startedAt: 150 },
-  ];
-  const rows = liveProgress([], [r, w], activities);
-  assert.deepEqual(
-    rows.map((row) => row.name),
-    ['独立红队预审（Mock Review）', '伦理与合规门禁', '导出归档']
-  );
-  assert.equal(rows[0].since, 123);
-  const round = stepsFor('research', 'r', {
-    status: 'running',
-    confirmed: true,
-    roadmap: {},
-    rounds: [{ n: 3, step: 'run', ablationId: 'A1' }],
-    ablation: { variants: [{ id: 'A0' }, { id: 'A1' }] },
-  });
-  assert.match(liveProgress([], [round])[0].name, /消融变体 2\/2.*跑训练/);
-});
-
-test('authenticated phone project and outline actions return the desktop projection before a draft exists', async () => {
+test('the authenticated phone outline action returns the desktop projection before a draft exists', async () => {
   const { PhoneLink, projectId } = require('../src/phone');
   const { ledger } = fixture(),
     folder = '/fixture-private/folder';
   ledger.begin(folder, 'r1', 'r1', 'draft').stage('draft', 'claude')('桌面可读摘要。');
-  const rows = liveProgress(ledger.list(folder), []);
   const actions = {
     listProjects: async () => [
       {
         folder,
         name: '示例',
         items: [],
-        brief: { floors: [], total: 0, done: 0, working: 0, waiting: 0, liveProgress: rows },
+        brief: { floors: [], total: 0, done: 0, working: 0, waiting: 0 },
       },
     ],
     appState: async () => ({}),
@@ -222,9 +142,6 @@ test('authenticated phone project and outline actions return the desktop project
     outlineState: async (request, dir) => ({ running: true, progress: ledger.snapshot(dir, request) }),
   };
   const call = (method, body) => PhoneLink.prototype._act.call({ actions }, method, body);
-  const [project] = await call('projects', {});
-  assert.deepEqual(project.liveProgress, rows);
-  assert.doesNotMatch(JSON.stringify(project.liveProgress), /fixture-private|桌面可读摘要/);
   const o = await call('outline', { project: projectId(folder), request: 'r1' });
   assert.equal(o.progress.providerName, 'Claude');
   assert.doesNotMatch(JSON.stringify(o), /fixture-private|桌面可读摘要/);

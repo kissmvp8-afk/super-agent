@@ -88,7 +88,6 @@ async function main() {
     await lane('月底汇总').getByText('等「记账首页」「账目保存」做完').waitFor();
     await page.waitForFunction(() => document.querySelectorAll('.rn-lane.is-busy').length === 2);
     assert.equal(await card.locator('.rn-lane').count(), 3);
-    assert.equal(await page.locator('#project-live-progress:visible').count(), 0);
     await page.waitForTimeout(1200); await shot('开发-1-同时写');
 
     // one is sent back, and says why

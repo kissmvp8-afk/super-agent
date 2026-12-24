@@ -604,6 +604,7 @@ class BackendOutlineTests(unittest.TestCase):
                           output=wrapped(dispatched(GOOD)), **lists)
         self.assertEqual(first['version'], 1)
         listed = self.call('request.list', folder=folder)
+        self.assertIsInstance(listed[0]['outline'].pop('at'), float)
         self.assertEqual(listed[0]['outline'], {'versions': 1, 'approved': False})
         edited = copy.deepcopy(first['outline'])
         edited['questions'][0]['answer'] = '不用'
@@ -615,7 +616,9 @@ class BackendOutlineTests(unittest.TestCase):
                   output=wrapped({'suggestions': []}, local_planner.SUGGESTIONS_START, local_planner.SUGGESTIONS_END))
         approval = self.call('outline.approve', folder=folder, request=self.request, version=2, digest=second['digest'])
         self.assertEqual(approval['version'], 2)
-        self.assertEqual(self.call('request.list', folder=folder)[0]['outline'], {'versions': 2, 'approved': True})
+        outline = self.call('request.list', folder=folder)[0]['outline']
+        self.assertIsInstance(outline.pop('at'), float)
+        self.assertEqual(outline, {'versions': 2, 'approved': True})
         self.assertFalse((Path(self.channel.data_dir) / 'control').exists())   # planning never writes a control document
 
     def test_a_request_of_another_project_or_an_unknown_one_is_not_found(self):

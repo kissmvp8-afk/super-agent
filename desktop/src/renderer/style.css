@@ -125,21 +125,16 @@ main { flex: 1; display: flex; min-height: 0; }
 #outline-running-text, #outline-progress { flex-basis: 100%; }
 .plan-timeline { list-style: none; padding: 0; margin: 0 0 .7rem; display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
 .plan-step { color: var(--muted); display: inline-flex; align-items: baseline; gap: .3rem; }
-.plan-step.current, .research-pipeline .active { font-weight: 650; color: var(--accent); }
+.plan-step.current { font-weight: 650; color: var(--accent); }
 .plan-step.done .plan-dot { color: var(--ok); }
 .plan-step.skipped { opacity: .7; }
 @keyframes plan-pulse { 50% { opacity: .42; } }
 @media (prefers-reduced-motion: no-preference) { .plan-step.current .plan-dot { animation: plan-pulse 1.5s var(--ease-flow, ease-in-out) infinite; } }
 .plan-summary { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
-.plan-time, .progress-row { display: flex; align-items: baseline; gap: .35rem .7rem; flex-wrap: wrap; }
+.plan-time { display: flex; align-items: baseline; gap: .35rem .7rem; flex-wrap: wrap; }
 .plan-time { margin-top: .35rem; }
-.progress-clock, .progress-index, .research-pipeline, .pipe-arrow { color: var(--muted); font-size: .85em; font-variant-numeric: tabular-nums; }
-.progress-slow, .progress-status, .intake-pending { color: var(--accent); }
-.project-live-progress { margin: .5rem 0; padding: .7rem .9rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--panel); }
-.project-live-progress h3 { font-size: 1em; margin: 0 0 .35rem; }
-.research-pipeline { margin-bottom: .3rem; }
-.progress-row { padding: .25rem 0; }
-.progress-status { background: var(--soft); border-radius: .3rem; padding: 0 .4rem; font-size: .85em; }
+.progress-clock { color: var(--muted); font-size: .85em; font-variant-numeric: tabular-nums; }
+.progress-slow, .intake-pending { color: var(--accent); }
 .log { flex-basis: 100%; max-height: 220px; overflow: auto; background: #111; color: #ddd; border-radius: var(--r-s); padding: 8px; font-size: var(--fs-xs); white-space: pre-wrap; margin: 0; }
 .goal { font-size: var(--fs-m); }
 .crit { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

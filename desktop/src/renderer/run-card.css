@@ -51,7 +51,11 @@
 .rn-tx { overflow-wrap: anywhere; }
 .rn-w { display: inline-block; max-width: 100%; }
 .rn-first { position: relative; }
-.rn-q { font-weight: 600; align-items: flex-start; padding-block: 4px; }
+.rn-card .rn-q { width: 100%; font-weight: 600; align-items: flex-start; padding: 4px 0; text-align: left; border-radius: var(--r-s); transition: background-color var(--motion-fast) var(--ease); }
+.rn-q:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.rn-q:active { scale: .99; }
+.rn-q > .rn-i { flex: none; margin: 4px 0 0 auto; opacity: 0; transition: opacity var(--motion-base) var(--ease), translate var(--motion-fast) var(--ease); }
+.rn-q:is(:hover, :focus-visible) > .rn-i { opacity: .7; translate: 2px 0; }
 .rn-q .rn-ic::before { content: ""; width: 8px; height: 8px; border-radius: var(--r-pill); background: var(--text); }
 .rn-first::before { content: ""; position: absolute; left: 10px; top: 22px; bottom: 0; width: 1.5px; background: var(--trunk); }
 .rn-split { color: var(--muted); font-size: var(--fs-s); }
@@ -59,7 +63,7 @@
 .rn-mid .rn-line::before { top: 0; } .rn-mid .rn-line::after { bottom: 0; }
 
 .rn-lane { --c: var(--wait); position: relative; padding: 9px 0 0 22px; }
-.rn-lane.is-done { --c: var(--ok); } .rn-lane.is-wait { --c: var(--off); } .rn-lane.is-dropped { --c: var(--off); } .rn-lane.is-failed { --c: var(--danger); }
+.rn-lane.is-done { --c: var(--ok); } .rn-lane.is-wait { --c: var(--off); } .rn-lane.is-ask { --c: var(--accent); } .rn-lane.is-dropped { --c: var(--off); } .rn-lane.is-failed { --c: var(--danger); }
 .rn-lane .rn-ic { color: var(--c); }
 /* the line down to the next lane, up to the last one */
 .rn-lane::before { content: ""; position: absolute; left: 10px; top: 0; bottom: 0; width: 1.5px; background: var(--trunk); }
@@ -68,14 +72,14 @@
 .rn-new .rn-elbow { animation: rn-draw var(--motion-slow) var(--ease) both; }
 .rn-headrow { position: relative; }
 .rn-card .rn-head { width: 100%; padding: 0; text-align: left; border-radius: var(--r-s); }
-.is-busy .rn-head { cursor: default; } .is-wait .rn-head { cursor: default; }
+.is-busy .rn-head { cursor: default; } .is-wait .rn-head { cursor: default; } .rn-lane:not(.has-steps) .rn-head { cursor: default; }
 .rn-title { flex: 1; font-weight: 600; padding: 3px 0; overflow-wrap: anywhere; }
 .rn-guess { color: var(--c); opacity: .75; } .rn-later { opacity: 0; }
 .rn-who { flex: none; width: 18px; height: 18px; font-size: var(--fs-2xs); }
 .rn-head time { flex: none; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; }
 .rn-who, .rn-head time { transition: opacity var(--motion-fast) var(--ease); }
 .rn-head > .rn-i { flex: none; color: var(--muted); opacity: 0; transition: opacity var(--motion-base) var(--ease), rotate var(--motion-slow) var(--ease); }
-.rn-lane:not(.is-busy, .is-wait) .rn-head > .rn-i { opacity: 1; }
+.rn-lane.has-steps:not(.is-busy, .is-wait, .is-ask) .rn-head > .rn-i { opacity: 1; }
 .rn-lane.is-open .rn-head > .rn-i { rotate: 90deg; }
 .rn-card .rn-drop { position: absolute; right: 20px; top: 3px; height: 24px; padding: 0 10px; border-radius: var(--r-pill); font-size: var(--fs-s); background: var(--soft); border: 1px solid var(--line); opacity: 0; scale: .92;
   transition: opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
@@ -96,6 +100,29 @@
 .rn-step.is-now .rn-ic { color: var(--wait); }
 .rn-step.is-bad :is(.rn-ic, .rn-tx) { color: var(--danger); }
 .rn-shine .rn-w { background: linear-gradient(100deg, var(--muted) 38%, var(--text) 50%, var(--muted) 62%) 100% 0 / 260% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: rn-shine 1.8s linear infinite; }
+/* a step with words behind it: the figure stays, the words open at a tap */
+.rn-tap { cursor: pointer; border-radius: var(--r-s); transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease); }
+.rn-tap:hover { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
+.rn-tap:active { scale: .99; }
+.rn-tap > .rn-i { flex: none; margin-left: auto; width: 12px; height: 12px; opacity: .55; transition: rotate var(--motion-slow) var(--ease), opacity var(--motion-fast) var(--ease); }
+.rn-tap:hover > .rn-i { opacity: 1; }
+.is-read > .rn-tap > .rn-i { rotate: 90deg; }
+.rn-more { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--motion-slow) var(--ease), opacity var(--motion-base) var(--ease); }
+.is-read > .rn-more { grid-template-rows: 1fr; opacity: 1; }
+.rn-more > div { min-height: 0; overflow: hidden; }
+.rn-more p { margin: 0; padding: 2px 8px 8px 31px; font-size: var(--fs-s); line-height: 1.6; color: var(--muted); overflow-wrap: anywhere; }
+.rn-scores { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 3px 28px; padding: 1px 8px 5px 31px; }
+.rn-score { --c: var(--ok); display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); }
+.rn-score.low { --c: var(--accent); }
+.rn-score > span { flex: 1; white-space: nowrap; }
+.rn-score i { display: flex; gap: 3px; }
+.rn-score u { width: 11px; height: 5px; border-radius: var(--r-pill); background: var(--line); }
+.rn-score u.on { background: var(--c); }
+.rn-score b { width: 1ch; font-weight: 600; color: var(--text); }
+/* a plan nobody keeps books on: only its steps */
+.is-plan :is(.rn-first, .rn-foot) { display: none; }
+.is-plan .rn-grow:has(> .rn-mid) { display: none; }
+.is-plan .rn-box { padding-bottom: var(--sp-2); }
 .rn-end { font-size: var(--fs-s); font-weight: 600; color: var(--c); min-height: 26px; }
 
 .rn-answer { padding-top: var(--sp-3); }

@@ -9,7 +9,6 @@ const path = require('node:path');
 
 const { floorSteps } = require('../src/floor-steps');
 const { buildingBrief } = require('../src/neighborhood');
-const { liveProgress } = require('../src/project-live-progress');
 const floorTalk = require('../src/floor-talk');
 const fp = require('../src/field-papers');
 const sources = require('../src/survey-sources');
@@ -355,101 +354,6 @@ test('floorPrompt exposes live sub-step/basis/action and live :::steps floor bin
   assert.match(role('answers'), /floor=楼层编号/);
 });
 
-test('project-live-progress attaches safe live substep/basis and strips private paths, secrets, floor names, chapter and experiment titles', () => {
-  const safeFloor = {
-    id: 'f-survey',
-    template: 'survey',
-    name: '/fixture-private/floor-name',
-    rooms: [{ id: 's1' }],
-    steps: floorSteps({
-      template: 'survey',
-      rooms: [{
-        id: 's1', text: 't', running: true,
-        document: {
-          status: 'running', step: 'draft',
-          field: {
-            status: 'running', stage: 'judge', read: 5, total: 6,
-            live: {
-              step: '主判断与四维价值评估',
-              basis: '依据：已读 5 篇论文（全文 3 篇）、平台/开源线索 2 条；按新颖性/重要性/可行性/被抢先风险与 FINER/Miles 评估（1/2，参考 https://example.org/a/b）',
-            },
-          },
-        },
-      }],
-    }),
-  };
-  const leakyFloor = {
-    id: 'f-writing',
-    template: 'writing',
-    name: '/fixture-private/floor-name',
-    rooms: [{ id: 'w1' }],
-    steps: {
-      request: 'w1',
-      title: '论文',
-      steps: [{
-        name: '写「机密章节标题」',
-        state: 'doing',
-        progressLabel: '起草定稿',
-        part: 'chapter:0',
-        live: {
-          step: '查看/Users/alice/secret.py',
-          basis: '依据：机密章节标题 api_key=supersecret',
-        },
-      }],
-    },
-  };
-  const cjkPathFloor = {
-    id: 'f-survey-2',
-    template: 'survey',
-    name: '调研层',
-    rooms: [{ id: 's2' }],
-    steps: {
-      request: 's2',
-      title: '调研',
-      steps: [{
-        name: '判断值不值得做',
-        state: 'doing',
-        live: {
-          step: 'path:/home/alice/secret.json',
-          basis: '路径：/Users/alice/project/data.csv',
-        },
-      }],
-    },
-  };
-  const expTitleFloor = {
-    id: 'f-research',
-    template: 'research',
-    name: '研究层',
-    rooms: [{ id: 'r1' }],
-    steps: {
-      request: 'r1',
-      title: '第 2 轮 · 私密客户项目实验',
-      steps: [{
-        name: '试「私密实验方向」',
-        state: 'doing',
-        live: {
-          step: '正在执行私密实验方向',
-          basis: '围绕私密客户项目实验分析结果',
-        },
-      }],
-    },
-  };
-  const rows = liveProgress([], [safeFloor, leakyFloor, cjkPathFloor, expTitleFloor]);
-  assert.equal(rows.length, 4);
-  assert.equal(rows[0].name, '判断值不值得做');
-  assert.equal(rows[0].substep, '主判断与四维价值评估');
-  assert.match(rows[0].basis, /平台\/开源线索 2 条.*新颖性\/重要性\/可行性.*FINER\/Miles.*1\/2.*https:\/\/example\.org\/a\/b/);
-  assert.equal(rows[1].name, '起草定稿');
-  assert.equal(rows[1].substep, undefined);
-  assert.equal(rows[1].basis, undefined);
-  assert.equal(rows[2].name, '判断值不值得做');
-  assert.equal(rows[2].substep, undefined);
-  assert.equal(rows[2].basis, undefined);
-  assert.equal(rows[3].substep, undefined);
-  assert.equal(rows[3].basis, undefined);
-  assert.doesNotMatch(JSON.stringify(rows), /fixture-private|机密章节标题|私密实验方向|私密客户项目实验|alice|supersecret|data\.csv/);
-});
-
 test('Improvement #1: ProjectStore.buildRollingContext surfaces floor live sub-steps, judgment basis, and :::steps floor= binding hint without altering omitted-floors output', () => {
   const { ProjectStore } = require('../src/project-store');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coord-live-floors-'));
@@ -767,10 +671,6 @@ test('Improvement #3: rich concrete live.basis for Survey draft/review, Research
   assert.match(wDraft.steps[1].live.basis, /可引 4 条核验出处/);
   assert.match(wDraft.steps[1].live.basis, /核准实测 3 条/);
   assert.doesNotMatch(wDraft.steps[1].live.step + ' ' + wDraft.steps[1].live.basis, /机密方法章节|机密引言标题/);
-  const liveRows = liveProgress([], [{ id: 'f-w', template: 'writing', name: '写作层', rooms: [{ id: 'w-draft' }], steps: wDraft }]);
-  assert.equal(liveRows[0].name, '起草定稿');
-  assert.match(liveRows[0].basis, /第 2\/3 章/);
-  assert.doesNotMatch(JSON.stringify(liveRows), /机密方法章节|机密引言标题/);
 
   const wReview = floorSteps({
     template: 'writing',
@@ -897,10 +797,6 @@ test('Audit regressions: sawActivityStep guard, multi-chapter survey paper routi
   assert.match(surveyPaper.steps[0].live.basis, /第 1\/1 章/);
   assert.match(surveyPaper.steps[0].live.basis, /可引 3 条核验出处/);
   assert.doesNotMatch(surveyPaper.steps[0].live.step + ' ' + surveyPaper.steps[0].live.basis, /机密综述章标题|机密小节/);
-  const spRows = liveProgress([], [{ id: 'f-sp', template: 'survey', name: '调研层', rooms: [{ id: 'sp1' }], steps: surveyPaper }]);
-  assert.equal(spRows[0].name, '起草定稿');
-  assert.match(spRows[0].basis, /第 1\/1 章/);
-  assert.doesNotMatch(JSON.stringify(spRows), /机密综述章标题|机密小节/);
 
   const surveyPaperDone = floorSteps({
     template: 'survey',
@@ -930,7 +826,7 @@ test('Audit regressions: sawActivityStep guard, multi-chapter survey paper routi
   assert.equal(bDoing.live.basis, '依据：正在推进当前步骤');
   assert.doesNotMatch(bDoing.live.step + ' ' + bDoing.live.basis, /secret\.env|abc123/);
 
-  // 4) ~/ home paths are blocked in both floor-steps.js and project-live-progress.js
+  // 4) ~/ home paths are blocked in floor-steps.js
   const tildeRes = floorSteps({
     template: 'research',
     rooms: [{
@@ -945,16 +841,6 @@ test('Audit regressions: sawActivityStep guard, multi-chapter survey paper routi
   const tildeStep = tildeRes.steps.find(x => x.name === '改配置');
   assert.match(tildeStep.live.basis, /lr 0\.002/);
   assert.doesNotMatch(tildeStep.live.basis, /secret\.env|train\.py|secret\.yaml|~\//);
-
-  const tildeLiveRows = liveProgress([], [{
-    id: 'f-tilde', template: 'survey', name: '调研层', rooms: [{ id: 'st1' }],
-    steps: {
-      request: 'st1', title: '调研',
-      steps: [{ name: '判断值不值得做', state: 'doing', live: { step: '打开 ~/secret.env', basis: '依据：参考 ~/train.py' } }],
-    },
-  }]);
-  assert.equal(tildeLiveRows[0].substep, undefined);
-  assert.equal(tildeLiveRows[0].basis, undefined);
 
   // 5) Resolved machine.name and machine.host from machineOf(s.machine) are forbidden in researchStepLive
   const resMachine = floorSteps({

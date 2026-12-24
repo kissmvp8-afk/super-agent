@@ -44,7 +44,7 @@ node --test desktop/test/research-design-gates.test.js desktop/test/survey-provi
 
 升级依据与边界见 [自主科研查证](../../desktop-research-autonomy.md) 和 [两份资料逐项落地](../../desktop-research-methods.md)。`source-link.sourceKey` 统一来源身份，`research-evidence` 仍重导出以供原调用方使用，避免形成循环依赖。新一批证据回来后要重新点评，不能拿上一批的同意替代；主动检索也不能解除费用、事实、协议与项目写入约束。
 
-总管页和楼层页共用调研步骤，显示文献检索、方案比较、独立复核及待决定的环节。步骤编号随本次任务实际包含的深度调研与检索步骤计算。[楼层步骤](../../../desktop/src/floor-steps.js) · [项目进度](../../../desktop/src/project-live-progress.js)
+总管页和楼层页共用调研步骤，显示文献检索、方案比较、独立复核及待决定的环节。步骤编号随本次任务实际包含的深度调研与检索步骤计算。[楼层步骤](../../../desktop/src/floor-steps.js) · [过程卡](../../../desktop/src/run-lanes.js)
 
 **白板上的并行检索**　[ai-web-search.js](../../../desktop/src/ai-web-search.js) 汇报每个检索引擎的开始、交回与失败。[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `webSearchUpdate` 经 [Documents.fieldFirst](../../../desktop/src/documents.js) 保存每家最近一次的 `field.searchTeam`，交回线索数在核验与合并前统计。测试见 [ai-web-search.test.js](../../../desktop/test/ai-web-search.test.js)。
 
@@ -54,4 +54,4 @@ node --test desktop/test/research-design-gates.test.js desktop/test/survey-provi
 
 **实时子步骤与判断依据**　[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `fieldReview` 沿 `find/read/judge/followup/collision/gate` 上报 `live`（子步、依据、轨迹），经 [Documents.fieldFirst](../../../desktop/src/documents.js)（`compactFieldLive`）写入 `field.live` 并由 [floor-steps.js](../../../desktop/src/floor-steps.js) 的 `fieldLines`（及完成后 `fieldDoneSummary`）透传。测试见 [live-ai-progress.test.js](../../../desktop/test/live-ai-progress.test.js)。
 
-**聊天室里的并行过程卡**（2026-12-23，用户给的录屏）　[run-lanes.js](../../../desktop/src/run-lanes.js) 的 `survey` 把 `field`（`startedAt / stages / searchAt / endedAt / tokens / searchTeam`）、`prismaSearch`、`prismaScreening` 整理成几路：论文库、网站、每个角度一位 AI、读论文；停下时这一程留在 `fieldStopped`，下次开始才清掉。只有一路、补充追问和旧记录没有卡。随 `rooms[].run` 到页面。测试见 [run-lanes.test.js](../../../desktop/test/run-lanes.test.js)、[run-card-e2e.js](../../../desktop/test/run-card-e2e.js)。
+**聊天室里的并行过程卡**（2026-12-23，用户给的录屏）　[run-lanes.js](../../../desktop/src/run-lanes.js) 的 `survey` 把 `field`（`startedAt / stages / searchAt / endedAt / tokens / searchTeam`）、`prismaSearch`、`prismaScreening` 整理成几路：论文库、网站、每个角度一位 AI、读论文；停下时这一程留在 `fieldStopped`，下次开始才清掉。只有一路、补充追问和旧记录走一步一行的卡（`serial`）。随 `rooms[].run` 到页面。测试见 [run-lanes.test.js](../../../desktop/test/run-lanes.test.js)、[run-card-e2e.js](../../../desktop/test/run-card-e2e.js)。

@@ -32,7 +32,7 @@ function researchRoom(item, state, running, mending = null) {
   return { id: item.id, text: item.text.slice(0, 120), words, need, ...(decisions.length > 1 ? { needs: decisions } : {}), running, done };
 }
 
-function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, board = null, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null, heldOf = () => false, troubleOf = () => null }) {
+function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, board = null, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null, heldOf = () => false, troubleOf = () => null, planningOf = () => null }) {
   const byId = new Map(views.map(v => [v.id, v]));
   // being mended by the app itself (trouble-desk.js): nothing waits for the person yet, only a few words of what is going on
   const mending = (id, module = null) => { const t = troubleOf(id, module); return t?.quiet ? t.head + (t.mending ? '，AI 在修' : '，我在自己再试') : null; };
@@ -135,12 +135,6 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
     });
     // stopped a moment ago and being tried again by the app itself (trouble-desk.js): neither 「在做」 nor 「还没开始」
     rooms.forEach(r => { if (!r.done && !r.need && !r.running && !r.paused && troubleOf(r.id)?.quiet) r.retrying = true; });
-    // 分几路同时做：聊天室里的并行过程卡 (run-lanes.js); the ones of earlier rounds stay where they ended
-    rooms.forEach((r, i) => {
-      const runs = raw[i] && f.state !== 'shell' ? runLanes.of(f.template, raw[i], { running: Boolean(raw[i].running), held: Boolean(heldOf(r.id)) }) : [];
-      if (runs.length) r.run = runs.at(-1);
-      if (runs.length > 1) r.ranBefore = runs.slice(-6, -1);
-    });
     // 灵动岛的微缩实况 (isle-live.js): only what is going on or waiting is drawn
     rooms.forEach((r, i) => {
       const live = raw[i] && (r.running || r.need) ? roomLive({ template: f.template, ...raw[i] }) : null;
@@ -165,6 +159,20 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
     });
     const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw,
       maxParallel, machineOf, throttled, adjustments, troubleOf, ...(track ? { key: track + '\n' + f.id, now } : {}) });
+    // 过程卡 (run-lanes.js): every request that has begun has one in the chat room, whether done several ways at once or a step at a time; the
+    // parallel ones of earlier rounds stay where they ended. Of the finished ones only the last few: their cards are one folded line anyway.
+    const recent = new Set(rooms.filter(r => r.done).slice(-6).map(r => r.id));
+    rooms.forEach((r, i) => {
+      const own = raw[i], v = byId.get(r.id);
+      if (!own || f.state === 'shell') return;
+      const listed = () => (steps?.request === r.id ? steps : floorSteps({ template: f.template, rooms: [own], maxParallel, machineOf, troubleOf, ...(track ? { key: track + '\n' + f.id + '\n' + r.id, now } : {}) }));
+      const on = { running: Boolean(own.running), held: Boolean(heldOf(r.id)) }, d = own.document, s = own.research, planning = planningOf(r.id);
+      const runs = r.done && !recent.has(r.id) ? runLanes.of(f.template, own, on) : runLanes.card(f.template, { ...own, need: r.need, done: r.done, retrying: r.retrying, fetching: r.fetching, summary: r.summary, planning, tokens: v?.spentAI?.tokens || 0,
+        startedAt: d ? d.createdAt : s ? s.createdAt : v?.outlinedAt || planning?.startedAt || v?.startedAt,
+        endedAt: d ? (r.done && d.doneAt) || d.updatedAt : s ? (r.done && s.doneAt) || s.updatedAt : v?.finishedAt || v?.at }, listed, on);
+      if (runs.length) r.run = runs.at(-1);
+      if (runs.length > 1) r.ranBefore = runs.slice(-6, -1);
+    });
     let floorSwarm = steps?.swarmView ? { ...steps.swarmView, request: steps.request } : null;
     if (!floorSwarm && f.state !== 'shell') {
       const swRoom = raw.find(r => r.swarm && r.running) || raw.find(r => r.swarm && !r.done) || raw.find(r => r.swarm);
