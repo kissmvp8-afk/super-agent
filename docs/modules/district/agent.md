@@ -34,6 +34,8 @@
 
 **交接门槛。** 小区不能用完整的项目清单阻止建项目；项目总管必须先整理项目卡，给谁用、问题、成功标准和第一版范围齐全且经用户确认后才交规划；研究课题（`research:true`）只需问题和成功标准（`idea-guide.missing`）。`ideas:card` / 手机 `ideas` 的 `prepare` 只重试整理；`confirm` 在小区建项目，在项目内交规划。手机后者须有 `allowStart`。AI 离线保留已建项目和原卡，不提前开工；已有项目的手写简报不覆盖。
 
+**提问还是要改（2026-12-24）。** 靠 AI 读整段话判断。`coordinator.js` 的 `mayBeAsking` 只认“可能是在问”的字眼，作用是不走没人读的直建捷径，交给总管（楼层里是那一层的 AI）；`routeRequest` 的轻量判断多一个 `talk`，也转给总管回答。`onlyAsks` 只在整句就是一个短问句或一句“继续”时才推翻 AI 的建任务决定。漏判时先改提示词，别往字眼表里堆规则。测试见 [ask-not-change.test.js](../../../desktop/test/ask-not-change.test.js)。
+
 **排查例子。** 项目里的补充被当成新需求时，先在 `routeRequest` 看输入的未完成需求，再看 `coordinatorTurn` 选中的分支，最后核对 `ProjectStore` 中的提问是否仍绑定原消息。
 
 **定向验证。** 从仓库根目录按改动选择。
