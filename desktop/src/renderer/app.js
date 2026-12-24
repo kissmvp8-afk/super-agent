@@ -3150,6 +3150,7 @@
     providerEdits.clear();
     editing = false;
     renderAll();
+    detectSeq++;   // a look that began before this choice does not know the program just added: its late answer is dropped
     detected = await api.detectProviders();
     state = await api.state();   // a default job whose program turned out missing has moved to the next recommendation
     renderAll();
@@ -4847,6 +4848,7 @@
   function whoLabel(job) { return nameOf(job.provider) + '（' + modelLabel(job.provider, job.model) + '）'; }
 
   let helpersOpenSeq = 0;
+  let detectSeq = 0;
   let helpersDrawerSig = '';
   function drawerSig() {
     return JSON.stringify([
@@ -4879,8 +4881,9 @@
     for (const u of updateList) updating.set(u.id, u);
     renderDrawer();
     if (chosen().length) {
+      const look = ++detectSeq;
       const found = await api.detectProviders();
-      if (seq !== helpersOpenSeq || ui.settings.hidden) return;
+      if (look !== detectSeq || seq !== helpersOpenSeq || ui.settings.hidden) return;
       const before = JSON.stringify(detected);
       detected = found;
       if (JSON.stringify(found) !== before) {
