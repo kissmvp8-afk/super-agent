@@ -156,6 +156,7 @@
       const liveStep = s.live?.step || s.progressLabel || '';
       const liveBasis = s.live?.basis || '';
       if (s.state === 'stuck') box.append(el('span', 'tw-lamp is-stuck', '卡住了'));
+      else if (s.state === 'doing' && s.trouble?.quiet) box.append(el('span', 'tw-lamp', '重试中'));
       if (liveStep) box.append(el('span', 'tw-who', liveStep));
       if (liveBasis && liveBasis !== liveStep) box.append(el('span', 'tw-who', liveBasis));
       if (s.state !== 'stuck' && s.run) box.append(el('span', 'tw-who', [s.run.ai, s.run.model].filter(Boolean).join(' · ')));

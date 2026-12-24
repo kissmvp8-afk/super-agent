@@ -1420,9 +1420,9 @@
     if (p.brief?.folderMissing) return { kind: 'idle', waits: 0, words: '文件夹暂未连接' };
     const items = p.items || [];
     const waits = p.brief?.waiting || 0;
-    const kind = waits ? 'ask' : (p.brief?.working || items.some(i => i.running)) ? 'work' : items.length && items.every(i => i.finished) ? 'done'
+    const kind = waits ? 'ask' : (p.brief?.working || p.brief?.retrying || p.brief?.fetching || items.some(i => i.running)) ? 'work' : items.length && items.every(i => i.finished) ? 'done'
       : items.some(i => !i.finished) ? 'todo' : 'idle';
-    const words = { ask: waits + ' 件等你处理', work: '正在做', done: '都做完了', todo: items.filter(i => !i.finished).length + ' 条还没做完', idle: '还没有需求' }[kind];
+    const words = { ask: waits + ' 件等你处理', work: p.brief?.working || items.some(i => i.running) ? '正在做' : p.brief?.retrying ? '自己在重试' : '在等资料', done: '都做完了', todo: items.filter(i => !i.finished).length + ' 条还没做完', idle: '还没有需求' }[kind];
     return { kind, waits, words };
   }
   // a project's floors as stops on a line (2026-12-13, the left panel as a departure board): done, being worked on / waiting for you,
@@ -1433,7 +1433,7 @@
     const floors = [...(p.brief?.floors || [])].filter(f => f && !(f.virtual && !(f.rooms || []).length)).sort((a, b) => (a.level || 0) - (b.level || 0));
     const stops = floors.map(f => {
       const rooms = f.rooms || [];
-      const need = rooms.some(r => r.need), running = rooms.some(r => r.running);
+      const need = rooms.some(r => r.need), running = rooms.some(r => r.running || r.retrying || r.fetching);
       const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : need ? 'ask' : running ? 'now' : rooms.some(r => r.done) ? 'now' : 'todo';
       return { name: (f.level ? f.level + 'F ' : '') + f.name, template: f.template || 'build', state, rooms, floor: f };
     });
@@ -1442,7 +1442,7 @@
     const reached = at ? stops.indexOf(at) : 0;
     const progress = !stops.length ? 0 : stops.every(x => x.state === 'done') ? 1
       : stops.length === 1 ? (total ? done / total : 0) : (reached + (at && at.rooms.length ? at.rooms.filter(r => r.done).length / at.rooms.length : 0)) / (stops.length - 1);
-    const words = !at ? '' : at.state === 'done' ? '交付了' : at.state === 'ask' ? '等你' : at.rooms.filter(r => r.running).length > 1 ? at.rooms.filter(r => r.running).length + ' 件在跑' : at.state === 'now' ? '在干活' : '还没开始';
+    const words = !at ? '' : at.state === 'done' ? '交付了' : at.state === 'ask' ? '等你' : at.rooms.filter(r => r.running).length > 1 ? at.rooms.filter(r => r.running).length + ' 件在跑' : at.rooms.some(r => r.running) ? '在干活' : window.BoardFeed.standing(at.floor) || '还没开始';
     return { stops: stops.map(({ name, template, state }) => ({ name, template, state })), color: ROUTE_COLOR[at?.template] || 'var(--ink-soft)',
       progress: Math.max(0, Math.min(1, progress)), where: at ? at.floor.name + ' · ' + words : '', total, done };
   }
@@ -1751,11 +1751,7 @@
     window.AnswerView?.refresh();
   }
   function floorNavTone(f) {
-    if (f.pendingReopen || (f.tickets || []).some(t => t.to === f.id && t.needsUser) || f.joint?.status === 'asked') return 'ask';
-    if (f.template === 'research' && f.research && Object.values(f.research).some(x => x && x.ask)) return 'ask';
-    if (f.state === 'done') return 'done';
-    if (f.state === 'shell') return 'shell';
-    return 'active';
+    return window.BoardFeed.tone(f);   // one rule for the board, the chips and the @ list: a floor whose step stopped waits for you there too
   }
   // (2026-12-11) Picking a floor in the building (or 「去研究层」) puts its @ at the start of the box; the @ in the box is what the
   // next sentence goes to, and the floor it names is the one shown (its requests, its step checklist). × or deleting the @ goes back
@@ -2367,6 +2363,14 @@
     box.append(sideAvatar(f), head, window.RunCard.slot(e.key));
     return box;
   }
+  // 你这句补进了哪一层的哪条任务（main.js landedAt）：点一下打开那条任务
+  function landedChip(to) {
+    const b = button('', 'landed', () => openById(to.requestId));
+    b.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5v5a3 3 0 0 0 3 3h7M10 7.5l3 3-3 3"/></svg>';
+    b.append(el('b', null, '补进了' + (to.floor ? ' ' + to.floor : '')), el('span', null, '「' + shortTitle(requestsById.get(to.requestId)?.text || to.title) + '」'));
+    b.title = '打开这条任务';
+    return b;
+  }
   function roomFloorNode(e, spot = '') {
     const f = e.floor;
     if (e.run) return runNode(e);
@@ -2388,11 +2392,13 @@
       head.append(floorTag(f, m.who));
       box.append(sideAvatar(f), head);
       if (m.report) box.append(roundReportCard(m, f));
+      else if (m.halt) box.append(window.HaltLine.node(m.id, m.halt));
       else {
         const written = answerNode(m, f, spot), text = el('div', 'hub-msg-text', written ? undefined : m.text);
         if (written) text.append(written);
         box.append(text);
       }
+      if (m.landed) box.append(landedChip(m.landed));
       window.DesignWall?.chat(box, m, designContext());
       return box;
     }
@@ -2692,7 +2698,7 @@
         : d.status === 'setup' ? '确认目录后开始分章写作'
         : d.status === 'queued' ? '等下层交付后自动开工'
         : d.status === 'done' ? '已完成独立复核'
-        : d.waitingForTicket ? '正在等待其他楼层交付所需资料或实验'
+        : d.waitingForTicket ? ((d.waitingTickets || []).some(t => t.needsUser) ? '在等资料，下面有一张单子要你定' : '在等要用的资料或实验，拿到就自动接着做，不用你动手')
         : d.error || (d.step === 'review' ? '另一家 AI 正在复核' : '正在整理资料');
       const hero = el('section', 'card doc-hero');
       const trouble = !memberReport && d.error && !['setup', 'queued', 'done'].includes(d.status)
@@ -8655,6 +8661,7 @@
     const written = m.role === 'coordinator' && !lead ? answerNode(m, null) : null;
     const said = written ? el('div', 'hub-msg-text') : threads && m.role !== 'user' ? threads.textNode(body, [...requestsById.values()], openById) : el('div', 'hub-msg-text', body);
     if (written) said.append(written);
+    if (m.halt) { box.append(head, window.HaltLine.node(m.id, m.halt)); return box; }
     if (lead) { const card = el('div', 'rep-card'); card.append(el('div', 'rep-head', lead), said); box.append(head, card); }
     else box.append(head, said);
     // 你说的话右下角一个小勾：记进项目对话的都已经交到项目总管手里，是两个蓝勾（read-ticks.js）
@@ -8726,7 +8733,8 @@
       if (m.prep.done) box.append(el('div', 'note route-done', m.prep.done));
       else if (api.assistantPrep) box.append(prepCard(m));
     }
-    if (m.route && m.route.requestId && !(opened.length && m.kind === 'created')) {
+    if (m.route?.landed) box.append(landedChip(m.route));
+    else if (m.route && m.route.requestId && !(opened.length && m.kind === 'created')) {
       const row = el('div', 'hub-suggest-actions');
       row.append(button(m.kind === 'route' ? '打开原任务处理' : '打开这条任务', 'secondary', () => openById(m.route.requestId)));
       box.append(row);

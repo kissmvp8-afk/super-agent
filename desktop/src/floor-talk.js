@@ -19,7 +19,7 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
   const rooms = (view?.rooms || []).slice(-12).map(r => '- [' + r.id + '] ' + r.text.slice(0, 120) + '：' + (r.need?.words || r.words || ''));
   const stateWord = st => ({ done: '已完成', doing: '在做', wait: '等用户', stuck: '卡住', todo: '未开始' }[st] || st);
   const formatStep = s => {
-    const head = s.name + '（' + stateWord(s.state) + '）';
+    const head = s.name + '（' + (s.state === 'doing' && s.trouble?.quiet ? '刚才没做成，软件自己在重试：' + s.trouble.head : stateWord(s.state)) + '）';
     const active = ['doing', 'wait', 'stuck'].includes(s.state);
     const extra = [];
     if ((active || s.live?.basis) && s.live) {

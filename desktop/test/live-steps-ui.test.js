@@ -564,6 +564,7 @@ test('mobile/app.js restricts mobileFloorSteps strictly to the message project a
 
 test('board.js renders live.step and live.basis on active nodes, deduplicates fallback detail facts, and refreshes open detail on update()', () => {
   const env = createDom();
+  env.run('renderer/board-feed.js');
   env.run('renderer/board.js');
 
   const host = env.document.createElement('div');
@@ -665,6 +666,7 @@ test('board.js renders live.step and live.basis on active nodes, deduplicates fa
 test('board-section.js timber tower shows live.step, distinct live.action, live.basis, and tooltip on active rooms', () => {
   const env = createDom();
   env.run('renderer/board-section.js');
+  env.run('renderer/board-feed.js');
   env.run('renderer/board.js');
 
   const host = env.document.createElement('div');

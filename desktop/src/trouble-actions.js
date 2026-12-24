@@ -6,13 +6,34 @@ const Friendly = require('./renderer/friendly');
 const { TroubleDesk } = require('./trouble-desk');
 const { mendable, left } = require('./mender');
 const { plainWords } = require('./plain-words');
+const { STEP_WORDS } = require('./research');
+const templates = require('./templates');
 
 const hidePaths = t => String(t || '').replace(/(?:[A-Za-z]:)?[\\/](?:[^\s\\/]+[\\/])+([^\s\\/]+)/g, '$1');
 
 // providers() -> [{id, name}] every AI; connected() -> [{id}] what can work now; quotas() -> {id: reading}; building() -> floor-actions;
 // call(folder, method, params); permitted(folder, request); goOn(request, folder); planning(request) -> being planned now;
 // mender: mender.js, null = 不让 AI 修; runOutline(...); send(channel, payload); projects() -> every project folder; openStorage() -> the system's own storage page
-function register({ handle, dir, providers, connected, quotas, building, call, permitted, goOn, planning, runOutline, send, tellPhone, projectInfo, projects, openStorage, mender = null, held = () => false, goAhead = () => {} }) {
+function register({ handle, dir, providers, connected, quotas, building, call, permitted, goOn, planning, runOutline, send, tellPhone, projectInfo, projects, openStorage, mender = null, halts = null, held = () => false, goAhead = () => {} }) {
+  // 停住了马上在聊天里说一声 (halt-notes.js): the same line follows it from the stop to the moment it goes on
+  function tellRoom(rec) {
+    if (!halts) return;
+    const gone = !desk.get(rec.type, rec.request, rec.module), d = gone ? null : desk.view(rec);
+    halts.trouble(rec, { gone, held: gone && held(rec.request), quiet: !gone && d.quiet, head: d?.head, step: gone ? '' : stepName(rec) });
+  }
+  function stepName({ type, request, extra }) {
+    const b = building();
+    if (type === 'outline') return '拟大纲';
+    if (type === 'module') return extra?.name || '模块';
+    if (type === 'research') {
+      const r = b.research.peek(request)?.rounds?.at(-1);
+      return STEP_WORDS[r ? (r.step === 'stuck' ? r.stuckAt : r.step) : 'roadmap'] || '实验';
+    }
+    const d = b.documents.peek(request);
+    if (d?.paper) return '写稿';
+    if (d?.field?.status === 'failed') return '读最新论文';
+    try { return templates.step(templates.load(d.template), d.step).name; } catch { return '报告'; }
+  }
   const desk = new TroubleDesk(path.join(dir, 'troubles.json'), {
     diagnose: (message, ctx) => Friendly.diagnose(message, { providers: providers(), quota: quotas(), ...ctx }),
     say: (rec, text) => send('trouble:news', { text, request: rec.request, folder: rec.folder }),
@@ -23,6 +44,7 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
     },
     plan: rec => mender.plan(rec, evidence(rec)),
     changed: rec => {
+      tellRoom(rec);
       if (!desk.get(rec.type, rec.request, rec.module)) mender?.done(rec.key);   // got through, or stopped by the person
       send('trouble:changed', { request: rec.request, folder: rec.folder, troubles: desk.views() });
       send('floors:changed', { folder: rec.folder, request: rec.request });
@@ -59,7 +81,7 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
       const last = [...(m.steps || [])].reverse().find(s => s.outcome === 'failed'), writer = (m.rescuer || m.dispatch?.write)?.provider || null;
       const checker = m.dispatch?.review?.provider || null;
       return [{ type: 'module', folder, request, module: Number.isInteger(m.index) ? m.index : i, message: hidePaths(m.reason), provider: last?.provider || writer,
-        checker, rounds: m.round || null, spent: /AI 连续 \d+ 次/.test(String(m.reason)) ? 1 : 0, other: other(writer, checker, last?.provider) || other(writer, last?.provider), may: Boolean(w.grant?.active || permitted(folder, request)) }];
+        checker, rounds: m.round || null, extra: { name: String(m.name || '').slice(0, 40) }, spent: /AI 连续 \d+ 次/.test(String(m.reason)) ? 1 : 0, other: other(writer, checker, last?.provider) || other(writer, last?.provider), may: Boolean(w.grant?.active || permitted(folder, request)) }];
     });
   }
   async function moduleNow(folder, request, module) {
@@ -178,12 +200,16 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
       if (!state) return false;
       const t = researchTrouble(state);
       if (t) return report(t);
+      const kept = desk.get('research', state.request);
+      if (kept?.running && !kept.diagnosing && kept.place !== (state.rounds?.length ? 'r' + state.rounds.at(-1).n : 'roadmap')) halts?.passed(state.request);
       desk.clear('research', state.request, null, ['done', 'stopped'].includes(state.status) || Boolean(state.ask));
       return false;
     },
     document(d) {
       const t = documentTrouble(d);
       if (t) return report(t);
+      const kept = desk.get('document', d.request);
+      if (kept?.running && !kept.diagnosing && kept.place !== (d.step || null)) halts?.passed(d.request);
       desk.clear('document', d.request, null, d.status === 'done' || d.status === 'waiting');
       return false;
     },

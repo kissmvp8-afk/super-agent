@@ -1,0 +1,45 @@
+/* 停住了说一声（halt-line.js，2026-12-24）：聊天里一行，断开、在试、接上都在原地变。颜色只取 tokens.css。 */
+.halt-line { display: flex; align-items: center; gap: var(--sp-3); max-width: 100%; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel);
+  transition: border-color var(--motion-slow) var(--ease); }
+.halt-line:hover { border-color: color-mix(in srgb, var(--gold) 55%, var(--line)); }
+.halt-line[data-state="needs"] { border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); }
+.halt-words { display: grid; gap: 2px; min-width: 0; }
+.halt-say { color: var(--text); font-size: var(--fs-m); line-height: 1.5; overflow-wrap: anywhere; }
+.halt-foot { color: var(--muted); font-size: var(--fs-s); line-height: 1.5; overflow-wrap: anywhere; }
+.is-turning .halt-words { animation: halt-words var(--motion-slow) var(--ease) both; }
+@keyframes halt-words { from { opacity: 0; transform: translateY(4px); } }
+
+.halt-fig { flex: none; width: 76px; height: 24px; overflow: visible; }
+.halt-fig * { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.halt-end { fill: var(--gold); stroke: none; }
+.halt-wire, .halt-gap { stroke: var(--gold); }
+.halt-off { opacity: .35; transition: opacity var(--motion-slow) var(--ease); }
+.halt-gap { stroke-dasharray: 100; stroke-dashoffset: 100; opacity: 0; transition: stroke-dashoffset var(--motion-draw) var(--ease), opacity var(--motion-fast) var(--ease); }
+.halt-cut { stroke: var(--danger); transition: opacity var(--motion-base) var(--ease); }
+.halt-far { fill: var(--panel); stroke: var(--muted); transition: fill var(--motion-slow) var(--ease), stroke var(--motion-slow) var(--ease); }
+.halt-tick { stroke: var(--panel); stroke-dasharray: 100; stroke-dashoffset: 100; opacity: 0; transition: stroke-dashoffset var(--motion-slow) var(--ease) var(--motion-slow); }
+.halt-dot { fill: var(--gold); stroke: none; opacity: 0; }
+
+[data-state="handed"] > .halt-fig .halt-dot, [data-state="retry"] > .halt-fig .halt-dot, [data-state="again"] > .halt-fig .halt-dot { animation: halt-try var(--motion-tide) var(--ease) infinite; }
+[data-state="again"] > .halt-fig .halt-cut { opacity: .35; }
+@keyframes halt-try { 0% { opacity: 0; transform: none; } 15% { opacity: 1; } 70% { opacity: 1; transform: translateX(18px); } 85%, 100% { opacity: 0; transform: translateX(18px); } }
+
+[data-state="on"] > .halt-fig .halt-gap { stroke-dashoffset: 0; opacity: 1; }
+[data-state="on"] > .halt-fig .halt-off, [data-state="on"] > .halt-fig .halt-cut { opacity: 0; }
+[data-state="on"] > .halt-fig .halt-far { fill: var(--ok); stroke: var(--ok); }
+[data-state="on"] > .halt-fig .halt-tick { stroke-dashoffset: 0; opacity: 1; }
+[data-state="stopped"] > .halt-fig .halt-cut, [data-state="past"] > .halt-fig .halt-cut { stroke: var(--muted); }
+
+/* 这句补进了哪一层哪条任务 */
+.landed { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin-top: var(--sp-2); padding: 3px 10px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel); color: var(--muted);
+  font: inherit; font-size: var(--fs-s); cursor: pointer; transition: color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), transform var(--motion-press) var(--ease); }
+.landed:hover { color: var(--text); border-color: var(--gold); }
+.landed:active { transform: scale(.97); }
+.landed svg { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--gold); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.landed b { flex: none; color: var(--text); font-weight: 400; }
+.landed span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .halt-line .halt-dot { animation: none !important; opacity: 1; }
+  .is-turning .halt-words { animation: none; }
+}

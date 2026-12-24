@@ -254,6 +254,8 @@ class FloorStore {
       if (msg.body && Array.isArray(entry.guessed) && entry.guessed.length) msg.guessed = entry.guessed.filter(Number.isInteger).slice(0, 20);
     }
     // a research round's report card (research-report.js): the small curve and a few numbers under the words
+    if (msg.role === 'floor' && entry.halt) msg.halt = entry.halt;       // 停住了说一声 (halt-notes.js)
+    if (msg.role === 'floor' && entry.landed) msg.landed = entry.landed;   // which request a sentence was added to
     const report = entry.report && require('./research-report').cleanReport(entry.report);
     if (report) msg.report = report;
     return this.roomLog.append(folder, { ...msg, from: msg.role === 'user' ? 'user' : 'floor:' + id, to: 'floor:' + id });

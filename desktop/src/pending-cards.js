@@ -186,6 +186,9 @@ function cardFor(it, raw) {
       return make(it.label + '。', [opt('去看看', '打开相关的地方。', OPEN)], 0, '只是让你知道一下，看过就会从待你处理里拿掉。');
     case 'budget':
       return make(it.label + '。' + (it.text || ''), [opt('去确认', '打开花钱设置，在那里批准或拒绝。', OPEN)], 0, '花钱的事每次都要你亲自确认。');
+    case 'stuck':
+      if (it.go) return make(it.label + '。', [opt('去点「' + it.go + '」', '打开它，点「' + it.go + '」。', OPEN)], 0, it.text ? it.text + '。' : '');
+    // falls through
     default:
       return make(it.label + (it.text ? '：' + it.text : '') + '。', [opt('去处理', '打开要你处理的地方。', OPEN)], 0, '要你本人看一下。');
   }

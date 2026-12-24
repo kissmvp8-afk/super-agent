@@ -39,7 +39,7 @@ window.HomeSky = (() => {
     if (f.state === 'shell') return 'shell';
     const rooms = f.rooms || [];
     if (rooms.some(r => r.need)) return 'wait';
-    if (rooms.some(r => r.running)) return 'lit';
+    if (rooms.some(r => r.running || r.retrying || r.fetching)) return 'lit';
     if (f.state === 'done') return 'done';
     return 'off';
   }

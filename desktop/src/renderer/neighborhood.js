@@ -272,7 +272,7 @@ window.Neighborhood = (() => {
         for (const f of b.floors) {
           const level = button('city-level', '', () => visit(p, f.id)); level.dataset.key = p.id + '/' + f.id; level.disabled = Boolean(b.folderMissing);
           const need = f.rooms.find(r => r.need);
-          const words = need?.need.words || (f.state === 'done' ? '已完成' : f.state === 'shell' ? '待开工' : f.rooms.some(r => r.running) ? '正在做' : f.goal);
+          const words = need?.need.words || (f.state === 'done' ? '已完成' : f.state === 'shell' ? '待开工' : f.rooms.some(r => r.running) ? '正在做' : f.rooms.some(r => r.retrying) ? '自己在重试' : f.rooms.some(r => r.fetching) ? '在等资料' : f.goal);
           level.append(node('span', '', f.level + ' 楼 · ' + f.name), node('small', need ? 'city-wait' : '', words));
           floors.append(level);
         }

@@ -1247,7 +1247,7 @@
         const bar = el('span', 'wb-track');
         for (const g of n.segs) { const seg = el('i', g.state + (g.lane ? ' lane' : '')); seg.title = g.name + '：' + STATE[g.state]; bar.append(seg); }
         const on = n.on;
-        b.append(bar, el('span', 'wb-node-name wb-track-on', on ? (on.state === 'doing' ? '在做 · ' : on.state === 'todo' ? '下一步 · ' : '等你 · ') + on.name : '都做完了'));
+        b.append(bar, el('span', 'wb-node-name wb-track-on', on ? (on.state === 'doing' ? window.BoardFeed.stepWord(on) + ' · ' : on.state === 'todo' ? '下一步 · ' : '等你 · ') + on.name : '都做完了'));
         b.title = '点一下放大看这一层';
       } else if (n.kind === 'more') {
         b.append(el('span', 'wb-node-name', '还有 ' + n.more + ' 步'));
@@ -1560,7 +1560,7 @@
             : teamOf(n.floor).map(m => row(m.name, [m.who, m.task, m.doing].filter(Boolean).join(' · ')))), row('整条设定', st.tuning)].filter(Boolean));
       } else {
         const st = n.step, lv = liveOf(st), isActive = LIVE.has(st.state);
-        head.append(el('span', 'wb-detail-state ' + n.state, STATE[n.state]), el('b', null, st.name));
+        head.append(el('span', 'wb-detail-state ' + n.state, window.BoardFeed.stepWord({ ...st, state: n.state })), el('b', null, st.name));
         const when = st.state === 'done' && st.took != null ? '用了 ' + took(st.took) : st.since ? '从 ' + new Date(st.since).toTimeString().slice(0, 5) + ' 开始' : '';
         const liveBox = lv ? (() => {
           const box = el('div', 'wb-detail-live' + (st.state === 'done' ? ' is-done' : ''));
