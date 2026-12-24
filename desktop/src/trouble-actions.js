@@ -8,6 +8,7 @@ const { mendable, left } = require('./mender');
 const { plainWords } = require('./plain-words');
 const { STEP_WORDS } = require('./research');
 const templates = require('./templates');
+const { documentFacts, researchFacts, hidePaths: keepLinks } = require('./stop-reasons');
 
 const hidePaths = t => String(t || '').replace(/(?:[A-Za-z]:)?[\\/](?:[^\s\\/]+[\\/])+([^\s\\/]+)/g, '$1');
 
@@ -105,15 +106,16 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
   }
 
   // what the AI that looks into it is shown besides the message, and whose writing it was
-  function evidence({ type, request }) {
-    const b = building();
+  function evidence({ type, folder, request }) {
+    const b = building(), tickets = () => (b.tickets?.all(folder) || []).filter(t => t.source === request);
+    const known = lines => keepLinks(lines.map(x => '- ' + x).join('\n')).slice(0, 5000);
     if (type === 'research') {
-      const r = b.research.peek(request)?.rounds?.at(-1), step = r?.step === 'stuck' ? r.stuckAt : r?.step;
-      return { log: r?.run?.tail || r?.failureHistory?.at(-1)?.tail || '', author: (step === 'analyze' ? r?.conclusion?.by : r?.change?.by) || null };
+      const s = b.research.peek(request), r = s?.rounds?.at(-1), step = r?.step === 'stuck' ? r.stuckAt : r?.step;
+      return { log: r?.run?.tail || r?.failureHistory?.at(-1)?.tail || '', facts: known(researchFacts(s, tickets())), author: (step === 'analyze' ? r?.conclusion?.by : r?.change?.by) || null };
     }
     if (type === 'document') {
       const d = b.documents.peek(request), c = d?.paper?.sections.find(x => x.feedback && !x.body);
-      return { log: c?.feedback || d?.feedback || '', author: c?.author || d?.author || null };
+      return { log: c?.feedback || d?.feedback || '', facts: known(documentFacts(d, tickets())), author: c?.author || d?.author || null };
     }
     return {};
   }
