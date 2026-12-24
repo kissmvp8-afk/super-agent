@@ -90,7 +90,7 @@ test('the desktop capsule comes out only while the window is behind and somethin
   assert.equal(s.made[0].options.focusable, false);
   s.from('desk-isle:ready');
   assert.equal(s.made[0].shown, true);
-  assert.deepEqual([s.made[0].bounds.x + s.made[0].bounds.width / 2, s.made[0].bounds.y > 25], [600, true], 'top centre of that screen');
+  assert.deepEqual([s.made[0].bounds.x + s.made[0].bounds.width / 2, s.made[0].bounds.y], [600, 25], 'top centre of that screen, right under its menu bar');
   s.main.emit('focus');
   assert.equal(s.made[0].shown, false);
   s.main.emit('blur'); t.mock.timers.tick(100); s.main.emit('focus'); t.mock.timers.tick(5000);
