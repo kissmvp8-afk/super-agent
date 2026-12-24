@@ -162,3 +162,16 @@ test('research: every round that tried several plans or seeds keeps its card, th
   assert.deepEqual([seeds.state, ...seeds.lanes.map(l => l.state)], ['run', 'done', 'busy', 'wait']);
   assert.deepEqual(research({ rounds: [{ fork: { children: [{}, {}] } }] }), [], 'a round from before this was kept');
 });
+
+test('where a running card stands: last while nobody talks, above whatever is said to or by you since', () => {
+  const run = { startedAt: 1000, state: 'run' }, me = at => ({ at, who: 'me' }), reply = at => ({ at, who: 'reply' }), note = at => ({ at, who: 'note' });
+  const above = (said, since) => { const at = RunCard.standsAt(run, said, since); return said.filter(m => m.at < at).map(m => m.at).sort((a, b) => a - b); };
+  assert.deepEqual(above([me(900), reply(950)]), [900, 950]);
+  assert.deepEqual(above([me(900), reply(1200), note(1300)]), [900, 1200, 1300], 'the answer to what started it, and the notes on the way');
+  assert.deepEqual(above([me(900), reply(1200), note(1300), me(2000), reply(2100), note(2200)]), [900, 1200, 1300], 'a question and its answer go below');
+  assert.deepEqual(above([{ at: 1200, asked: 900, seq: 1, who: 'me' }, { at: 1200, seq: 2, who: 'reply' }, reply(1500)]), [1200, 1200], 'said before it began, written down with the answer');
+  assert.deepEqual(above([me(900), reply(950), reply(1500)]), [900, 950], 'someone comes to tell you something');
+  assert.deepEqual(above([me(900), reply(1200), reply(1500)]), [900, 1200]);
+  assert.deepEqual(above([reply(2100), me(1001)]), [], 'in any order');
+  assert.deepEqual(above([me(900), me(2000), reply(2100), me(5000), reply(5200)], 5100), [900, 2000, 2100, 5000, 5200], 'stopped and gone on with: from there on');
+});

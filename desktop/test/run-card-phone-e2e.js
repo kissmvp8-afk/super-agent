@@ -68,6 +68,21 @@ async function main() {
       await drop.tap();
       for (let i = 0; i < 40 && !log.length; i++) await page.waitForTimeout(50);
       assert.deepEqual(log.shift(), ['drop', 's1', 'ai:a', PAPER]);
+      // (2026-12-24) asked while it runs: the question and the answer go below the card, in sight; stopped, the card slides down to where it stopped
+      await page.fill('#ask', '查得怎么样'); await page.tap('#send');
+      await page.getByText('好。', { exact: true }).waitFor(); await page.waitForTimeout(900);
+      const order = () => page.locator('#chat').evaluate(n => [...n.children].filter(c => c.classList.contains('turn')).map(c => (c.classList.contains('run-turn') ? 'card' : c.querySelector('.me') ? 'me' : 'ai')));
+      assert.deepEqual(await order(), ['card', 'me', 'ai']);
+      assert.ok(await page.getByText('好。', { exact: true }).evaluate(n => { const r = n.getBoundingClientRect(), v = document.querySelector('#chat-view').getBoundingClientRect(); return r.top >= v.top && r.bottom <= v.bottom; }), 'the answer is in sight');
+      await snap('手机-1b-问一句');
+      await page.evaluate(() => { window._slid = 0; const was = Element.prototype.animate; Element.prototype.animate = function (f, o) { if (this.classList.contains('run-turn')) window._slid += 1; return was.call(this, f, o); }; });
+      const was = DATA.survey.document;
+      DATA.survey.document = { ...was, field: undefined, fieldStopped: { ...was.field, status: 'stopped', endedAt: Date.now() } };
+      link.notify('requests', 'x');
+      await page.locator('.rn-card[data-state=stopped]').waitFor(); await page.waitForTimeout(700);
+      assert.deepEqual(await order(), ['me', 'ai', 'card']);
+      assert.ok(await page.evaluate(() => window._slid) > 0, 'it slides there');
+      DATA.survey.document = was;
       await show('build'); await snap('手机-2-开发');
       await card.getByRole('button', { name: '停下' }).tap();
       await card.getByRole('button', { name: '接着做' }).waitFor();
@@ -89,7 +104,7 @@ async function main() {
       // something said after it: one line, opened again by a tap
       await page.fill('#ask', '知道了'); await page.tap('#send');
       await page.locator('.rn-card.is-folded').waitFor();
-      await page.getByText('好。', { exact: true }).waitFor(); await snap('手机-5-折起');
+      await page.getByText('好。', { exact: true }).last().waitFor(); await snap('手机-5-折起');
       await page.locator('.rn-one').tap();
       await page.locator('.rn-card:not(.is-folded)').waitFor();
       assert.deepEqual(errors, []);

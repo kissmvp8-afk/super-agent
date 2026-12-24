@@ -12,6 +12,7 @@ const { writeStateJson } = require('./state-json');
 const { DiagnosticLog } = require('./diagnostics');
 const { cleanAction, cleanPrep } = require('./assistant-intents');
 const { cleanCards } = require('./pending-cards');
+const doing = require('./doing');
 
 const LIMITS = Object.freeze({ active: 2000, protected: 4000, block: 250, archives: 512,
   page: 200, text: 20000, fields: 80, depth: 8, list: 100, json: 60000, file: 64 * 1024 * 1024,
@@ -382,7 +383,8 @@ class RoomLog {
     return this._with(folder, state => copy(this._findState(state, id)));
   }
   append(folder, raw) {
-    const entry = cleanEntry(raw, this.now());
+    const entry = cleanEntry(raw, this.now()), asked = doing.since();
+    if (entry?.role === 'user' && asked && !entry.askedAt) entry.askedAt = asked;   // at: when it was answered. Which came first, these words or a run (run-card.js standsAt)
     if (!entry) throw new RoomLogError('聊天内容格式不对');
     return this._with(folder, (state, file) => {
       const existing = this._findState(state, entry.id);
