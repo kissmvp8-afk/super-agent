@@ -1255,6 +1255,13 @@ function coordinatorJobFor(folder, exclude = [], { tier = 'fast', preferFast = t
   const preference = p?.coordinatorModel && !exclude.includes(p.coordinatorModel.provider) && !resting.includes(p.coordinatorModel.provider) ? p.coordinatorModel : null;
   return coordinator.pickCoordinatorJob(all, preference, settings.roles.plan, { held: [...throttledProviders(), ...resting], tier, preferFast, vision });
 }
+// The quick, cheap AI for a simple question said to a floor (floor-talk.js askFloor): the one a routine 总管 turn gets, whatever AI the
+// person chose for the 总管 seat. null when every connected AI is out of quota or resting: the floor's lead is asked instead.
+function quickFloorJob() {
+  const held = [...throttledProviders(), ...agents().map(a => a.id).filter(coolingDown)];
+  const job = coordinator.pickCoordinatorJob(agents(), null, settings.roles.plan, { held, tier: 'fast', preferFast: true });
+  return job && !held.includes(job.provider) ? job : null;
+}
 const standInWords = from => providers.provider(from.provider).name + ' 这次没能回答（' + from.why + '），由 ';
 
 function secretOf(id) {
@@ -5104,6 +5111,22 @@ function registerActions() {
     return { created, hub: await projectHubView(project.folder), reply: replyMsg, state: appState() };
   }
 
+  // One sentence said to a floor, answered by whoever suits it (floor-talk.js askFloor). promptOf(mayHandUp) -> the prompt;
+  // `label`: what the run is called in the usage list.
+  function floorAnswer(project, f, { text, attachmentKey, open, label, promptOf }) {
+    const lead = exclude => { try { return building.offices.job(floorTalk.leadKind(f.template), exclude, 'talk'); } catch { return null; } };
+    return floorTalk.askFloor({ text, attached: Boolean(attachmentKey), server: serverless(text), quick: quickFloorJob, lead,
+      ask: async (j, { mayHandUp, handedUp }) => {
+        doing.say(handedUp ? '这句要多想一想，转给 ' + providers.provider(j.provider).name : '正在请这一层的 AI 回你');
+        const prompt = promptOf(mayHandUp);
+        const result = await runAI(j.provider, prompt, { folder: project.folder, purpose: project.name + ' · ' + f.name + ' · ' + label, serverTalk: text,
+          ...chatReferenceOptions(attachmentKey, j.provider), model: j.model, ...(mayHandUp ? { level: 'light' } : {}),
+          secret: secretOf(j.provider), timeout: CHAT_MS, silence: mayHandUp ? 60000 : 90000 });
+        const said = floorTalk.parseFloorOutput(result.tail, open, f, { mayHandUp });
+        return said && (said.handUp ? said : { ...said, known: prompt });
+      } });
+  }
+
   // One turn said straight to a floor: a plain new task with nothing open here is written down at once; anything else is one run
   // of the AI with the say on this floor, which answers, adds to an open request of this floor or writes a new one here.
   async function floorTurn(project, f, cleanText, images, quickTuning, attachmentKey) {
@@ -5144,20 +5167,10 @@ function registerActions() {
             building.floors.save();
           }
         }
-        let job = null, decision = null;
-        try { job = building.offices.job(floorTalk.leadKind(f.template), serverless(cleanText)); } catch { job = null; }
-        if (job) {
-          doing.say('正在请这一层的 AI 回你');
-          const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view: null, open: [], userMessage: cleanText, roomLog: projectStore.roomLog, folder });
-          const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
-            const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 例行对话', serverTalk: cleanText,
-              ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: CHAT_MS, silence: 90000 });
-            const said = floorTalk.parseFloorOutput(result.tail, [], f);
-          return said && { ...said, known: prompt };
-          });
-          decision = got ? got.value : null;
-          if (got?.from && decision?.reply) decision.reply += '\n（' + standInWords(got.from) + providers.provider(got.job.provider).name + ' 代答）';
-        }
+        const got = await floorAnswer(project, f, { text: cleanText, attachmentKey, open: [], label: '例行对话',
+          promptOf: mayHandUp => floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view: null, open: [], userMessage: cleanText, roomLog: projectStore.roomLog, folder, mayHandUp }) });
+        const decision = got ? got.value : null;
+        if (got?.from && decision?.reply) decision.reply += '\n（' + standInWords(got.from) + providers.provider(got.job.provider).name + ' 代答）';
         known = decision?.known;
         if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
         const last = f.routine?.reports?.at(-1);
@@ -5176,25 +5189,13 @@ function registerActions() {
     }
     doing.say('正在看这一层的进度');
     const view = projectBrief(folder, before.map(item => ({ ...item, pr: prState(item.id) }))).floors.find(x => x.id === f.id) || null;
-    let job = null, decision = null;
-    try { job = building.offices.job(floorTalk.leadKind(f.template), serverless(cleanText)); } catch { job = null; }
-    if (job) {
-      doing.say('正在请这一层的 AI 回你');
-      const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, standing: '软件查到的实情：' + await stopWork.standing(folder, f.id), userMessage: cleanText, roomLog: projectStore.roomLog, folder });
-      const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
-        const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话', serverTalk: cleanText,
-          ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: CHAT_MS, silence: 90000 });
-        const said = floorTalk.parseFloorOutput(result.tail, open, f);
-          return said && { ...said, known: prompt };
-      });
-      decision = got ? got.value : null;
-      if (got) {
-        if (got.from && decision?.reply) decision.reply += '\n（' + standInWords(got.from) + providers.provider(got.job.provider).name + ' 代答）';
-        job = got.job;
-      }
-    }
+    const standing = '软件查到的实情：' + await stopWork.standing(folder, f.id);
+    const got = await floorAnswer(project, f, { text: cleanText, attachmentKey, open, label: '层内对话',
+      promptOf: mayHandUp => floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, standing, userMessage: cleanText, roomLog: projectStore.roomLog, folder, mayHandUp }) });
+    let decision = got ? got.value : null;
+    if (got?.from && decision?.reply) decision.reply += '\n（' + standInWords(got.from) + providers.provider(got.job.provider).name + ' 代答）';
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
-    const who = job ? (providers.PROVIDERS.find(x => x.id === job.provider) || { name: job.provider }).name : '';
+    const who = got ? providers.provider(got.job.provider).name : '';
     const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText, attachmentKey });
     decision = await stopDecision(folder, cleanText, decision, f.id, open);
     // A pure question or a bare 「继续」 said on a floor is only answered; polite actionable requests are allowed through.

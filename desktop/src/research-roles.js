@@ -70,7 +70,8 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
   const job = [preferred, fallback].find(j => j && eligible.includes(j.provider));
   if (job) {
     // 按剩余额度轮流分 (fair-share.js), unless the person chose who sits here. work: what each AI did lately (null: not known, no sharing)
-    const chosen = runner ? Boolean(preferredRunner) : lead ? researchChosen(settings) : settings.pinnedRoles?.plan === true;
+    // task 'talk': a hard question the person asks a research floor is the research lead's own (2026-12-24, the user), never shared out
+    const chosen = runner ? Boolean(preferredRunner) : lead ? task === 'talk' || researchChosen(settings) : settings.pinnedRoles?.plan === true;
     if (!work || chosen) return assignment(job);
     const to = fair.next(job.provider, fair.suited(coder ? 'write' : 'plan', pickFrom), { quotas, work });
     return to === job.provider ? assignment(job) : { ...assignment({ provider: to, model: modelOf(to) }, true), reason: '按剩余额度轮到它' };
