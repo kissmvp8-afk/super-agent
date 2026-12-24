@@ -147,6 +147,22 @@
   }
   // A card answered on the home deck: the same three ways as the cards in the 总管's conversation (chooseNeed).
   const folderOfCard = it => projectsCache.find(p => p.cityId === it.project)?.folder || null;
+  // 「继续」 (stop-work.js resume), in whichever project each of them is. What must be agreed to first asks above its own chat: go there.
+  async function goOnWith(list) {
+    let did = false, asks = null, words = '';
+    for (const x of list) {
+      try {
+        const r = await api.goOnRequest(x.request, x.folder);
+        if (r.asks) asks ||= x; else if (r.did) did = true;
+        if (!r.did) words = r.text;
+      } catch (error) { words = plainError(error); }
+    }
+    await loadProjects();
+    if (asks) { await goTo(asks.folder, asks.request); return 'open'; }
+    if (!did) throw new Error(words || '没能接上，请再试一次');
+    if (words) showToast({ text: words, tone: 'warn' });   // one of several did not
+    return 'done';
+  }
   async function decideHome(c, i, reason) {
     const o = c.options[i], a = o?.act, live = district.items.find(x => x.id === c.id);
     if (!a || a.do === 'open') {
@@ -160,6 +176,7 @@
       await loadProjects();
       return how === 'later' ? 'open' : 'done';
     }
+    if (a.do === 'go-on') return goOnWith(a.list || [{ request: c.request, folder: folderOfCard(c) }]);
     if (a.do === 'answer' && a.why && !reason) return 'reason';
     if (a.do === 'answer') await api.answerDecision(c.request, a.card, a.choice, reason);
     else if (!live) throw new Error('这件事已经变了，打开「待你处理」看看现在的样子');
@@ -338,6 +355,21 @@
         onOpen: () => { closeAttention(); if (p.folder !== here || atHome) goTo(p.folder); } };
     }).sort((a, b) => a.rank - b.rank || Number(b.here) - Number(a.here)).slice(0, 12);
   }
+  // what the person told to stop, the open project's first: 「继续」 is one tap away in the capsule
+  function heldWorks() {
+    const here = state.project?.folder || null;
+    return projectsCache.filter(p => !p.archived && !p.error).flatMap(p => (p.brief?.floors || []).flatMap(f => (f.rooms || []).filter(r => r.paused && !r.running && !r.need)
+      .map(r => ({ request: r.id, folder: p.folder, project: p.name, name: heldName(r.text) || f.name })))).sort((a, b) => Number(b.folder === here) - Number(a.folder === here));
+  }
+  const heldName = text => { const s = Array.from(String(text || '').split(/\r?\n/)[0].trim()); return s.length > 12 ? s.slice(0, 12).join('') + '…' : s.join(''); };
+  async function goOnHeld() {
+    const list = heldWorks(), card = window.Isle.heldCard(list);
+    if (card) { openIsleAsk(card); return 'open'; }
+    if (!list.length) return 'open';
+    const how = await goOnWith(list);
+    if (how === 'done') window.Isle.say($('isle'), { text: '接着做了：' + list[0].name, tone: 'ok' });
+    return how;
+  }
   function renderIsle() {
     const root = $('isle');
     if (!root || !window.Isle) return;
@@ -351,6 +383,12 @@
     // the open project's own work is drawn beside the chat, on its request page or on its experiment page
     const drawn = !atHome && state.project && (stageOn || current) ? state.project.folder : null;
     window.Isle.show(root, window.IsleFigure.pick(projectsCache, { shown: drawn }));
+    const halted = heldWorks();
+    window.Isle.held(root, halted.map(({ request, name, project }) => ({ id: request, name, project })), { onGo: goOnHeld, onOpen: event => toggleIsle(event, event.currentTarget) });
+    window.Isle.paused($('isle-paused'), halted.map(x => ({ id: x.request, label: x.name, sub: x.project, kind: 'todo',
+      go: { label: '继续', run: async () => { const how = await goOnWith([x]); if (how === 'open') closeAttention(); return how; } },
+      onOpen: () => { closeAttention(); goTo(x.folder, x.request); } })));
+    if (isleAsk?.startsWith('held:') && isleAsk !== window.Isle.heldCard(halted)?.id) closeIsleAsk();
     window.Isle.working($('isle-working'), stopping);
     window.Isle.projects($('isle-projects'), projectsCache.length ? isleProjects() : []);
     window.Isle.sync(root);
@@ -360,7 +398,9 @@
   // 等你定 (2026-12-22): the capsule grows into the card of one thing that waits, and one tap settles it. Only what a tap can settle
   // here: starting work, putting it in the project, paying and the red lines keep their own confirmation (chat-ask.js).
   let isleAsk = null, isleAskTimer = 0;
-  const settles = c => Boolean(c && c.options.length > 1 && c.options.some(o => o.act && o.act.do !== 'open'));
+  const settles = c => Boolean(c && c.options.some(o => o.act && o.act.do !== 'open'));
+  // going on is one tap, without the card: the recommended way of what broke or stopped halfway
+  const quickOf = c => { const o = c?.options[c.recommended]; return ['fix', 'go-on'].includes(o?.act?.do) ? { label: o.label, i: c.recommended } : null; };
   const isleCard = id => (district.cards || []).find(c => c.id === id && settles(c)) || null;
   const liveOf = request => { for (const p of projectsCache) for (const f of p.brief?.floors || []) for (const r of f.rooms || []) if (r.id === request) return r.live || null; return null; };
   function closeIsleAsk() {
@@ -379,12 +419,12 @@
     return how;
   }
   window.addEventListener('isle-share-open', () => { closeAttention(); closeIsleAsk(); });
-  function openIsleAsk(c, { brief = false } = {}) {
+  function openIsleAsk(c, { brief = false, error = '' } = {}) {
     closeAttention();
     window.ShareIsle?.fold();
     isleAsk = c.id;
     const box = $('isle-ask'), it = district.items.find(x => x.id === c.id);
-    box.replaceChildren(window.Isle.askCard(c, { live: c.kind === 'choose' ? liveOf(c.request) : null,
+    box.replaceChildren(window.Isle.askCard({ ...c, why: c.why || c.trouble?.advice || '' }, { live: c.kind === 'choose' ? liveOf(c.request) : null,
       onLater: () => { markSeen([c.id]); closeIsleAsk(); },
       onOpen: it ? () => { markSeen([c.id]); closeIsleAsk(); openAttention(it); } : null,
       onPick: async i => {
@@ -394,6 +434,7 @@
         if (how === 'done') window.Isle.say($('isle'), { text: c.options[i].label, tone: 'ok' });
         return how;
       } }));
+    if (error) box.querySelector('.isle-card-error').textContent = error;
     window.Isle.sync($('isle'));
     window.Isle.openAsk($('isle'));
     glide(box, true);
@@ -406,11 +447,18 @@
   // Something new waits: another project's opens as a card at once; the one in front of the person already shows its own card
   // (the home deck, the chat room), so the capsule only says it.
   // What broke somewhere else is only said too: it can wait, and its picture opens with a tap instead of covering what is being read.
+  async function goQuick(id) {
+    const c = isleCard(id), quick = quickOf(c);
+    if (!quick) return;   // settled meanwhile
+    try { if (await pickCard(c, quick.i) === 'done') window.Isle.say($('isle'), { text: '接着做了', tone: 'ok' }); }
+    catch (error) { openIsleAsk(isleCard(id) || c, { error: plainError(error) }); }
+  }
   function isleNews(it) {
     const c = isleCard(it.id), inView = atHome || it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId;
     if (c && !c.trouble && !inView && document.hasFocus() && !isleAsk && !window.ShareIsle?.isOpen() && ui.attentionPop.hidden) { openIsleAsk(c, { brief: true }); return; }
     window.Isle.flash($('isle'), [it.projectName, it.label].filter(Boolean).join(' · '),
-      () => { if (isleCard(it.id)) openIsleAsk(isleCard(it.id)); else { markSeen([it.id]); openAttention(it); } });
+      () => { if (isleCard(it.id)) openIsleAsk(isleCard(it.id)); else { markSeen([it.id]); openAttention(it); } },
+      c && (quickOf(c) ? { label: quickOf(c).label, run: () => goQuick(it.id) } : { label: '现在选', run: () => { if (isleCard(it.id)) openIsleAsk(isleCard(it.id)); } }));
   }
   // The same capsule on the desktop while the person is in another program (desk-isle.js): it draws what this page tells it.
   const deskOn = $('desk-isle-on');
@@ -473,20 +521,28 @@
   const deskLater = new Set();
   function tellDesk() {
     if (!api.isleDesk) return;
-    const c = (district.cards || []).find(x => settles(x) && !deskLater.has(x.id)) || null;
+    // put off with 「稍后」: it does not come out by itself again, a tap on 待你处理 unfolds it, the one put off longest first
+    const cards = (district.cards || []).filter(settles), halted = heldWorks(), forDesk = c => ({ id: c.id, question: c.question, where: c.where, projectName: c.projectName,
+      why: c.why || c.trouble?.advice || '', recommended: c.recommended, opens: c.kind === 'held' || c.options.some(o => o.act?.do === 'open'), options: c.options.map(o => ({ label: o.label, consequence: o.consequence })), live: c.kind === 'choose' ? liveOf(c.request) : null });
+    const fresh = cards.find(x => !deskLater.has(x.id)), c = fresh || [...deskLater].map(id => cards.find(x => x.id === id)).find(Boolean) || null, which = window.Isle.heldCard(halted);
     const view = { items: window.IsleFigure.urgent(projectsCache, state.project?.folder).slice(0, 4), waits: district.items.length, seen: district.items.every(it => it.seen), rest: isleRest(),
-      card: c && { id: c.id, question: c.question, where: c.where, projectName: c.projectName, why: c.why, recommended: c.recommended,
-        options: c.options.map(o => ({ label: o.label, consequence: o.consequence })), live: c.kind === 'choose' ? liveOf(c.request) : null } };
+      held: { items: halted.slice(0, 20).map(({ request, name, project }) => ({ id: request, name, project })), card: which && forDesk(which) },
+      card: c && { ...forDesk(c), later: !fresh } };
     const sig = JSON.stringify(view);
     if (sig === deskSig) return;
     deskSig = sig;
     api.isleDesk(view);
   }
   api.onIsleAct?.(async ({ token, act, id, option }) => {
-    const c = (district.cards || []).find(x => x.id === id);
+    const which = window.Isle.heldCard(heldWorks()), c = which?.id === id ? which : (district.cards || []).find(x => x.id === id);
     let answer = { how: 'open' };
     try {
-      if (act === 'later') { deskLater.add(id); answer = { how: 'done' }; tellDesk(); }
+      if (act === 'later') { if (id !== which?.id) { deskLater.delete(id); deskLater.add(id); } answer = { how: 'done' }; tellDesk(); }
+      else if (act === 'go-on') {
+        const one = heldWorks().find(x => x.request === id);
+        if (!one) throw new Error('这件已经接上了，或者不在做了');
+        answer = { how: await goOnWith([one]) };
+      }
       else if (act === 'pick') {
         if (!c || !c.options[option]) throw new Error('这件事已经变了，打开软件看看现在的样子');
         answer = { how: await pickCard(c, option) };
@@ -747,7 +803,7 @@
     const items = collectAttention();
     show(ui.attentionButton, items.length > 0);
     renderIsle();
-    if (isleAsk && !items.some(it => it.id === isleAsk)) closeIsleAsk();   // answered somewhere else
+    if (isleAsk && !isleAsk.startsWith('held:') && !items.some(it => it.id === isleAsk)) closeIsleAsk();   // answered somewhere else
     // nothing waits: the sheet can still be opened from the figure, with only the projects
     show(ui.attentionPop.querySelector('.attention-head'), items.length > 0);
     show(ui.attentionList, items.length > 0);
@@ -766,7 +822,7 @@
     ui.attentionButton.textContent = '待你处理 ' + items.length;
     ui.attentionButton.classList.toggle('all-seen', fresh === 0);
     ui.attentionSub.textContent = items.length + ' 项' + (fresh && fresh < items.length ? '，' + fresh + ' 项新的' : '');
-    const sig = JSON.stringify(items);
+    const sig = JSON.stringify([items, items.map(it => quickOf(isleCard(it.id))?.label || Boolean(isleCard(it.id)))]);
     if (ui.attentionList._sig === sig && ui.attentionList.childElementCount) return;   // read again, nothing new: the rows stay
     ui.attentionList._sig = sig;
     ui.attentionList.replaceChildren(...items.map(it => {
@@ -777,9 +833,16 @@
       const title = el('span', 'attention-title', it.label);
       if (it.seen && !it.notice) title.append(el('span', 'attention-seen', '已看过，等你决定'));
       b.append(title, el('span', 'attention-meta', [it.projectName, it.floorName, it.text].filter(Boolean).join(' · ')));
-      b.addEventListener('click', () => { markSeen([it.id]); closeAttention(); openAttention(it); });
+      // what can be settled here opens as the island's card, not on its page; one whose choices already stand in the row still goes there
+      const here = window.Neighborhood.decidable?.(it) && api.researchPivot, card = here ? null : isleCard(it.id), quick = quickOf(card);
+      b.addEventListener('click', () => {
+        const c = card && isleCard(it.id);
+        markSeen([it.id]); closeAttention();
+        if (c) openIsleAsk(c); else openAttention(it);
+      });
       li.append(b);
-      if (window.Neighborhood.decidable?.(it) && api.researchPivot) li.append(window.Neighborhood.decisionRow(it, decideOnBoard));
+      if (quick) li.append(window.Isle.goButton(quick.label, () => pickCard(isleCard(it.id) || card, quick.i), it.label));
+      if (here) li.append(window.Neighborhood.decisionRow(it, decideOnBoard));
       return li;
     }));
   }
@@ -798,7 +861,7 @@
   if (ui.attentionButton) {
     ui.attentionButton.addEventListener('click', event => toggleIsle(event, ui.attentionButton));
     document.addEventListener('pointerdown', event => {
-      if (!ui.attentionPop.hidden && !event.target.closest('.attention-wrap, #working-chip, #isle-live, #isle-more')) closeAttention();
+      if (!ui.attentionPop.hidden && !event.target.closest('.attention-wrap, #working-chip, #isle-live, #isle-more, #isle-held')) closeAttention();
     });
   }
 
@@ -8641,6 +8704,7 @@
     try {
       if (a.do === 'answer') await api.answerDecision(c.request, a.card, a.choice, reason);
       else if (!live) throw new Error('这件事已经变了，打开「待你处理」看看现在的样子');
+      else if (a.do === 'go-on') { if (await goOnWith([{ request: c.request, folder: folderOfCard(live) }]) === 'open') return; }
       else await decideOnBoard(live, a.value);
       needsAnswered.set(c.id, { choice: i, label: o.label });
       needDrafts.delete(c.id);

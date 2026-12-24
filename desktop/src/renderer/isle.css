@@ -55,6 +55,36 @@
 .isle-more .if :is(.if-track, .if-arc) { stroke-width: 5; }
 .if text { fill: var(--isle-fg); font: 400 var(--fs-xs) var(--font-serif); }
 
+/* 停着的 + 继续 (isle.js held, goButton): two bars and a name, then one gold button. Beside other things the name folds away. */
+.isle-held { position: relative; z-index: 41; display: inline-flex; align-items: center; gap: 4px; padding: 0 0 0 2px; }
+.isle-held[hidden] { display: none; }
+.isle-held-name { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 6px; border: 0; border-radius: var(--r-pill); background: transparent;
+  color: var(--isle-dim); font: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.isle-held-name span { max-width: 13em; overflow: hidden; text-overflow: ellipsis; }
+.isle-held-name svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; }
+.isle-held-name:hover { color: var(--isle-fg); background: rgba(255, 255, 255, .07); }
+.isle-held-name:active { scale: .94; }
+.isle:is(.has-live, .has-wait) .isle-held-name { gap: 0; padding: 0 4px; }
+.isle:is(.has-live, .has-wait) .isle-held-name span { max-width: 0; opacity: 0; }
+.isle button.isle-go, .isle .attention-list li > button.isle-go { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 24px; margin: 0; min-height: 0; padding: 0 11px 0 7px; border: 0; box-shadow: none; border-radius: var(--r-pill);
+  background: var(--isle-gold); color: #241c10; font: inherit; font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.isle button.isle-go:hover, .isle .attention-list li > button.isle-go:hover { background: #ecca86; }
+.isle button.isle-go:active { scale: .92; }
+.isle-go:focus-visible, .isle-held-name:focus-visible { outline: 2px solid var(--isle-fg); outline-offset: 1px; }
+.isle-go svg { width: 15px; height: 15px; overflow: visible; }
+.isle-go .ig-play { fill: currentColor; transform-box: fill-box; transform-origin: center; }
+.isle-go :is(.ig-turn, .ig-tick) { fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transform-origin: 12px 12px; }
+.isle-go .ig-turn { stroke-dasharray: 62 38; }
+.isle-go .ig-tick { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.isle-go.busy { cursor: progress; }
+.isle-go:is(.busy, .done) .ig-play { opacity: 0; scale: .3; }
+.isle-go.busy .ig-turn, .isle-go.done .ig-tick { opacity: 1; }
+.isle button.isle-go.done, .isle .attention-list li > button.isle-go.done { background: var(--isle-ok); }
+.isle-go.done .ig-tick { stroke-dashoffset: 0; }
+.isle-row-line { display: flex; align-items: center; gap: 8px; }
+.isle-row-line .isle-row { flex: 1; min-width: 0; }
+.isle .attention-list li:has(> .isle-go) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+
 /* the parts: plain words on ink, a hairline between them */
 .isle > .chip, .isle .attention-wrap > .chip.attention, .isle .status-chip {
   height: 24px; padding: 0 10px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--isle-fg);
@@ -110,7 +140,7 @@
 .isle-flash[data-tone="ok"] path { stroke: var(--isle-ok); }
 .isle-flash:is([data-tone="warn"], [data-tone="coin"]) path { stroke: var(--isle-wait); }
 .isle.flaring .isle-flash { display: inline-flex; }
-.isle.flaring > .chip.working, .isle.flaring .hands-wrap, .isle.flaring > :is(.isle-live, .isle-more) { display: none; }
+.isle.flaring > .chip.working, .isle.flaring .hands-wrap, .isle.flaring > :is(.isle-live, .isle-more, .isle-held) { display: none; }
 /* Memory: something was remembered — the capsule takes a breath of the page's mist colours, and one tap takes it back */
 .isle.learned { background: linear-gradient(100deg, #4a4273, #6d4560 52%, #2f5f6c); }
 .isle.learned .isle-pulse { background: #f2dcae; }
@@ -119,6 +149,9 @@
 .isle-undo[hidden] { display: none; }
 .isle-undo:hover { background: rgba(255, 255, 255, .28); }
 .isle-undo:active { scale: .94; }
+.isle-flash[data-tone="ask"] .isle-undo { background: var(--isle-gold); color: #241c10; font-weight: 600; }
+.isle-flash[data-tone="ask"] .isle-undo:hover { background: #ecca86; }
+.isle-undo.busy { opacity: .6; cursor: progress; }
 
 /* opened: the list grows out of the capsule, in the same ink */
 .isle .attention-pop {
@@ -254,6 +287,15 @@
   .isle-more[hidden] { scale: .3; translate: -30px 0; opacity: 0; }
   @starting-style { .isle-more:not([hidden]) { scale: .3; translate: -30px 0; opacity: 0; } }
   .isle-live, .isle-opt, .isle-later, .isle-whole { transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease-spring), opacity var(--motion-base) var(--ease); }
+  .isle-held { transition: opacity var(--motion-base) var(--ease), scale var(--isle-open) var(--isle-spring), display var(--motion-base) allow-discrete; }
+  .isle-held[hidden] { opacity: 0; scale: .7; }
+  @starting-style { .isle-held:not([hidden]) { opacity: 0; scale: .7; } }
+  .isle-held-name { transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), padding var(--motion-base) var(--ease), scale var(--motion-press) var(--ease-spring); }
+  .isle-held-name span { transition: max-width var(--motion-slow) var(--ease), opacity var(--motion-base) var(--ease); }
+  .isle button.isle-go, .isle .attention-list li > button.isle-go { transition: background-color var(--motion-base) var(--ease), scale var(--motion-press) var(--ease-spring); }
+  .isle-go svg * { transition: opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--isle-spring), stroke-dashoffset var(--motion-slow) var(--ease-out); }
+  .isle-go.busy .ig-turn { animation: isle-turn .8s linear infinite; }
+  .isle-undo { transition: background-color var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out), scale var(--motion-press) var(--ease-out); }
   .if-arc { transition: stroke-dasharray var(--motion-slow) var(--ease-out); }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -266,6 +308,7 @@
 @keyframes isle-pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 154, 118, .7); } 100% { box-shadow: 0 0 0 9px rgba(255, 154, 118, 0); } }
 @keyframes isle-word-in { from { opacity: 0; filter: blur(5px); } to { opacity: 1; filter: blur(0); } }
 @keyframes isle-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes isle-turn { to { rotate: 360deg; } }
 @keyframes isle-beat { 0%, 100% { scale: 1; } 50% { scale: 1.45; } }
 @keyframes isle-doing { 0%, 100% { fill: rgba(216, 179, 108, .2); } 50% { fill: rgba(216, 179, 108, .8); } }
 @keyframes isle-row-in { from { opacity: 0; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }

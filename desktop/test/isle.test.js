@@ -11,6 +11,9 @@ const { roomLive, forkOf } = require('../src/isle-live');
 const figure = require('../src/renderer/isle-figure');
 const deskIsle = require('../src/desk-isle');
 const { Settings } = require('../src/settings');
+const Isle = require('../src/renderer/isle');
+const pendingCards = require('../src/pending-cards');
+const { districtBrief } = require('../src/neighborhood');
 
 test('each kind of floor gives the numbers of its own small figure', () => {
   assert.deepEqual(roomLive({ template: 'build', view: { total: 9, done: 3, workerSteps: [{ module: 3 }, { module: 3 }, { module: 4 }] } }), { kind: 'cells', done: 3, total: 9, doing: 2 });
@@ -159,4 +162,41 @@ test('only what the capsule draws goes over to the desktop page', () => {
   assert.equal('folder' in v.items[0], false);
   assert.deepEqual(v.card.options, [{ label: 'l', consequence: 'c' }]);
   assert.equal(v.waits, 0);
+});
+
+test('stopped work: the capsule on the desktop shows it by itself, and 「继续」 is carried out by the app', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = setup(), one = { id: 'r1', name: '资料调研', project: '向量库选型', folder: '/secret' };
+  s.main.emit('blur'); t.mock.timers.tick(1000);
+  s.app.get('isle:desk')({ items: [], waits: 0, card: null, held: { items: [one], card: { id: 'x', options: [{ label: 'a' }] } } });
+  s.from('desk-isle:ready');
+  assert.equal(s.made[0].shown, true);
+  assert.deepEqual(s.made[0].told.at(-1)[1].held, { items: [{ id: 'r1', name: '资料调研', project: '向量库选型' }], card: null });
+  const on = s.from('desk-isle:act', 'go-on', 'r1');
+  assert.deepEqual([s.sent.at(-1)[1].act, s.sent.at(-1)[1].id], ['go-on', 'r1']);
+  s.app.get('isle:acted')(s.sent.at(-1)[1].token, { how: 'done' });
+  await on;
+  assert.equal(s.main.front, undefined, 'it goes on and the app stays behind');
+  const asks = s.from('desk-isle:act', 'go-on', 'r1');
+  s.app.get('isle:acted')(s.sent.at(-1)[1].token, { how: 'open' });
+  await asks;
+  assert.equal(s.main.front, true, 'what must be agreed to first is asked in the app');
+});
+
+test('several stopped: one card asks which, and all of them is one tap too', () => {
+  const list = ['a', 'b', 'c', 'd'].map(id => ({ request: id, folder: '/' + id, name: '事' + id, project: 'P' }));
+  assert.equal(Isle.heldCard(list.slice(0, 1)), null);
+  const card = Isle.heldCard(list);
+  assert.deepEqual(card.options.map(o => o.label), ['事a', '事b', '事c', '全部继续']);
+  assert.equal(card.options[3].act.list.length, 4);
+  assert.notEqual(card.id, Isle.heldCard(list.slice(1)).id, 'an answer to an old card is not taken for a new one');
+});
+
+test('what stopped halfway goes on from its card, and stopped rooms reach the page', () => {
+  const card = pendingCards.cardFor({ id: 'x', kind: 'stuck', label: '报告停在半路了', go: '继续这一步', request: 'r1' }, null);
+  assert.deepEqual(card.options.map(o => o.act.do), ['go-on', 'open']);
+  assert.equal(card.recommended, 0);
+  assert.deepEqual(pendingCards.cleanCards([card])[0].options[0].act, { do: 'go-on' });
+  const brief = districtBrief({ floors: [{ id: 'f', rooms: [{ id: 'a', done: true }, { id: 'b', paused: true }] }] });
+  assert.deepEqual(brief.floors[0].rooms.map(r => r.id), ['b']);
 });

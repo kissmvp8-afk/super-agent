@@ -115,6 +115,26 @@ async function main() {
     await say(at + ' 停下');   // with work running the app asks before it closes
     await until('stopped', async () => /^已停下：/.test(await lastWords()));
     assert.deepEqual(running(), []);
+
+    // 6. 「继续」 in the island (2026-12-24): one tap, in the app's capsule and in the one on the desktop, from the first page too
+    await page.locator('#nav-home').click();
+    await page.locator('#isle-held .isle-go').click();
+    await until('the island set it going', () => running().length);
+    await page.locator('#isle-held').waitFor({ state: 'hidden' });
+    await open();
+    await say(at + ' 停下');
+    await until('stopped', async () => /^已停下：/.test(await lastWords()));
+    await page.locator('#isle-held .isle-go').waitFor();
+    const opened = app.waitForEvent('window');
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => /renderer\/index\.html$/.test(w.webContents.getURL())).emit('blur'));
+    const desk = await opened;
+    desk.on('pageerror', e => errors.push('desk: ' + e.message));
+    await desk.locator('.isle-held .isle-go').click();
+    await until('the capsule on the desktop set it going', () => running().length);
+    await desk.locator('.isle-held').waitFor({ state: 'hidden' });
+    await say(at + ' 停下');
+    await until('stopped', async () => /^已停下：/.test(await lastWords()));
+    assert.deepEqual(running(), []);
     assert.deepEqual(errors, []);
     console.log('stop e2e ok');
   } catch (error) {
