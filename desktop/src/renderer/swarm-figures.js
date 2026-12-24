@@ -2,7 +2,8 @@
 // Interactive figures are projections. They never start work, re-run a model, or feed the paper.
 // Class prefix is `sw-`: step-flow.css already owns `.sf`, `.sf-bar` and `.sf-now`.
 // A refresh of the same task and view keeps what is on screen and changes it in place, so a value moves
-// instead of being redrawn; only a new view or a new task plays the entrance.
+// instead of being redrawn; only a new view or a new task plays the entrance. The 任务关系 figure stays the same
+// elements all along (map's update): a branch coming back is seen to come back.
 (() => {
   const labels = { map: '任务关系', replay: '执行回放', claims: '证据追溯', models: '模型体验' };
   const words = { done: '完成', returned: '已交回', working: '执行中', doing: '执行中', failed: '未交回', stuck: '受阻',
@@ -19,6 +20,7 @@
     code: 'M7 7l-5 5 5 5 M17 7l5 5-5 5 M14 4l-4 16',
     lab: 'M9 3h6 M10 3v7L4 20h16l-6-10V3 M8 14h8',
     ok: 'M4 12l5 5L20 6',
+    bad: 'M12 5.5v8 M12 18v.2',
     play: 'M8 5.5v13l10.5-6.5z',
     pause: 'M8 5v14 M16 5v14',
     back: 'M15 5l-7 7 7 7',
@@ -120,7 +122,6 @@
   }
   function setDim(el, opacity) {
     if (!el) return;
-    if (!calm()) el.style.transition = 'opacity 220ms ' + EASE;
     el.style.opacity = String(opacity);
   }
   function modelDefs(g) {
@@ -178,14 +179,36 @@
   }
   const txt = (g, x, y, s, cls = '', anchor = 'start') => svg(g, 'text', { x, y, class: cls, 'text-anchor': anchor }, s);
   const rule = (g, x1, y1, x2, y2, cls = 'sw-rule') => svg(g, 'line', { x1, y1, x2, y2, class: cls });
-  // Wires: a finished hand-over is drawn in one stroke, a running one flows, a queued one stays dotted.
+  // Wires: a finished hand-over is drawn in one stroke, along a running one a light travels, a queued one stays dotted.
+  const wireKind = (tone, dotted) => (dotted ? 'is-dotted' : tone === 'blue' ? 'is-live' : 'is-solid');
   function wire(g, x, y, xx, yy, tone, dotted, i = 0) {
     const mid = (x + xx) / 2;
-    const kind = dotted ? 'is-dotted' : tone === 'blue' ? 'is-live' : 'is-solid';
+    const kind = wireKind(tone, dotted), d = 'M' + x + ' ' + y + ' C' + mid + ' ' + y + ' ' + mid + ' ' + yy + ' ' + (xx - 6) + ' ' + yy;
     const line = svg(g, 'g', { class: 'sw-wire sw-' + tone + ' ' + kind, style: '--i:' + i });
-    svg(line, 'path', { d: 'M' + x + ' ' + y + ' C' + mid + ' ' + y + ' ' + mid + ' ' + yy + ' ' + (xx - 6) + ' ' + yy, ...(kind === 'is-solid' ? { pathLength: 1 } : {}) });
+    svg(line, 'path', { d, ...(kind === 'is-solid' ? { pathLength: 1 } : {}) });
     svg(line, 'path', { d: 'M' + (xx - 6) + ' ' + (yy - 3.5) + 'l6 3.5-6 3.5z', class: 'sw-tip' });
+    svg(line, 'path', { d, class: 'sw-comet', pathLength: 1 });
     return line;
+  }
+  // The same wire in another state, without taking it off the page. A finished one draws itself over the old line.
+  function rewire(line, tone, dotted, delay = 0) {
+    const kind = wireKind(tone, dotted), next = 'sw-wire sw-' + tone + ' ' + kind;
+    if (!line || line.getAttribute('class') === next) return;
+    const path = line.firstChild, wasDotted = line.classList.contains('is-dotted');
+    line.setAttribute('class', next);
+    if (kind === 'is-solid') path.setAttribute('pathLength', 1); else path.removeAttribute('pathLength');
+    if (!wasDotted || kind !== 'is-solid') return;   // a line already there only takes its new colour
+    play(path, [{ strokeDasharray: '1 1', strokeDashoffset: 1 }, { strokeDasharray: '1 1', strokeDashoffset: 0 }], { duration: 620, delay });
+    play(line.querySelector('.sw-tip'), [{ opacity: 0 }, { opacity: 0, offset: .8 }, { opacity: 1 }], { duration: 620, delay });
+    play(line.querySelector('.sw-comet'), [{ opacity: 1, strokeDashoffset: .16 }, { opacity: 1, strokeDashoffset: -1 }], { duration: 620, delay, fill: 'none' });
+  }
+  // Words that changed: they rise into place. Only a number in them moved on: it simply reads the new one.
+  function reword(n, text) {
+    const was = n.firstChild?.data ?? '';
+    if (was === text) return;
+    if (n.firstChild) n.firstChild.data = text; else n.append(text);
+    const bare = t => t.replace(/[\d.]+/g, '');
+    if (bare(was) !== bare(text)) play(n, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }]);
   }
   function node(g, x, y, w, title, sub, symbol, tone, fn, active = false, opts = {}) {
     const n = svg(g, 'g', { class: 'sw-node sw-' + tone, transform: 'translate(' + x + ' ' + (y - 26) + ')', style: '--i:' + (opts.i || 0) });
@@ -195,13 +218,44 @@
     svg(card, 'rect', { x: -3, y: -3, width: w + 6, height: 58, rx: 15, class: 'sw-halo' });
     svg(card, 'rect', { width: w, height: 52, rx: 12, class: 'sw-surface' });
     svg(card, 'circle', { cx: 25, cy: 26, r: 16, class: 'sw-badge' });
-    icon(card, symbol, 16, 17, .75);
+    svg(card, 'circle', { cx: 25, cy: 26, r: 16, class: 'sw-spin', pathLength: 1 });
+    icon(svg(card, 'g', { class: 'sw-glyph' }), symbol, 16, 17, .75);
+    n.dataset.symbol = symbol;
     txt(card, 50, 23, short(title, (w - 62) / 13.5), 'sw-strong');
     svg(card, 'circle', { cx: 53, cy: 36.5, r: 2.6, class: 'sw-pip' });
     txt(card, 60, 40, short(sub, (w - 70) / 12), 'sw-sub');
     if (fn) pick(n, title + ' · ' + sub, fn, active);
     else svg(n, 'title', {}, title + ' · ' + sub);
     return n;
+  }
+  // The same card in another state: its colour carries over (CSS), its mark changes, and a card that came back or failed says so once.
+  function restate(n, w, { title, sub, symbol, tone, state }) {
+    const card = n.querySelector('.sw-card'), was = n.dataset.state;
+    n.setAttribute('class', 'sw-node sw-' + tone);
+    if (state) n.dataset.state = state; else delete n.dataset.state;
+    reword(card.querySelector('.sw-strong'), short(title, (w - 62) / 13.5));
+    reword(card.querySelector('.sw-sub'), short(sub, (w - 70) / 12));
+    const full = title + ' · ' + sub;
+    n.querySelector(':scope > title').textContent = full;
+    if (n.hasAttribute('aria-label')) n.setAttribute('aria-label', full);
+    if (n.dataset.symbol !== symbol) {
+      n.dataset.symbol = symbol;
+      const mark = card.querySelector('.sw-glyph');
+      mark.replaceChildren();
+      const path = icon(mark, symbol, 16, 17, .75);
+      if (symbol === 'ok' && !calm()) {
+        path.setAttribute('pathLength', 1);
+        play(path, [{ strokeDasharray: '1 1', strokeDashoffset: 1 }, { strokeDasharray: '1 1', strokeDashoffset: 0 }], { duration: 360, delay: 80 });
+      }
+      play(mark, [{ transform: 'scale(.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 420, easing: SPRING });
+    }
+    if (was === state) return false;
+    if (['returned', 'done'].includes(state)) {
+      play(card, [{ transform: 'scale(1)' }, { transform: 'scale(1.03)', offset: .35 }, { transform: 'scale(1)' }], { duration: 520 });
+      if (n.getAttribute('aria-pressed') !== 'true') play(card.querySelector('.sw-halo'), [{ opacity: .9, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(1.035)' }], { duration: 760, fill: 'none' });
+    } else if (['failed', 'stuck'].includes(state))
+      play(card, [0, -4, 3.5, -2.5, 1.5, 0].map(x => ({ transform: 'translateX(' + x + 'px)' })), { duration: 440 });
+    return true;
   }
   // The quiet line under a figure. Only what the figure itself cannot show goes here.
   function info(p, title, desc) {
@@ -267,38 +321,62 @@
     });
     focus(chosen, false);
   }
-  function map(p, item, state, who) {
+  // What the 任务关系 figure shows of a task right now; null: nothing is divided yet.
+  const after = [['find', '核验去重', '核对来源'], ['read', '读原文', '正在读'], ['judge', '综合判断', '权衡证据'], ['collision', '撞车检查', '比对前作']];
+  function relations(item, who) {
     const { data, steps } = item, sv = item.plan?.swarmView;
     const review = data.review, search = data.search?.length;
     const lanes = sv?.lanes?.filter(x => x.label !== '空闲槽位');
     const children = review?.branches || (search ? data.search : lanes?.length ? lanes : data.calls);
-    const modules = steps.filter(s => s.part?.startsWith('module:'));
-    if (modules.length) return dependencies(p, modules, state);
     const parallel = children?.length > 0;
-    const rows = parallel ? children : steps;
-    if (!rows.length) return info(p, '等待分工', '任务启动后，协调者、执行者和汇总去向会连在这里。');
-    const selected = Math.min(state.node || 0, rows.length - 1);
-    const status = r => r.detail === '排队中' ? 'queued' : r.status || r.state || 'working';
-    const name = r => [r.group, r.name || r.label || r.task].filter(Boolean).join(' · ');
-    const whoOf = r => r.who || (r.provider ? who(r) : r.output ? who(r.output) : r.run?.ai || '');
-    const group = review ? '专家审稿' : search ? '联网检索' : sv?.scope || (parallel ? '正在执行' : '步骤顺序');
-    const complete = rows.filter(r => ['returned', 'done'].includes(status(r))).length;
-    const running = rows.filter(r => ['doing', 'working'].includes(status(r))).length;
-    const gathering = review ? '责任编辑' : search ? '核验去重' : sv?.scope?.includes('方案') ? '选取方案' : '交回本层';
-    const right = review ? review.editor.status : item.room.done || sv?.status === 'done' ? 'done' : 'waiting';
+    const rows = (parallel ? children : steps).map(r => {
+      const s = r.detail === '排队中' ? 'queued' : r.status || r.state || 'working';
+      const by = r.who || (r.provider ? who(r) : r.output ? who(r.output) : r.run?.ai || '');
+      const count = Number.isInteger(r.count) ? r.count + (review ? ' 条意见' : ' 条线索') : '';
+      const off = s === 'cancelled' && !review && search;   // you stopped the survey: not a failure
+      return { state: s, tone: off ? 'gray' : palette[s] || 'gray', title: [r.group, r.name || r.label || r.task].filter(Boolean).join(' · '),
+        sub: [off ? '已停下' : words[s], by, r.best && '优选'].filter(Boolean).join(' · '),
+        symbol: ['returned', 'done'].includes(s) ? 'ok' : ['failed', 'stuck'].includes(s) ? 'bad' : parallel ? 'worker' : 'doc',
+        more: [r.previous && who({ provider: r.previous }) + ' 未交回，已转派', r.detail !== '排队中' && r.detail, count,
+          r.elapsed != null && '用时 ' + time(r.elapsed), r.focus, r.summary, r.output?.detail, sv?.capReason].filter(Boolean).join(' · ')
+          || [off ? '已停下' : words[s], by].filter(Boolean).join(' · ') };
+    });
+    const complete = rows.filter(r => ['returned', 'done'].includes(r.state)).length;
+    const running = rows.filter(r => ['doing', 'working'].includes(r.state)).length;
+    // Where the branches meet. For a survey it goes on by itself: checked, read, judged, compared with earlier work.
+    const g = !review && search ? data.gather : null;
+    const leg = after.find(x => x[0] === g?.stage) || after[0];
+    const right = review ? review.editor.status : g ? g.status : item.room.done || sv?.status === 'done' ? 'done' : 'waiting';
+    const title = review ? '责任编辑' : g ? (right === 'wait' ? '综合判断' : leg[1]) : search ? '核验去重' : sv?.scope?.includes('方案') ? '选取方案' : '交回本层';
+    const sub = review?.status === 'completed' && right !== 'returned' ? '软件合并'
+      : g && right === 'working' ? (g.stage === 'read' && g.total ? '已读 ' + (g.read || 0) + ' / ' + g.total : leg[2])
+      : g && right === 'done' ? '已汇总' : g && right === 'cancelled' ? '已停下' : words[right] || '待汇总';
+    return { parallel, rows, legs: g && { at: g.at, red: right === 'failed', now: right === 'working' },
+      group: review ? '专家审稿' : search ? '联网检索' : sv?.scope || (parallel ? '正在执行' : '步骤顺序'),
+      tally: [complete + ' 已交回', running && running + ' 执行中', rows.length + (parallel ? ' 项任务' : ' 个步骤')].filter(Boolean).join('  ·  '),
+      gather: { title, sub, state: right, tone: g && right === 'cancelled' ? 'gray' : palette[right] || 'purple', symbol: ['returned', 'done'].includes(right) ? 'ok' : right === 'failed' ? 'bad' : 'merge' } };
+  }
+  // Returns update(item): true when the change was made on what is already drawn, false when it has to be drawn again.
+  function map(p, item, state, who) {
+    const modules = item.steps.filter(s => s.part?.startsWith('module:'));
+    if (modules.length) { dependencies(p, modules, state); return null; }
+    let view = relations(item, who);
+    const { parallel, rows } = view;
+    if (!rows.length) { info(p, '等待分工', '任务启动后，协调者、执行者和汇总去向会连在这里。'); return null; }
+    const shape = v => JSON.stringify([v.parallel, v.group, Boolean(v.legs), v.rows.map(r => r.title)]);
+    const drawn = shape(view);
+    const picked = () => (state.node == null ? null : Math.min(state.node, view.rows.length - 1));
     const gap = 66, h = 50 + Math.max(3, rows.length) * gap, center = (h + 28) / 2;
     const y = i => center + (i - (rows.length - 1) / 2) * gap;
-    const g = picture(p, h, group + '关系图');
-    txt(g, 20, 28, group, 'sw-title');
-    txt(g, 700, 28, [complete + ' 已交回', running && running + ' 执行中', rows.length + (parallel ? ' 项任务' : ' 个步骤')].filter(Boolean).join('  ·  '), 'sw-sub', 'end');
+    const g = picture(p, h, view.group + '关系图');
+    txt(g, 20, 28, view.group, 'sw-title');
+    const tally = txt(g, 700, 28, view.tally, 'sw-sub', 'end');
     // Columns: coordinator 12–148, workers 200–500, gathering 552–708.
-    const rowWires = [];
-    rows.forEach((r, i) => {
-      const color = palette[status(r)] || 'gray';
-      const inW = (parallel || !i) ? wire(g, 148, center, 200, y(i), color, color === 'gray', i) : null;
-      const outW = (parallel || i === rows.length - 1) ? wire(g, 500, y(i), 552, center, color === 'green' ? 'green' : 'gray', color !== 'green', i + 2) : null;
-      rowWires.push([inW, outW]);
-    });
+    const outTone = r => (r.tone === 'green' ? 'green' : 'gray');
+    const rowWires = rows.map((r, i) => [
+      (parallel || !i) ? wire(g, 148, center, 200, y(i), r.tone, r.tone === 'gray', i) : null,
+      (parallel || i === rows.length - 1) ? wire(g, 500, y(i), 552, center, outTone(r), r.tone !== 'green', i + 2) : null,
+    ]);
     if (!parallel) {
       // Vertical links point down, independently of the left-to-right fork connectors.
       for (let i = 1; i < rows.length; i++) {
@@ -308,39 +386,62 @@
       }
     }
     node(g, 12, center, 136, parallel ? '协调者' : '起点', item.f.name, 'map', 'purple', null, false, { i: 0 });
-    node(g, 552, center, 156, gathering, review?.status === 'completed' && right !== 'returned' ? '软件合并' : words[right] || '待汇总', 'merge',
-      palette[right] || 'purple', null, false, { i: rows.length + 1 });
+    const meet = node(g, 552, center, 156, view.gather.title, view.gather.sub, view.gather.symbol, view.gather.tone, null, false, { i: rows.length + 1, state: view.gather.state });
+    // The four steps after the search, as four short bars under the card.
+    const legs = view.legs ? after.map(([, name], i) => {
+      const bar = svg(g, 'rect', { x: 556 + i * 38, y: center + 33, width: 34, height: 3, rx: 1.5 });
+      svg(bar, 'title', {}, name);
+      return bar;
+    }) : [];
+    const pace = v => legs.forEach((bar, i) => bar.setAttribute('class', 'sw-leg' + (i < v.legs.at ? ' is-done' : i > v.legs.at ? '' : v.legs.red ? ' is-red' : v.legs.now ? ' is-now' : '')));
+    pace(view);
     const box = info(p, '', '');
     const rowNodes = [];
+    // Nobody picked one: all of them are lit, so whichever moves is seen. What is running never goes dark.
     const applySpotlight = k => {
-      if (parallel && rows.length > 1) {
-        rowWires.forEach(([inW, outW], idx) => {
-          setDim(inW, idx === k ? 1 : 0.24);
-          setDim(outW, idx === k ? 1 : 0.24);
-        });
-        rowNodes.forEach((n, idx) => setDim(n, idx === k ? 1 : 0.56));
-      }
+      if (!parallel || rows.length < 2) return;
+      view.rows.forEach((r, i) => {
+        const on = k == null || i === k, busy = r.tone === 'blue';
+        for (const w of rowWires[i]) setDim(w, on ? 1 : busy ? 0.6 : 0.24);
+        setDim(rowNodes[i], on ? 1 : busy ? 0.8 : 0.56);
+      });
     };
-    const focus = (k, animate) => {
-      state.node = k;
-      choose(g, '.sw-node[role=button]', n => Number(n.dataset.key) === k);
-      applySpotlight(k);
-      const r = rows[k];
-      const count = Number.isInteger(r.count) ? r.count + (review ? ' 条意见' : ' 条线索') : '';
-      setInfo(box, name(r), [r.previous && who({ provider: r.previous }) + ' 未交回，已转派', r.detail !== '排队中' && r.detail, count,
-        r.elapsed != null && '用时 ' + time(r.elapsed), r.focus, r.summary, r.output?.detail, sv?.capReason].filter(Boolean).join(' · ')
-        || [words[status(r)], whoOf(r)].filter(Boolean).join(' · '), animate);
-    };
+    const tell = animate => { const r = view.rows[picked() ?? 0]; setInfo(box, r.title, r.more, animate); };
     rows.forEach((r, i) => {
-      const s = status(r);
-      const n = node(g, 200, y(i), 300, name(r), [words[s], whoOf(r), r.best && '优选'].filter(Boolean).join(' · '),
-        s === 'returned' || s === 'done' ? 'ok' : parallel ? 'worker' : 'doc', palette[s] || 'gray', () => focus(i, true), i === selected,
-        { i: i + 1, key: i, state: s });
+      const n = node(g, 200, y(i), 300, r.title, r.sub, r.symbol, r.tone, () => {
+        state.node = i;
+        choose(g, '.sw-node[role=button]', x => x === n);
+        applySpotlight(i);
+        tell(true);
+      }, i === (picked() ?? 0), { i: i + 1, key: i, state: r.state });
       n.onpointerenter = () => applySpotlight(i);
-      n.onpointerleave = () => applySpotlight(state.node);
+      n.onpointerleave = () => applySpotlight(picked());
       rowNodes.push(n);
     });
-    focus(selected, false);
+    applySpotlight(picked());
+    tell(false);
+    return next => {
+      if (!g.isConnected || next.steps.some(s => s.part?.startsWith('module:'))) return false;
+      const now = relations(next, who);
+      if (shape(now) !== drawn) return false;
+      const before = view, chosen = picked() ?? 0;
+      view = now;
+      let landed = false;
+      now.rows.forEach((r, i) => {
+        const changed = restate(rowNodes[i], 300, r);
+        rewire(rowWires[i][0], r.tone, r.tone === 'gray');
+        rewire(rowWires[i][1], outTone(r), r.tone !== 'green', 180);
+        if (changed && r.tone === 'green' && rowWires[i][1]) landed = true;
+      });
+      const turned = restate(meet, 156, now.gather);
+      // the light of what just came back reaches the meeting point: it gives a little
+      if (landed && !turned) play(meet.querySelector('.sw-card'), [{ transform: 'scale(1)' }, { transform: 'scale(1.035)', offset: .4 }, { transform: 'scale(1)' }], { duration: 420, delay: 760 });
+      if (now.legs) pace(now);
+      reword(tally, now.tally);
+      if (before.rows[chosen].more !== now.rows[chosen].more) tell(before.rows[chosen].state !== now.rows[chosen].state);
+      applySpotlight(g.querySelector('.sw-node[role=button]:hover') ? rowNodes.findIndex(n => n.matches(':hover')) : picked());
+      return true;
+    };
   }
 
   // Who did it, in the narrow column beside a track. The model is never cut off: the program's name shortens first, then goes
@@ -877,13 +978,22 @@
       state.face?.(false);
       state.playing = false;
     }
+    // The same task in the same place is told what is new; anything else is drawn afresh.
     function show(parent, item, floors) {
       state.resume = state.playing;
+      if (state.id === item.room.id && state.host === parent && parent.firstChild) return state.renew(item, floors);
       stop();
       if (state.id !== item.room.id) state = { id: item.room.id, tab: 'map', stop, pills: state.pills || {} };
       state.pills ||= {};
       const panel = html('div', 'sw');
-      parent.append(panel);
+      parent.replaceChildren(panel);
+      state.host = parent;
+      state.figure = null;
+      state.renew = (next, levels) => {
+        item = next; floors = levels;
+        if (state.tab === 'map' && state.figure?.(item)) { body.classList.remove('sw-enter'); return; }
+        draw();
+      };
       const tabs = segmented(Object.entries(labels).map(([id, label]) => [id, label, id]), state.tab, id => {
         state.tab = id;
         if (id === 'models') state.report = null;
@@ -899,7 +1009,7 @@
         state.seen = scenery;
         body.replaceChildren();
         body.classList.toggle('sw-enter', fresh && !calm());
-        if (state.tab === 'map') map(body, item, state, who);
+        state.figure = state.tab === 'map' ? map(body, item, state, who) : null;
         if (state.tab === 'replay') replay(body, item, state, who);
         if (state.tab === 'claims') claims(body, item, state, draw, open, floors);
         if (state.tab === 'models') models(body, state, draw, who, samples);

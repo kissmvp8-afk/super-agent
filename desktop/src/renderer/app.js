@@ -1856,7 +1856,7 @@
     morph(true);
     stageBoard?.focus();
   }
-  let teamView, teamFolder, showTeam = false, teamTimer, teamSeq = 0;
+  let teamView, teamFolder, showTeam = false, teamTimer, teamSeq = 0, teamBusy = 0, teamAgain = false;
   function setBoardMode(team) {
     showTeam = team;
     $('board-team').setAttribute('aria-pressed', String(team));
@@ -1899,6 +1899,7 @@
         await loadTeam();
       },
     });
+    teamBusy++;
     try {
       const result = await api.listFloors(true);
       if (seq !== teamSeq || folder !== state.project?.folder) return;
@@ -1906,13 +1907,22 @@
       $('board-hint').textContent = '点任务查看步骤、分工和交接';
     } catch (error) {
       if (seq === teamSeq) $('board-hint').textContent = '未能刷新，点「蜂群协作」重试';
+    } finally {
+      teamBusy--;
+      if (!teamBusy && teamAgain) { teamAgain = false; teamSoon(); }
     }
   }
+  // What changed while a reading is under way is read right after it. A second reading beside it would throw the first one away, and
+  // with changes coming faster than a reading takes, none was ever shown (2026-12-24).
   function teamSoon() {
     if (!showTeam || boardFull.hidden || teamTimer) return;
+    if (teamBusy) { teamAgain = true; return; }
     teamTimer = setTimeout(() => { teamTimer = null; if (!boardFull.hidden) void loadTeam(); }, 250);
   }
-  api.onBoardChanged?.(message => { if (message?.folder === state.project?.folder) teamSoon(); });
+  // 「board:changed」 says an AI was sent out or came back; a floor's own step (a search lane handed in, reading, judging) comes as
+  // 「floors:changed」 or 「research:changed」, a module's as a work event
+  const teamChanged = message => { if (!message?.folder || message.folder === state.project?.folder) teamSoon(); };
+  api.onBoardChanged?.(teamChanged);
   function closeBoard() {
     if (!boardFull || boardFull.hidden) return;
     showTeam = false;
@@ -6730,10 +6740,12 @@
     projectsSoon();
   }, Math.max(400, turning())); };
   if (api.onFloorsChanged) api.onFloorsChanged(message => {
+    teamChanged(message);
     scheduleLiveProgress(message?.folder);
     floorsSoon(); if (documentOpen && message?.request === documentOpen) renderDocument();
   });
   if (api.onResearchChanged) api.onResearchChanged(message => {
+    teamChanged(message);
     scheduleLiveProgress(message?.folder);
     if (researchOpen && researchView && message && message.request === researchView.request) researchView.refresh();
     stageView?.refresh('lab');
@@ -6757,6 +6769,7 @@
     }
     const prev = workSyncQueued || { request: message.request, paused: false, reloadProjects: false, error: null };
     floorsSoon();
+    teamSoon();
     if (message.kind === 'error') prev.error = message.message;
     if (message.kind === 'paused') prev.paused = true;
     if (message.kind !== 'step') prev.reloadProjects = true;

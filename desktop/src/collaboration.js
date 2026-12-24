@@ -63,6 +63,22 @@ function checks(s, d) {
   return items;
 }
 
+// 联网检索之后走到哪一步（documents.js 的 field.stage）：几路都交回了才核验去重，再读原文、判断、查有没有人做过。
+// 还在搜就是等汇总；软件重开、你说过停下，都不能画成还在跑。
+const AFTER = ['find', 'read', 'judge', 'collision'];
+function gathering(d) {
+  const f = d?.field || d?.fieldStopped;
+  if (!f?.searchTeam?.length) return {};
+  const live = Boolean(d.field) && f.status === 'running' && (!d.status || d.status === 'running');
+  const ended = !d.field || ['running', 'stopped'].includes(f.status) ? 'cancelled' : f.status === 'failed' ? 'failed' : f.status === 'asked' ? 'wait' : 'done';
+  const search = f.searchTeam.map(b => (b.status === 'working' && !live ? { ...b, status: ended === 'cancelled' ? 'cancelled' : 'failed' } : b));
+  const over = ['done', 'wait'].includes(ended) && !live;
+  const stage = over ? null : AFTER.includes(f.stage) ? f.stage : 'find';
+  const status = !live ? ended : stage === 'find' && search.some(b => b.status === 'working') ? 'waiting' : 'working';
+  return { search, gather: { status, stage, at: over ? AFTER.length : AFTER.indexOf(stage),
+    ...(Number.isFinite(f.read) ? { read: f.read } : {}), ...(Number.isFinite(f.total) ? { total: f.total } : {}) } };
+}
+
 function collaboration(f, raw, view, cells, key, now, context = {}) {
   const s = raw.research, d = raw.document;
   const plan = f.state === 'shell' ? null : floorSteps({ ...context, template: f.template, routine: f.routine,
@@ -98,8 +114,7 @@ function collaboration(f, raw, view, cells, key, now, context = {}) {
   const panel = d?.paper?.mockReview;
   const review = panel?.swarm && { ...panel.swarm, status: panel.status,
     branches: panel.swarm.branches.map(b => ({ ...b, summary: panel.panel?.find(x => x.name === b.name)?.summary })) };
-  const search = d?.field?.searchTeam?.map(b => b.status === 'working' && d.field.status !== 'running'
-    ? { ...b, status: 'failed' } : b);
+  const { search, gather } = gathering(d);
   const meeting = s?.roadmap?.review;
   const debate = meeting?.items?.length ? { planner: meeting.planner, critic: meeting.critic, self: meeting.selfReview,
     items: meeting.items.map(x => ({ point: x.point, stance: x.stance, reply: x.reply, reason: x.reason, replyReason: x.replyReason })) } : null;
@@ -109,7 +124,7 @@ function collaboration(f, raw, view, cells, key, now, context = {}) {
   const claims = require('./claim-links').claimLinks(d?.paper);
   // The card's name is this floor's goal alone, cut where a sentence or clause ends (17th run: it ran on into the project card's words).
   const title = clause(headline(raw.text), 60);
-  return { title, claims, plan, calls, work, waiting, review, search, order, debate, waitingSlot: Boolean(s?.waitingSlot && s.status !== 'stopped'), checks: checks(s, d), ratings: results(s, cells) };
+  return { title, claims, plan, calls, work, waiting, review, search, gather, order, debate, waitingSlot: Boolean(s?.waitingSlot && s.status !== 'stopped'), checks: checks(s, d), ratings: results(s, cells) };
 }
 
 module.exports = { collaboration };

@@ -112,8 +112,8 @@ async function main() {
     await capture('models');
     assert.equal(await page.locator('.sw-dot').count(), 4);
     await tab('任务关系');
-    assert.equal(await page.locator('.sw-node[data-state=working]').count(), 2);
-    assert.equal(await page.locator('.sw-node[data-state=returned]').count(), 1);
+    assert.equal(await page.locator('.sw-node[role=button][data-state=working]').count(), 2);
+    assert.equal(await page.locator('.sw-node[role=button][data-state=returned]').count(), 1);
     assert.equal(await page.locator('.co-fold .co-row').count(), 6, 'finished tasks fold into one line');
     await page.locator('.sw-node[role=button]').nth(3).click();
     await page.locator('.co-detail').evaluate(n => { n.scrollTop = 0; });
@@ -132,7 +132,7 @@ async function main() {
     await swarm.edit('codex', async () => ({ comments: [] }));
     data.review.status = 'completed';
     await render();
-    assert.equal(await page.locator('.sw-node[data-state=returned]').count(), seats.length);
+    assert.equal(await page.locator('.sw-node[role=button][data-state=returned]').count(), seats.length);
     assert.equal(await page.locator('.sw-node[role=button][aria-pressed=true]').getAttribute('data-key'), '3', 'a refresh keeps the chosen branch');
     assert.match(await page.locator('.co-detail').innerText(), /已汇总意见/);
     assert.equal(await page.locator('.co-row').count(), 7);
