@@ -2027,11 +2027,17 @@
     } else tab?.classList.add('got-pin');
   }
   function pinButton(node, item) {
-    const b = el('button', 'room-pin msg-act', '钉到白板');
-    b.type = 'button';
-    b.title = '钉到白板';
-    b.setAttribute('aria-label', '把这条钉到白板');
-    b.addEventListener('click', e => { e.stopPropagation(); pinToBoard(node, item()); b.classList.add('done'); });
+    const b = window.IconButton('pin', '钉到白板', e => { e.stopPropagation(); pinToBoard(node, item()); mark(); }, 'room-pin msg-act');
+    // filled and upright while the card is on the 白板; asked again as you come near, because it can be taken down over there
+    function mark() {
+      const on = Boolean(stageBoard?.has('msg:' + node.dataset.id));
+      b.classList.toggle('done', on);
+      b.title = on ? '已钉在白板上' : '钉到白板';
+      b.setAttribute('aria-label', b.title);
+    }
+    mark();
+    node.addEventListener('pointerenter', mark);
+    b.addEventListener('focus', mark);
     return b;
   }
   function renderFloors() {
@@ -3144,6 +3150,7 @@
     providerEdits.clear();
     editing = false;
     renderAll();
+    detectSeq++;   // a look that began before this choice does not know the program just added: its late answer is dropped
     detected = await api.detectProviders();
     state = await api.state();   // a default job whose program turned out missing has moved to the next recommendation
     renderAll();
@@ -4841,6 +4848,7 @@
   function whoLabel(job) { return nameOf(job.provider) + '（' + modelLabel(job.provider, job.model) + '）'; }
 
   let helpersOpenSeq = 0;
+  let detectSeq = 0;
   let helpersDrawerSig = '';
   function drawerSig() {
     return JSON.stringify([
@@ -4873,8 +4881,9 @@
     for (const u of updateList) updating.set(u.id, u);
     renderDrawer();
     if (chosen().length) {
+      const look = ++detectSeq;
       const found = await api.detectProviders();
-      if (seq !== helpersOpenSeq || ui.settings.hidden) return;
+      if (look !== detectSeq || seq !== helpersOpenSeq || ui.settings.hidden) return;
       const before = JSON.stringify(detected);
       detected = found;
       if (JSON.stringify(found) !== before) {
@@ -8820,32 +8829,34 @@
     return box;
   }
 
-  // Under each thing the 总管 or a floor said (2026-12-16, like Claude / ChatGPT): 复制 · 钉到白板 · 单聊 (a floor's words), quiet
-  // until you point at the message. The pin keeps its own class (.room-pin), the e2e and the board rely on it.
+  // Under each thing the 总管 or a floor said (2026-12-16, like Claude / ChatGPT): 复制 · 钉到白板 · 单聊 (a floor's words), each
+  // an icon with its name on hover (2026-12-24), quiet until you point at the message. The pin keeps its own class (.room-pin), the e2e and the board rely on it.
   // its words, without the time stamp; an answer with blocks as the plain words it also has
   const saidIn = node => (node.querySelector('.answer-slot') && roomRecords().find(x => x.id === node.dataset.id)?.text)
     || (node.querySelector('.hub-msg-text')?.textContent || '').replace(/\d{2}:\d{2}$/, '');
   function messageActs(node, item) {
     const row = el('div', 'msg-acts');
-    const copy = el('button', 'msg-act msg-copy', '复制');
-    copy.type = 'button';
-    copy.title = '复制这段话';
-    copy.addEventListener('click', async e => {
+    const COPY = '复制这段话';
+    let back = 0;
+    // 复制 turns into a tick (or a cross) for a moment, then back
+    const say = (state, label) => {
+      copy.classList.toggle('done', state === 'done'); copy.classList.toggle('failed', state === 'failed');
+      copy.title = label; copy.setAttribute('aria-label', label);
+    };
+    const copy = window.IconButton('copy', COPY, async e => {
       e.stopPropagation();
       const words = node.querySelector('.decision-card .question')?.textContent
         || saidIn(node);
-      try { await navigator.clipboard.writeText(words.trim()); copy.textContent = '已复制'; copy.classList.add('done'); }
-      catch { copy.textContent = '没能复制'; }
-      setTimeout(() => { copy.textContent = '复制'; copy.classList.remove('done'); }, 1600);
-    });
+      try { await navigator.clipboard.writeText(words.trim()); say('done', '已复制'); }
+      catch { say('failed', '没能复制'); }
+      clearTimeout(back);
+      back = setTimeout(() => say('', COPY), 1600);
+    }, 'msg-act msg-copy');
+    copy.append(window.Icon('check', 'is-ok'), window.Icon('x', 'is-no'));
     row.append(copy, pinButton(node, item));
     const face = node.querySelector(':scope > .room-ava-btn');
     if (face) {
-      const talk = el('button', 'msg-act msg-talk', '单聊');
-      talk.type = 'button';
-      talk.title = face.title;
-      talk.addEventListener('click', e => { e.stopPropagation(); face.click(); });
-      row.append(talk);
+      row.append(window.IconButton('chat', face.title, e => { e.stopPropagation(); face.click(); }, 'msg-act msg-talk'));
     }
     return row;
   }
