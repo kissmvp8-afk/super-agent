@@ -114,6 +114,33 @@ async function replyWithRelay(first, next, ask) {
     return null;
   }
 }
+// An independent review nobody may skip just because one AI could not give it (2026-12-24 用户「改」: Gemini could not answer the 点评 of a
+// survey, and the direction went to the person with no second opinion). Whatever went wrong, the next AI is asked, until one gives an
+// answer ask(id, out) accepts or nobody is left; `out` are those not to end up with: `exclude` (who wrote what is reviewed) and those that failed.
+// A stop, or the person turning down a payment, is not handed on. Returns { value, provider } or { value: null, error }.
+async function reviewWithRelay({ first, exclude = [], candidates = [], allow = () => true, ask, onRelay = () => {}, signal = null }) {
+  const out = new Set(exclude.filter(Boolean));
+  let away = false;
+  for (let current = first; ;) {
+    let failure;
+    try {
+      return { value: await ask(current, [...out]), provider: current };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (error?.aborted) return { value: null, error };
+      failure = error;
+    }
+    // /model may have sent it to another AI than the one planned: that is the one that failed, and the planned one is still to be asked
+    const failed = failure?.actualProvider && !out.has(failure.actualProvider) ? failure.actualProvider : current;
+    out.add(failed);
+    away ||= isAway(failure);   // as in runWithRelay: standing in for one that is signed out never costs extra money
+    const next = pickRelayProvider({ failed, exclude: [...out], candidates: [first, ...candidates],
+      allow: id => id === first || ((!away || costs.billingOf(id) !== 'metered') && allow(id)) });
+    if (!next) return { value: null, error: failure };
+    onRelay({ from: failed, to: next, reason: String(failure?.message || failure).slice(0, 120) });
+    current = next;
+  }
+}
 // Faults of a shared program itself, never of the task: the task file the app hands over not found, the program missing or not
 // starting, a command line it does not take. A project file the AI could not find (a missing weight file) is that AI's own failure
 // and does not rest the other AIs that share OpenCode (2026-12-01 review).
@@ -125,4 +152,4 @@ function workPool(all, { nearlyOut, coolingDown }) {
   const healthy = all.filter(a => !nearlyOut(a.id) && !coolingDown(a.id)).length;
   return { healthy, agents: healthy >= 2 ? all.filter(a => !nearlyOut(a.id)) : all };
 }
-module.exports = { workPool, isProgramFault, replyWithRelay, requireReport, QUOTA_ERR, UNUSABLE_ERR, AWAY_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };
+module.exports = { workPool, isProgramFault, replyWithRelay, reviewWithRelay, requireReport, QUOTA_ERR, UNUSABLE_ERR, AWAY_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };
