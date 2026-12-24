@@ -3144,10 +3144,20 @@
     providerEdits.clear();
     editing = false;
     renderAll();
-    detected = await api.detectProviders();
+    await lookForPrograms();
     state = await api.state();   // a default job whose program turned out missing has moved to the next recommendation
     renderAll();
   });
+
+  // Looks for the programs of the chosen services. Two looks can overlap (the drawer opening, then a choice saved), and the earlier
+  // one may answer last with a list that lacks the service just added: only the latest look counts. null: a newer one is on its way.
+  let looks = 0;
+  async function lookForPrograms() {
+    const look = ++looks, found = await api.detectProviders();
+    if (look !== looks) return null;
+    detected = found;
+    return found;
+  }
 
   // ---- ② connect -------------------------------------------------------------------------------------------------------------
   function statusOf(p) {
@@ -3448,7 +3458,7 @@
         actions.append(button('取消', 'secondary', () => api.cancelUpdate(p.id)));
       } else if (s.missing) {
         who.append(el('div', 'note', '能读到它的登录和额度，说明电脑上装过，但软件没找到它在哪。点「重新查找」，还不行再点「安装」'));
-        actions.append(button('重新查找', 'primary', async () => { detected = await api.detectProviders(); renderHelpers(); }),
+        actions.append(button('重新查找', 'primary', async () => { await lookForPrograms(); renderHelpers(); }),
           button('安装', 'secondary', () => startUpdates([p.id]), blocked));
       } else if (s.installed === false) {
         actions.append(button(p.method === 'apikey' ? '安装 OpenCode' : '安装', 'primary', () => startUpdates([p.id]), blocked));
@@ -3461,7 +3471,7 @@
         actions.append(button(d.removable && d.removable.length ? '删除旧的那份' : '删除旧版本备份', 'primary', async () => {
           const result = await api.removeOldCopy(p.id);
           if (result.message) ui.tip.textContent = result.message;
-          detected = await api.detectProviders();
+          await lookForPrograms();
           renderHelpers();
         }));
       }
@@ -4873,10 +4883,8 @@
     for (const u of updateList) updating.set(u.id, u);
     renderDrawer();
     if (chosen().length) {
-      const found = await api.detectProviders();
-      if (seq !== helpersOpenSeq || ui.settings.hidden) return;
-      const before = JSON.stringify(detected);
-      detected = found;
+      const before = JSON.stringify(detected), found = await lookForPrograms();
+      if (!found || seq !== helpersOpenSeq || ui.settings.hidden) return;
       if (JSON.stringify(found) !== before) {
         helpersDrawerSig = '';
         renderHelpers();
@@ -5000,7 +5008,7 @@
     const shape = u => u ? u.status + '|' + Boolean(u.tail && u.tail.length) : '';
     const sameShape = list.length === before.size && list.every(u => shape(before.get(u.id)) === shape(u));
     if (ended) {
-      if (!redetecting) redetecting = api.detectProviders().then(found => { detected = found; }).finally(() => { redetecting = null; renderHelpers(); });
+      if (!redetecting) redetecting = lookForPrograms().finally(() => { redetecting = null; renderHelpers(); });
       return;
     }
     if (!sameShape || ui.settings.hidden) { if (!ui.settings.hidden) renderHelpers(); return; }
@@ -5030,7 +5038,7 @@
     state = await api.state();
     renderHeader();
     if (atHome || !state.project) renderNudge();
-    if (!ui.settings.hidden) { detected = await api.detectProviders(); renderHelpers(); }
+    if (!ui.settings.hidden) { await lookForPrograms(); renderHelpers(); }
   });   // the app asked at start to put a broken AI program back
 
   // ---- terminal --------------------------------------------------------------------------------------------------------------
@@ -5103,7 +5111,7 @@
     terminalId = null;
     term.write('\r\n\x1b[90m（这个窗口里的程序已经结束了，可以关闭）\x1b[0m\r\n');
     if (exitedFor && (exitedFor.kind === 'install' || exitedFor.kind === 'update')) {
-      detected = await api.detectProviders();
+      await lookForPrograms();
       renderHelpers();
       await mendAfter('install');
     } else if (exitedFor && exitedFor.kind === 'connect' && (exitedFor.provider.id === 'claude' || exitedFor.provider.id === 'codex')) {
