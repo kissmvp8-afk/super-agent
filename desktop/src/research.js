@@ -1808,7 +1808,7 @@ class Research extends FloorRuns {
     const relayCfg = this.relay ? this.relay({ exclude, level: effectiveLevel }) : { candidates: [], allow: () => false };
     const run=async()=>{
       const out=await runWithRelay({provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
-        run:pid=>{
+        run:(pid,extra='')=>{
           const usedModel = pid === provider ? model : relayCfg.modelFor?.(pid);
           const usedEffort = pid === provider ? effort : undefined;
           if (round) {
@@ -1827,7 +1827,7 @@ class Research extends FloorRuns {
             if (stepId) round.runs = { ...(round.runs && typeof round.runs === 'object' ? round.runs : {}), [stepId]: round.runInfo };
             this.save(state);
           }
-          return this.runAI(pid,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name,round:round?.n,attempt},stage,
+          return this.runAI(pid,prompt+extra,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name,round:round?.n,attempt},stage,
             purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:usedModel,rootRequest,
             ...(effectiveLevel?{level:effectiveLevel}:{}),...(usedEffort?{effort:usedEffort}:{}),...(exclude.length?{excludeProviders:exclude}:{})})
             // A reading step (路线图、复核、结论、挑毛病) that hands back no marked report did not do the step: the next AI takes over, as on

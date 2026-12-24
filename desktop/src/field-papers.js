@@ -857,7 +857,7 @@ function forPrompt(field) {
     ? '\n调研预警：' + field.quality.warnings.join('；')
     : '';
   return '\n\n【开工前的领域现状（已读 ' + (field.read ?? field.papers ?? 0) + ' 篇最新论文）】\n结论：' + VERDICTS[field.verdict] + '。' + field.reason
-    + (field.suggestion ? '\n新角度：' + field.suggestion : '') + '\n现状：' + field.landscape + '\n已被做过：' + field.done.join('；')
+    + (field.suggestion ? '\n新角度：' + field.suggestion : '') + (field.answer === 'go' ? '\n用户看过这个结论，已经决定' + (field.verdict === 'pivot' && field.suggestion ? '按新角度做' : '接着做') + '，不用再征求同意。' : '') + '\n现状：' + field.landscape + '\n已被做过：' + field.done.join('；')
     + '\n空白：' + field.gaps.join('；') + (Array.isArray(field.route) && field.route.length ? '\n实现路线：' + field.route.join('；') : '') + repos + warns
     + (field.value?.contribution ? '\n拟新增的贡献：' + field.value.contribution : '')
     + ((field.collision?.rows || []).some(r => r.relation !== 'different') ? '\n撞车检查发现相近工作：' + field.collision.rows.filter(r => r.relation !== 'different').slice(0, 4).map(r => r.title + '（' + ({ same: '已做过', overlap: '部分重叠', unknown: '未判断' })[r.relation] + '）').join('；') : '')

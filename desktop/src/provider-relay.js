@@ -7,6 +7,7 @@
 //   3. Never silently crosses monthly budget cap or switches to unapproved metered providers.
 
 const costs = require('./costs');
+const stopWords = require('./stop-words');
 const QUOTA_ERR = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota|overloaded/i;
 
 function isRateOrQuotaError(error) {
@@ -43,16 +44,19 @@ function pickRelayProvider({ failed, exclude = [], candidates = [], allow = () =
   return null;
 }
 
+// An AI that answers 「已暂停」 instead of doing the step took an old 「停下」 for a standing order. Another AI reads the same words and
+// says the same (2026-12-24: three in a row), so the same one is told once that the person went on; said again, the step stops there.
+// run(id, extra): extra goes at the end of the prompt.
 // note(from, to): an extra word on the hand-over (light work moved up to a stronger model because no fast one could take it).
 async function runWithRelay({ provider, exclude = [], candidates = [], allow = () => true, run, onRelay = () => {}, signal = null, note = null }) {
   const tried = new Set();
   let current = provider;
-  let relayedFrom = null;
+  let relayedFrom = null, extra = '';
 
   for (;;) {
     tried.add(current);
     try {
-      const result = await run(current);
+      const result = await run(current, extra);
       return {
         result,
         provider: current,
@@ -60,6 +64,11 @@ async function runWithRelay({ provider, exclude = [], candidates = [], allow = (
       };
     } catch (error) {
       if (signal?.aborted || !(isRateOrQuotaError(error) || isUnusableError(error))) throw error;
+      if (error.saidStopped) {
+        if (extra) throw new Error(STILL_STOPPED);
+        extra = '\n\n' + stopWords.GO_ON;
+        continue;
+      }
       const next = pickRelayProvider({
         failed: current,
         exclude: [...exclude, ...tried],
@@ -69,13 +78,17 @@ async function runWithRelay({ provider, exclude = [], candidates = [], allow = (
       });
       if (!next) throw error;
       if (!relayedFrom) relayedFrom = current;
-      const extra = typeof note === 'function' ? note(current, next) : '';
-      onRelay({ from: current, to: next, reason: (String(error.message || error).slice(0, 120) + (extra ? '；' + extra : '')).slice(0, 160),
+      const word = typeof note === 'function' ? note(current, next) : '';
+      onRelay({ from: current, to: next, reason: (String(error.message || error).slice(0, 120) + (word ? '；' + word : '')).slice(0, 160),
         ...(typeof error.detail === 'string' && error.detail ? { detail: error.detail.slice(0, 400) } : {}) });
       current = next;
     }
   }
 }
+
+// a short answer that only says it stopped, not a long one that failed for another reason
+const saysStopped = text => { const t = String(text || '').trim(); return t.length > 0 && t.length <= 600 && stopWords.claimsStopped(t); };
+const STILL_STOPPED = 'AI 两次都只回答「已暂停」，没有接着做';
 
 // A run's answer must carry its <<<MARK ... MARK>>> report; otherwise this AI counts as not having done the step, so the next one
 // takes over (writer/reviewer independence still holds: runWithRelay skips the excluded ones). Returns the result unchanged.
@@ -84,8 +97,8 @@ function requireReport(result, mark, id) {
   try { name = require('./providers').provider(id).name; } catch { /* an id the app does not list: shown as it is */ }
   const text = String(result?.tail || result?.output || (typeof result === 'string' ? result : ''));
   if (new RegExp('<<<' + mark + '\\s*[\\s\\S]+?\\s*' + mark + '>>>').test(text)) return result;
-  const said = text.trim().slice(-300);
-  throw Object.assign(new Error((name || '这家 AI') + ' 没有交回完整报告'), { noReport: true, ...(said ? { detail: said } : { detail: '它什么都没有输出就结束了' }) });
+  const said = text.trim().slice(-300), saidStopped = saysStopped(text);
+  throw Object.assign(new Error((name || '这家 AI') + ' 没有交回完整报告'), { noReport: true, ...(saidStopped ? { saidStopped } : {}), ...(said ? { detail: said } : { detail: '它什么都没有输出就结束了' }) });
 }
 
 // A reply the person is waiting for (项目总管, 灵感箱, a floor's own conversation). When the AI in that seat cannot answer (out of
@@ -152,4 +165,4 @@ function workPool(all, { nearlyOut, coolingDown }) {
   const healthy = all.filter(a => !nearlyOut(a.id) && !coolingDown(a.id)).length;
   return { healthy, agents: healthy >= 2 ? all.filter(a => !nearlyOut(a.id)) : all };
 }
-module.exports = { workPool, isProgramFault, replyWithRelay, reviewWithRelay, requireReport, QUOTA_ERR, UNUSABLE_ERR, AWAY_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };
+module.exports = { workPool, isProgramFault, replyWithRelay, reviewWithRelay, requireReport, saysStopped, STILL_STOPPED, QUOTA_ERR, UNUSABLE_ERR, AWAY_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };

@@ -14,6 +14,7 @@ const replyDraft = require('./reply-draft');
 const featureGuide = require('./feature-guide');
 const coordinatorChoice = require('./coordinator-choice');
 const answerParts = require('./renderer/answer-parts');
+const stopWords = require('./stop-words');
 
 const COORD_START = '<<<COORD_JSON';
 const COORD_END = 'COORD_JSON>>>';
@@ -166,6 +167,8 @@ const DEFER_RE = /(?:先不|暂(?:时|且)不|不用做|不要做|别做|改天|
 function explicitTaskRoute(text, open = [], tuning = null) {
   const input = String(text || '').trim();
   if (!input || mayBeAsking(input) || !routeCandidate(input, tuning || parseTuning(input), open.length)) return false;
+  // going on with, or stopping, what is under way is not a task: whoever reads the whole sentence sees to it (stop-work.js)
+  if (stopWords.goesOn(input) || (open.length && stopWords.mentionsStop(input))) return false;
   if (/#[\w-]+/.test(input)) return true;
   if (open.some(r => { const t = titleOf(r); return t.length >= 2 && input.includes(t); })) return true;
   return !DISCUSSION_OR_CLUE_RE.test(input) && !DEFER_RE.test(input);
@@ -231,7 +234,8 @@ function routeCandidate(text, tuning, count) {
   return plainNewRequest(text, { tuning, openCount: 0 }) || (count > 0 && FOLLOW_UP_RE.test(text));
 }
 
-async function routeRequest(text, requests, messages, classify) {
+// kindOf(id): the kind of floor a request is on. 「恢复调研……」 is never taken for the writing request that was talked about last.
+async function routeRequest(text, requests, messages, classify, kindOf = () => null) {
   if (!requests.length) return { choice: 'new' };
   const query = routeWords(text);
   const recent = messages.slice(-6).reverse();
@@ -247,9 +251,12 @@ async function routeRequest(text, requests, messages, classify) {
     return { id: r.id, title, overlap, named, quoted, related, turn: turn < 0 ? Infinity : turn, index };
   }).sort((a, b) => Number(b.named) - Number(a.named) || Number(b.quoted) - Number(a.quoted) ||
     Number(b.related) - Number(a.related) || b.overlap - a.overlap || a.turn - b.turn || b.index - a.index);
+  const kind = stopWords.kindIn(text), named = kind ? ranked.filter(r => kindOf(r.id) === kind) : [];
+  if (named.length && !ranked[0].named && !ranked[0].quoted) ranked.sort((a, b) => Number(named.includes(b)) - Number(named.includes(a)));
   const [first, second] = ranked;
+  const elsewhere = Boolean(kind && kindOf(first.id) && kindOf(first.id) !== kind);
   if ((first.named && !second?.named) || (first.quoted && !second?.quoted) || (first.related && !second?.related) ||
-      (FOLLOW_UP_RE.test(text) && !second?.named && !second?.quoted)) {
+      (FOLLOW_UP_RE.test(text) && !elsewhere && !second?.named && !second?.quoted)) {
     // by: why it was taken as a supplement. 'followup' (only words like 「接着改」) is the one guess main.js checks against the
     // request's own scope before adding it (request-scope.js, 一条需求只做一件事).
     const by = first.named ? 'named' : first.quoted ? 'quoted' : first.related ? 'related' : 'followup';

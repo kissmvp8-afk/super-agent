@@ -102,6 +102,19 @@ async function main() {
     await say(at + ' 停了吗？');
     await until('it tells what is so', async () => /现在没有活在跑/.test(await lastWords()));
     await shot('3-asked');
+
+    // 5. 「恢复调研，……」 with more said (2026-12-24): it reaches the survey from the project's box, and said while it runs it is kept, not denied
+    await page.evaluate(() => window.superAgent.sendCoordinator('恢复调研，只看开源的'));
+    await until('it is worked on again', () => running().length);
+    await say(at + ' 恢复调研，价格也比一下');
+    await until('it says it is running and kept the words', async () => /正在做，没有停着。你这句记下了/.test(await lastWords()));
+    assert.ok(running().length);
+    const kept = Object.values(JSON.parse(fs.readFileSync(path.join(userData, 'projects-coord.json'), 'utf8'))).flatMap(v => [v, ...Object.values(v || {})]).flatMap(p => Object.values(p?.supplements || {}).flat()).map(n => n.text);
+    assert.deepEqual(kept, ['恢复调研，只看开源的', '恢复调研，价格也比一下'], 'and no 「停下」 among them');
+    await shot('4-running-kept');
+    await say(at + ' 停下');   // with work running the app asks before it closes
+    await until('stopped', async () => /^已停下：/.test(await lastWords()));
+    assert.deepEqual(running(), []);
     assert.deepEqual(errors, []);
     console.log('stop e2e ok');
   } catch (error) {
