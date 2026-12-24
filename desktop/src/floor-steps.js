@@ -811,6 +811,7 @@ function surveyDraftLive(d, state) {
     const chosen = safeSnippet(dr.chosen, 36);
     if (chosen) summary.push('推荐「' + chosen + '」');
     if (Array.isArray(dr.sources) && dr.sources.length) summary.push('引用 ' + dr.sources.length + ' 条可核对出处');
+    if (Array.isArray(dr.unverified) && dr.unverified.length) summary.push(dr.unverified.length + ' 处待核实');
     if (!ev.length && !summary.length) return null;
     const segments = [ev.length ? ev.join('、') : '', ...summary].filter(Boolean);
     return {

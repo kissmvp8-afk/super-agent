@@ -184,7 +184,7 @@ test('the real survey entry uses the chosen sources, follows two new gaps, and p
   assert.deepEqual(b.floors.floor(folder, floor).horizon.questions, ['湿地面下是否仍成立']);
 });
 
-test('survey drafting can request more than one distinct supplement; repeated missing evidence remains visible', async t => {
+test('survey drafting can request more than one distinct supplement; repeated missing evidence is marked 待核实', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'survey-guidance-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const asked = [];
@@ -193,8 +193,9 @@ test('survey drafting can request more than one distinct supplement; repeated mi
   const s = docs.get('survey');
   for (const q of ['低附着对照', '传感器延迟', '不同初速度']) assert.equal(await docs.supplementSurvey(s, q), true);
   assert.deepEqual(asked, ['低附着对照', '传感器延迟', '不同初速度']);
-  await assert.rejects(docs.supplementSurvey(s, '低附着对照'), /已经补查/);
+  assert.equal(await docs.supplementSurvey(s, '低附着对照'), 'open');
   assert.equal(asked.length, 3);
+  assert.deepEqual(s.unverified.map(p => p.text), ['低附着对照']);
 });
 
 test('a supplement the floor could not find goes on as unverified instead of stopping the survey', async t => {
@@ -206,7 +207,7 @@ test('a supplement the floor could not find goes on as unverified instead of sto
   assert.equal(await docs.supplementSurvey(s, 'RL Zoo 的 PPO 参数'), true);
   assert.match(s.feedback, /没有拿到可读的原文（引用的网址读不到）[\s\S]*待验证/);
   assert.equal(s.waitingForTicket, undefined);
-  await assert.rejects(docs.supplementSurvey(s, 'RL Zoo 的 PPO 参数'), /已经补查/);
+  assert.equal(await docs.supplementSurvey(s, 'RL Zoo 的 PPO 参数'), 'open');
 });
 
 test('missing literature may motivate a concrete experiment, but cannot support a claim that it already works', () => {
@@ -236,7 +237,8 @@ test('public technical queries with slashes and omitted platformQueries work, pr
   docs.create(dir, 'survey', 'survey', 'tita 刹车');
   const s = docs.get('survey');
   for (let i = 1; i <= 6; i++) assert.equal(await docs.supplementSurvey(s, '独立问题 ' + i), true);
-  await assert.rejects(docs.supplementSurvey(s, '独立问题 7'), /已连续补查 6 个问题/);
+  assert.equal(await docs.supplementSurvey(s, '独立问题 7'), 'open');
+  assert.equal(s.surveySearchHistory.length, 6);
 });
 
 test('没有 AI 交回检索计划时，按课题公开词兜底一批，且计划能进入去重记录', () => {
