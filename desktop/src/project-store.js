@@ -416,6 +416,7 @@ class ProjectStore {
       ...(typeof entry.projectCard === 'string' ? {projectCard: clean(entry.projectCard, 120)} : {}),
       ...(entry.requestId ? { requestId: clean(entry.requestId, 80) } : {}),
       ...(entry.route ? { route: entry.route } : {}),
+      ...(entry.halt ? { halt: entry.halt } : {}),
       ...(entry.routeAsk ? { routeAsk: entry.routeAsk, routeFloor: entry.routeFloor || null } : {}),
       ...(entry.action ? (a => a ? { action: a } : {})(require('./assistant-intents').cleanAction(entry.action)) : {}),
       ...(entry.prep ? (x => x ? { prep: x } : {})(require('./assistant-intents').cleanPrep(entry.prep)) : {}),

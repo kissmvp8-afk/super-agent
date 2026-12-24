@@ -1261,7 +1261,7 @@
     const body = $('isle-body'), items = isleItems(), rows = [];
     for (const p of projects.filter(p => !p.archived)) {
       const total = p.total || 0, done = p.done || 0, item = items.find(i => i.project === p.name);
-      const working = (p.brief?.floors || []).flatMap(f => (f.rooms || []).filter(r => r.running).map(r => ({ f, r })));
+      const working = (p.brief?.floors || []).flatMap(f => (f.rooms || []).filter(r => r.running || r.retrying || r.fetching).map(r => ({ f, r })));
       const tone = p.waiting ? 'ask' : total && done >= total ? 'done' : '';
       const row = button('isle-row' + (p.waiting ? ' k-ask' : working.length ? ' k-work' : ''), '', () => { closeIsle(); openBoardAt(p.id); });
       const words = el('span', 'isle-row-words');

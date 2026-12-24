@@ -33,7 +33,8 @@ case " $* " in *" acceptEdits "*) ${gate}
 *) case "$input" in
   *MEND_JSON*) ${MEND} ;;
   *照下面的诊断修正*) printf '%s\\n' '<<<OUTLINE_JSON' '${JSON.stringify(OUTLINE)}' 'OUTLINE_JSON>>>' ;;
-  *) printf '%s\\n' '<<<OUTLINE_JSON' '{"goal": "一个随手记账的网页。"}' 'OUTLINE_JSON>>>' ;; esac ;; esac
+  *) if [ -f '${broken}.paused' ]; then echo '已暂停，等你说恢复。'; exit 0; fi
+    printf '%s\\n' '<<<OUTLINE_JSON' '{"goal": "一个随手记账的网页。"}' 'OUTLINE_JSON>>>' ;; esac ;; esac
 `, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'codex'), `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9 (fake)"; exit 0; fi
@@ -90,7 +91,23 @@ async function main() {
     await assert.rejects(page.evaluate(id => window.superAgent.runPlanner(id, 'draft', ''), item.id));
     await until('the outline is mended', () => page.evaluate(id => window.superAgent.outlineState(id), item.id).then(o => o?.latest));
     assert.deepEqual(await troubles(), []);
+    // what the chat says about a stop, one line each (halt-notes.js), and how the floor stands everywhere else
+    const lines = () => page.evaluate(async () => { const hub = await window.superAgent.projectHub(), floors = await window.superAgent.listFloors();
+      return [...hub.messages, ...floors.floors.flatMap(f => f.chat || [])].filter(m => m.halt).map(m => ({ ...m.halt, text: m.text })); });
+    const outlineLine = await until('the chat says the outline goes on', async () => (await lines()).find(h => h.step === '拟大纲' && h.state === 'on'));
+    assert.match(outlineLine.text, /「拟大纲」接上了/);
     const finished = () => page.evaluate(id => window.superAgent.workState(id), item.id).then(s => s?.finished);
+
+    // the AI stops itself with 「已暂停」 and hands nothing in: said in the chat at once, in its own words, and the same line says it goes on
+    fs.writeFileSync(broken + '.paused', '');
+    const other = await page.evaluate(() => window.superAgent.submitRequest('做一个倒计时的网页'));
+    const drafting = page.evaluate(id => window.superAgent.runPlanner(id, 'draft', ''), other.id).catch(() => {});
+    const halted = await until('the chat says it stopped itself', async () => (await lines()).find(h => h.quote));
+    assert.match(halted.text, /「拟大纲」停住了：Claude 自己停下了，说「已暂停，等你说恢复」/);
+    await drafting;
+    await until('the other outline goes on', () => page.evaluate(id => window.superAgent.outlineState(id), other.id).then(o => o?.latest));
+    assert.deepEqual((await lines()).map(h => h.state), ['on', 'on']);
+    fs.rmSync(broken + '.paused');
 
     // 1. the network is down
     fs.writeFileSync(broken, 'fetch failed: getaddrinfo ENOTFOUND api.example.com\n');
@@ -100,6 +117,10 @@ async function main() {
     assert.equal(net.quiet, true);
     const asked = await page.evaluate(async () => (await window.superAgent.listProjects(true)).district.items);
     assert.deepEqual(asked.filter(i => i.kind === 'failed'), [], 'nothing waits for the person while it is being mended');
+
+    const row = (await lines()).filter(h => h.step === '记账首页');
+    assert.equal(row.length, 1, 'one line for one module, however often it stops');
+    assert.match(row[0].text, /自动再试，不用你动手/);
 
     // 2. the network is back, but the sign-in is gone
     fs.writeFileSync(broken, 'Invalid API key · Please run /login\n');
@@ -124,6 +145,7 @@ async function main() {
     await until('the work is done', finished, 60000);   // its check too was in the wrong form at first
     assert.ok(fs.existsSync(broken + '.reviews'));
     assert.deepEqual(await troubles(), []);
+    assert.deepEqual((await lines()).map(h => h.state), ['on', 'on', 'on']);
     assert.deepEqual(errors, []);
     console.log('trouble e2e ok');
   } catch (error) {

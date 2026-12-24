@@ -103,7 +103,7 @@
     });
     const now = steps.find(s => s.state === 'doing' || s.state === 'wait' || s.state === 'stuck');
     const under = el('div', 'wbd-track-say');
-    under.append(el('span', null, now ? STATE[now.state] + '：' + now.name : steps.every(s => s.state === 'done') ? '全部做完了' : '下一步：' + (steps.find(s => s.state === 'todo')?.name || '')));
+    under.append(el('span', null, now ? (now.state === 'doing' && now.trouble?.quiet ? '重试中' : STATE[now.state]) + '：' + now.name : steps.every(s => s.state === 'done') ? '全部做完了' : '下一步：' + (steps.find(s => s.state === 'todo')?.name || '')));
     out.push(section('每一步', track, under));
     // the swarm: one track per lane, a light running along the ones going now
     const lanes = steps.filter(s => s.lane);

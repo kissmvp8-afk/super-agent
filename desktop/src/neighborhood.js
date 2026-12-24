@@ -78,6 +78,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
         const sec = waitingSection(d);
         const member = memberReportState(d);
         const working = d?.status === 'running' || member === 'running';
+        const fetching = Boolean(d?.status === 'waiting' && d.waitingForTicket);   // looking something up or waiting for another floor: goes on by itself, nothing here for the person
         raw.push({ id, text: v.text, document: d, running: working });
         const need = sec ? {
           kind: 'paper-proof',
@@ -104,7 +105,8 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
           kind: 'paper-left',
           words: '论文又审了 ' + (d.paper.mockLeft.round - 1) + ' 次，还有 ' + d.paper.mockLeft.comments.length + ' 条严重意见，再改一轮还是就这样',
           text: d.paper.mockLeft.comments.map(c => c.comment).join('；').slice(0, 400),
-        } : d?.status === 'waiting' && !mending(id) ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
+        } : d?.status === 'waiting' && !fetching && !mending(id) ? { kind: 'stuck', words: (d.paper ? '论文' : '报告') + '停在半路了，要你点一下「继续这一步」', go: '继续这一步',
+          text: '点了就从停下的地方接着做，不用准备别的' } : null;
         const summary = done ? clause(plain(lessonText(d.handoff)), 240) : '';   // links out first, then cut at a sentence end
         timing.push({ level: f.level, template: f.template, startedAt: d?.createdAt, doneAt: d?.doneAt, done, running: working, need: Boolean(need) });
         const fieldWords = d?.field?.status === 'running'
@@ -112,8 +114,8 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
             ? (['judge', 'collision'].includes(d.field.stage) || d.field.followupPhase ? '判断值不值得做 · ' : '读最新论文 · ') + d.field.live.step
             : ['judge', 'collision'].includes(d.field.stage) || d.field.followupPhase ? '正在判断值不值得做' : '正在读最新论文')
           : null;
-        return office({ id, text: v.text.slice(0, 120), words: need?.words || (d?.status === 'waiting' && mending(id)) || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : fieldWords || (d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始')),
-          need, running: working, done, summary, ...((ph => (ph ? { phase: ph } : {}))(phaseOf({ template: f.template, document: d }))) }, v, d);
+        return office({ id, text: v.text.slice(0, 120), words: need?.words || (d?.status === 'waiting' && mending(id)) || (fetching && '在等要用的资料，拿到就接着做') || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : fieldWords || (d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始')),
+          need, running: working, done, summary, ...(fetching && !need ? { fetching: true } : {}), ...((ph => (ph ? { phase: ph } : {}))(phaseOf({ template: f.template, document: d }))) }, v, d);
       }
       lastActivity = Math.max(lastActivity, v.at || 0);
       raw.push({ id, text: v.text, view: v, running: running(id) });
@@ -131,6 +133,8 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       Object.assign(r, { paused: true, words: r.running ? '跑完这次训练就停' : '已暂停，说「继续」接着做' });
       if (raw[i]) raw[i].paused = !r.running;
     });
+    // stopped a moment ago and being tried again by the app itself (trouble-desk.js): neither 「在做」 nor 「还没开始」
+    rooms.forEach(r => { if (!r.done && !r.need && !r.running && !r.paused && troubleOf(r.id)?.quiet) r.retrying = true; });
     // 分几路同时做：聊天室里的并行过程卡 (run-lanes.js); the ones of earlier rounds stay where they ended
     rooms.forEach((r, i) => {
       const runs = raw[i] && f.state !== 'shell' ? runLanes.of(f.template, raw[i], { running: Boolean(raw[i].running), held: Boolean(heldOf(r.id)) }) : [];
@@ -190,17 +194,18 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
   const rooms = levels.flatMap(f => f.rooms);
   const waiting = rooms.filter(r => r.need).length;
   const working = rooms.filter(r => r.running).length;
+  const retrying = rooms.filter(r => r.retrying).length, fetching = rooms.filter(r => r.fetching).length;
   const complete = levels.length > 0 && levels.every(f => f.state === 'done');
-  const dim = !working && !waiting && lastActivity > 0 && now - lastActivity > 30 * 86400000;
+  const dim = !working && !waiting && !retrying && !fetching && lastActivity > 0 && now - lastActivity > 30 * 86400000;
   return { goal: (goal || '').slice(0, 180), floors: levels, total: rooms.length, done: rooms.filter(r => r.done).length,
-    waiting, working, complete, dim, unavailable, pace: deliveryEta.pace(timing) };
+    waiting, working, ...(retrying ? { retrying } : {}), ...(fetching ? { fetching } : {}), complete, dim, unavailable, pace: deliveryEta.pace(timing) };
 }
 
 // The skyline needs the floor count and all live decisions. Older rooms are loaded when that floor opens.
 function districtBrief(brief) {
   const { pace, ...rest } = brief;
   return { ...rest, floors: rest.floors.map(({ chat, ...f }) => {
-    const active = f.rooms.filter(room => room.need || room.running);
+    const active = f.rooms.filter(room => room.need || room.running || room.retrying || room.fetching);
     return { ...f, roomCount: f.rooms.length, rooms: (active.length ? active : f.rooms.slice(0, 1)).map(({ ranBefore, ...room }) => room) };
   }) };
 }
