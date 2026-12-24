@@ -535,18 +535,21 @@ async function readOne(p, read) {
     p.pdf,
     p.arxiv && 'https://arxiv.org/pdf/' + p.arxiv,
   ].filter(Boolean);
-  let pdfToolMissing = false;
+  let unread = null;   // why the original was not read (public-document.js UNREAD); what the PDF itself said comes before an address that did not open
   for (const url of [...new Set(urls)]) {
     try {
       const doc = await read(url);
       const raw = typeof doc === 'string' ? doc : doc?.text;
       const text = clean(surveySources.sanitizeUntrustedText(raw, TEXT_PER_PAPER).text, TEXT_PER_PAPER);
       if (text.length > 1500) return { text, depth: '全文' };
+      if (doc?.extension === 'pdf' && !text) unread = 'scan';
+      else unread ??= 'net';
     } catch (err) {
-      if (err?.code === 'ENOENT' || /pdftotext|Poppler/i.test(String(err?.message || ''))) pdfToolMissing = true;
+      if (err?.unread) unread = err.unread;
+      else unread ??= 'net';
     }
   }
-  const extra = pdfToolMissing ? { pdfToolMissing: true } : {};
+  const extra = unread ? { unread } : {};
   if (p.abstract) return { text: surveySources.sanitizeUntrustedText(p.abstract, 3000).text, depth: '摘要', ...extra };
   return { text: '', depth: '未读到', ...extra };
 }
@@ -589,7 +592,7 @@ async function study({ goal, papers, read, ai, onRead = () => {}, onSource = () 
         onSource(it.p, r);
         if (r.text) readable.push({ ...it, n: readable.length + 1, read: r });
         else {
-          const s = { ...summary(it.p), depth: '未读到', ...(r.pdfToolMissing ? { pdfToolMissing: true } : {}) };
+          const s = { ...summary(it.p), depth: '未读到', ...(r.unread ? { unread: r.unread } : {}) };
           notes[it.i] = { ...s, evidence: surveySources.gradeEvidence(s) };
         }
       }
@@ -624,7 +627,7 @@ async function study({ goal, papers, read, ai, onRead = () => {}, onSource = () 
           fields.relevance = rel.length >= 4 && !hasNewNumber(rel, original + ' ' + goal) ? rel : '未知';
           const at = fields.result === '未知' ? 0 : Math.max(0, original.indexOf(fields.result));
           const excerpt = original.slice(Math.max(0, at - 120), at + Math.max(360, fields.result.length + 120));
-          const entry = { ...summary(it.p), depth: it.read.depth, ...fields, excerpt, ...(it.read.pdfToolMissing ? { pdfToolMissing: true } : {}) };
+          const entry = { ...summary(it.p), depth: it.read.depth, ...fields, excerpt, ...(it.read.unread ? { unread: it.read.unread } : {}) };
           notes[it.i] = { ...entry, evidence: surveySources.gradeEvidence(entry) };
         }
       }
@@ -817,6 +820,8 @@ function parseCritique(text) {
 }
 function landscapeMarkdown(goal, j, critic, notes, { found = 0, down = [], downDetails = [], queries = [], platformResult = null, quality = null, deadLinks = [], aiSearch = [], inquiry = null, valueField = null } = {}) {
   const read = notes.filter(n => n.depth === '全文').length, abs = notes.filter(n => n.depth === '摘要').length;
+  const { unreadCounts, unreadWords } = require('./public-document');
+  const whyNot = unreadWords(unreadCounts(notes));
   const downText = downDetails.length
     ? downDetails.map(d => d.name + '（' + d.label + '）').join('、')
     : down.join('、');
@@ -844,6 +849,7 @@ function landscapeMarkdown(goal, j, critic, notes, { found = 0, down = [], downD
     ...(route.length ? ['## 怎么做出来（代码、模型、数据集）', '', ...route.map(x => '- ' + x), ''] : []),
     ...(platformMd ? [platformMd] : []),
     '## 读过的论文', '', '检索词：' + queries.join('；') + '。各库共找到 ' + found + ' 篇，实际读到 ' + (read + abs) + ' 篇：全文 ' + read + ' 篇，只有摘要 ' + abs + ' 篇，没读到 ' + (notes.length - read - abs) + ' 篇。'
+      + (whyNot ? '没读到原文的：' + whyNot + '。' : '')
       + (downText ? '这次连不上：' + downText + '。' : '') + (aiSearch.length ? aiWebSearch.summaryLine(aiSearch) : ''), '', table(notes), '',
     ...notes.filter(n => n.reading).flatMap(n => ['### ' + n.title, require('./research-reading').readingText(n), ''])].join('\n');
 }
