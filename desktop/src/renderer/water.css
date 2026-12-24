@@ -807,7 +807,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .home-nudge { margin-top: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--glass-strong); color: var(--ink-soft);
   padding: 6px 16px; font-size: var(--fs-s); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-nudge:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
-.assistant-thread { list-style: none; margin: 0; padding: 18px 2px 12px; display: flex; flex-direction: column; gap: var(--sp-4); overflow-y: auto;
+.assistant-thread { position: relative; list-style: none; margin: 0; padding: 18px 2px 12px; display: flex; flex-direction: column; gap: var(--sp-4); overflow-y: auto;
   overscroll-behavior: contain; min-height: 0; }
 .home.talking .assistant-thread { flex: 1; }
 .assistant-thread:empty { display: none; }

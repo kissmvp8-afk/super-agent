@@ -852,7 +852,15 @@
     if (!V.get('home:drafting')) { const from = li.querySelector('.doing-from'); from.after(V.open('home:drafting', { grew: followHome }).el); }
     V.get('home:drafting').write(now.draft);
   });
-  function followHome() { if (nearChatBottom(helperUi.thread)) helperUi.thread.scrollTop = helperUi.thread.scrollHeight; }
+  // Where the talk ends, from where its bubbles belong: while they slide into place (talk-in.js) scrollHeight is far larger, and
+  // someone at the end looked scrolled up, so a line that grew just then was left below the edge (macOS CI, 51 px, twice).
+  function homeEnd() {
+    const list = helperUi.thread, last = list.lastElementChild;
+    if (!last) return 0;
+    return Math.max(0, last.offsetTop + last.offsetHeight + (parseFloat(getComputedStyle(list).paddingBottom) || 0) - list.clientHeight);
+  }
+  const atHomeEnd = () => homeEnd() - helperUi.thread.scrollTop < 140;
+  function followHome() { if (atHomeEnd()) helperUi.thread.scrollTop = homeEnd(); }
   const homeMet = new Set(talk.map(m => m.id));   // answers here before: drawn at once; one that just came whole is written out
   function homeAnswer(m) {
     const V = window.AnswerView, key = 'home:' + m.id, source = m.body || m.text;
@@ -981,7 +989,7 @@
     const queued = homeQueue ? homeQueue.waiting() : [];
     const before = window.TalkIn?.snap(helperUi.thread);
     const scrollTop = helperUi.thread.scrollTop;
-    const follow = nearChatBottom(helperUi.thread) || talk.some(m => m.role === 'me' && !before?.has(m.id)) || queued.some(e => !before?.has(e.id));
+    const follow = atHomeEnd() || talk.some(m => m.role === 'me' && !before?.has(m.id)) || queued.some(e => !before?.has(e.id));
     const on = talk.length > 0 || thinking || queued.length > 0;
     show(helperUi.clear, (atHome || !state.project) && talk.length > 0);
     show(helperUi.hints, !on);
@@ -991,7 +999,7 @@
     window.AnswerView.swap(helperUi.thread, [...talk.flatMap(m => { const at = opens(m), li = talkTurn(m); return at ? [window.TalkBreak.node(at, 'li'), li] : [li]; }),
       ...(thinking && homeDoing ? [homeDoingTurn()] : []), ...queued.map(queuedTurn)]);
     // One scroll and one animation; an incoming reply leaves someone reading older messages in place.
-    if (follow) helperUi.thread.scrollTo({ top: helperUi.thread.scrollHeight, behavior: window.TalkIn || reducedMotion() ? 'instant' : 'smooth' });
+    if (follow) helperUi.thread.scrollTo({ top: homeEnd(), behavior: window.TalkIn || reducedMotion() ? 'instant' : 'smooth' });
     else helperUi.thread.scrollTop = scrollTop;
     window.TalkIn?.play(helperUi.thread, before, 'home');
   }
