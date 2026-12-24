@@ -13,7 +13,7 @@ const { role } = require('./roles');
 
 const leadKind = template => (template === 'research' || template === 'survey' ? 'research' : 'plan');
 
-function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = null, folder = null, level = null, standing = '' }) {
+function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = null, folder = null, level = null, standing = '', stopped = '' }) {
   // (9th CartPole run) floors.floor() has no level, so the prompt read 「（ 楼）」: the caller passes it, and with none nothing is said
   const at = Number.isInteger(level ?? floor.level) ? '（' + (level ?? floor.level) + ' 楼）' : '';
   const rooms = (view?.rooms || []).slice(-12).map(r => '- [' + r.id + '] ' + r.text.slice(0, 120) + '：' + (r.need?.words || r.words || ''));
@@ -73,6 +73,7 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
     !isOps ? (rooms.length ? '这一层的需求：\n' + rooms.join('\n') : '这一层还没有需求。') : '',
     !isOps && open.length ? '没做完的需求：' + open.map(r => '[' + r.id + '] ' + String(r.text).split('\n')[0].slice(0, 80)).join('；') : '',
     standing,
+    stopped,
     said.length ? '最近在这一层说过的话：\n' + said.join('\n') : '',
     `用户刚刚对这一层说：\n<<<用户输入\n${String(userMessage || '').trim()}\n用户输入>>>`,
     // 先说话、后给动作（reply-draft.js）：和总管一样，这一层也是一边写一边显示

@@ -5,8 +5,8 @@
 //       有训练在跑：别的先停，训练出一张卡问一次，点了才停；不点就让它跑完，跑完也停在那里（research.js resting）。
 //   resume(folder, { floor, request, kind })           放开并从停的那一步接着做；没说过「停下」、自己停着的也接上。
 //       angle：说了「同意按新角度继续」，等着的那张「换个角度」卡就当点了；note：这句话还带着别的要求，记给接着做的那件，正在跑的也记。
-//   状态：live(folder, id) 还有没有活在跑；standing(folder, floor) 给对话里的 AI 看的一句实话。
-// 两个都返回 { did, text }：did 为 false 时什么都没动。
+//   状态：live(folder, id) 还有没有活在跑；standing(folder, floor) 给对话里的 AI 看的一句实话；going(folder, floor) 这里现在有没有活在跑。
+// 两个都返回 { did, text }：did 为 false 时什么都没动。resume 还带 asks：有几件要在它自己的卡片上点了才接着做。
 
 const SETTLE_MS = 8000;
 const DOC = new Set(['writing', 'survey']);
@@ -150,7 +150,7 @@ function make({ held, requests, floorFor, template, building, worker, planning, 
     if (on.length) lines.push('接着做：' + names(on) + '。');
     if (asks.length) lines.push(names(asks) + '等你在卡片上点一下才能接着做。');
     for (const [r, error] of failed) lines.push('「' + cut(r.text) + '」没能接上：' + (error?.message || error) + '。');
-    return { did: Boolean(on.length || asks.length), text: lines.join('\n') };
+    return { did: Boolean(on.length || asks.length), asks: asks.length, text: lines.join('\n') };
   }
 
   async function standing(folder, floor = null) {
@@ -159,7 +159,10 @@ function make({ held, requests, floorFor, template, building, worker, planning, 
     return (running.length ? '正在跑的有' + names(running) : '现在没有活在跑') + (rest.length ? '；叫停后停着的有' + names(rest) : '') + '。';
   }
 
-  return { stop, resume, live, standing };
+  // anything being done here now (the whole project without a floor)
+  const anyGoing = async (folder, floor = null) => (await scope(folder, { floor })).some(r => going(folder, r.id));
+
+  return { stop, resume, live, standing, going: anyGoing };
 }
 
 module.exports = { make, SETTLE_MS };

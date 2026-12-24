@@ -101,6 +101,8 @@
     <button id="working-chip" class="chip working" type="button" aria-expanded="false" aria-controls="attention-pop" hidden></button>
     <!-- a share card folded away, still waiting (share-isle.js) -->
     <button id="isle-share-chip" class="chip share-chip" type="button" aria-controls="isle-share" hidden></button>
+    <!-- what the person told to stop: 「继续」 right here (isle.js held) -->
+    <span id="isle-held" class="isle-held" hidden></span>
     <div class="attention-wrap">
       <button id="attention-button" class="chip attention" aria-expanded="false" aria-controls="attention-pop" title="跨项目等待你验收或处理的事项" hidden></button>
       <div id="attention-pop" class="attention-pop" hidden role="dialog" aria-label="待你处理">
@@ -109,6 +111,7 @@
           <span id="attention-sub" class="note"></span>
         </div>
         <ul id="attention-list" class="attention-list"></ul>
+        <div id="isle-paused" class="isle-working" hidden></div>
         <div id="isle-working" class="isle-working" hidden></div>
         <div id="isle-projects" class="isle-projects" hidden></div>
       </div>

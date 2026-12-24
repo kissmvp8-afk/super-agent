@@ -3,6 +3,7 @@
 //   平时    show(root, items)：正在做的活画成一张小图加一个数，两件并行时右边分出一颗小圆；只画眼前没画着的（isle-figure.js pick）
 //   有话说  say(root, …)：全软件的提示都在这里说一句，几句一起来就排队；learned 是 Memory「记下了」，能当场撤掉
 //   等你定  ask(root, card, …)：从胶囊里长出一张小卡，点一下就定，收回成一个勾
+//   停着的  held(root, items, …)：你说过停下的那件，胶囊里就有一颗「继续」；goButton 是卡片、清单里共用的那颗
 //   点开    projects(box, rows)：每个项目一行：进度环、图、数、等你几件
 // 这里只管胶囊自己；数据和点击后去哪由 app.js 给。桌面顶上那颗（desk-isle.js）用的是同一份画法。
 (function () {
@@ -39,7 +40,7 @@
   function sync(root) {
     if (!root) return;
     watchWidth(root);
-    const parts = root.querySelectorAll(':scope > .chip, :scope > .isle-live, :scope > .attention-wrap > .chip, :scope > .hands-wrap');
+    const parts = root.querySelectorAll(':scope > .chip, :scope > .isle-live, :scope > .isle-held, :scope > .attention-wrap > .chip, :scope > .hands-wrap');
     const any = root.classList.contains('flaring') || root.classList.contains('has-ask') || [...parts].some(n => !n.hidden);
     root.hidden = !any;
     root.classList.toggle('has-wait', [...root.querySelectorAll('#attention-button')].some(n => !n.hidden));
@@ -87,6 +88,62 @@
     return goal === null || first === goal ? .5 : Math.max(.04, Math.min(1, (last - first) / (goal - first)));
   }
 
+  // ---- 继续 (2026-12-24 用户：「尽量让用户在灵动岛就能选择继续，不用再去找卡片」) ----
+  const plain = e => String(e?.message || e || '没成，请再试一次').replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '');
+  // One tap: it turns while the app is at it, then a tick; what went wrong is said by the capsule.
+  function goButton(label, run, title = '') {
+    const b = el('button', 'isle-go');
+    b.type = 'button';
+    if (title) { b.title = title; b.setAttribute('aria-label', label + '：' + title); }
+    b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="ig-play" d="M8.5 5.8v12.4L18.5 12z"/><circle class="ig-turn" cx="12" cy="12" r="7.5" pathLength="100"/><path class="ig-tick" pathLength="1" d="M6 12.4l4 4 8-8.6"/></svg>';
+    b.append(el('span', '', label));
+    b.addEventListener('click', async event => {
+      event.stopPropagation();
+      if (b.classList.contains('busy') || b.classList.contains('done')) return;
+      const root = b.closest('.isle');
+      b.classList.add('busy');
+      b.setAttribute('aria-busy', 'true');
+      try { if (await run() === 'done') b.classList.add('done'); }
+      catch (e) { say(root, { text: plain(e), tone: 'warn', keep: true }); }
+      b.classList.remove('busy');
+      b.removeAttribute('aria-busy');
+    });
+    return b;
+  }
+  // items: [{ id, name, project }]. onGo() -> 'done' | 'open'; with several it opens the card that asks which.
+  function held(root, items, { onGo, onOpen }) {
+    const box = root?.querySelector('.isle-held');
+    if (!box) return;
+    const sig = JSON.stringify(items);
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    morph(root, () => {
+      box.hidden = !items.length;
+      if (items.length) {
+        const words = items.length === 1 ? items[0].name : items.length + ' 件';
+        const whole = items.map(i => [i.project, i.name].filter(Boolean).join(' · ')).join('\n');
+        const what = el('button', 'isle-held-name');
+        what.type = 'button';
+        what.title = '停着：' + whole;
+        what.setAttribute('aria-label', what.title);
+        what.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5v11M15 6.5v11"/></svg>';
+        what.append(el('span', '', words));
+        what.addEventListener('click', onOpen);
+        box.replaceChildren(what, goButton('继续', onGo, whole));
+      }
+      sync(root);
+    });
+  }
+  // several were stopped: one card, which of them goes on. list: [{ request, folder, name, project }]
+  const MAX_HELD = 3;
+  function heldCard(list) {
+    if (list.length < 2) return null;
+    const some = list.slice(0, MAX_HELD);
+    return { id: 'held:' + list.length + ':' + some.map(x => x.request).join('+'), kind: 'held', question: '停着 ' + list.length + ' 件，接着做哪件？', where: '', projectName: '', why: '', recommended: null,
+      options: [...some.map(x => ({ label: x.name, consequence: x.project, act: { do: 'go-on', list: [x] } })),
+        { label: '全部继续', consequence: '都从停下的地方接着做', act: { do: 'go-on', list } }] };
+  }
+
   // ---- 有话说: one at a time; what waits hurries the one on screen along ----
   const queue = [];
   let now = null, timer = 0;
@@ -104,9 +161,11 @@
     if (!now) next(root); else wait(root, Math.max(0, (now.keep ? NOTE_MS : HURRY_MS) - (performance.now() - now.at)));
   }
   const lasts = m => m.keep ? FLASH_MS : Math.min(9000, Math.max(NOTE_MS, m.text.length * 110));   // long enough to read
+  // the pointer keeps up what can be pressed or takes reading; a short 「接着做了」 leaves although the pointer still rests where 「继续」 was
+  const holds = () => Boolean(now && (now.action || now.onOpen || now.text.length > LONG));
   function wait(root, ms) {
     clearTimeout(timer);
-    timer = setTimeout(() => (root.querySelector('.isle-flash').matches(':hover, :focus-within') ? wait(root, HURRY_MS) : next(root)), ms);
+    timer = setTimeout(() => (holds() && root.querySelector('.isle-flash').matches(':hover, :focus-within') ? wait(root, HURRY_MS) : next(root)), ms);
   }
   function next(root) {
     clearTimeout(timer);
@@ -119,6 +178,7 @@
       root.classList.toggle('learned', now?.tone === 'learned');
       root.classList.toggle('long', Boolean(now) && now.text.length > LONG);
       undo.hidden = !now?.action;
+      undo.classList.remove('busy');
       if (now) {
         flash.dataset.tone = now.tone || 'note';
         words.textContent = now.text;
@@ -128,7 +188,7 @@
         pulse.classList.toggle('is-icon', Boolean(icon));
         pulse.replaceChildren();
         if (icon) pulse.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="' + icon + '"/></svg>';
-        if (now.action) { undo.textContent = now.action.label; undo.disabled = false; undo.onclick = async event => { const m = now; await m.action.run(event); if (now === m) next(root); }; }
+        if (now.action) { undo.textContent = now.action.label; undo.disabled = false; undo.onclick = async event => { const m = now; undo.classList.add('busy'); await m.action.run(event); if (now === m) next(root); }; }
         flash.classList.remove('in');
         void flash.offsetWidth;
         flash.classList.add('in');
@@ -141,7 +201,8 @@
     wait(root, queue.length && !now.keep ? HURRY_MS : now.ms || lasts(now));
   }
   // something new needs you: said a little longer, and a tap goes to it
-  const flash = (root, text, onOpen) => say(root, { text, tone: 'ask', keep: true, onOpen });
+  // action: what can be settled from here at once, { label, run }
+  const flash = (root, text, onOpen, action = null) => say(root, { text, tone: 'ask', keep: true, onOpen, ...(action ? { action } : {}) });
   // Memory (2026-12-22): something was remembered without a question; one tap takes it back
   function learned(root, text, takeBack) {
     const m = { text, tone: 'learned', keep: true, action: { label: '撤掉', run: async () => {
@@ -156,7 +217,7 @@
   }
 
   // ---- 等你定 ----
-  // card: pending-cards.js. onPick(i) resolves to 'done' | 'reason' | 'open' or throws; only 'done' draws the tick
+  // card: pending-cards.js (opens: one of its options already leads to its page). onPick(i) resolves to 'done' | 'reason' | 'open' or throws; only 'done' draws the tick
   function askCard(card, { live = null, onPick, onLater, onOpen }) {
     const box = el('div', 'isle-card');
     const head = el('div', 'isle-card-head'), words = el('div', 'isle-card-words');
@@ -169,7 +230,7 @@
     const fork = F().fork(live, card.options.length, card.recommended);
     if (fork) box.append(fork);
     const row = el('div', 'isle-opts');
-    row.style.setProperty('--n', Math.min(3, card.options.length));
+    row.style.setProperty('--n', card.options.length === 4 ? 2 : Math.min(3, card.options.length));
     const error = el('p', 'isle-card-error');
     error.setAttribute('role', 'alert');
     card.options.forEach((o, i) => {
@@ -177,20 +238,21 @@
       b.type = 'button';
       const name = el('b', '', o.label);
       if (i === card.recommended) name.append(el('em', '', '推荐'));
-      b.append(name, el('small', '', o.consequence));
+      b.append(name);
+      if (o.consequence) b.append(el('small', '', o.consequence));
       b.addEventListener('click', async () => {
         if (row.classList.contains('busy')) return;
         row.classList.add('busy');
         b.classList.add('on');
         error.textContent = '';
         try { if (await onPick(i) !== 'done') { row.classList.remove('busy'); b.classList.remove('on'); } }
-        catch (e) { row.classList.remove('busy'); b.classList.remove('on'); error.textContent = String(e?.message || e || '没能记下，请再试一次').replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, ''); }
+        catch (e) { row.classList.remove('busy'); b.classList.remove('on'); error.textContent = plain(e); }
       });
       row.append(b);
     });
     box.append(row);
     if (card.recommended !== null && card.why) box.append(el('p', 'isle-why', card.why));
-    if (onOpen) { const go = el('button', 'isle-whole', '看全部'); go.type = 'button'; go.addEventListener('click', onOpen); box.append(go); }
+    if (onOpen && !card.opens && !card.options.some(o => o.act?.do === 'open')) { const go = el('button', 'isle-whole', '看全部'); go.type = 'button'; go.addEventListener('click', onOpen); box.append(go); }
     box.append(error);
     return box;
   }
@@ -202,7 +264,7 @@
 
   // ---- 点开 ----
   // a section of the open sheet: a small heading, then one row per thing. row: { label, sub, kind ('work' | 'ask' | 'done' | 'todo' | 'idle'),
-  // stopping, tail (a few words at the right), here, share (0..1) + floor for the ring, live for the figure, onOpen }
+  // stopping, go ({ label, run }, a button beside it), tail (a few words at the right), here, share (0..1) + floor for the ring, live for the figure, onOpen }
   function section(box, title, rows) {
     if (!box) return;
     const sheet = box.closest('.attention-pop');   // redrawn while it is open: the rows are already there, so they do not come in again
@@ -226,15 +288,20 @@
       }
       if (r.tail) b.append(el('span', 'isle-row-tail', r.tail));
       if (r.onOpen) b.addEventListener('click', r.onOpen);
-      return b;
+      if (!r.go) return b;
+      const line = el('div', 'isle-row-line');
+      line.append(b, goButton(r.go.label, r.go.run, r.label));
+      return line;
     }));
   }
   // what was told to stop and has not ended yet: the one thing about running work that no figure shows
   const working = (box, rows) => section(box, '正在停下', rows);
+  // what was told to stop and waits for 「继续」
+  const paused = (box, rows) => section(box, '停着的', rows);
   // every project with where it stands, the one open now first
   const projects = (box, rows) => section(box, '全部项目', rows);
 
-  const api = { sync, show, say, flash, learned, askCard, openAsk, closeAsk, section, working, projects, morph, FLASH_MS };
+  const api = { sync, show, say, flash, learned, held, heldCard, goButton, plain, askCard, openAsk, closeAsk, section, working, paused, projects, morph, FLASH_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Isle = api;
 })();

@@ -43,17 +43,19 @@ async function surveySources(labels, papers, resolve) {
     const stored = papers.find(p => p.excerpt && sourceKey(p.link) === sourceKey(source));
     if (stored) texts['S' + (i + 1)] = stored.excerpt;
   }
-  Object.assign(texts, await resolve({ sources, texts }));
-  const records = [], missing = [], notes = [], seen = new Set();
+  const why = {};
+  Object.assign(texts, await resolve({ sources, texts, why }));
+  const records = [], missing = [], unread = [], notes = [], seen = new Set();
   for (const [i, source] of sources.entries()) {
-    const text = clean(texts['S' + (i + 1)]);
-    if (!text) (ownNote(source) ? notes : missing).push(source);
+    const id = 'S' + (i + 1), text = clean(texts[id]);
+    if (!text && ownNote(source)) notes.push(source);
+    else if (!text) { missing.push(source); unread.push({ source, ...(why[id] ? { why: why[id] } : {}) }); }
     else if (!seen.has(text)) {
       seen.add(text);
       records.push({ id: 'S' + (records.length + 1), source, text: text.slice(0, Math.min(4000, Math.floor(24000 / sources.length))) });
     }
   }
-  return { records, missing, notes };
+  return { records, missing, unread, notes };
 }
 
 function quoted(record, raw) {
@@ -64,8 +66,9 @@ function quoted(record, raw) {
   return fq.length >= 8 && fold(record.text).text.includes(fq);
 }
 
-function surveyChecks(draft, review, records) {
-  const checks = draft.options.map(({ title }) => {
+// One row per option, null where the reviewer's quote is not in the source.
+function checkedRows(draft, review, records) {
+  return draft.options.map(({ title }) => {
     const row = Array.isArray(review.checks) && review.checks.find(c => c?.option === title);
     const record = row && records.find(r => r.id === row.source);
     if (!quoted(record, row?.quote) || !words(row.reason)) return null;
@@ -73,6 +76,9 @@ function surveyChecks(draft, review, records) {
     const term = words(row.term) || title;
     return { option: title, source: record.source, quote, reason: words(row.reason), ...(quote.includes(term) ? { term } : {}) };
   });
+}
+function surveyChecks(draft, review, records) {
+  const checks = checkedRows(draft, review, records);
   return checks.every(Boolean) ? checks : null;
 }
 
@@ -124,4 +130,4 @@ function decisions(raw, receipts) {
   });
 }
 
-module.exports = { linkIn, sourceKey, proposalSummary, evidenceGap, ownNote, surveySources, surveyChecks, comparisonGap, ticketEvidence, paperClaim, unsupportedClaims, decisions };
+module.exports = { linkIn, sourceKey, proposalSummary, evidenceGap, ownNote, surveySources, checkedRows, surveyChecks, comparisonGap, ticketEvidence, paperClaim, unsupportedClaims, decisions };

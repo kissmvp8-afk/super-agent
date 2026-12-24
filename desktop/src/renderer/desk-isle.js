@@ -1,5 +1,5 @@
 'use strict';
-// 桌面顶上的灵动岛：主窗口告诉它画什么（desk-isle.js），点了什么就交回去。等你定的事先是一张小卡，点「稍后」收成「待你处理」。
+// 桌面顶上的灵动岛：主窗口告诉它画什么（desk-isle.js），点了什么就交回去。等你定的事先是一张小卡，点「稍后」收成「待你处理」，再点一下又长出来。停着的活旁边有一颗「继续」。
 (function () {
   const api = window.deskIsle, root = document.getElementById('isle'), ask = document.getElementById('isle-ask'), chip = document.getElementById('attention-button'), rest = document.getElementById('isle-rest');
   const { Isle } = window;
@@ -34,6 +34,14 @@
     Isle.closeAsk(root);
     room(false);
   }
+  async function goOn() {
+    const { items, card } = view.held;
+    if (card) { unfold(card); return 'open'; }
+    const answer = await api.act('go-on', items[0].id);
+    if (answer.how === 'error') throw new Error(answer.words);
+    if (answer.how === 'done') Isle.say(root, { text: '接着做了：' + items[0].name, tone: 'ok' });
+    return answer.how;
+  }
   function draw(next) {
     view = next;
     if (!view) { fold(); return; }
@@ -42,11 +50,13 @@
       chip.hidden = !view.waits;
       chip.textContent = '待你处理 ' + view.waits;
       chip.classList.toggle('all-seen', view.seen);
-      rest.hidden = Boolean(view.items.length || view.waits || !view.rest);   // nothing going on: the quiet capsule
+      rest.hidden = Boolean(view.items.length || view.waits || view.held.items.length || !view.rest);   // nothing going on: the quiet capsule
       if (!rest.hidden) rest.textContent = view.rest;
       Isle.sync(root);
     });
-    if (view.card && view.card.id !== folded) unfold(view.card); else if (open && open !== view.card?.id) fold();
+    Isle.held(root, view.held.items, { onGo: goOn, onOpen: () => api.act('open') });
+    if (view.card && !view.card.later && view.card.id !== folded) unfold(view.card);
+    else if (open && ![view.card?.id, view.held.card?.id].includes(open)) fold();
     Isle.sync(root);
   }
   for (const b of root.querySelectorAll('.isle-live, .isle-more')) b.addEventListener('click', () => api.act('open'));
