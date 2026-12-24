@@ -990,6 +990,7 @@ async function runAI(id, prompt, options = {}) {
   } catch (error) {
     if (/需要重新登录/.test(String(error?.message || ''))) signedOut.set(id, { request: options.request || options.activity?.request || null, told: signedOut.get(id)?.told || false });
     mender?.ran(options, { provider: id, error });
+    if (error && typeof error === 'object') error.actualProvider = id;   // as on a result: who really ran (/model may have changed it)
     throw error;
   }
 }
@@ -4831,19 +4832,21 @@ function registerActions() {
     const pBefore = projectStore.get(project.folder);
     // A pinned opinion discusses an existing design. Let the usual AI decide its meaning instead of the no-AI new-ticket shortcut.
     // An option picked answers the 总管's own question: the 总管 hears it, nobody asks 「补充还是新需求」 about it.
-    if (!picked && !require('./design-chat').feedback(project.folder) && ((withImages && !coordinator.isQuestion(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
-      const p = pBefore;
+    // A sentence that may be a question goes to the 总管 too, and so does one the quick look below takes for talk (route 'talk').
+    let route = null, splitEarly = null;
+    if (!picked && !require('./design-chat').feedback(project.folder) && ((withImages && !coordinator.mayBeAsking(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
       doing.say('正在判断这是补充还是新需求');
       // When the AI has to say whether this adds to an open request, how many things the sentence holds is asked at the same time
       // (two short runs side by side, not one after the other); its answer is only used if the sentence turns out to be new.
-      let splitEarly = null;
-      const route = await coordinator.routeRequest(cleanText, open, p.messages, async prompt => {
+      route = await coordinator.routeRequest(cleanText, open, pBefore.messages, async prompt => {
         if (!withImages && !floor) splitEarly = splitWords(project.folder, cleanText);
         const fallback = coordinatorJobFor(project.folder, [], { tier: 'fast', preferFast: true });
         const answer = await quickAnswer(prompt, { folder: project.folder, purpose: project.name + ' · 判断补充还是新需求', fallback });
         return answer === null ? 'unsure' : answer;
       });
       stopIfAsked();
+    }
+    if (route && route.choice !== 'talk') {
       if (route.choice === 'new') {
         // 一句话里可能有几件事、各属不同的层（request-split.js）：先让轻量 AI 看一眼。几件事就出勾选卡片，一件事照旧直接建，
         // 放到 AI 说的那类层；AI 不在或读不出来，按关键词放（和以前一样）。
@@ -4988,7 +4991,7 @@ function registerActions() {
     decision = await stopDecision(project.folder, cleanText, decision, floor, requests);
     // A pure question or a bare 「继续」 is answered, never written down as a new task; polite requests ("能不能帮我把按钮改成蓝色？")
     // are allowed through when the coordinator AI decides create_request.
-    if (decision.action === 'create_request' && ((coordinator.isQuestion(cleanText) && !coordinator.isPoliteRequest(cleanText)) || coordinator.bareGoOn(cleanText))) {
+    if (decision.action === 'create_request' && coordinator.onlyAsks(cleanText)) {
       decision = /已(?:经)?(?:记下|记进|新建|新开|创建|加进|另起)/.test(decision.reply || '')
         ? { ...decision, action: 'answer', reply: '这句我先当成问题来答，没有新开任务。要我动手的话，直接说一声就行。' }
         : { ...decision, action: 'answer' };
@@ -5158,7 +5161,7 @@ function registerActions() {
     decision = await stopDecision(folder, cleanText, decision, f.id, open);
     // A pure question or a bare 「继续」 said on a floor is only answered; polite actionable requests are allowed through.
     if (decision && (decision.action === 'create_request' || decision.action === 'route_existing')
-        && ((coordinator.isQuestion(cleanText) && !coordinator.isPoliteRequest(cleanText)) || coordinator.bareGoOn(cleanText))) {
+        && coordinator.onlyAsks(cleanText)) {
       const claims = /已(?:经)?(?:补进|补充|记下|记进|新建|新开|创建|加进|另起)/.test(decision.reply || '');
       decision = { ...decision, action: 'answer', reply: decision.reply && !claims ? decision.reply : floorTalk.plainStatus(view) };
     }

@@ -1856,7 +1856,7 @@
     morph(true);
     stageBoard?.focus();
   }
-  let teamView, teamFolder, showTeam = false, teamTimer, teamSeq = 0;
+  let teamView, teamFolder, showTeam = false, teamTimer, teamSeq = 0, teamBusy = 0, teamAgain = false;
   function setBoardMode(team) {
     showTeam = team;
     $('board-team').setAttribute('aria-pressed', String(team));
@@ -1899,6 +1899,7 @@
         await loadTeam();
       },
     });
+    teamBusy++;
     try {
       const result = await api.listFloors(true);
       if (seq !== teamSeq || folder !== state.project?.folder) return;
@@ -1906,13 +1907,22 @@
       $('board-hint').textContent = '点任务查看步骤、分工和交接';
     } catch (error) {
       if (seq === teamSeq) $('board-hint').textContent = '未能刷新，点「蜂群协作」重试';
+    } finally {
+      teamBusy--;
+      if (!teamBusy && teamAgain) { teamAgain = false; teamSoon(); }
     }
   }
+  // What changed while a reading is under way is read right after it. A second reading beside it would throw the first one away, and
+  // with changes coming faster than a reading takes, none was ever shown (2026-12-24).
   function teamSoon() {
     if (!showTeam || boardFull.hidden || teamTimer) return;
+    if (teamBusy) { teamAgain = true; return; }
     teamTimer = setTimeout(() => { teamTimer = null; if (!boardFull.hidden) void loadTeam(); }, 250);
   }
-  api.onBoardChanged?.(message => { if (message?.folder === state.project?.folder) teamSoon(); });
+  // 「board:changed」 says an AI was sent out or came back; a floor's own step (a search lane handed in, reading, judging) comes as
+  // 「floors:changed」 or 「research:changed」, a module's as a work event
+  const teamChanged = message => { if (!message?.folder || message.folder === state.project?.folder) teamSoon(); };
+  api.onBoardChanged?.(teamChanged);
   function closeBoard() {
     if (!boardFull || boardFull.hidden) return;
     showTeam = false;
@@ -2027,11 +2037,17 @@
     } else tab?.classList.add('got-pin');
   }
   function pinButton(node, item) {
-    const b = el('button', 'room-pin msg-act', '钉到白板');
-    b.type = 'button';
-    b.title = '钉到白板';
-    b.setAttribute('aria-label', '把这条钉到白板');
-    b.addEventListener('click', e => { e.stopPropagation(); pinToBoard(node, item()); b.classList.add('done'); });
+    const b = window.IconButton('pin', '钉到白板', e => { e.stopPropagation(); pinToBoard(node, item()); mark(); }, 'room-pin msg-act');
+    // filled and upright while the card is on the 白板; asked again as you come near, because it can be taken down over there
+    function mark() {
+      const on = Boolean(stageBoard?.has('msg:' + node.dataset.id));
+      b.classList.toggle('done', on);
+      b.title = on ? '已钉在白板上' : '钉到白板';
+      b.setAttribute('aria-label', b.title);
+    }
+    mark();
+    node.addEventListener('pointerenter', mark);
+    b.addEventListener('focus', mark);
     return b;
   }
   function renderFloors() {
@@ -2158,9 +2174,13 @@
       const f = (floorsData.floors || []).find(x => x.id === t.floor);
       if (f) out.push({ at: t.at || 0, key: 'bs:' + t.id, floor: f, backstage: t });
     }
-    // 分几路同时做的活：一张并行过程卡（run-card.js）。在跑时一直排在最后，看得见；停下或做完就留在那一刻
-    const latest = Math.max(0, ...roomRecords().map(m => window.TalkBreak.timeOf(m) || 0)) + 1;
-    for (const f of floorsData.floors || []) for (const r of f.rooms || []) for (const run of [...(r.ranBefore || []), ...(r.run ? [r.run] : [])]) out.push({ at: window.RunCard.over(run) ? run.endedAt : Math.max(run.startedAt, latest), key: 'run:' + run.key, floor: f, run });
+    // 分几路同时做的活：一张并行过程卡（run-card.js）。在跑时跟在最后，有人说话了就留在那句话上面，新回复总在它下面看得见
+    const talk = [...roomRecords().filter(m => m.to === null).map(m => ({ at: window.TalkBreak.timeOf(m), asked: m.askedAt, seq: m.seq, who: m.role === 'user' ? 'me' : 'reply' })),
+      ...out.map(e => ({ at: e.at, asked: e.said?.askedAt, seq: e.seq, floor: e.floor.id, who: e.said?.role === 'user' ? 'me' : e.ticket || e.joint || e.said?.report ? 'reply' : e.said ? 'floor' : 'note' }))];
+    for (const f of floorsData.floors || []) {
+      const said = talk.map(m => (m.who === 'floor' ? { ...m, who: m.floor === f.id ? 'note' : 'reply' } : m));   // its own floor's words on the way are part of the work
+      for (const r of f.rooms || []) for (const run of [...(r.ranBefore || []), ...(r.run ? [r.run] : [])]) out.push({ at: window.RunCard.at('run:' + run.key, run, said), key: 'run:' + run.key, floor: f, run });
+    }
     return out;
   }
   // var: renderProjectHub may run before this line on start-up
@@ -3144,6 +3164,7 @@
     providerEdits.clear();
     editing = false;
     renderAll();
+    detectSeq++;   // a look that began before this choice does not know the program just added: its late answer is dropped
     detected = await api.detectProviders();
     state = await api.state();   // a default job whose program turned out missing has moved to the next recommendation
     renderAll();
@@ -4841,6 +4862,7 @@
   function whoLabel(job) { return nameOf(job.provider) + '（' + modelLabel(job.provider, job.model) + '）'; }
 
   let helpersOpenSeq = 0;
+  let detectSeq = 0;
   let helpersDrawerSig = '';
   function drawerSig() {
     return JSON.stringify([
@@ -4873,8 +4895,9 @@
     for (const u of updateList) updating.set(u.id, u);
     renderDrawer();
     if (chosen().length) {
+      const look = ++detectSeq;
       const found = await api.detectProviders();
-      if (seq !== helpersOpenSeq || ui.settings.hidden) return;
+      if (look !== detectSeq || seq !== helpersOpenSeq || ui.settings.hidden) return;
       const before = JSON.stringify(detected);
       detected = found;
       if (JSON.stringify(found) !== before) {
@@ -6730,10 +6753,12 @@
     projectsSoon();
   }, Math.max(400, turning())); };
   if (api.onFloorsChanged) api.onFloorsChanged(message => {
+    teamChanged(message);
     scheduleLiveProgress(message?.folder);
     floorsSoon(); if (documentOpen && message?.request === documentOpen) renderDocument();
   });
   if (api.onResearchChanged) api.onResearchChanged(message => {
+    teamChanged(message);
     scheduleLiveProgress(message?.folder);
     if (researchOpen && researchView && message && message.request === researchView.request) researchView.refresh();
     stageView?.refresh('lab');
@@ -6757,6 +6782,7 @@
     }
     const prev = workSyncQueued || { request: message.request, paused: false, reloadProjects: false, error: null };
     floorsSoon();
+    teamSoon();
     if (message.kind === 'error') prev.error = message.message;
     if (message.kind === 'paused') prev.paused = true;
     if (message.kind !== 'step') prev.reloadProjects = true;
@@ -8820,32 +8846,34 @@
     return box;
   }
 
-  // Under each thing the 总管 or a floor said (2026-12-16, like Claude / ChatGPT): 复制 · 钉到白板 · 单聊 (a floor's words), quiet
-  // until you point at the message. The pin keeps its own class (.room-pin), the e2e and the board rely on it.
+  // Under each thing the 总管 or a floor said (2026-12-16, like Claude / ChatGPT): 复制 · 钉到白板 · 单聊 (a floor's words), each
+  // an icon with its name on hover (2026-12-24), quiet until you point at the message. The pin keeps its own class (.room-pin), the e2e and the board rely on it.
   // its words, without the time stamp; an answer with blocks as the plain words it also has
   const saidIn = node => (node.querySelector('.answer-slot') && roomRecords().find(x => x.id === node.dataset.id)?.text)
     || (node.querySelector('.hub-msg-text')?.textContent || '').replace(/\d{2}:\d{2}$/, '');
   function messageActs(node, item) {
     const row = el('div', 'msg-acts');
-    const copy = el('button', 'msg-act msg-copy', '复制');
-    copy.type = 'button';
-    copy.title = '复制这段话';
-    copy.addEventListener('click', async e => {
+    const COPY = '复制这段话';
+    let back = 0;
+    // 复制 turns into a tick (or a cross) for a moment, then back
+    const say = (state, label) => {
+      copy.classList.toggle('done', state === 'done'); copy.classList.toggle('failed', state === 'failed');
+      copy.title = label; copy.setAttribute('aria-label', label);
+    };
+    const copy = window.IconButton('copy', COPY, async e => {
       e.stopPropagation();
       const words = node.querySelector('.decision-card .question')?.textContent
         || saidIn(node);
-      try { await navigator.clipboard.writeText(words.trim()); copy.textContent = '已复制'; copy.classList.add('done'); }
-      catch { copy.textContent = '没能复制'; }
-      setTimeout(() => { copy.textContent = '复制'; copy.classList.remove('done'); }, 1600);
-    });
+      try { await navigator.clipboard.writeText(words.trim()); say('done', '已复制'); }
+      catch { say('failed', '没能复制'); }
+      clearTimeout(back);
+      back = setTimeout(() => say('', COPY), 1600);
+    }, 'msg-act msg-copy');
+    copy.append(window.Icon('check', 'is-ok'), window.Icon('x', 'is-no'));
     row.append(copy, pinButton(node, item));
     const face = node.querySelector(':scope > .room-ava-btn');
     if (face) {
-      const talk = el('button', 'msg-act msg-talk', '单聊');
-      talk.type = 'button';
-      talk.title = face.title;
-      talk.addEventListener('click', e => { e.stopPropagation(); face.click(); });
-      row.append(talk);
+      row.append(window.IconButton('chat', face.title, e => { e.stopPropagation(); face.click(); }, 'msg-act msg-talk'));
     }
     return row;
   }

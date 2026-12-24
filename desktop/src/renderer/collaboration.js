@@ -78,7 +78,7 @@
       lead.dataset.state = state;
       lead.append(badge(state), el('span', '', data.waiting || room.need?.words || (data.waitingSlot || calls.length || data.review?.status === 'running' ? summary : room.done ? room.summary || summary : plan?.lead || summary)));
       panel.append(lead);
-      figures.show(panel, item, floors);
+      panel.append(el('div', 'co-figure'));   // the figure is drawn once the panel stands (draw)
       const section = text => panel.append(el('h3', '', text));
       const facts = (name, value, warn = false) => {
         const line = el('div', 'co-fact' + (warn ? ' co-warn' : ''));
@@ -227,12 +227,26 @@
           nav.append(group);
         }
       }
-      const panel = el('div', 'co-detail');
+      // The same task again: its panel and its figure stay where they are, so what moves in the figure goes on moving.
+      const stays = same && picked && host.querySelector('.co-detail:has(> .co-figure)');
+      const panel = stays || el('div', 'co-detail');
       const active = host.contains(document.activeElement) && document.activeElement.dataset.focus;
       const openIds = new Set([...host.querySelectorAll('details[open]')].map(n => n.dataset.thread));
       const y = host.querySelector('.co-rooms')?.scrollTop || 0, top = host.querySelector('.co-detail')?.scrollTop || 0;
-      host.replaceChildren(bar, nav, panel);
-      if (picked) detail(picked, panel);
+      if (stays) {
+        host.querySelector('.co-filters').replaceWith(bar);
+        host.querySelector('.co-rooms').replaceWith(nav);
+        const next = el('div'), figure = panel.querySelector(':scope > .co-figure');
+        detail(picked, next);
+        const words = [...next.children], at = words.findIndex(n => n.classList.contains('co-figure'));
+        for (const n of [...panel.children]) if (n !== figure) n.remove();
+        figure.before(...words.slice(0, at));
+        figure.after(...words.slice(at + 1));
+      } else {
+        host.replaceChildren(bar, nav, panel);
+        if (picked) detail(picked, panel);
+      }
+      if (picked) figures.show(panel.querySelector(':scope > .co-figure'), picked, floors);
       else {
         figures.stop();
         panel.append(el('p', 'co-meta', tasks.length ? '目前没有这类任务。选择「全部」查看其他进度。' : '创建课题或给楼层分配任务后，这里会显示每条任务的步骤和分工。'));

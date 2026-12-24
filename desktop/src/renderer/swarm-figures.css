@@ -187,7 +187,15 @@
 .sw-wire path:first-child { stroke: currentColor; stroke-width: 1.5; fill: none; opacity: .7; }
 .sw-wire.is-dotted { color: var(--sw-3); }
 .sw-wire.is-dotted path:first-child { stroke-dasharray: .1 5; stroke-linecap: round; stroke-width: 2.2; opacity: 1; }
-.sw-wire.is-live path:first-child { stroke-dasharray: 6 5; }
+.sw-wire.is-live path:first-child { opacity: .32; }
+.sw-comet { stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; fill: none; stroke-dasharray: .16 1.2; stroke-dashoffset: .16; opacity: 0; }
+.sw-spin { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-dasharray: .28 .72; opacity: 0; transform-box: fill-box; transform-origin: center; }
+.sw-node:is([data-state=working], [data-state=doing]) .sw-spin { opacity: 1; }
+.sw-glyph, .sw-halo { transform-box: fill-box; transform-origin: center; }
+.sw-leg { fill: var(--sw-3); opacity: .6; }
+.sw-leg.is-done { fill: var(--sw-green); opacity: 1; }
+.sw-leg.is-now { fill: var(--sw-blue); opacity: 1; }
+.sw-leg.is-red { fill: var(--sw-red); opacity: 1; }
 .sw-edge { color: var(--sw-3); }
 .sw-edge path:first-child { stroke: currentColor; stroke-width: 1.5; fill: none; }
 .sw-edge.is-on { color: var(--sw-blue); }
@@ -275,20 +283,26 @@
   .sw-dot { transition: opacity var(--motion-fast) var(--ease); }
   .sw-dot-fill { transition: transform var(--motion-fast) var(--ease-spring); transform-box: fill-box; transform-origin: center; }
   .sw-dot:hover .sw-dot-fill { transform: scale(1.08); }
-  .sw-wire.is-live path:first-child { animation: sw-flow 1.6s linear infinite; }
+  .sw-wire path { transition: opacity var(--motion-base) var(--ease); }
+  .sw-wire.is-live .sw-comet { opacity: 1; animation: sw-comet 1.8s var(--ease-flow) infinite; animation-delay: calc(var(--i, 0) * -.31s); }
+  .sw-spin { transition: opacity var(--motion-base) var(--ease); }
+  .sw-node:is([data-state=working], [data-state=doing]) .sw-spin { animation: sw-spin 1.2s linear infinite; }
+  .sw-leg { transition: fill var(--motion-slow) var(--ease), opacity var(--motion-slow) var(--ease); }
+  .sw-leg.is-now { animation: sw-leg var(--motion-tide) var(--ease-flow) infinite; }
 
   /* Entrance of a new view: nodes rise in turn, finished wires draw themselves, the rest fades in. */
   .sw-enter .sw-card { animation: sw-rise 420ms var(--ease-out) backwards; animation-delay: calc(min(var(--i, 0), 6) * 35ms); }
   .sw-enter .sw-wire.is-solid path:first-child { stroke-dasharray: 1; animation: sw-draw 560ms var(--ease-out) backwards; animation-delay: calc(120ms + min(var(--i, 0), 6) * 35ms); }
   .sw-enter .sw-wire:not(.is-solid), .sw-enter .sw-wire .sw-tip, .sw-enter .sw-edge { animation: sw-fade 360ms var(--ease-out) backwards; animation-delay: calc(160ms + min(var(--i, 0), 6) * 35ms); }
-  .sw-enter .sw-wire.is-live path:first-child { animation: sw-flow 1.6s linear infinite; }
   .sw-enter .sw-lane { animation: sw-fade 360ms var(--ease-out) backwards; animation-delay: calc(min(var(--i, 0), 6) * 35ms); }
   .sw-enter .sw-fill:not(.is-still) { transition: none; }
 }
 @keyframes sw-rise { from { opacity: 0; transform: translateY(6px) scale(.985); } }
 @keyframes sw-fade { from { opacity: 0; } }
 @keyframes sw-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-@keyframes sw-flow { to { stroke-dashoffset: -11; } }
+@keyframes sw-comet { from { stroke-dashoffset: .16; } to { stroke-dashoffset: -1.2; } }
+@keyframes sw-spin { to { transform: rotate(1turn); } }
+@keyframes sw-leg { 50% { opacity: .4; } }
 @keyframes co-breathe { 50% { opacity: .35; transform: scale(.8); } }
 @keyframes co-ring { from { opacity: 0; transform: scale(.97); } }
 @keyframes co-pop { 40% { transform: scale(1.08); } }

@@ -509,6 +509,11 @@ function failureWords(name, said, { broken = false } = {}) {
   return name + ' 没有正常完成（可能需要重新登录，或额度用完了）';
 }
 
+// Antigravity's own notice (stderr) when a step wanted somebody to press 「允许」 and nobody could: -p turns it down, ends with exit code 0
+// and often hands back nothing (2026-12-24 实测: every search on the user's Mac). Any version's wording: "... auto-denied".
+const DENIED_SIGNS = /headless mode cannot prompt for|auto-denied/i;
+const deniedWords = (name, mode) => name + (mode === 'search' ? ' 要联网搜索时' : ' 有一步') + '需要人点「允许」，后台没人能点，被它自己拦下了';
+
 // Run once. Returns {output, tail} (tail: what to hand to the backend). PlannerError with a plain message otherwise; `aborted` is
 // true on it when the run was cancelled (signal), so the caller can tell a stop from a failure.
 // The last resort: a model the program turned down is not asked for again for 6 hours (2026-12-05, was a week: an account upgraded meanwhile gets its model back the same day), and the program's own default model is used
@@ -674,8 +679,10 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   const file = path.join(dir, mode === 'plan' || mode === 'search' ? PROMPT_FILE : TASK_FILE);
   const limit = timeoutFor(mode, timeout);
   let stagingPrompt = false;
-  let mcpConfigFile = null, serversFile = null;
+  let mcpConfigFile = null, serversFile = null, hooksBack = null;
   try {
+    // not while writing: that folder is the work copy, and what is in it goes to the project
+    if (id === 'antigravity' && mode !== 'write') hooksBack = require('./agy-hooks').quietOrca(dir, childEnv);
     if (wired?.config) {
       serversFile = serverBridge.configFile(wired.config);
       args = ['--mcp-config', serversFile.file, ...args];
@@ -815,13 +822,14 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
         // Ended "successfully" with nothing to hand back (2026-11-30: Antigravity -p wanted to run a command, the call was turned down
         // and it stopped without a word, exit code 0): not an answer. Writing may end quietly after changing files, so it is left alone.
         if (mode !== 'write' && !output.trim()) {
-          const detail = rawDetail(errors);
-          reject(Object.assign(new PlannerError(providers.provider(id).name + ' 结束了，但什么都没有交回'),
-            { provider: id, noReport: true, ...(detail ? { detail } : {}) }));
+          const detail = rawDetail(errors), name = providers.provider(id).name;
+          const denied = DENIED_SIGNS.test(errors);
+          reject(Object.assign(new PlannerError(denied ? deniedWords(name, mode) : name + ' 结束了，但什么都没有交回'),
+            { provider: id, noReport: true, ...(denied ? { denied } : {}), ...(detail ? { detail } : {}) }));
           return;
         }
         resolvePromise({ output, tail: output.slice(-SEND_TAIL), model: modelWithEffort(id, model, effort) ?? null, effort: sentEffort, tokens,
-          promptChars: finalPrompt.length, session, resumed: Boolean(resume) });
+          promptChars: finalPrompt.length, session, resumed: Boolean(resume), ...(DENIED_SIGNS.test(errors) && id === 'antigravity' ? { denied: deniedWords(providers.provider(id).name, mode) } : {}) });
       });
       if (spec.input === 'stdin') child.stdin.end(finalPrompt);
       else child.stdin.end();
@@ -834,6 +842,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
     }
     return first;
   } finally {
+    hooksBack?.();
     serversFile?.remove();
     if (mcpConfigFile) try { fs.rmSync(mcpConfigFile, { force: true }); } catch { /* gone */ }
     if (isolated) fs.rmSync(dir, { recursive: true, force: true });

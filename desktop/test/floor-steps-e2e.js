@@ -170,7 +170,11 @@ async function main() {
     assert.match(await page.locator('#input').inputValue(), /^@2F研究层 $/, 'the next sentence goes to the same floor');
     // (2026-12-11) 白板: 📌 on the floor's answer pins it; the round button opens the board over the window, zooms, Esc closes
     await answer.hover();
+    // (2026-12-24) 复制 / 钉到白板 are icons: no words on them, a spoken name, and the name says so once it is pinned
+    assert.equal((await answer.locator('.msg-acts').innerText()).trim(), '', 'icons, not words');
+    assert.deepEqual(await answer.locator('.msg-copy, .room-pin').evaluateAll(all => all.map(b => b.getAttribute('aria-label'))), ['复制这段话', '钉到白板']);
     await answer.locator('.room-pin').click();
+    await answer.locator('.room-pin.done[aria-label="已钉在白板上"]').waitFor();
     await page.locator('#board-fab-count', { hasText: '1' }).waitFor();
     // (2026-12-23) where the box you type in reaches the corner, the round button stands in the top bar instead of over the send button
     await page.setViewportSize({ width: 820, height: 640 });

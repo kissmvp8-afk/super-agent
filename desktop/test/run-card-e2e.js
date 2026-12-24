@@ -95,6 +95,38 @@ async function main() {
     assert.ok(await page.locator('#chat-scroll').evaluate(n => n.scrollHeight - n.scrollTop - n.clientHeight) < 140, 'the room follows the growing card');
     await shot('1-分路');
 
+    // the clocks jump from second to second without fading; a number that is not a clock still plays its change
+    const clocks = await page.evaluate(async () => {
+      const root = document.querySelector('.rn-card'), seen = { ticks: 0, faded: [] };
+      const isClock = n => n.matches?.('.rn-num:first-of-type b, .rn-head time');
+      const watch = new MutationObserver(records => { for (const r of records) {
+        if (r.type === 'childList' && isClock(r.target)) seen.ticks++;
+        if (r.type === 'attributes' && isClock(r.target) && r.target.classList.contains('changed')) seen.faded.push(r.target.textContent);
+      } });
+      watch.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+      await new Promise(done => setTimeout(done, 3200));
+      watch.disconnect();
+      const other = root.querySelectorAll('.rn-num b')[1], was = other.textContent;
+      other.textContent = '987'; await new Promise(done => setTimeout(done));
+      const plays = other.classList.contains('changed'); other.textContent = was;
+      return { ...seen, plays };
+    });
+    assert.ok(clocks.ticks >= 3, 'the clocks run: ' + clocks.ticks);
+    assert.deepEqual(clocks.faded, [], 'a tick does not fade');
+    assert.equal(clocks.plays, true, 'other numbers keep their transition');
+
+    // 1b. (2026-12-24) you ask something while it runs: the question and the answer stay below the card, in sight, also through redraws
+    await page.evaluate(() => { window._slid = []; const was = Element.prototype.animate; Element.prototype.animate = function (f, o) { if (o?.id === 'talk-shift') window._slid.push(this.dataset.id); return was.call(this, f, o); }; });
+    await page.fill('#input', '今天做得怎么样，有什么要注意的吗');
+    await page.locator('#input').press('Enter');
+    const reply = page.locator('.hub-stream .hub-msg.coordinator:not(.drafting)', { hasText: '好的，我记下了。' }).last();
+    await reply.waitFor({ timeout: 20000 });
+    await shot('1b-问一句', 1200);
+    await page.waitForTimeout(1500);
+    const order = () => page.locator('.hub-stream').evaluate(n => [...n.children].map(c => (c.classList.contains('room-run') ? 'card' : c.classList.contains('user') ? 'me' : c.classList.contains('coordinator') ? 'reply' : '')).filter(Boolean));
+    assert.deepEqual((await order()).filter((x, i, a) => x !== a[i - 1]), ['me', 'reply', 'card', 'me', 'reply']);
+    const inSight = () => reply.evaluate(n => { const r = n.getBoundingClientRect(), v = document.querySelector('#chat-scroll').getBoundingClientRect(); return r.top >= v.top && r.bottom <= v.bottom; });
+    assert.equal(await inSight(), true, 'the answer can be read without scrolling');
     // 2. 「先放下」 the lane that does not come back: the others finish, the survey goes on
     await lane(ANGLES[2].title).locator('.rn-headrow').hover();
     await shot('2-先放下', 300);
@@ -110,6 +142,8 @@ async function main() {
     await page.locator('.rn-why', { hasText: '湿滑地面没有公开的测法' }).waitFor();
     assert.equal(await card.evaluate(n => n._same), true, 'redraws keep the same card');
     assert.equal(await card.count(), 1);
+    assert.deepEqual((await order()).filter((x, i, a) => x !== a[i - 1]).slice(0, 5), ['me', 'reply', 'me', 'reply', 'card'], 'over, it goes down to where it ended');
+    assert.ok(await page.evaluate(() => window._slid.some(id => id?.startsWith('run:'))), 'and it slides there');
     await shot('5-做好了', 2500);
     await page.locator('.rn-why:not(:disabled)').first().click();
     assert.equal(await lane('读论文').getAttribute('class').then(c => /is-open/.test(c)), true, 'a cited reason opens the lane it came from');

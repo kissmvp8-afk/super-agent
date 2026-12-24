@@ -7,8 +7,9 @@
 | 用户遇到的事 | 在哪里改 |
 | --- | --- |
 | 研究目标被误引为文献实测 | [field-papers.js](../../../desktop/src/field-papers.js) 的 `checkMeasurements` 按原文或网页核对量值、单位与条件，过滤已标记撤稿的来源。测试 `field-papers.test.js`。 |
+| 判断里的数字和出处对不上 | 只改那一处，不整份重写（2026-12-24 实机测试后，用户选定）：[measurement-fix.js](../../../desktop/src/measurement-fix.js) 的 `settle` 拿 `measurementIssues` 列出的每一处，打开被引论文的全文找这个数（平时只存摘录，摘录里没有不等于原文没有），把找到的原句交给「精读」那位 AI 只改这一句。改好的句子要再过一遍核对，抄的原句要真在全文里，记在材料的 `checked`；打不开、查不到或改完仍对不上，就在数字后面标「待核实」，不再调用 AI，并照旧交给用户决定。卡片写「补查「…」的原文」「重写「…」这一处」。测试 `measurement-fix.test.js`。 |
 | 怎样比较选题、保留反查依据 | [research-framing.js](../../../desktop/src/research-framing.js) 的 `validateFraming` 支持 PICO、SPIDER、SPICE、PCC 和工程构题。通过 `survey:framing-options/update` 读取字段、保存 FINER 五维、Miles 七类空白与跨词反查，也可登记草稿或跳过理由。状态在当前文稿的 `framing`。研究负责人判断值不值得做时随 FIELD_JSON 一并起草（`FRAMING_PROMPT`、`fromAI`）：跨词反查只保留本次调研实际执行过的检索式，齐全记为完成，否则留草稿；AI 起草的带 `by`，人保存过的不会被覆盖。 |
-| 选题有没有价值、会不会撞车 | [topic-value.js](../../../desktop/src/topic-value.js)（2026-12-22）：研究负责人随 FIELD_JSON 交 `value`，新颖性、重要性、可行性、被抢先风险各 1～5 分，出处须是本次读过的材料（`parseValue`，无出处的高分按 3 分记）；新颖性要列最相近工作。点评方按审稿人口径唱反调并打分（`CRITIC_VALUE_PROMPT`、`criticValue`）。[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `fieldReview` 先取 OpenAlex 逐年发文数作参考（`fieldTrend`），再用「拟新增的贡献」不限年份查一次，由另一家 AI 逐篇判断撞车（`collisionCandidates/collisionPrompt/parseCollision`）。`gate` 汇总：任一项低于 3 分、两家差 2 分以上、撞车判为已做过、空白都没出处或漏交评分，`Documents.fieldFirst` 不自动往下，卡片不替用户推荐继续（`pending-cards.js`）。结果在 `field.value/criticValue/collision/trend/valueGate` 和领域现状报告「选题价值评估」一节。测试 `topic-value.test.js`。 |
+| 选题有没有价值、会不会撞车 | [topic-value.js](../../../desktop/src/topic-value.js)（2026-12-22）：研究负责人随 FIELD_JSON 交 `value`，新颖性、重要性、可行性、被抢先风险各 1～5 分，出处须是本次读过的材料（`parseValue`，无出处的高分按 3 分记）；新颖性要列最相近工作。点评方按审稿人口径唱反调并打分（`CRITIC_VALUE_PROMPT`、`criticValue`）。[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `fieldReview` 先取 OpenAlex 逐年发文数作参考（`fieldTrend`），再用「拟新增的贡献」不限年份查一次，由另一家 AI 逐篇判断撞车（`collisionCandidates/collisionPrompt/parseCollision`）。点评和撞车检查这家没做成（报错、超时、没给明确结论）就换别家补上，始终避开做主判断的那家，都不行才交给用户（[provider-relay.js](../../../desktop/src/provider-relay.js) 的 `reviewWithRelay`，2026-12-24，测试 `test/critic-stand-in.test.js`）。`gate` 汇总：任一项低于 3 分、两家差 2 分以上、撞车判为已做过、空白都没出处或漏交评分，`Documents.fieldFirst` 不自动往下，卡片不替用户推荐继续（`pending-cards.js`）。结果在 `field.value/criticValue/collision/trend/valueGate` 和领域现状报告「选题价值评估」一节。测试 `topic-value.test.js`。 |
 | 怎样重建检索与纳排过程 | [Documents.fieldFirst](../../../desktop/src/documents.js) 逐次持久化查询、成功或失败、缓存命中、筛选理由和各批次去重数。`survey:export-prisma-s` 导出同名 JSON 与 Markdown。库内总命中取自数据库响应，与本次取回条数分列。旧项目缺少历史或来源未返回总数时，导出保留为未知。 |
 | 如何配置学术库与核验文献 | [AcademicProviderRegistry](../../../desktop/src/survey-providers.js) 按[十家数据源规格](../../../desktop/src/data/academic-apis-spec.json)调度。`academic-keys:status/set/remove` 经系统钥匙串管理凭据，`survey:verify-source` 查 DOI、ISSN 或撤稿记录。WoS、Scopus、IEEE 需自备 Key，NCBI 和 Semantic Scholar 可匿名检索。收录与撤稿结论标明库名，没有肯定证据时保留未知。 |
 | 哪些论文先读、哪些值得深究，研究假设怎样传到下一层 | [research-reading.js](../../../desktop/src/research-reading.js) 的 `screen/readInPasses` 记录第一遍取舍与可选 5C，经 `field-papers.studyInPasses` 精读，第三遍只重构关键材料。`field.method` 由 [research-method.js](../../../desktop/src/research-method.js) 的 `survey` 校验逐字摘录、来源与关系，再由 `floor-actions.researchNotebook` 与调研交接包传递。测试 `research-method.test.js`、`research-guidance.test.js`。 |
@@ -33,7 +34,7 @@
 从仓库根目录运行调研回归：
 
 ```sh
-node --test desktop/test/survey-topic-needs.test.js desktop/test/field-papers.test.js desktop/test/research-literature.test.js desktop/test/deep-research.test.js desktop/test/scholar-guard.test.js
+node --test desktop/test/survey-topic-needs.test.js desktop/test/field-papers.test.js desktop/test/research-literature.test.js desktop/test/deep-research.test.js desktop/test/scholar-guard.test.js desktop/test/measurement-fix.test.js
 node --test desktop/test/research-guidance.test.js desktop/test/ai-web-search.test.js
 node --test desktop/test/research-design-gates.test.js desktop/test/survey-providers.test.js
 ```
@@ -45,6 +46,8 @@ node --test desktop/test/research-design-gates.test.js desktop/test/survey-provi
 **白板上的并行检索**　[ai-web-search.js](../../../desktop/src/ai-web-search.js) 汇报每个检索引擎的开始、交回与失败。[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `webSearchUpdate` 经 [Documents.fieldFirst](../../../desktop/src/documents.js) 保存每家最近一次的 `field.searchTeam`，交回线索数在核验与合并前统计。测试见 [ai-web-search.test.js](../../../desktop/test/ai-web-search.test.js)。
 
 **按角度分几路**（2026-12-23，用户选定）　检索计划的 `angles`（[research-guidance.js](../../../desktop/src/research-guidance.js)）写 3～5 个角度，[ai-web-search.js](../../../desktop/src/ai-web-search.js) 的 `search` 一个角度交给一位 AI 同时查，每路最多搜 `SEARCHES` 次，到上限交已查实的部分；六成交回后，剩下的再等 `LAGGARD` 就放下。没有角度时每家查整个问题。报告初稿由强模型直接写。
+
+**Gemini 搜索被拒**（2026-12-24 实测）　Orca 装的 `orca-status` 钩子对每个工具都回 `ask`，agy 在 `-p` 下没人能点，就拒掉搜索、整轮取消。`permissions.allow` 不收 `custom(...)` 这种写法，改权限没用。[agy-hooks.js](../../../desktop/src/agy-hooks.js) 只在这次运行的文件夹里关掉这一个钩子（写 `.agents/hooks.json`，跑完删；写代码的运行不碰），全局设置不改；别的钩子照旧。被拒时卡片写明原因。测试见 [agy-hooks.test.js](../../../desktop/test/agy-hooks.test.js)。
 
 **实时子步骤与判断依据**　[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `fieldReview` 沿 `find/read/judge/followup/collision/gate` 上报 `live`（子步、依据、轨迹），经 [Documents.fieldFirst](../../../desktop/src/documents.js)（`compactFieldLive`）写入 `field.live` 并由 [floor-steps.js](../../../desktop/src/floor-steps.js) 的 `fieldLines`（及完成后 `fieldDoneSummary`）透传。测试见 [live-ai-progress.test.js](../../../desktop/test/live-ai-progress.test.js)。
 

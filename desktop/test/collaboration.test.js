@@ -75,3 +75,21 @@ test('a failed single-provider seat stays missing and does not fake a result', a
   assert.equal(swarm.view.branches[0].status, 'failed');
   assert.equal(task({}, { done: true, collaboration: { review: { status: 'running' } } }).state, 'doing');
 });
+
+test('the search figure follows the survey: waiting, checking, reading, judging, over; nothing runs once it stopped', () => {
+  const team = [{ name: 'a', status: 'returned' }, { name: 'b', status: 'working' }], back = [team[0], { name: 'b', status: 'failed' }];
+  const of = (field, more = {}) => collaboration({ template: 'survey', state: 'active' }, { id: 's', text: '调研', document: { template: 'survey', status: 'running', field, ...more } }, {});
+  const at = (field, more) => { const { status, stage } = of(field, more).gather; return [status, stage]; };
+  assert.deepEqual(at({ status: 'running', stage: 'find', searchTeam: team }), ['waiting', 'find']);
+  assert.deepEqual(at({ status: 'running', stage: 'find', searchTeam: back }), ['working', 'find']);
+  assert.deepEqual(at({ status: 'running', stage: 'read', searchTeam: team, read: 3, total: 12 }), ['working', 'read']);
+  assert.deepEqual(at({ status: 'running', stage: 'judge', searchTeam: back }), ['working', 'judge']);
+  assert.deepEqual(at({ status: 'asked', searchTeam: back }), ['wait', null]);
+  assert.deepEqual(at({ status: 'done', searchTeam: back }), ['done', null]);
+  assert.deepEqual(at({ status: 'failed', stage: 'judge', searchTeam: back }), ['failed', 'judge']);
+  // stopped by you, or the app was closed in the middle: the branch that was out is not shown at work
+  const stopped = of(undefined, { status: 'idle', fieldStopped: { status: 'running', stage: 'find', searchTeam: team } });
+  assert.deepEqual([stopped.gather.status, stopped.search[1].status], ['cancelled', 'cancelled']);
+  assert.equal(of({ status: 'running', stage: 'find', searchTeam: team }, { status: 'idle' }).search[1].status, 'cancelled');
+  assert.equal(of({ status: 'running', stage: 'find' }).gather, undefined);
+});

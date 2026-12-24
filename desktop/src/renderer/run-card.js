@@ -4,6 +4,7 @@
 //
 //   RunCard.show(key, run, ctx) -> 卡片元素。同一个 key 一直是同一个元素，只补上新长出来的部分；第一次见到时已经在跑或做完的，直接画好不放动画
 //   RunCard.slot(key)           重画聊天室时占个位置；RunCard.place(host, old, put) 由 AnswerView.swap 调，把卡片原样挪过去
+//   RunCard.at(key, run, said)  它在聊天里排在什么时间（规则见 standsAt）；做完或停下就是那一刻
 //   RunCard.folded(run, saidAt, pinned) 做完以后你又说了别的：折成一行；点开过的（pinned）不再自动折
 //
 // run（run-lanes.js 给，电脑和手机同一份）：{ title, sub, question, state: 'plan'|'run'|'write'|'done'|'stopped'|'failed', words?, startedAt, endedAt?,
@@ -48,12 +49,29 @@
   const oneLine = run => [run.title, (run.lanes || []).length + ' 路', run.sources ? run.sources + ' ' + (run.unit === '来源' ? '个来源' : run.unit) : '',
     run.endedAt && run.startedAt ? secs(run.endedAt - run.startedAt) : ''].filter(Boolean).join(' · ');
   const folded = (run, saidAt, pinned) => Boolean(run && run.state === 'done' && !pinned && run.endedAt && saidAt > run.endedAt);
+  // 在跑的卡片排在聊天的哪里（2026-12-24：以前一直排在最后，新回复落在它上面，像没人理）。没人说话时它在最后；你开口，或有人主动来找你说话，
+  // 从那一句起都排在它下面，它留在原地。said：[{ at, asked?, who: 'me' | 'reply' | 'note' }]，
+  // at 是记下来的时间（你的话和回答一起记），asked 是你真正说的时间；note 是过程话，不会把它留在上面；
+  // since：这一程从什么时候算起（停下又接着做，从接着做算起）。开工前你说的话，开工后才回的第一句仍算开工前的，排在它上面
+  function standsAt(run, said, since = run.startedAt) {
+    const list = said.filter(m => m.at > 0).sort((a, b) => a.at - b.at || (a.seq || 0) - (b.seq || 0)), before = list.filter(m => m.at <= since && m.who !== 'note');
+    let owed = before.at(-1)?.who === 'me', end = since;
+    for (const m of list) {
+      if (m.at > since && m.who !== 'note') {
+        const mine = m.who === 'me', early = mine && m.asked <= since;   // said before it began, written down after
+        if (!early && (mine || !owed)) return Math.min(Math.max(since, end + .5), m.at - .25);
+        owed = early;
+      }
+      end = Math.max(end, m.at);
+    }
+    return end + 1;
+  }
   // what is in sight of a lane's steps, and how many are not
   function visible(lane) {
     const steps = Array.isArray(lane.steps) ? lane.steps : [], hide = Math.max(0, steps.length - SHOWN);
     return { earlier: hide + (Number(lane.earlier) || 0), steps: steps.slice(hide) };
   }
-  if (typeof document === 'undefined') return { secs, short, chipOf, oneLine, folded, visible, over, ICON };
+  if (typeof document === 'undefined') return { secs, short, chipOf, oneLine, folded, visible, over, standsAt, ICON };
 
   // ---- 画
   const live = new Map();
@@ -275,5 +293,12 @@
     }
     if (live.size > 40) for (const [k, c] of live) if (!c.el.isConnected) { clearInterval(c.timer); live.delete(k); }
   }
-  return { show, slot, place, secs, short, chipOf, oneLine, folded, visible, over };
+  // when the room should count it from: a card seen standing still and going on again starts over at the end of the talk
+  const seen = new Map();   // key -> { over, since }
+  function at(key, run, said) {
+    const was = seen.get(key), now = over(run), since = was?.over && !now ? Date.now() : was?.since || run.startedAt;
+    seen.set(key, { over: now, since });
+    return now ? run.endedAt : standsAt(run, said, since);
+  }
+  return { show, slot, place, at, secs, short, chipOf, oneLine, folded, visible, over, standsAt };
 });

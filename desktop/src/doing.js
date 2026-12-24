@@ -124,10 +124,12 @@ function reporter(report, { now = Date.now, gap = GAP, draftGap = DRAFT_GAP } = 
 function track(report, fn, { signal = null } = {}) {
   const r = reporter(report);
   r.signal = signal;
+  r.since = Date.now();
   return store.run(r, async () => { try { return await fn(); } finally { r.end(); } });
 }
 const current = () => store.getStore() || null;
 const signal = () => current()?.signal || null;
+const since = () => current()?.since || null;   // when the person said what is being answered: their words are written down only with the answer (room-log.js)
 const say = words => current()?.say(words);
 const who = (name, r = null) => current()?.who(name, r);
 
@@ -158,4 +160,4 @@ function watchRun(id) {
   };
 }
 
-module.exports = { track, current, signal, say, who, watchRun, reporter, fromTool, fromLine, GAP, DRAFT_GAP };
+module.exports = { track, current, signal, since, say, who, watchRun, reporter, fromTool, fromLine, GAP, DRAFT_GAP };

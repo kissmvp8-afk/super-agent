@@ -1671,12 +1671,34 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const { searchPlan, linkCheck, found, platformResult, aiTried, notes, watched, openReviewCritiques } = gathered;
       if (resumed) onStage({ found: found.found, down: found.down, ...(resumed.shown || {}) });
       const queries = [...searchPlan.queries], counterQueries = [...searchPlan.counterQueries];
+      const originalTexts = new Map();   // 核对数字时打开过的全文，重评时不再下载
       const history = [];
       let read = notes.filter(n => n.depth !== '未读到').length;
       const lead = offices.job('research');
       const leadName = providerLabel(lead?.provider);
       const criticId = researchCritic(lead?.provider);
-      const criticName = criticId ? providerLabel(criticId) : '';
+      // 点评和撞车检查要和主判断分开：这家没做成就换别家，都不行才交给用户 (provider-relay.js reviewWithRelay)
+      let reviewer = criticId;   // whoever managed it last is asked first next time
+      const independent = async ({ prompt, step, name, read, onRelay }) => {
+        const own = lead?.provider ? [lead.provider] : [];
+        const cfg = relay({ exclude: own, level: costs.fastLevels(settings.dispatchMode).review });
+        const done = await require('./provider-relay').reviewWithRelay({ first: reviewer, exclude: own, candidates: cfg.candidates, allow: cfg.allow, signal,
+          ask: async (pid, out) => {
+            const model = cfg.modelFor(pid);
+            const ran = await runAI(pid, prompt, { mode: 'plan', stage: 'check', exclude: out, excludeProviders: out, request: s.request,
+              activity: { folder: s.folder, request: s.request, step, name },
+              model, secret: secretOf(pid), signal, purpose: path.basename(s.folder) + ' · ' + name });
+            const by = ran?.actualProvider || pid;
+            try { return { by, model: ran?.actualModel || ran?.model || model || '', answer: read(ran?.output || ran?.tail || '') }; }
+            catch (error) { throw Object.assign(error, { actualProvider: by }); }
+          },
+          onRelay: info => {
+            (s.relays ??= []).push({ step: name, ...info, at: Date.now() });
+            onRelay(providerLabel(info.from), providerLabel(info.to));
+          } });
+        if (done.value) reviewer = done.value.by;
+        return done;
+      };
       const judgeTrail = [
         { id: 'trend', label: '查方向近年发文趋势', state: 'todo' },
         { id: 'assess', label: '主判断与四维价值评估', state: 'todo' },
@@ -1755,7 +1777,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const roundTag = history.length > 1 ? '（第 ' + history.length + ' 轮重评）' : '';
         const aBasis = assessEvidenceBasis();
         upsertJudge('assess', '主判断与四维价值评估', { state: 'doing', basis: aBasis, ...(leadName ? { who: leadName } : {}) });
-        if (history.length > 1) upsertJudge('critic', '独立点评唱反调与复核', { state: 'todo', basis: undefined, ...(criticName ? { who: criticName } : {}) });
+        if (history.length > 1) upsertJudge('critic', '独立点评唱反调与复核', { state: 'todo', basis: undefined, ...(reviewer ? { who: providerLabel(reviewer) } : {}) });
         emitJudge('judge', { step: '主判断与四维价值评估' + roundTag, basis: aBasis, who: leadName, extra: { followupPhase: false } });
         const trail = '\n已执行的查证与结果（不要重复要求同一查询）：' + JSON.stringify(history);
         const prompt = fp.verdictPrompt(s.goal, notes, deep?.text || '', { platformResult, openReviewCritiques, projectContext, trend }) + trail;
@@ -1776,18 +1798,20 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           const sc = formatValueScores(j.value);
           return '初判「' + vWord + '」' + (sc ? '（' + sc + '）' : '') + (j.value?.contribution ? '；拟新增贡献：' + String(j.value.contribution).slice(0, 60) : '');
         };
-        let issue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
+        const issue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
         if (issue) {
-          const issueCount = Math.max(1, String(issue).split(/[；;。\n]/).filter(x => x.trim()).length);
-          const mBasis = '依据：有 ' + issueCount + ' 处数值/条件待对照原文校准（' + String(issue).slice(0, 90) + '）';
+          // 只改对不上的那一处（measurement-fix.js）：先补查那篇原文，查不到标「待核实」，不整份重写
           upsertJudge('assess', '主判断与四维价值评估', { state: 'done', basis: assessSummary(judged), ...(leadName ? { who: leadName } : {}) });
-          upsertJudge('measure', '核对实测数字与条件', { state: 'doing', basis: mBasis, ...(leadName ? { who: leadName } : {}) }, 'assess');
-          emitJudge('judge', { step: '核对实测数字与条件', basis: mBasis, who: leadName });
-          judged = fp.parseVerdict(await offices.call(lead, prompt + '\n上一版的问题：' + issue
-            + '。实测数字与条件只能按出处写；没有测过的写成待验证，不删掉已经有依据的局部结论。', s.folder, s.request, '核对领域判断', signal, 'plan'), material);
-          issue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
-          if (issue) judged = { ...judged, measurementIssue: issue, reason: judged.reason + '（核对提示：' + issue + '）' };
-          upsertJudge('measure', '核对实测数字与条件', { state: 'done', basis: issue ? '仍有数值/条件待人工复核' : '已按原文完成实测数字与条件校准', ...(leadName ? { who: leadName } : {}) }, 'assess');
+          const step = (label, basis, state = 'doing') => {
+            const who = providerLabel(runner?.provider);
+            upsertJudge('measure', label, { state, basis, ...(who ? { who } : {}) }, 'assess');
+            if (state === 'doing') emitJudge('judge', { step: label, basis, who });
+          };
+          const fixed = await require('./measurement-fix').settle({ judged, notes, items: platformResult.items, goal: s.goal, papers: watched, texts: originalTexts, signal,
+            read: url => require('./public-document').readOfficial(url, 0, true, signal), ai: prompt => light(prompt, '改对不上的数字'), onStep: step });
+          judged = fixed.judged;
+          if (fixed.unverified.length) judged = { ...judged, measurementIssue: fixed.unverified.join('、') + ' 待核实', reason: judged.reason + '（' + fixed.unverified.map(v => '「' + v + '」').join('、') + '在原文里没核对上，待核实）' };
+          step('核对实测数字与条件', fixed.summary, 'done');
         }
         // 价值打分是放行的前提：漏了或格式不对就请研究负责人补一次，仍没有就交给用户
         if (!judged.value) {
@@ -1804,24 +1828,29 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         upsertJudge('assess', '主判断与四维价值评估', { state: 'done', basis: assessSummary(judged), ...(leadName ? { who: leadName } : {}) });
         let critic = null;
         if (criticId) {
-          const cBasis = '依据：由 ' + criticName + ' 独立核查引用出处、反例与开源替代，并另行四维打分';
-          upsertJudge('critic', '独立点评唱反调与复核', { state: 'doing', basis: cBasis, who: criticName });
-          emitJudge('judge', { step: '独立点评唱反调与复核', basis: cBasis, who: criticName });
-          const levels = costs.fastLevels(settings.dispatchMode);
-          const plannedModel = providers.modelFor(criticId, levels.review);
-          const out = await runAI(criticId, fp.critiquePrompt(s.goal, notes, judged, { platformResult }) + trail,
-            { mode: 'plan', stage: 'check', exclude: lead?.provider ? [lead.provider] : [], request: s.request,
-              activity: { folder: s.folder, request: s.request, step: 'field-critic', name: '点评领域现状' },
-              model: plannedModel, secret: secretOf(criticId), signal,
-              purpose: path.basename(s.folder) + ' · 点评领域现状' }).catch(error => { if (signal.aborted) throw error; return null; });
-          critic = out ? { by: out.actualProvider || criticId, model: out.actualModel || out.model || plannedModel || '', ...fp.parseCritique(out.output || out.tail || '') } : null;
+          const asked = providerLabel(reviewer);
+          const cBasis = '依据：由 ' + asked + ' 独立核查引用出处、反例与开源替代，并另行四维打分';
+          upsertJudge('critic', '独立点评唱反调与复核', { state: 'doing', basis: cBasis, who: asked });
+          emitJudge('judge', { step: '独立点评唱反调与复核', basis: cBasis, who: asked });
+          const { value: got } = await independent({ prompt: fp.critiquePrompt(s.goal, notes, judged, { platformResult }) + trail, step: 'field-critic', name: '点评领域现状',
+            read: text => {
+              const answer = fp.parseCritique(text);
+              if (typeof answer.agree === 'boolean') return answer;
+              throw Error('点评没有给出明确结论');
+            },
+            onRelay: (from, to) => {
+              const basis = from + ' 没能给出点评，换 ' + to + ' 补审（仍与主判断分开）';
+              upsertJudge('critic', '独立点评唱反调与复核', { state: 'doing', basis, who: to });
+              emitJudge('judge', { step: '独立点评唱反调与复核', basis, who: to });
+            } });
+          critic = got ? { by: got.by, model: got.model, ...got.answer } : null;
           const actualCritic = providerLabel(critic?.by || criticId);
           const cScores = formatValueScores(critic?.value);
           const stance = critic?.agree === true ? '同意主判' : critic?.agree === false ? '提出异议' : '未明确表态';
           const cDone = critic
             ? actualCritic + '：' + stance + (cScores ? '（' + cScores + '）' : '')
               + (critic.missingQueries?.length ? '；指出缺口：' + critic.missingQueries.slice(0, 2).join('、') : critic.note ? '；' + String(critic.note).slice(0, 70) : '')
-            : '未能取得独立点评，将交给用户决定';
+            : '能用的 AI 都没能给出独立点评，将交给用户决定';
           upsertJudge('critic', '独立点评唱反调与复核', { state: 'done', basis: cDone, who: actualCritic });
         } else {
           upsertJudge('critic', '独立点评唱反调与复核', { state: 'done', basis: '当前仅连接一家 AI，未做独立点评' });
@@ -1916,18 +1945,25 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
             indexes: Object.fromEntries(searchPlan.indexes.filter(id => indexes[id]).map(id => [id, indexes[id]])) });
           const candidates = topicValue.collisionCandidates(hits.papers, judged.value, notes);
           if (candidates.length) {
-            const colJudgeName = providerLabel(criticId || lead?.provider);
+            let colJudgeName = providerLabel(reviewer || lead?.provider);
             const colJudgeBasis = '依据：命中 ' + candidates.length + ' 篇相近候选，由 ' + colJudgeName + ' 逐篇比对是否已做过/重叠/不同';
             upsertJudge('collision', '不限年份撞车检查', { state: 'doing', basis: colJudgeBasis, who: colJudgeName });
             emitJudge('collision', { step: '不限年份撞车检查', basis: colJudgeBasis, who: colJudgeName });
             const prompt = topicValue.collisionPrompt(judged.value.contribution, candidates);
-            const judge = criticId
-              ? (await runAI(criticId, prompt, { mode: 'plan', stage: 'check', exclude: lead?.provider ? [lead.provider] : [], request: s.request,
-                activity: { folder: s.folder, request: s.request, step: 'field-collision', name: '撞车检查' },
-                model: providers.modelFor(criticId, costs.fastLevels(settings.dispatchMode).review), secret: secretOf(criticId), signal,
-                purpose: path.basename(s.folder) + ' · 撞车检查' }))?.output || ''
-              : await offices.call(lead, prompt, s.folder, s.request, '撞车检查', signal, 'plan');
-            collision = { queries: judged.value.collisionQueries, rows: topicValue.parseCollision(judge, candidates), by: criticId || lead.provider };
+            const read = text => topicValue.parseCollision(text, candidates);
+            let rows, by = lead?.provider;
+            if (criticId) {
+              const { value: got, error } = await independent({ prompt, step: 'field-collision', name: '撞车检查', read,
+                onRelay: (from, to) => {
+                  const basis = from + ' 没能做完比对，换 ' + to + ' 接着比（仍与主判断分开）';
+                  upsertJudge('collision', '不限年份撞车检查', { state: 'doing', basis, who: to });
+                  emitJudge('collision', { step: '不限年份撞车检查', basis, who: to });
+                } });
+              if (!got) throw error;
+              ({ by, answer: rows } = got);
+              colJudgeName = providerLabel(by);
+            } else rows = read(await offices.call(lead, prompt, s.folder, s.request, '撞车检查', signal, 'plan'));
+            collision = { queries: judged.value.collisionQueries, rows, by };
             const sameN = collision.rows.filter(r => r.relation === 'same').length;
             const ovN = collision.rows.filter(r => r.relation === 'overlap').length;
             upsertJudge('collision', '不限年份撞车检查', {

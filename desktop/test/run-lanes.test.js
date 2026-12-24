@@ -38,6 +38,17 @@ test('reading, then judging: finished lanes keep one line each, and what is unkn
   assert.equal(judging.state, 'write');
   assert.equal(lane(judging, 'read').endedAt, T + 60e3);
   assert.equal(judging.answer, undefined, 'no conclusion before there is one');
+  assert.equal(judging.words, '在判断值不值得做');
+  const measure = state => ({ step: '重写「94.5%」这一处', trail: [{ id: 'measure', label: '重写「94.5%」这一处', state }] });
+  const fixing = state => survey(doc({ ...base, stages: { ...base.stages, judge: T + 60e3 }, status: 'running', stage: 'judge', live: measure(state) }, more)).words;
+  assert.equal(fixing('doing'), '在重写「94.5%」这一处', 'the card says which figure is being put right');
+  assert.equal(fixing('done'), '在判断值不值得做');
+});
+
+test('an AI search that failed says why', () => {
+  const run = error => survey(doc({ status: 'running', stage: 'judge', stages: { find: T, judge: T + 9e3 }, searchTeam: [{ provider: 'antigravity', status: 'failed', startedAt: T, elapsed: 9000, ...(error ? { error } : {}) }] }, { prismaSearch: [event('openalex', 2)] }));
+  assert.equal(lane(run('Antigravity 的额度用完了'), 'ai:antigravity').end, '没搜成：Antigravity 的额度用完了。用别的几路的结果');
+  assert.equal(lane(run(), 'ai:antigravity').end, '没搜成。用别的几路的结果');
 });
 
 test('done: the verdict and its reasons; a reason is tied to the reading only when it cites it', () => {
@@ -150,4 +161,17 @@ test('research: every round that tried several plans or seeds keeps its card, th
   assert.deepEqual([fork.state, fork.answer.title, fork.lanes[1].end], ['done', '采用「加惩罚」', '没做完：显存不够']);
   assert.deepEqual([seeds.state, ...seeds.lanes.map(l => l.state)], ['run', 'done', 'busy', 'wait']);
   assert.deepEqual(research({ rounds: [{ fork: { children: [{}, {}] } }] }), [], 'a round from before this was kept');
+});
+
+test('where a running card stands: last while nobody talks, above whatever is said to or by you since', () => {
+  const run = { startedAt: 1000, state: 'run' }, me = at => ({ at, who: 'me' }), reply = at => ({ at, who: 'reply' }), note = at => ({ at, who: 'note' });
+  const above = (said, since) => { const at = RunCard.standsAt(run, said, since); return said.filter(m => m.at < at).map(m => m.at).sort((a, b) => a - b); };
+  assert.deepEqual(above([me(900), reply(950)]), [900, 950]);
+  assert.deepEqual(above([me(900), reply(1200), note(1300)]), [900, 1200, 1300], 'the answer to what started it, and the notes on the way');
+  assert.deepEqual(above([me(900), reply(1200), note(1300), me(2000), reply(2100), note(2200)]), [900, 1200, 1300], 'a question and its answer go below');
+  assert.deepEqual(above([{ at: 1200, asked: 900, seq: 1, who: 'me' }, { at: 1200, seq: 2, who: 'reply' }, reply(1500)]), [1200, 1200], 'said before it began, written down with the answer');
+  assert.deepEqual(above([me(900), reply(950), reply(1500)]), [900, 950], 'someone comes to tell you something');
+  assert.deepEqual(above([me(900), reply(1200), reply(1500)]), [900, 1200]);
+  assert.deepEqual(above([reply(2100), me(1001)]), [], 'in any order');
+  assert.deepEqual(above([me(900), me(2000), reply(2100), me(5000), reply(5200)], 5100), [900, 2000, 2100, 5000, 5200], 'stopped and gone on with: from there on');
 });
