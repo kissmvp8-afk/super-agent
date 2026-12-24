@@ -10,6 +10,7 @@
 //                                steps 是 floor-steps.js 算好的那份清单；room：{ id, text, view?, document?, research?, activity?, tokens?, startedAt?, endedAt?, summary?, planning? }
 //   card(template, room, steps(), on) -> [run]    一条需求的卡，旧的在前：几路同时做时是并行卡，其余时候是一步一行的
 const { INDEX_NAMES } = require('./field-papers');
+const { unreadWords } = require('./public-document');
 const { aiLabel } = require('./swarm-view');
 const fork = require('./research-fork');
 const { primaryMetric } = require('./research-report');
@@ -70,9 +71,9 @@ function survey(d) {
   if (stages.read) {
     const busy = live && f.stage === 'read', notes = (Array.isArray(d.prismaScreening) ? d.prismaScreening : []).filter(mine).filter(n => n.depth && n.depth !== '未读到');
     const steps = notes.map((n, i) => ({ id: 'p' + i, icon: 'read', text: clip(n.title || n.source, 64), state: 'done' }));
-    const read = f.read || 0;
+    const read = f.read || 0, unread = unreadWords(f.unread);
     if (busy) steps.push({ id: 'now', icon: 'read', text: '在读原文，读完 ' + read + (f.total ? ' / ' + f.total : '') + ' 篇', state: 'now' });
-    lanes.push({ id: 'read', title: '读论文', state: state('read'), startedAt: stages.read, ...(busy ? {} : { endedAt: stages.judge || endedAt || Date.now(), end: '读了 ' + read + ' 篇' + (f.fulltext ? '，' + f.fulltext + ' 篇是全文' : '') }), steps });
+    lanes.push({ id: 'read', title: '读论文', state: state('read'), startedAt: stages.read, ...(busy ? {} : { endedAt: stages.judge || endedAt || Date.now(), end: '读了 ' + read + ' 篇' + (f.fulltext ? '，' + f.fulltext + ' 篇是全文' : '') + (unread ? '。没读到原文的：' + unread : '') }), steps });
   }
   if (lanes.length < 2 && !(live && !judging)) return null;
   const refs = text => (/\[\d+\]/.test(text) && lanes.some(l => l.id === 'read') ? { lane: 'read' } : {});

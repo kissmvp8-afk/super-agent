@@ -1465,7 +1465,10 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const readFile = path.join(dataDir, 'documents', s.request + '-已读论文.json');
       const paperKey = p => require('./research-evidence').sourceKey(p.link || p.title);
       let earlier = {};
-      try { earlier = JSON.parse(fs.readFileSync(readFile, 'utf8')) || {}; } catch { /* nothing read yet */ }
+      try {
+        // a paper whose PDF could not be read for want of a reader (older versions needed Poppler installed) is read again
+        earlier = Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(readFile, 'utf8')) || {}).filter(([, n]) => !n.pdfToolMissing && n.unread !== 'tool'));
+      } catch { /* nothing read yet */ }
       const studyOnce = async (papers, { target = null, ...extra }) => {
         const reuse = papers.filter(p => earlier[paperKey(p)]).map(p => earlier[paperKey(p)]);
         const fresh = papers.filter(p => !earlier[paperKey(p)]);
@@ -2038,7 +2041,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         reading: notes.map(n => ({ title: n.title, link: n.link, depth: n.depth, ...(n.reading ? { reading: n.reading } : {}) })),
         papers: notes.length, read,
         fulltext: notes.filter(n => n.depth === '全文').length, found: found.found,
-        ...(notes.some(n => n.pdfToolMissing) ? { pdfToolMissing: true } : {}),
+        ...(notes.some(n => n.unread) ? { unread: require('./public-document').unreadCounts(notes) } : {}),
         down: found.down, downDetails: found.downDetails || [], repos, quality,
       };
     },
@@ -2978,7 +2981,14 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     if (!chosenPath) return { canceled: true };
     const saved = require('./floor-materials').importMaterial(folder, chosenPath);
     send('floors:changed', { folder });
-    return { canceled: false, ...saved };
+    // a PDF nobody can read is said at once, not found out when the floor has nothing to go on
+    let note = '';
+    if (/\.pdf$/i.test(saved.name)) {
+      const { pdfText, UNREAD } = require('./public-document');
+      const why = await pdfText(fs.readFileSync(path.join(folder, ...saved.relPath.split('/')))).then(text => (text ? '' : 'scan'), error => error.unread || 'broken');
+      if (why) note = '「' + saved.name + '」' + UNREAD[why] + (why === 'tool' ? '' : '。换一份能选中文字的，或把要点写在说明里');
+    }
+    return { canceled: false, ...saved, ...(note ? { note } : {}) };
   }));
   const req = request => { id(request); return request; };
   function pivotRequest(folder, request) {
