@@ -86,7 +86,7 @@ async function main() {
     await page.evaluate(() => window.superAgent.sendCoordinator('/research 四足机器人在湿滑地面怎么刹得更短'));
 
     // the board is open on the figure before the branches come back, and nothing is clicked from here on
-    await page.locator('.rn-lane').nth(2).waitFor({ timeout: 40000 });
+    await (async () => { for (let i = 0; i < 130; i++) { if (await page.evaluate(async () => (await window.superAgent.listFloors()).floors.some(f => f.rooms.some(r => r.run?.lanes.length >= 3)))) return; await page.waitForTimeout(300); } throw Error('the lanes never came'); })();
     await page.locator('#board-fab').click();
     await page.locator('#board-team').click();
     const at = state => page.locator('.sw-node[role=button][data-state=' + state + ']');

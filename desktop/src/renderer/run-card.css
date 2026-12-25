@@ -13,7 +13,6 @@
 .rn-spin circle { stroke: var(--line); }
 .rn-later-ring { animation: none; } .rn-later-ring circle { stroke: var(--off); stroke-dasharray: 2.2 2.5; }
 
-#project-hub .hub-msg.room-run { width: min(100%, 686px); max-width: none; }
 /* 整张卡和折起来的一行，两边各自把高度让出来 */
 .rn-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--motion-slow) var(--ease), opacity var(--motion-base) var(--ease); }
 .rn-box { min-height: 0; overflow: hidden; padding: 0 var(--sp-2); }
@@ -151,6 +150,10 @@
 .rn-card :is(.rn-act, .rn-full):active { scale: .96; }
 
 [data-state=stopped] :is(.rn-spin, .rn-shine .rn-w), [data-state=failed] :is(.rn-spin, .rn-shine .rn-w) { animation-play-state: paused; }
+/* out of sight or folded (run-card.js rest): nothing turns, shines or breathes */
+.rn-card.is-still :is(.rn-spin, .rn-shine .rn-w, .rn-chip i) { animation: none; }
+/* out of sight the browser leaves it alone too; its height is held by run-card.js nap */
+.rn-card.is-away { content-visibility: auto; }
 @keyframes rn-grow { from { grid-template-rows: 0fr; opacity: 0; } }
 @keyframes rn-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes rn-shine { from { background-position: 100% 0; } to { background-position: -60% 0; } }

@@ -56,7 +56,7 @@ async function main() {
   const app = { appState: async () => state, listProjects: async () => [{ folder: PAPER, name: '湿地刹车', current: true, items: [], brief: brief() }], listRequests: async () => [], briefFor: () => brief(),
     boardFor: async () => ({ name: '湿地刹车', floors: kind === 'one' ? [{ ...brief().floors[0], steps: ONE }] : [], asked: [] }), asks: () => [], folderFor: async id => (id === projectId(PAPER) ? PAPER : null), ownsRequest: async (folder, id) => folder === PAPER && ['s1', 's2', 'b1'].includes(id),
     haltRequest: async (...a) => { log.push(['stop', ...a]); on = { running: false, held: true }; }, goOnRequest: async (...a) => { log.push(['go', ...a]); on = { running: true }; }, dropLane: async (...a) => { log.push(['drop', ...a]); },
-    guideIdea: async () => (kind === 'one' ? { reply: '正在判断。', body: '正在判断值不值得做，还差独立点评。\n:::steps 调研进度 floor=f1 request=s2\n判断值不值得做 | 在做\n:::', choices: [], links: [] } : { reply: '好。', choices: [], links: [] }) };
+    guideIdea: async ({ text } = {}) => (/查到哪了/.test(JSON.stringify(text ?? '')) && kind !== 'one' ? { reply: '正在做。', body: '正在做。\n:::steps 进展 floor=f1 request=' + brief().floors[0].rooms[0].id + '\n:::', choices: [], links: [] } : kind === 'one' ? { reply: '正在判断。', body: '正在判断值不值得做，还差独立点评。\n:::steps 调研进度 floor=f1 request=s2\n判断值不值得做 | 在做\n:::', choices: [], links: [] } : { reply: '好。', choices: [], links: [] }) };
   const link = new PhoneLink({ dataDir: dir, actions: app, interfaces: { lo: [{ family: 'IPv4', internal: false, address: '127.0.0.1' }] } });
   await link.start(0, '127.0.0.1');
   const browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
@@ -68,29 +68,31 @@ async function main() {
       page.on('pageerror', e => errors.push(e.message));
       page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
       const snap = async name => { if (shots) { await page.waitForTimeout(1500); await page.screenshot({ path: path.join(shots, name + '-' + scheme + '.png') }); } };
-      const card = page.locator('.rn-card'), show = async next => { kind = next; link.notify('requests', 'x'); await card.getByText(runLanes.of(kind, DATA[kind], on).at(-1).title, { exact: true }).waitFor(); };
+      // no card of its own accord (2026-12-25): only in an answer, put there by the AI that answers
+      const card = page.locator('.rn-card:not(.is-folded)').last(), send = async words => { await page.fill('#ask', words); await page.tap('#send'); };
+      const show = async next => { kind = next; link.notify('requests', 'x'); await page.waitForTimeout(400); const n = await page.locator('.rn-card').count(); await send('刹车那个查到哪了');
+        await page.waitForFunction(k => document.querySelectorAll('.rn-card').length === k, n + 1); await card.getByText(runLanes.of(kind, DATA[kind], on).at(-1).title, { exact: true }).waitFor(); };
       await page.goto(link.pairing().url);
-      await card.waitFor();
+      await page.waitForTimeout(800); assert.equal(await page.locator('.rn-card').count(), 0, 'no card of its own accord');
+      await send('刹车那个查到哪了'); await card.waitFor();
       const drop = card.getByRole('button', { name: '先放下' });
       assert.equal(await drop.evaluate(b => getComputedStyle(b).opacity), '1', 'a finger does not hover: it is in sight');
       await snap('手机-1-调研');
       await drop.tap();
       for (let i = 0; i < 40 && !log.length; i++) await page.waitForTimeout(50);
       assert.deepEqual(log.shift(), ['drop', 's1', 'ai:a', PAPER]);
-      // (2026-12-24) asked while it runs: the question and the answer go below the card, in sight; stopped, the card slides down to where it stopped
+      // asked something else while it runs: the question and the answer go below, in sight; stopped, the card in the answer says so and nothing else comes up
       await page.fill('#ask', '查得怎么样'); await page.tap('#send');
       await page.getByText('好。', { exact: true }).waitFor(); await page.waitForTimeout(900);
-      const order = () => page.locator('#chat').evaluate(n => [...n.children].filter(c => c.classList.contains('turn')).map(c => (c.classList.contains('run-turn') ? 'card' : c.querySelector('.me') ? 'me' : 'ai')));
-      assert.deepEqual(await order(), ['card', 'me', 'ai']);
+      const order = () => page.locator('#chat').evaluate(n => [...n.children].filter(c => c.classList.contains('turn')).map(c => (c.querySelector('.me') ? 'me' : 'ai')));
+      assert.deepEqual(await order(), ['me', 'ai', 'me', 'ai']);
       assert.ok(await page.getByText('好。', { exact: true }).evaluate(n => { const r = n.getBoundingClientRect(), v = document.querySelector('#chat-view').getBoundingClientRect(); return r.top >= v.top && r.bottom <= v.bottom; }), 'the answer is in sight');
       await snap('手机-1b-问一句');
-      await page.evaluate(() => { window._slid = 0; const was = Element.prototype.animate; Element.prototype.animate = function (f, o) { if (this.classList.contains('run-turn')) window._slid += 1; return was.call(this, f, o); }; });
       const was = DATA.survey.document;
       DATA.survey.document = { ...was, field: undefined, fieldStopped: { ...was.field, status: 'stopped', endedAt: Date.now() } };
       link.notify('requests', 'x');
       await page.locator('.rn-card[data-state=stopped]').waitFor(); await page.waitForTimeout(700);
-      assert.deepEqual(await order(), ['me', 'ai', 'card']);
-      assert.ok(await page.evaluate(() => window._slid) > 0, 'it slides there');
+      assert.deepEqual(await order(), ['me', 'ai', 'me', 'ai']);
       DATA.survey.document = was;
       await show('build'); await snap('手机-2-开发');
       await card.getByRole('button', { name: '停下' }).tap();
@@ -102,7 +104,7 @@ async function main() {
       assert.deepEqual(log.shift(), ['go', 'b1', PAPER]);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out sideways');
       const clock = await page.evaluate(async () => {   // the clock jumps from second to second: nothing fades on it (2026-12-24)
-        const b = document.querySelector('.rn-num b'), seen = { ticks: 0, moving: 0 };
+        const b = [...document.querySelectorAll('.rn-card:not(.is-folded)')].at(-1).querySelector('.rn-num b'), seen = { ticks: 0, moving: 0 };
         const watch = new MutationObserver(() => { seen.ticks++; seen.moving += b.getAnimations().length; });
         watch.observe(b, { childList: true });
         await new Promise(done => setTimeout(done, 2300)); watch.disconnect(); return seen;
@@ -112,27 +114,46 @@ async function main() {
       on = { running: false }; await show('research'); await card.getByText('采用「加打滑惩罚」').waitFor(); await snap('手机-4-实验');
       // something said after it: one line, opened again by a tap
       await page.fill('#ask', '知道了'); await page.tap('#send');
-      await page.locator('.rn-card.is-folded').waitFor();
+      await page.locator('.rn-card').last().and(page.locator('.is-folded')).waitFor();
       await page.getByText('好。', { exact: true }).last().waitFor(); await snap('手机-5-折起');
-      await page.locator('.rn-one').tap();
-      await page.locator('.rn-card:not(.is-folded)').waitFor();
-      // one step after another: a card too; asked how it goes, the report is that card and the one before folds: one task, one card open
+      await page.locator('.rn-one').last().tap();
+      await page.locator('.rn-card').last().and(page.locator(':not(.is-folded)')).waitFor();
+      // one step after another: a card too, in the report when asked how it goes, and only there
       kind = 'one'; on = { running: true }; link.notify('requests', 'x');
-      await card.getByText('一步接一步').waitFor(); await snap('手机-6-单线');
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.fill('#ask', '现在到哪了'); await page.tap('#send');
       const report = page.locator('.an-b-steps .rn-card');
       await report.locator('.rn-score').first().waitFor();
-      await page.locator('.run-turn .rn-card.is-folded', { hasText: '一步接一步' }).waitFor({ state: 'attached' });
       assert.equal(await card.filter({ hasText: '一步接一步' }).and(page.locator('.rn-card:not(.is-folded)')).count(), 1, 'one task, one card open');
       const why = report.locator('.rn-tap', { hasText: '四维评分' });
       await why.tap();
       assert.equal(await why.getAttribute('aria-expanded'), 'true');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out sideways');
       await snap('手机-7-问进度');
-      await report.getByRole('button', { name: '停下' }).tap();
+      await report.last().getByRole('button', { name: '停下' }).tap();
       for (let i = 0; i < 40 && !log.length; i++) await page.waitForTimeout(50);
       assert.deepEqual(log.shift(), ['stop', 's2', PAPER]);
+      // (2026-12-25) many at once: only the ones in sight move; what comes in for the others is there when you get to them
+      await page.evaluate(() => {
+        const box = document.createElement('div'); box.id = 'many'; box.style.cssText = 'position:fixed;inset:0;overflow:auto;z-index:99;background:#fff'; document.body.append(box);
+        window._many = (n, text, state = 'run', isFolded = false) => window.RunCard.show('many' + n, { request: 'many' + n, title: '调研', question: '第 ' + n + ' 件', state, startedAt: Date.now(), ...(state === 'done' ? { endedAt: Date.now() } : {}), sources: 1,
+          lanes: [{ id: 'a', title: '读论文', state: state === 'done' ? 'done' : 'busy', startedAt: Date.now(), steps: [{ id: 's', icon: 'read', text, state: 'now' }] }] }, { isFolded });
+        for (let n = 0; n < 8; n++) box.append(window._many(n, '旧的'));
+      });
+      const nth = n => page.locator('#many .rn-card').nth(n), moving = n => nth(n).evaluate(c => c.querySelector('.rn-step').checkVisibility({ contentVisibilityAuto: true }) && c.getAnimations({ subtree: true }).filter(a => a.effect.getComputedTiming().iterations === Infinity).length || 0);
+      await page.locator('#many .rn-card.is-away').last().waitFor({ state: 'attached' });
+      assert.ok(await moving(0) > 0); assert.equal(await moving(7), 0, 'out of sight it stands still');
+      const tall = () => page.locator('#many').evaluate(b => b.scrollHeight), before = await tall();
+      await page.evaluate(() => { for (let n = 0; n < 8; n++) window._many(n, '新的'); });
+      assert.equal(await nth(0).locator('.rn-step .rn-tx').textContent(), '新的'); assert.equal(await nth(7).locator('.rn-step .rn-tx').textContent(), '旧的', 'not drawn while nobody sees it');
+      await nth(7).evaluate(c => c.scrollIntoView());
+      await page.waitForFunction(() => document.querySelectorAll('#many .rn-card')[7].querySelector('.rn-step .rn-tx').textContent === '新的');
+      assert.ok(await moving(7) > 0); assert.equal(await moving(0), 0);
+      assert.equal(await tall(), before, 'the room does not change its height under you');
+      await page.evaluate(() => window._many(0, '完了', 'done'));
+      assert.equal(await nth(0).getAttribute('data-state'), 'done', 'how it ended is never late');
+      await page.evaluate(() => window._many(7, '新的', 'run', true)); assert.equal(await moving(7), 0, 'folded: still');
+      await page.evaluate(() => document.getElementById('many').remove());
       assert.deepEqual(errors, []);
       await page.context().close();
     }

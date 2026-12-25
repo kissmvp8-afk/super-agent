@@ -1444,14 +1444,17 @@ read answer
     assert.equal(new Set(hub.messages.find(m => m.id === setupMessage).suggestions.map(s => s.requestId)).size, 2);
     // the app asks gh who is signed in on its own schedule; that is no model call (it landed in between on CI, 2026-12-22)
     const modelCalls = () => fs.readFileSync(plannerLog, 'utf8').split('\n').filter(l => !l.startsWith('gh argv:')).join('\n');
-    const beforeStatus = modelCalls();
+    // how it goes is answered by the AI: it decides what to say and whether to show the card (2026-12-25)
+    const beforeAsking = modelCalls();
     const statusReply = await page.evaluate(() => window.superAgent.sendCoordinator('请问目前项目的进度怎么样？'));
     assert.equal(statusReply.reply.kind, 'answer');
+    assert.notEqual(modelCalls(), beforeAsking, 'the AI answers how it goes');
+    const beforeStatus = modelCalls();
     // An explicitly unrelated new request needs no classification call.
     const statusFeature = '另外采集附近气温';
     const featureReply = await page.evaluate(text => window.superAgent.sendCoordinator(text), statusFeature);
     assert.ok(featureReply.created, 'a plain new request is written down');
-    assert.equal(modelCalls(), beforeStatus, 'neither the status question nor the new request calls a model');
+    assert.equal(modelCalls(), beforeStatus, 'the new request calls no model');
     assert.equal((await page.evaluate(() => window.superAgent.listRequests())).filter(r => r.text === statusFeature).length, 1);
     // The offline model has no route verdict. The same message id powers both clients' buttons.
     const ask = await page.evaluate(() => window.superAgent.sendCoordinator('附近温度也用颜色区分'));

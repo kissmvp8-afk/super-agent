@@ -238,7 +238,8 @@ function pastLane(past) {
 }
 function serial(template, got, room, on = {}) {
   const kind = WORK[template] ? template : 'build', list = got?.steps || [];
-  if (!list.length || (!on.running && !room.done && list.every(s => s.state === 'todo'))) return null;   // nothing has begun
+  const broken = room.research?.status === 'stopped' || Boolean(on.held && (room.research || room.document));   // stopped in its first step
+  if (!list.length || (!on.running && !room.done && !broken && list.every(s => s.state === 'todo'))) return null;   // nothing has begun
   const mods = kind === 'build' && Array.isArray(room.view?.modules) ? room.view.modules : [], paper = room.document?.paper;
   const seen = new Set();
   const lanes = list.map(st => {
@@ -285,7 +286,7 @@ function card(template, room, steps, on = {}) {
   // several ways at once is still that card; what comes after it, one step at a time, is a card of its own and the one before folds
   if (last && (last.state !== 'done' || !WORK[template] || template === 'build' || settled || (template === 'writing' && room.done))) return runs;
   const next = serial(template, steps(), room, on);
-  return next ? [...runs.map(r => ({ ...r, past: true })), { ...next, ...(last ? { from: last.endedAt } : {}) }] : runs;
+  return next ? [...runs.map(r => ({ ...r, past: true })), next] : runs;
 }
 
 const one = run => (run ? [run] : []);

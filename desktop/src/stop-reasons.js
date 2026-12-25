@@ -8,6 +8,7 @@
 //   make(deps).text(folder, { floor }) -> 给提示词用的一段；没有停着的活时是空字符串
 //   make(deps).told(folder) -> Map(需求编号 -> 给人看的几行)，待你处理的卡片拿它当「看完整内容」
 const templates = require('./templates');
+const { lookingUp } = require('./research-evidence');
 
 const ONE = 3600, ALL = 9000;
 const cut = (t, n) => { const s = String(t ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
@@ -77,6 +78,7 @@ function researchFacts(s, tickets = []) {
   if (s.ask?.words) out.push((s.ask.kind === 'stuck' ? '停下的原因（账上原话）：' : '在等用户决定：') + cut(s.ask.words, 1500));
   if (s.ask?.kind === 'roadmap') out.push(...gateFacts(s));
   if (s.waitingSlot) out.push('在排队等机器空出来');
+  if (lookingUp(s)) out.push('在等补查的资料送到，到了会自己接着做。要查的：' + list(s.evidenceReview.questions).slice(0, 8).map(q => cut(q.text, 160)).join('；'));
   if (r) out.push('停在哪一步：第 ' + r.n + ' 轮「' + cut(r.title, 80) + '」');
   const problems = [...list(r?.problems), ...list(r?.review?.problems)].filter(x => typeof x === 'string');
   if (problems.length) out.push('检查指出的问题：' + [...new Set(problems)].slice(0, 6).map(x => cut(x, 240)).join('；'));
@@ -116,7 +118,7 @@ function make({ requests, floorOf, live, held = () => false, documentOf, researc
     const own = held(r.id) ? ['用户自己叫停的，说「继续」就接着做'] : [];
     let lines = [];
     if (doc) { if (own.length || doc.error || doc.waitingForTicket || doc.deep?.status === 'waiting' || doc.field?.status === 'asked') lines = documentFacts(doc, tickets); }
-    else if (lab) { if (own.length || lab.ask || lab.waitingSlot) lines = researchFacts(lab, tickets); }
+    else if (lab) { if (own.length || lab.ask || lab.waitingSlot || lookingUp(lab)) lines = researchFacts(lab, tickets); }
     else if (r.attention?.failed || trouble?.type === 'module') lines = moduleFacts(await workOf(folder, r.id));
     // an outline that did not get written is on nobody's ledger but trouble-desk's
     if (!lines.length && trouble) lines = ['停下的原因：' + cut([trouble.head, trouble.note].filter(Boolean).join('。'), 600)];

@@ -4999,8 +4999,8 @@ function registerActions() {
     const routeOpts = { tier: turnRoute.tier, preferFast: turnRoute.tier !== 'deep', vision: turnRoute.vision };
     // something has stopped: 「卡在哪了」 is answered by the AI that is shown why, not by counting requests
     const stopped = await stopReasons.text(project.folder).catch(() => '');
-    const job = !attachmentKey && !stopped && coordinator.statusQueryScope(cleanText) === 'project' ? null
-      : coordinatorJobFor(project.folder, [], routeOpts);
+    // 「进度怎么样」 too: the AI that answers decides what to show (2026-12-25); without one, heuristicTriage counts what the records say
+    const job = coordinatorJobFor(project.folder, [], routeOpts);
     // Standing in for Gemini (not connected, or its quota nearly used up): said once per project and reason while the app runs.
     if (job && job.switched && standInTold.get(project.folder) !== job.switched) {
       standInTold.set(project.folder, job.switched);

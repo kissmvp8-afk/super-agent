@@ -762,7 +762,7 @@ class ProjectStore {
       const stateWord = st => ({ done: '已完成', doing: '在做', wait: '等用户', stuck: '卡住', todo: '未开始' }[st] || st);
       const rankFloor = f => (f.steps.steps.some(s => ['doing', 'wait', 'stuck'].includes(s.state)) ? 0 : f.state === 'done' ? 2 : 1);
       const sorted = [...activeFloors].sort((a, b) => rankFloor(a) - rankFloor(b)).slice(0, 8);
-      const floorLines = sorted.map(f => {
+      const floorLines = sorted.flatMap(f => {
         const list = f.steps.steps;
         const id = oneLine(f.id || '', 80);
         const req = oneLine(f.steps.request || '', 80);
@@ -789,9 +789,12 @@ class ProjectStore {
         }
         const extraDoing = list.filter(s => s !== cur && s.state === 'doing').length;
         if (extraDoing) parts.push(`另有 ${extraDoing} 步并行进行中`);
-        return `- ${tag ? tag + ' ' : ''}${name}：${parts.join(' | ')}`;
+        // the other tasks of this floor that go on next to it: each has a card of its own
+        const beside = (f.rooms || []).filter(r => r.id && r.id !== f.steps.request && (r.running || r.fetching || r.retrying)).slice(0, 4)
+          .map(r => `- [floor=${id} request=${oneLine(r.id, 80)}] ${name}里同时在做「${oneLine(r.text, 40)}」：${oneLine(r.words || '在做', 60)}`);
+        return [`- ${tag ? tag + ' ' : ''}${name}：${parts.join(' | ')}`, ...beside];
       });
-      floorLines.push('提示：用 :::steps 汇报某层进度时，标题行请写 `:::steps <标题> floor=<楼层id> request=<任务id>`（照上面对应楼层的 floor 和 request 填写；无 request 时只写 floor），卡片会自动实时更新。');
+      floorLines.push('提示：某层的真实进度可以画成一张过程卡，放不放由你判断。用 :::steps 汇报某层进度时，标题行请写 `:::steps <标题> floor=<楼层id> request=<任务id>`（照上面对应楼层的 floor 和 request 填写；无 request 时只写 floor），卡片会自动实时更新。');
       sections.push('【各楼层当前步骤与实时判断】\n' + floorLines.join('\n'));
     }
 

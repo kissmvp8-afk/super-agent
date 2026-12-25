@@ -291,42 +291,24 @@
   let chat = store.get('assistant', []);
   let thinking = false;
   let launch = null;   // where the words you are sending are on screen, until the next drawing of the chat flies them up (sendFlight)
-  // 并行过程卡 (renderer/run-card.js): what is being done several ways at once, in any project. Going on: at the end of the chat, until
-  // something is said: that and its answer go below it (RunCard.at); over:
-  // where it ended, folded once you have said something after it, gone after a day.
+  // 过程卡 (renderer/run-card.js): only in an answer, when the AI that answers thinks it helps (roles/answers.md). Over: folded once you have
+  // said something after it.
   const runPinned = new Map();
   // m: the answer it is drawn in, when an answer reports it (:::steps); one task has one card open, the newest (the same as on the computer)
   function runActions(run, key, p, floor, m = null) {
     const said = Math.max(0, ...chat.filter(x => x.role === 'me').map(x => window.TalkBreak.timeOf(x) || 0)), when = m ? window.TalkBreak.timeOf(m) : 0;
     const pin = runPinned.get(key), act = (what, body) => api(what, { project: p.id, request: run.request, ...body }).then(refresh, error => toast(error.message));
     if (m && window.RunCard.told(run.request, m.id, when)) setTimeout(() => { drawChat(); window.AnswerView.refresh(); });
-    const newest = window.RunCard.newest(run.request), over = window.RunCard.over(run);
-    const stale = m ? newest !== m.id || (over && run.endedAt > when) : run.past || (newest !== null && !over);   // it ended after this was said: the end of it stands on its own
-    return { isFolded: pin === undefined ? Boolean(stale) || (said > when && window.RunCard.folded(run, said)) : !pin,
+    const stale = Boolean(m) && window.RunCard.newest(run.request) !== m.id;
+    return { isFolded: pin === undefined ? stale || (said > when && window.RunCard.folded(run, said)) : !pin,
       fold: yes => { runPinned.set(key, !yes); drawChat(); window.AnswerView.refresh(); }, stop: () => act('run-stop'), go: () => act('run-go'), drop: lane => act('run-drop', { lane }),
       ask: () => { ask.value = '接着「' + p.name + '」刚才的' + run.title + '，'; grow(); ask.focus(); }, read: () => openBoardAt(p.id, floor),
-      near: () => { const v = $('chat-view'); return !m && v.scrollHeight - v.scrollTop - v.clientHeight < 160; }, follow: () => { const v = $('chat-view'); v.scrollTop = v.scrollHeight; } };
-  }
-  function runCards() {
-    const out = [];
-    const talk = chat.map(m => ({ at: window.TalkBreak.timeOf(m), who: m.role === 'me' ? 'me' : 'reply' }));
-    for (const p of projects) for (const f of p.brief?.floors || []) for (const r of f.rooms || []) {
-      const run = r.run, over = run && window.RunCard.over(run);
-      if (!run || (over && Date.now() - run.endedAt > 24 * 3600e3)) continue;
-      if (run.waits) continue;   // 等你的 is in 「等你」, not said twice
-      const key = 'run:' + run.key;
-      window.RunCard.show(key, { ...run, sub: p.name + ' · ' + run.sub }, runActions(run, key, p, f.id));
-      const box = el('div', 'turn run-turn');
-      box.dataset.id = key;
-      box.append(window.RunCard.slot(key));
-      out.push({ at: window.RunCard.at(key, run, talk), box });
-    }
-    return out.sort((a, b) => a.at - b.at || 0);
+      near: () => { const v = $('chat-view'); return v.scrollHeight - v.scrollTop - v.clientHeight < 160; }, follow: () => { const v = $('chat-view'); v.scrollTop = v.scrollHeight; } };
   }
   const drawnTurns = new Map();   // turn id -> its node, so a redraw keeps what is already on the page (and its pictures still)
   function saveChat() { chat = chat.slice(-40); store.set('assistant', chat); }
   function drawChat() {
-    const cards = runCards(), on = chat.length > 0 || thinking || cards.length > 0;
+    const on = chat.length > 0 || thinking;
     $('chat-empty').hidden = on;
     const hour = new Date().getHours();
     $('hello').textContent = hour < 5 ? '夜深了' : hour < 11 ? '早上好' : hour < 13 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
@@ -335,7 +317,6 @@
     const nodes = [];
     const keep = new Set();
     for (const m of chat) {
-      while (cards.length && cards[0].at < (window.TalkBreak.timeOf(m) || 0)) nodes.push(cards.shift().box);
       const at = opens(m);
       if (at) { const t = document.createElement('div'); t.innerHTML = window.TalkBreak.html(at); nodes.push(...t.childNodes); }
       const key = m.id + '|' + (m.choices || []).length + '|' + Boolean(m.founded);
@@ -346,7 +327,6 @@
     }
     for (const k of [...drawnTurns.keys()]) if (!keep.has(k)) drawnTurns.delete(k);
     let doingNode = null;
-    nodes.push(...cards.map(c => c.box));
     if (thinking) { doingNode = doingTurn(); nodes.push(doingNode); }
     const list = $('chat'), view = $('chat-view');
     const before = list.childElementCount, oldTop = view.scrollTop, atEnd = view.scrollHeight - oldTop - view.clientHeight < 160;

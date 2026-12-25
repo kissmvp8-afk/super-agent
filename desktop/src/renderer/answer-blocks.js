@@ -337,6 +337,7 @@
         const fn = tools.view.ctx.floorSteps;
         if (typeof fn !== 'function') return null;
         const data = explicit ? fn({ floor: block.attrs.floor || null, request: block.attrs.request || null }) : fn(null);
+        if (data?.run && explicit) return data;
         if (!data || !Array.isArray(data.steps) || !data.steps.length) return null;
         if (bound || /进度|步骤/.test(title)) return data;
         const names = data.steps.map(s => base(s?.name)).filter(Boolean);
@@ -349,7 +350,7 @@
           bound = true;
           run = data.run;
           if (run) ctx = tools.view.ctx.runCard?.(run, key) || {};
-          else run = window.RunCard.plan(title, data.steps.map(s => { const at = s.name.indexOf(' · '); return { name: at < 0 ? s.name : s.name.slice(0, at), state: LIVE[s.state] || 'wait', note: at < 0 ? s.live?.step || '' : s.name.slice(at + 3) }; }));
+          else run = window.RunCard.plan(title, data.steps.map(s => { const at = s.name.indexOf(' · '); return { name: at < 0 ? s.name : s.name.slice(0, at), state: LIVE[s.state] || 'wait', note: at < 0 ? s.live?.step || '' : s.name.slice(at + 3) }; }), '还没开始');
         } else if (host.firstChild && bound) return;   // it was the real one: a moment without it changes nothing
         else run = window.RunCard.plan(title, written.map(it => { const [name, s = '', note = ''] = cells(it.text), st = state(s); return { name, state: st, note, tag: /^(做完|完成|在做|正在做|没开始|等你|卡住)?$/.test(s.trim()) ? '' : s }; }));
         const node = window.RunCard.show(key, run, ctx);

@@ -2232,13 +2232,6 @@
       const f = (floorsData.floors || []).find(x => x.id === t.floor);
       if (f) out.push({ at: t.at || 0, key: 'bs:' + t.id, floor: f, backstage: t });
     }
-    // 分几路同时做的活：一张并行过程卡（run-card.js）。在跑时跟在最后，有人说话了就留在那句话上面，新回复总在它下面看得见
-    const talk = [...roomRecords().filter(m => m.to === null).map(m => ({ at: window.TalkBreak.timeOf(m), asked: m.askedAt, seq: m.seq, who: m.role === 'user' ? 'me' : 'reply' })),
-      ...out.map(e => ({ at: e.at, asked: e.said?.askedAt, seq: e.seq, floor: e.floor.id, who: e.said?.role === 'user' ? 'me' : e.ticket || e.joint || e.said?.report ? 'reply' : e.said ? 'floor' : 'note' }))];
-    for (const f of floorsData.floors || []) {
-      const said = talk.map(m => (m.who === 'floor' ? { ...m, who: m.floor === f.id ? 'note' : 'reply' } : m));   // its own floor's words on the way are part of the work
-      for (const r of f.rooms || []) for (const run of [...(r.ranBefore || []), ...(r.run ? [r.run] : [])]) out.push({ at: window.RunCard.at('run:' + run.key, run, said), key: 'run:' + run.key, floor: f, run });
-    }
     return out;
   }
   // var: renderProjectHub may run before this line on start-up
@@ -2402,7 +2395,7 @@
     const busy = (f.steps?.steps || []).filter(st => st.state === 'doing').length;
     head.append(back, who, el('span', 'room-side-note', sv ? '蜂群 ' + sv.active + ' / ' + sv.limit + ' 路在跑' : busy ? busy + ' 步在做' : ''));
     const list = el('div', 'room-side-list');
-    const mine = roomFloorEntries().filter(e => e.floor && e.floor.id === f.id && !e.run).sort((a, b) => (a.at || 0) - (b.at || 0) || (a.seq || 0) - (b.seq || 0));
+    const mine = roomFloorEntries().filter(e => e.floor && e.floor.id === f.id).sort((a, b) => (a.at || 0) - (b.at || 0) || (a.seq || 0) - (b.seq || 0));
     if (!mine.length) list.append(el('p', 'note', '这一层还没说过话。在下面跟它说，它会在这里回你。'));
     for (const e of mine) list.append(roomFloorNode(e, '@side'));
     const waiting = projectQueue ? [projectQueue.currentEntry(), ...projectQueue.waiting()].filter(x => x && !saidAlready(x.item) && x.item.floor === f.id && x.item.folder === state.project.folder) : [];
@@ -2430,28 +2423,18 @@
     side.hidden = false;
     list.scrollTop = list.scrollHeight;
   }
-  // 并行过程卡：做完以后你又说了别的，它自己折成一行；点开过的不再折
+  // 过程卡（run-card.js）只在回答里：放不放由回答的 AI 判断（roles/answers.md）。做完以后你又说了别的，它自己折成一行；点开过的不再折
   const runPinned = new Map();   // key -> 你点开（true）还是折起（false）的
-  // m: the answer it is drawn in, when an answer reports it (:::steps). One task has one card open: the newest report of it, else its own.
+  // m: the answer it is drawn in (:::steps); none while that answer is still being written. One task has one card open: the newest report of it.
   function runActions(run, key, f, m = null) {
     const id = run.request, pin = runPinned.get(key), when = m ? window.TalkBreak.timeOf(m) : 0;
     const said = Math.max(0, ...[...roomRecords(), ...(projectHub?.messages || [])].filter(x => x.role === 'user').map(x => window.TalkBreak.timeOf(x) || 0));
     if (m && window.RunCard.told(id, m.id, when)) setTimeout(() => { if (state.project) renderProjectHub(); window.AnswerView.refresh(); });   // the one before folds
-    const newest = window.RunCard.newest(id), over = window.RunCard.over(run);
-    const stale = m ? newest !== m.id || (over && run.endedAt > when) : run.past || (newest !== null && !over);   // it ended after this was said: the end of it stands on its own
+    const stale = Boolean(m) && window.RunCard.newest(id) !== m.id;
     const act = async fn => { try { await fn(); await loadFloors(); } catch (error) { showToast(plainError(error)); } };
-    return { isFolded: pin === undefined ? Boolean(stale) || (said > when && window.RunCard.folded(run, said)) : !pin,
+    return { isFolded: pin === undefined ? stale || (said > when && window.RunCard.folded(run, said)) : !pin,
       fold: yes => { runPinned.set(key, !yes); renderProjectHub(); window.AnswerView.refresh(); }, stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
-      ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => !m && nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true) };
-  }
-  function runNode(e) {
-    const f = e.floor, run = e.run;
-    window.RunCard.show(e.key, run, runActions(run, e.key, f));
-    const box = el('div', 'hub-msg floor has-ava room-run'), head = el('div', 'hub-msg-head');
-    box.dataset.id = e.key;
-    head.append(floorTag(f));
-    box.append(sideAvatar(f), head, window.RunCard.slot(e.key));
-    return box;
+      ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true) };
   }
   // 你这句补进了哪一层的哪条任务（main.js landedAt）：点一下打开那条任务
   function landedChip(to) {
@@ -2463,7 +2446,6 @@
   }
   function roomFloorNode(e, spot = '') {
     const f = e.floor;
-    if (e.run) return runNode(e);
     if (e.backstage) return backstageNode(e);
     if (e.said) {
       const m = e.said;
@@ -8132,6 +8114,9 @@
   function liveFloorSteps(ref, fallbackFloorId = null, msgRequest = null) {
     const floors = Array.isArray(floorsData?.floors) ? floorsData.floors : [];
     const hasRef = Boolean(ref && (ref.floor || ref.request));
+    // the request it names, also when its floor is showing the steps of another one that goes on next to it
+    const own = ref?.request && floors.flatMap(x => x?.rooms || []).find(r => r.id === ref.request && r.run);
+    if (own) return { run: own.run };
     let fl = null;
     if (ref?.floor) fl = floors.find(x => x && x.id === ref.floor) || null;
     if (!fl && ref?.request) fl = floors.find(x => x?.steps?.request === ref.request) || null;
@@ -9069,7 +9054,7 @@
           }
           last = plain ? { who, when } : null;
           // what the 总管 or a floor said, and a card waiting on you, can be pinned to the 白板
-          if (node.classList.contains('has-ava') && node.dataset.id && !e.run) {
+          if (node.classList.contains('has-ava') && node.dataset.id) {
             node.append(messageActs(node, () => {
               const q = node.querySelector('.decision-card .question');
               const text = q ? q.textContent : saidIn(node);
