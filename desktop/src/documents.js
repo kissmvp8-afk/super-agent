@@ -9,6 +9,7 @@ const vaultFiles = require('./vault-files');
 const paperWork = require('./paper-work');
 const paper = require('./paper');
 const evidence = require('./research-evidence');
+const { linksIn } = require('./source-link');
 const templates = require('./templates');
 const { splitReport } = require('./floor-mail');
 const { runWithRelay, requireReport } = require('./provider-relay');
@@ -561,7 +562,8 @@ class Documents extends FloorRuns {
   }
   // true: go back to the draft with what came back; false: waiting for the receipt; 'open': nothing more to look up, the point is
   // now 待核实 and the caller carries on with what it has. `point` is the short form a person reads (the question may hold the goal).
-  async supplementSurvey(s, question, point = question, kind = 'gap') {
+  // links: the papers the question names, sent along whole beside it (floor-tickets.js linksOf).
+  async supplementSurvey(s, question, point = question, kind = 'gap', links = []) {
     const same = q => String(q || '').replace(/\s+/g, ' ').trim().toLowerCase();
     if (!this.manager.literature) throw Error('调研层的文献递单入口未连接');
     if (s.surveySearch?.used) {
@@ -575,9 +577,10 @@ class Documents extends FloorRuns {
       this.save(s);
       return 'open';
     }
-    s.surveySearch ??= { question };
+    s.surveySearch ??= { question, ...(links.length ? { links, ...(kind === 'source' ? { linksOnly: true } : {}) } : {}) };
     this.save(s);
-    const ticket = await this.manager.literature(s, { text: s.surveySearch.question, why: '核对调研方向后再交给下一层' });
+    const ticket = await this.manager.literature(s, { text: s.surveySearch.question, why: '核对调研方向后再交给下一层',
+      ...(s.surveySearch.links ? { links: s.surveySearch.links, ...(s.surveySearch.linksOnly ? { linksOnly: true } : {}) } : {}) });
     s.step = 'draft';
     if (ticket.status === 'declined') {
       // The floor's own lookup came back empty (a site it could not read, nothing found). That is a finding, not a dead end:
@@ -596,7 +599,8 @@ class Documents extends FloorRuns {
     }
     s.surveySearch.used = true;
     s.feedback = String(s.surveySearch.question).replace(/[。.\s]+$/, '') + '。请根据已经送达的原文重新比较，并引用回单里的出处。已补查：' + JSON.stringify(s.surveySearchHistory || [])
-      + '。问的几处里还有没查到原文的，写进 evidenceGap，不要当成已证实；不要换个说法重复索要同一份材料。';
+      + '。问的几处里还有没查到原文的，写进 evidenceGap，不要当成已证实；不要换个说法重复索要同一份材料。'
+      + (ticket.unread?.length ? '这几个链接没读到原文，不要当出处：' + ticket.unread.join('、') + '。' : '');
     this.save(s);
     return true;
   }
@@ -629,7 +633,7 @@ class Documents extends FloorRuns {
             s.revise = { draft: baseOf(s.draft), only: [] };
             const got = await this.supplementSurvey(s, '要判断「' + s.goal.slice(0, 160) + '」，需补可打开的对照依据。'
               + (unread ? '当前未读到：' + unread : '目前只引用了项目自己的笔记'),
-              unread ? '没读到原文的出处：' + unread + (checked.missing.length > 3 ? ' 等 ' + checked.missing.length + ' 条' : '') : '只引用了项目自己的笔记，没有可以打开的出处', 'source');
+              unread ? '没读到原文的出处：' + unread + (checked.missing.length > 3 ? ' 等 ' + checked.missing.length + ' 条' : '') : '只引用了项目自己的笔记，没有可以打开的出处', 'source', linksIn(checked.missing.join('\n')));
             if (!got) return;
             if (got !== 'open') continue;
             delete s.revise;
@@ -712,7 +716,8 @@ class Documents extends FloorRuns {
           else {
             try { const d = packageOf(s.template, parsed, { unsourced: true }); s.revise = { draft: baseOf(d), only: named(d, parsed.affected) }; } catch { /* nothing written yet to keep */ }
           }
-          const got = await this.supplementSurvey(s, gap || '为「' + s.goal.slice(0, 200) + '」查清现有方法、可比较的条件和反例', gap || '没有找到可以引用的出处');
+          const got = await this.supplementSurvey(s, gap || '为「' + s.goal.slice(0, 200) + '」查清现有方法、可比较的条件和反例', gap || '没有找到可以引用的出处', 'gap',
+            gap ? linksIn([answer.evidenceGap].flat().concat(answer.note).filter(x => typeof x === 'string').join('\n')) : []);
           if (!got) return;
           if (got !== 'open') continue;
           if (s.step === 'draft' && !(Array.isArray(parsed.options) && parsed.options.length) && !s.openRedraft) {

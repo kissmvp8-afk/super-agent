@@ -1860,9 +1860,12 @@ class Research extends FloorRuns {
       if (!text) return null;
       const why = noteWords(t?.why) || '核对研究依据与文献支持';
       const floor = t?.floor && (!this.manager?.validFloor || this.manager.validFloor(state.folder, t.floor)) ? t.floor : undefined;
-      return { ...(floor ? { floor } : {}), text, why };
+      const links = require('./source-link').linksIn([t.links, t.text, t.why].flat().filter(x => typeof x === 'string').join('\n'));
+      return { ...(floor ? { floor } : {}), text, why, ...(links.length ? { links } : {}) };
     }).filter(Boolean);
     const gap = checksLiterature && evidence.evidenceGap(raw, [raw.notes,raw.conclusion,...(Array.isArray(raw.problems)?raw.problems:[])].filter(Boolean).join('。'));
+    const named = gap ? require('./source-link').linksIn([raw.evidenceGap].flat().filter(x => typeof x === 'string').join('\n')) : [];
+    const gapLinks = named.length ? { links: named } : {};   // the gap itself is shortened; the papers it names are not lost with it
     // A writer may hold its own room's execution lock. Deliver its mail after releasing it.
     if (stepId!=='change') for(const t of proposed.filter(t=>!literature.includes(t))) {
       try { await this.manager?.ticket?.(state.folder,state.request,t); } catch { /* ignore malformed bonus ticket */ }
@@ -1873,7 +1876,7 @@ class Research extends FloorRuns {
     if (prior) {
       const same = q => String(q || '').replace(/\s+/g, ' ').trim().toLowerCase();
       const questions = cleanQuestions(literature);
-      if (gap && !questions.some(q => same(q.text) === same(gap))) questions.push({ text: gap, why: '核对新证据带来的研究问题' });
+      if (gap && !questions.some(q => same(q.text) === same(gap))) questions.push({ text: gap, why: '核对新证据带来的研究问题', ...gapLinks });
       const fresh = questions.filter(q => !prior.questions.some(old => same(old.text) === same(q.text)));
       if (fresh.length) {
         if (prior.questions.length + fresh.length > 8)
@@ -1890,7 +1893,7 @@ class Research extends FloorRuns {
       if (state.rounds.length) state.rounds.at(-1).evidenceDecisions = choices;
     } else if (gap || literature.length) {
       const questions = cleanQuestions(literature);
-      if (!questions.length && gap) questions.push({text:gap,why:'判断当前方向是否值得投入训练'});
+      if (!questions.length && gap) questions.push({text:gap,why:'判断当前方向是否值得投入训练',...gapLinks});
       if (questions.length) {
         state.evidenceReview = {step:stepId,questions,proposal:evidence.proposalSummary(raw)};
         this.save(state);

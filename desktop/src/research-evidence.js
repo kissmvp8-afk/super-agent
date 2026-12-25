@@ -40,7 +40,7 @@ async function surveySources(labels, papers, resolve) {
   const sources = [...unique.values()];
   const texts = {};
   for (const [i, source] of sources.entries()) {
-    const stored = papers.find(p => p.excerpt && sourceKey(p.link) === sourceKey(source));
+    const stored = papers.find(p => p.excerpt && [p.link, p.requested].filter(Boolean).some(x => sourceKey(x) === sourceKey(source)));
     if (stored) texts['S' + (i + 1)] = stored.excerpt;
   }
   const why = {};
