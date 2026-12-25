@@ -66,13 +66,13 @@
 .rr-beads { position: relative; display: inline-flex; width: calc(var(--beads) * 30px); }
 .rr-beads i { box-sizing: border-box; width: 22px; height: 22px; margin: 4px; border: 1.5px solid var(--off); border-radius: 50%; transition: background-color var(--motion-base) var(--ease), border-color var(--motion-base) var(--ease); }
 .rr-beads i.on { background: var(--gold); border-color: var(--gold); }
-.rr-beads:focus-within { border-radius: var(--r-pill); outline: 2px solid var(--focus); outline-offset: 3px; }
+.rr-beads:has(input:focus-visible) { border-radius: var(--r-pill); outline: 2px solid var(--focus); outline-offset: 3px; }
 /* value v sits on the v-th bead, 0 just before the first one (the thumb is 16px wide) */
 .rs-route .rr-beads input[type=range] { position: absolute; top: 0; left: -23px; width: calc(var(--beads) * 30px + 16px); max-width: none; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .rr-beads input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height: 30px; }
 
 .rs-foot { display: flex; align-items: flex-end; gap: 14px; margin-top: 18px; }
-.rs-foot .material-supply { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; box-sizing: border-box; min-height: 44px; padding: 4px 6px 4px 8px; border: 1px solid var(--line); border-radius: 22px; background: var(--bg); transition: border-color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease); }
+.rs-foot .material-supply { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; box-sizing: border-box; min-height: 44px; padding: 4px 6px 4px 8px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg); transition: border-color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease); }
 .rs-foot .material-supply:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
 .rs-foot .material-supply textarea { order: 2; flex: 1 1 200px; width: auto; min-height: 0; max-height: 140px; field-sizing: content; padding: 6px; border: 0; background: none; box-shadow: none; resize: none; }
 .rs-foot .material-files { order: 4; flex-basis: 100%; padding: 0 4px 4px; }
