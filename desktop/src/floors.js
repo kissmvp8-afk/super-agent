@@ -47,7 +47,7 @@ function relay(f, next) {
     createdAt: Date.now(),
   };
 }
-const LIMITS = { name: 30, goal: 300, handoff: 4000, package: 60000 };
+const LIMITS = { name: 30, goal: 300, handoff: 4000, package: 60000, document: 400000 };   // document: a survey's or an article's own text, whatever its length
 
 function clean(text, limit, what, { allowEmpty = false } = {}) {
   if (typeof text !== 'string') throw new FloorError(what + '必须是文字');
@@ -209,7 +209,7 @@ class FloorStore {
     const p = this._project(folder);
     const f = this.floor(folder, id);
     if (typeof pkg === 'string' && !text) { text = pkg; pkg = null; }
-    if (pkg !== null && (typeof pkg !== 'object' || JSON.stringify(pkg).length > LIMITS.package)) throw new FloorError('这一层的交接包太大了');
+    if (pkg !== null && (typeof pkg !== 'object' || JSON.stringify(pkg).length > (['survey', 'writing'].includes(f.template) ? LIMITS.document : LIMITS.package))) throw new FloorError('这一层的交接包太大了');
     f.state = 'done';
     f.package = pkg ? JSON.parse(JSON.stringify(pkg)) : null;
     f.handoff = clean(String(text || '').slice(0, LIMITS.handoff), LIMITS.handoff, '这一层的结论', { allowEmpty: true });
