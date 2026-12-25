@@ -37,6 +37,8 @@ function prompt({ rec, last, log, tried, facts = '' }) {
     last?.tail ? '这一步的 AI 最后交回的内容（多半是格式或内容不合要求）：\n' + clip(last.tail, 5000) : last?.error ? '这一步的 AI 自己报的错：' + clip(last.error, 800) : '',
     tried.length ? '已经试过、没有用的办法（请换一种，不要重复）：\n' + tried.map(t => '- ' + t).join('\n') : '', '',
     '要求：修法要具体到改哪里、怎么写；格式不对就指出哪个字段错、应该是什么样。不能放宽指标门槛、减少种子或训练量来凑结果，不能跳过检查，不能编造数据。',
+    'why 和 fix 只说上面「报错」这一件事。账上记着的别的情况（没读到的网页、连不上的机器、没查到的资料）只是背景，报错里没提到就不要当成原因，也不要叫用户去处理。',
+    rec.extra?.badAnswer ? '这次是 AI 交回的稿子有一处不合要求，跟网络、机器、资料都没有关系，做这一步的 AI 自己就能补好，person 写 false。' : '',
     '只有缺了非要用户本人给的东西（账号、付费、私有资料、要在电脑上装的软件、改变目标的取舍）时 person 才写 true，这时 why 写清需要用户做什么。',
     '只交回：', '<<<MEND_JSON', '{"why":"一句话说原因","how":"十来个字概括这次的办法","fix":"给干活 AI 的具体修法，300 字以内","code":true 或 false（训练失败时，是否要改代码或配置；只要原样再跑一次就写 false）,"person":false}', 'MEND_JSON>>>'].filter(x => x !== '').join('\n');
 }
@@ -83,6 +85,7 @@ class Mender {
     const tried = rec.tried || [];
     let said = null;
     try { said = parse(await this.ask(this.clean(prompt({ rec, last, log, tried, facts })), rec.folder, tried.length + 1)); } catch { /* nobody could look at it: the error itself goes along */ }
+    if (said?.person && rec.extra?.badAnswer) said = null;   // nothing in an unusable answer is the person's to supply
     if (said?.person) return said;
     const nth = tried.filter(t => t !== REWRITE).length + 1;
     const note = [said?.note || '上一次报的错是：' + rec.message.slice(0, 300) + '。请针对它修正，并逐项核对要求的格式再交。',

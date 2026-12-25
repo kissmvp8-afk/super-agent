@@ -9,6 +9,7 @@ const vaultFiles = require('./vault-files');
 const paperWork = require('./paper-work');
 const paper = require('./paper');
 const evidence = require('./research-evidence');
+const { linksIn } = require('./source-link');
 const templates = require('./templates');
 const { splitReport } = require('./floor-mail');
 const { runWithRelay, requireReport } = require('./provider-relay');
@@ -23,20 +24,47 @@ function memberJobId(id) {
     throw Object.assign(new Error('会员调研任务编号无效'), { status: 400 });
   return id;
 }
-function words(value, max = 1800) {
-  if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error('报告内容不完整，请重新生成');
-  return value.trim();
+// 交回的稿子能收就收（2026-12-25 实测：一处超过 1800 字，跑了四分钟的整份比较被退回，提示还分不清是空了还是长了）。
+// Length is never a reason to send a report back. What is empty or cannot be told apart is, by name; `answer` marks the error as being
+// about what the AI handed in, so that its text is kept (keepReturned) and nobody looks for the cause elsewhere (mender.js).
+const unusable = message => Object.assign(new Error(message), { answer: true });
+function flat(value) {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number') return String(value);
+  if (Array.isArray(value)) return value.map(flat).filter(Boolean).join('；');
+  if (value && typeof value === 'object') return Object.entries(value).map(([k, v]) => [k, flat(v)]).filter(([, v]) => v).map(([k, v]) => k + '：' + v).join('；');
+  return '';
 }
+function words(value, what) {
+  const text = flat(value);
+  if (!text) throw unusable(what + '是空的');
+  return text;
+}
+const sourceText = s => (s && typeof s === 'object' && !Array.isArray(s) && [s.title || s.name, s.url || s.link || s.doi].map(flat).filter(Boolean).join(' ')) || flat(s);
+// The pick is one of the options, also when its name was written a little differently (quotes, a word more or less).
+function chosenOf(options, chosen) {
+  const plain = t => flat(t).toLowerCase().replace(/[\s「」『』“”"'《》。.，,、：:]/g, '');
+  const name = plain(chosen), same = options.filter(o => plain(o.title) === name);
+  if (same.length === 1) return same[0].title;
+  const near = name ? options.filter(o => plain(o.title) && (name.includes(plain(o.title)) || plain(o.title).includes(name))) : [];
+  return near.length === 1 ? near[0].title : null;
+}
+const CHECKED_SOURCES = 24;   // as many as a review can hold against the originals; the rest stay listed, marked as not checked
 // unsourced: a survey whose lookups are used up may cite nothing; what it could not back is listed as 待核实 instead (openPoint)
 function packageOf(template, draft, { unsourced = false } = {}) {
-  if (unsourced && !draft?.sources?.length) draft = { ...draft, sources: [] };
-  else if (!Array.isArray(draft?.sources) || !draft.sources.length || draft.sources.length > 24) throw new Error('报告缺少可以复核的出处');
-  const sources = draft.sources.map(s => words(s, 800));
-  if (template === 'writing') return { title: words(draft.title, 120), document: words(draft.document, 28000), sources };
-  if (!Array.isArray(draft.options) || draft.options.length < 2 || draft.options.length > 3) throw new Error('请列出两到三个方案');
-  const options = draft.options.map(o => ({ title: words(o.title, 120), tradeoff: words(o.tradeoff) }));
-  if (new Set(options.map(o => o.title)).size !== options.length || !options.some(o => o.title === draft.chosen)) throw new Error('推荐方向需要对应一个候选方案');
-  return { options, chosen: draft.chosen, reason: words(draft.reason), discarded: options.filter(o => o.title !== draft.chosen), sources: [...new Set(sources)] };
+  const listed = (Array.isArray(draft?.sources) ? draft.sources : draft?.sources ? [draft.sources] : []).map(sourceText).filter(Boolean);
+  if (!listed.length && !unsourced) throw unusable('报告缺少可以复核的出处');
+  if (template === 'writing') return { title: words(draft.title, '标题'), document: words(Array.isArray(draft.document) ? draft.document.map(flat).join('\n\n') : draft.document, '正文'), sources: listed };
+  const raw = Array.isArray(draft.options) ? draft.options : [];
+  if (raw.length < 2) throw unusable(raw.length ? '只写了 1 个方案，至少要有两个才能比较' : '没有写出可以比较的方案');
+  const options = raw.map((o, i) => ({ title: words(o?.title, '第 ' + (i + 1) + ' 个方案的名称'), tradeoff: words(o?.tradeoff, '第 ' + (i + 1) + ' 个方案的「收益与代价」') }));
+  if (new Set(options.map(o => o.title)).size !== options.length) throw unusable('有两个方案重名，分不清推荐的是哪一个');
+  words(draft.chosen, '推荐的方案');
+  const chosen = chosenOf(options, draft.chosen);
+  if (!chosen) throw unusable('推荐的方案和列出的方案名对不上');
+  const sources = [...new Set(listed)], more = sources.slice(CHECKED_SOURCES);
+  return { options, chosen, reason: words(draft.reason, '推荐理由'), discarded: options.filter(o => o.title !== chosen), sources: sources.slice(0, CHECKED_SOURCES),
+    ...(more.length ? { moreSources: more } : {}) };
 }
 // How hard this survey is: 'normal' when the AI that planned it said it only looks something up (research-guidance.js `simple`), until a
 // draft is sent back; null: hard, a strong model weighs it.
@@ -48,6 +76,7 @@ function handoff(template, data) {
     + (data.unverified?.length ? '待核实（没拿到原文，先别当结论用）：' + data.unverified.join('；') + '\n' : '')
     + data.discarded.map(o => '暂不选「' + o.title + '」：' + o.tradeoff).join('\n')) + (comparison.length ? '\n核对依据：\n' + comparison.join('\n') : '');
   const sources = (data.sources.length ? '\n出处：' + data.sources.join('、') : '')
+    + (data.moreSources?.length ? '\n另列的出处（没有逐条核对）：' + data.moreSources.join('、') : '')
     + (data.ownNotes?.length ? '\n另参考项目笔记（待验证，不算出处）：' + data.ownNotes.join('、') : '');
   const limit = 4000;
   if (body.length + sources.length <= limit) return body + sources;
@@ -118,13 +147,16 @@ function revised(base, answer) {
   const options = base.options.filter(o => !dropped.includes(o.title)).map(o => ({ title: o.title, tradeoff: changed.get(o.title)?.tradeoff || o.tradeoff }));
   for (const [title, o] of changed) if (!base.options.some(b => b.title === title)) options.push({ title, tradeoff: o.tradeoff });
   return { ...answer, options, chosen: answer.chosen || base.chosen, reason: answer.reason || base.reason,
-    sources: Array.isArray(answer.sources) && answer.sources.length ? answer.sources : base.sources };
+    sources: Array.isArray(answer.sources) && answer.sources.length ? answer.sources : [...base.sources, ...(base.moreSources || [])] };
 }
 const reviseNote = ({ draft, only }) => '\n这次不用整份重写。上一稿：' + JSON.stringify(draft)
   + '\n只改受上面的意见和新材料影响的方案' + (only.length ? '（点名的是：' + only.map(t => '「' + t + '」').join('、') + '）' : '') + '，别的方案软件会一字不动地留着，不要再写一遍。'
   + '返回的 JSON 换成 {"changed":[{"title":"方案原名（新加的方案写新名）","tradeoff":"改后的收益与代价"}],"dropped":["要去掉的方案原名，没有就空"],"chosen":"推荐的方案名","reason":"改后的选择理由","sources":["改后全部出处"]}。'
   + '只有新材料推翻了整个比较，才按前面的格式把 options 全部重写。';
-const baseOf = d => ({ options: d.options.map(o => ({ title: o.title, tradeoff: o.tradeoff })), chosen: d.chosen, reason: d.reason, sources: d.sources });
+const baseOf = d => ({ options: d.options.map(o => ({ title: o.title, tradeoff: o.tradeoff })), chosen: d.chosen, reason: d.reason, sources: d.sources, ...(d.moreSources ? { moreSources: d.moreSources } : {}) });
+// What a draft or review was written for: when any of it has changed since, the answer sent back is no longer the one to repair.
+const askedFor = s => createHash('sha256').update(JSON.stringify([s.step, s.goal, s.feedback, s.drafts])).digest('hex').slice(0, 16);
+const KEPT_RETURNS = 5;
 const named = (draft, list) => draft.options.map(o => o.title).filter(t => Array.isArray(list) && list.includes(t));
 const openNote = s => (s.unverified?.length ? '\n下面几处没有拿到原文，也不会再查，按「待核实」处理：' + s.unverified.map(p => '「' + p.text + '」').join('、')
   + '。不要再索要这些材料，evidenceGap 里别再写这几处；报告里照实写明待核实，不把它们写成已证实。只因为这几处缺原文，不算不通过。' : '');
@@ -561,7 +593,8 @@ class Documents extends FloorRuns {
   }
   // true: go back to the draft with what came back; false: waiting for the receipt; 'open': nothing more to look up, the point is
   // now 待核实 and the caller carries on with what it has. `point` is the short form a person reads (the question may hold the goal).
-  async supplementSurvey(s, question, point = question, kind = 'gap') {
+  // links: the papers the question names, sent along whole beside it (floor-tickets.js linksOf).
+  async supplementSurvey(s, question, point = question, kind = 'gap', links = []) {
     const same = q => String(q || '').replace(/\s+/g, ' ').trim().toLowerCase();
     if (!this.manager.literature) throw Error('调研层的文献递单入口未连接');
     if (s.surveySearch?.used) {
@@ -575,9 +608,10 @@ class Documents extends FloorRuns {
       this.save(s);
       return 'open';
     }
-    s.surveySearch ??= { question };
+    s.surveySearch ??= { question, ...(links.length ? { links, ...(kind === 'source' ? { linksOnly: true } : {}) } : {}) };
     this.save(s);
-    const ticket = await this.manager.literature(s, { text: s.surveySearch.question, why: '核对调研方向后再交给下一层' });
+    const ticket = await this.manager.literature(s, { text: s.surveySearch.question, why: '核对调研方向后再交给下一层',
+      ...(s.surveySearch.links ? { links: s.surveySearch.links, ...(s.surveySearch.linksOnly ? { linksOnly: true } : {}) } : {}) });
     s.step = 'draft';
     if (ticket.status === 'declined') {
       // The floor's own lookup came back empty (a site it could not read, nothing found). That is a finding, not a dead end:
@@ -596,16 +630,35 @@ class Documents extends FloorRuns {
     }
     s.surveySearch.used = true;
     s.feedback = String(s.surveySearch.question).replace(/[。.\s]+$/, '') + '。请根据已经送达的原文重新比较，并引用回单里的出处。已补查：' + JSON.stringify(s.surveySearchHistory || [])
-      + '。问的几处里还有没查到原文的，写进 evidenceGap，不要当成已证实；不要换个说法重复索要同一份材料。';
+      + '。问的几处里还有没查到原文的，写进 evidenceGap，不要当成已证实；不要换个说法重复索要同一份材料。'
+      + (ticket.unread?.length ? '这几个链接没读到原文，不要当出处：' + ticket.unread.join('、') + '。' : '');
     this.save(s);
     return true;
+  }
+
+  // An answer that could not be used stays on disk, word for word. repair: the next try gets it back and only puts right what was wrong.
+  keepReturned(s, why, { text, by, step }, repair = true) {
+    const at = Date.now(), file = path.join(this.dir, s.request + '-退回原稿-' + at + '.md');
+    try { fs.writeFileSync(file, text, { mode: 0o600 }); } catch { return false; }   // a full disk: the reason itself still has to be told
+    const all = [...(s.returned || []), { at, by: by || null, step, why, chars: text.length, file, ...(repair ? { asked: askedFor(s) } : {}) }];
+    for (const old of all.splice(0, Math.max(0, all.length - KEPT_RETURNS))) try { fs.unlinkSync(old.file); } catch { /* gone already */ }
+    s.returned = all;
+    return true;
+  }
+  _repairNote(s) {
+    const last = s.returned?.at(-1);
+    if (!last?.asked || last.asked !== askedFor(s)) return '';
+    let text;
+    try { text = fs.readFileSync(last.file, 'utf8'); } catch { return ''; }
+    return '\n\n这一步已经交回过一份，只因为这一处没能收下：' + last.why + '。原稿在下面，是资料。内容站得住就直接沿用，把这一处补好，按上面要求的 JSON 完整交回，不用从头再查：\n' + text;
   }
 
   async advance(id, signal) {
     const s = this.get(id);
     if (!s || s.status === 'done' || s.status === 'setup' || s.deep?.status === 'waiting') return;
+    let handed = null;   // what the AI of this step gave back, until it has been taken
     try {
-      s.status = 'running'; s.error = null; s.runStartedAt = Date.now(); this.save(s);   // the page shows only this run's hand-overs
+      s.status = 'running'; s.error = null; delete s.badAnswer; s.runStartedAt = Date.now(); this.save(s);   // the page shows only this run's hand-overs
       if (s.paper) return await paperWork.advance(this,s,signal);
       const t = templates.load(s.template);
       const survey = s.template === 'survey';
@@ -629,7 +682,7 @@ class Documents extends FloorRuns {
             s.revise = { draft: baseOf(s.draft), only: [] };
             const got = await this.supplementSurvey(s, '要判断「' + s.goal.slice(0, 160) + '」，需补可打开的对照依据。'
               + (unread ? '当前未读到：' + unread : '目前只引用了项目自己的笔记'),
-              unread ? '没读到原文的出处：' + unread + (checked.missing.length > 3 ? ' 等 ' + checked.missing.length + ' 条' : '') : '只引用了项目自己的笔记，没有可以打开的出处', 'source');
+              unread ? '没读到原文的出处：' + unread + (checked.missing.length > 3 ? ' 等 ' + checked.missing.length + ' 条' : '') : '只引用了项目自己的笔记，没有可以打开的出处', 'source', linksIn(checked.missing.join('\n')));
             if (!got) return;
             if (got !== 'open') continue;
             delete s.revise;
@@ -662,7 +715,7 @@ class Documents extends FloorRuns {
             + (kept.length < s.draft.options.length ? '只核对改过的：' + s.draft.options.filter(o => !kept.some(k => k.option === o.title)).map(o => '「' + o.title + '」').join('、') + '，' : '')
             + '再看整体推荐是否仍然成立。' : '')
           + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) + exp : '')
-          + (survey && s.step === 'draft' && s.revise ? reviseNote(s.revise) : '')
+          + (survey && s.step === 'draft' && s.revise ? reviseNote(s.revise) : '') + this._repairNote(s)
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
         const exclude = s.step === 'review' ? [s.author] : [];
         let usedModel;
@@ -688,13 +741,15 @@ class Documents extends FloorRuns {
         signal.throwIfAborted();
         const report = splitReport(result.tail || result.output || '');
         const match = report.clean.match(/<<<DOCUMENT_JSON\s*([\s\S]+?)\s*DOCUMENT_JSON>>>/);
-        if (!match) throw new Error('没有收到完整报告，可从这一步重试');
+        handed = { text: match?.[1] || report.clean, by: provider, step: s.step };
+        if (!match) throw unusable('没有收到完整报告，可从这一步重试');
         const answer = JSON.parse(match[1]);
+        if (!answer || typeof answer !== 'object' || Array.isArray(answer)) throw unusable('报告格式不完整，交回的不是一份报告');
         const parsed = survey && s.step === 'draft' ? revised(s.revise?.draft, answer) : answer;
         const packed = d => packageOf(s.template, d, { unsourced: survey && s.unverified?.length > 0 });
         if (survey && s.step === 'draft' && s.revise && parsed !== answer) {
           // a change that does not fit the comparison (a pick that is no option any more): written whole, once
-          try { packed({ ...parsed, sources: parsed.sources?.length ? parsed.sources : ['-'] }); } catch { delete s.revise; this.save(s); continue; }
+          try { packed({ ...parsed, sources: parsed.sources?.length ? parsed.sources : ['-'] }); } catch (e) { this.keepReturned(s, e.message, handed, false); delete s.revise; this.save(s); continue; }
         }
         for(const ticket of (parsed.tickets || []).slice(0,3)) {
           try { await this.manager.ticket?.(s.folder,id,ticket); } catch { /* bonus ticket failure must not discard a draft */ }
@@ -712,7 +767,8 @@ class Documents extends FloorRuns {
           else {
             try { const d = packageOf(s.template, parsed, { unsourced: true }); s.revise = { draft: baseOf(d), only: named(d, parsed.affected) }; } catch { /* nothing written yet to keep */ }
           }
-          const got = await this.supplementSurvey(s, gap || '为「' + s.goal.slice(0, 200) + '」查清现有方法、可比较的条件和反例', gap || '没有找到可以引用的出处');
+          const got = await this.supplementSurvey(s, gap || '为「' + s.goal.slice(0, 200) + '」查清现有方法、可比较的条件和反例', gap || '没有找到可以引用的出处', 'gap',
+            gap ? linksIn([answer.evidenceGap].flat().concat(answer.note).filter(x => typeof x === 'string').join('\n')) : []);
           if (!got) return;
           if (got !== 'open') continue;
           if (s.step === 'draft' && !(Array.isArray(parsed.options) && parsed.options.length) && !s.openRedraft) {
@@ -734,7 +790,7 @@ class Documents extends FloorRuns {
           if (s.unverified) s.unverified = s.unverified.filter(p => p.kind !== 'source');   // about the sources of the draft before
           s.author = provider; s.authorModel = usedModel || null; s.drafts++; s.step = 'review';
         } else {
-          if (typeof parsed.pass !== 'boolean') throw new Error('复核缺少明确结论');
+          if (typeof parsed.pass !== 'boolean') throw unusable('复核没有写明通过还是退回');
           const gate=this.manager.inspect?.(s.folder,id,'document',s.drafts,{sources:s.draft.sources,options:s.draft.options?.length,independent:provider!==s.author,unsourced:survey && s.unverified?.length>0},parsed.expertChecks);
           if (gate) { s.advice=gate.advice; if (gate.problems.length) { parsed.pass=false; parsed.note=gate.problems.join('；'); } }
           if (survey && parsed.pass) {
@@ -763,7 +819,7 @@ class Documents extends FloorRuns {
             } else { parsed.pass = false; parsed.note = '复核两次都没能逐个方案核对原句，请起草方把每个方案的出处写得更具体'; }
           }
           delete s.reviewRedo; delete s.reviewRedos;
-          s.feedback = words(parsed.note); s.reviewer = provider;
+          s.feedback = flat(parsed.note) || (parsed.pass ? '通过' : words('', '退回的理由')); s.reviewer = provider;
           if (s.drafts === 1 && !s.graded) {   // 先记成绩 (track-record.js): how the first draft did, once per document
             s.graded = true;
             this.manager.grade?.(s.folder, id + '-draft', 'draft', { provider: s.author, model: s.authorModel || null }, parsed.pass ? 'success' : 'failure');
@@ -780,6 +836,7 @@ class Documents extends FloorRuns {
           }
           if (!parsed.pass && s.drafts >= 3) { s.drafts = 0; delete s.revise; delete s.keptChecks; throw new Error('三稿仍未通过复核：' + s.feedback); }
         }
+        handed = null;
         if (parsed.expertCandidate) this.manager.suggest?.(s.folder, id, parsed.expertCandidate);
         this.save(s);
         if (report.messages.length) await this.manager.deliver(s.folder, id, report.messages);
@@ -791,8 +848,12 @@ class Documents extends FloorRuns {
       await this.publish(s);
       s.status = 'done'; s.doneAt = Date.now(); this.save(s);
     } catch (e) {
+      const bad = handed && !signal.aborted && (e.answer || e instanceof SyntaxError);
+      const why = e instanceof SyntaxError ? '报告格式不完整，交回的 JSON 读不出来' : e.message;
+      if (bad) s.badAnswer = true;
+      const kept = bad && this.keepReturned(s, why, handed);
       s.status = signal.aborted ? 'idle' : 'waiting';
-      s.error = signal.aborted ? null : e instanceof SyntaxError ? '报告格式不完整，请从这一步重试' : require('./plain-words').plainWords(e.message);
+      s.error = signal.aborted ? null : bad ? why + (kept ? '。原稿已经存下，再做时只补这一处' : '') : require('./plain-words').plainWords(e.message);
       this.save(s);
     }
   }

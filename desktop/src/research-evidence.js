@@ -40,7 +40,7 @@ async function surveySources(labels, papers, resolve) {
   const sources = [...unique.values()];
   const texts = {};
   for (const [i, source] of sources.entries()) {
-    const stored = papers.find(p => p.excerpt && sourceKey(p.link) === sourceKey(source));
+    const stored = papers.find(p => p.excerpt && [p.link, p.requested].filter(Boolean).some(x => sourceKey(x) === sourceKey(source)));
     if (stored) texts['S' + (i + 1)] = stored.excerpt;
   }
   const why = {};
@@ -58,9 +58,10 @@ async function surveySources(labels, papers, resolve) {
   return { records, missing, unread, notes };
 }
 
+const QUOTE = 600;   // how much of a quote is kept; a longer one is still a quote
 function quoted(record, raw) {
   const quote = typeof raw === 'string' && clean(raw);
-  if (!record || !quote || quote.length < 8 || quote.length > 600 || quote.includes('[已隐藏')) return false;
+  if (!record || !quote || quote.length < 8 || quote.includes('[已隐藏')) return false;
   if (clean(record.text).includes(quote)) return true;
   const fq = fold(raw).text;
   return fq.length >= 8 && fold(record.text).text.includes(fq);
@@ -80,7 +81,7 @@ function checkedRows(draft, review, records, kept = []) {
     if (!quoted(record, row?.quote) || !words(row.reason)) return (!row && kept.find(k => k.option === title)) || null;
     const quote = clean(row.quote);
     const term = words(row.term) || title;
-    return { option: title, source: record.source, quote, reason: words(row.reason), ...(quote.includes(term) ? { term } : {}) };
+    return { option: title, source: record.source, quote: quote.slice(0, QUOTE), reason: words(row.reason), ...(quote.includes(term) ? { term } : {}) };
   });
 }
 function surveyChecks(draft, review, records, kept = []) {
@@ -132,7 +133,7 @@ function decisions(raw, receipts) {
     const source = decision && t.sources.find(s => s.id === decision.source);
     if (!['keep','change'].includes(decision?.action) || !words(decision.reason) || !quoted(source, decision.quote))
       throw Error('研究负责人还需对照回单原文说明保留或调整什么：' + t.question);
-    return { ticket: t.id, action: decision.action, source: source.source, quote: clean(decision.quote), reason: words(decision.reason) };
+    return { ticket: t.id, action: decision.action, source: source.source, quote: clean(decision.quote).slice(0, QUOTE), reason: words(decision.reason) };
   });
 }
 
