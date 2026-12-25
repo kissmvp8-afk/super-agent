@@ -1690,7 +1690,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const done = await require('./provider-relay').reviewWithRelay({ first: reviewer, exclude: own, candidates: cfg.candidates, allow: cfg.allow, signal,
           ask: async (pid, out) => {
             const model = cfg.modelFor(pid);
-            const ran = await runAI(pid, prompt, { mode: 'plan', stage: 'check', exclude: out, excludeProviders: out, request: s.request,
+            const ran = await runAI(pid, prompt, { mode: 'plan', web: true, stage: 'check', exclude: out, excludeProviders: out, request: s.request,
               activity: { folder: s.folder, request: s.request, step, name },
               model, secret: secretOf(pid), signal, purpose: path.basename(s.folder) + ' · ' + name });
             const by = ran?.actualProvider || pid;
