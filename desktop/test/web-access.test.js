@@ -35,6 +35,7 @@ test('web: true switches on search and page reading for each program, and nothin
   const claude = (await b.run('claude', { web: true })).argv;
   assert.deepEqual(after(claude, '--allowedTools'), ['WebSearch', 'WebFetch']);
   assert.equal(after(claude, '--permission-mode')[0], 'plan');
+  assert.deepEqual(after(claude, '--disallowedTools').slice(0, 2), ['Bash', '--allowedTools']);
 
   const codex = (await b.run('codex', { web: true })).argv;
   assert.equal(codex[0], 'exec');
