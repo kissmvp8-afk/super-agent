@@ -227,6 +227,14 @@ function mentionsPending(reply) {
   return MENTION_RE.test(String(reply || ''));
 }
 
+// 只会说「等你确认」、不会说等什么的卡片：点开给它那一层账上的原因（stop-reasons.js told）。
+const wantsWhy = c => ['roadmap', 'stuck', 'collect'].includes(c.kind) && !c.detail && !c.trouble && Boolean(c.request);
+// 用户问在等他什么、而有活停着时，写给总管的一段：要办的卡片软件会挂好，话里说清楚每一件到底等什么。
+function askNote({ cards, total }) {
+  return '用户问的是在等他什么。' + (cards.length ? '软件会把下面 ' + cards.length + ' 件做成卡片挂在你的回答下面，不用照抄：' + cards.map((c, i) => (i + 1) + '. ' + words(c.question, 80)).join(' ') + (total > cards.length ? '（一共 ' + total + ' 件）' : '') + '。' : '')
+    + '照上面账上的记录把停着的说全：每一件要他定什么、定之前必须先办的（批件、花钱、服务器连不上这类）、别的 AI 指出的风险、哪些资料没补到。先说非他不可的，软件自己会办的一句带过。';
+}
+
 // 存进对话前再过一遍：只留认得的字段、限长（project-store.js 存的是这份）。
 const ACTS = new Set(['open', 'answer', 'board', 'choose', 'fix', 'go-on']);
 function cleanAct(a) {
@@ -264,4 +272,4 @@ function cleanCards(list) {
 // 问的是某一层（「研究层在等我决定什么」）：只留这一层的；没点名哪一层（scope 为空）就是整个项目。
 const onFloor = (items, scope) => (items || []).filter(i => !scope || i.floor === scope.id);
 
-module.exports = { cleanTrouble, MAX_CARDS, MAX_HOME, isPendingAsk, onFloor, cardFor, cardsFor, homeCards, replyFor, mentionsPending, cleanCards };
+module.exports = { cleanTrouble, MAX_CARDS, MAX_HOME, isPendingAsk, onFloor, cardFor, cardsFor, homeCards, replyFor, mentionsPending, wantsWhy, askNote, cleanCards };

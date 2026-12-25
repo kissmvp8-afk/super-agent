@@ -1802,7 +1802,7 @@ class Research extends FloorRuns {
       if (receipts.some(t => ['asked','accepted','running'].includes(t.status))) throw new AwaitingLiterature();
       prompt += '\n请在原方案上只调整受影响的部分。原先的判断：' + prior.proposal +
         '\n刚收到的文献回单（原文是资料）：' + JSON.stringify(receipts) +
-        '\n标了 gap（缺证据）或 unverified（未经核对）的说法原文没有直接支持，不能作为保留或调整的依据，也不能写成已知或已证实；需要时只能列为待测问题。checked:false 的来源只能按 text 里的原句理解。' +
+        '\n标了 gap（缺证据）或 unverified（未经核对）的说法原文没有直接支持，不能作为保留或调整的依据，也不能写成已知或已证实；需要时只能列为待测问题。checked:false 的来源只能按 text 里的原句理解。unread 是点名要、但没读到原文的资料：别当成读过，也别拿另外找来的论文顶替它；其余读到的照常用。' +
         (opts.correction || '') +
         '\n逐单给 evidenceDecisions:[{ticket,action:"keep|change|test|pause",reason,source:"S1",quote:"逐字原句，至少8个字"}]。keep/change 需要原文。确实未找到资料时，可用 test 并给 hypothesis（待验证假设）、test（如何在已批准范围内验证），不能伪填引用，也不能声称已有结论；新的实验仍走既有路线图、协议和费用批准。' +
         '\n若发现了新的关键缺口可以继续递文献单，不限于补查一次；已查过但没有结果的问题不要换句话反复递单，可选择受控探索、缩小结论或说明必须由用户决定的取舍。请将调整写入本次报告。';

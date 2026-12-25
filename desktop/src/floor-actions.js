@@ -476,7 +476,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         + (['research', 'survey', 'writing'].includes(type.template)
           ? '\n项目的研究工作笔记（原文出处、竞争解释和未解决问题）：\n' + researchNotebook(folder) : '')
         + '\n如果需要其他层的实测数据或文献，将 tickets:[{floor,kind:"experiment|literature|data|check",text,why,metric?,round?,precision?}] 放进汇报。已经收到的递单结果：'+JSON.stringify(tickets.view(folder,floors.floorOf(folder,req)||{}).filter(t=>t.from===floors.floorOf(folder,req)?.id && ['done','declined'].includes(t.status)).slice(-5))
-        + (type.template==='survey' ? '\n本次文献单读到的材料：'+JSON.stringify(manager.papers({folder,request:req}).slice(-10).map(p=>({source:p.link,result:p.result,excerpt:p.excerpt}))) : '')
+        + (type.template==='survey' ? '\n本次文献单读到的材料：'+JSON.stringify(manager.papers({folder,request:req}).slice(-10).map(p=>({source:p.link,title:p.title,read:p.depth || '全文',result:p.result,excerpt:p.excerpt}))) : '')
         + rooms.context(floors.floorOf(folder,req),req)
         + floorMail.instructions(floors, folder, req) + experts.prompt(folder, req, type.template, type.goal)
         +(pro ? '\n请用专业术语说明判断。专家清单每条给出证据，指出违反的标准、具体接口或文件及原因。' : '')
