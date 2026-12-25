@@ -65,3 +65,5 @@ node --test desktop/test/scientific-engine.test.js desktop/test/training-storage
 **蜂群回放与复核**　[board-history.test.js](../../../desktop/test/board-history.test.js) 验证分支归属、重启状态、证据和模型体验的去重与过期。回放保留工作台能观测到的调用和工具类别，不以调用结束推断审核通过。
 
 **按难度做和查**（2026-12-23，用户选定）　[research.js](../../../desktop/src/research.js) 的 `changeSize`：改算法、网络、奖励或返工时由强模型一口气做完，只调参数时由便宜模型直接做，都不再先写执行单（[floor-orders.js](../../../desktop/src/floor-orders.js) 的 `direct`，改了哪些文件由 `changedFiles` 对比得出）；中间的仍走执行单。`_settingsOnly`：自己的机器上只改了配置文件里 1～5 个参数，开跑前由软件核对，改动记在 `round.checkLater`，跑完的独立检查一并核对。付费机器、消融、同场比较、专业模式、返工和碰到评估文件的照旧先审。
+
+* 等补查资料的研究层（2026-12-25）：`research-evidence.js` 的 `lookingUp(state)` 是唯一判断（正在等资料、没在等用户）；步骤清单、过程卡、首页简报、总管说原因都用它，这时那一步算「在做」，不算「还没开始」。测试 `test/halt-notes.test.js`。

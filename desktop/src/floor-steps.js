@@ -22,6 +22,7 @@ const { STEP_WORDS } = require('./research');
 const { swarmView } = require('./swarm-view');
 const { clause } = require('./text-cut');
 const { unreadWords } = require('./public-document');
+const { lookingUp } = require('./research-evidence');
 
 const ROUND = ['change', 'review', 'run', 'analyze', 'critique'];
 // A room whose data is collected by hand (research-records.js): the person enters each batch, then the same conclusion and critique.
@@ -157,6 +158,7 @@ function forkFacts(c, s) {
 function research(s, running) {
   if (!s) return { title: '研究实验', steps: walk([STEP_WORDS.roadmap, '你确认路线图', ...ROUND.map(k => STEP_WORDS[k])], 0, running ? 'doing' : 'todo') };
   const ask = s.ask?.kind;
+  running = running || lookingUp(s);   // the step that sent for papers is still on: it goes on by itself when they come
   if (!s.roadmap || !s.confirmed) {
     const head = [STEP_WORDS.roadmap, '你确认路线图'];
     const at = s.roadmap ? 1 : 0;
@@ -998,6 +1000,10 @@ function researchStepLive(st, s, act, machine = null) {
   const id = /^step:(\w+)$/.exec(st.part || '')?.[1]
     || (b === STEP_WORDS.run || b === '换种子重跑' ? 'run' : b === STEP_WORDS.collect ? 'collect' : null);
 
+  if (lookingUp(s)) {
+    const asked = (Array.isArray(s.evidenceReview.questions) ? s.evidenceReview.questions : []).map(q => safeSnippet(q?.text, 80, forbid, { strictResearch: true })).filter(Boolean);
+    return { step: '在等补查的资料，拿到就接着做', basis: clip('依据：' + (asked.length ? '要查的是：' + asked.join('；') : '写这一步时发现还缺文献依据'), 320) };
+  }
   if (id === 'roadmap') {
     const parts = [
       Array.isArray(s?.cycleStarts) && s.cycleStarts.length > 1 ? '第 ' + s.cycleStarts.length + ' 个研究周期' : '',
@@ -1394,7 +1400,7 @@ function standingOf(template, room, steps, trouble) {
   if (room.paused || (template === 'research' && room.research?.status === 'stopped')) return 'paused';
   if (room.running) return 'work';
   if (trouble?.quiet) return 'retry';
-  if ((room.document || room.research)?.waitingForTicket) return 'ticket';
+  if (room.document?.waitingForTicket || lookingUp(room.research)) return 'ticket';
   return steps.some(s => s.state !== 'todo') ? 'rest' : 'todo';
 }
 

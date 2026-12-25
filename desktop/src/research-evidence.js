@@ -136,4 +136,7 @@ function decisions(raw, receipts) {
   });
 }
 
-module.exports = { linkIn, sourceKey, proposalSummary, evidenceGap, ownNote, surveySources, checkedRows, keptRows, surveyChecks, comparisonGap, ticketEvidence, paperClaim, unsupportedClaims, decisions };
+// The research floor has sent for papers and goes on by itself once they come: nobody is asked, nothing runs meanwhile
+const lookingUp = s => Boolean(s?.status === 'waiting' && s.evidenceReview && !s.ask);
+
+module.exports = { lookingUp, linkIn, sourceKey, proposalSummary, evidenceGap, ownNote, surveySources, checkedRows, keptRows, surveyChecks, comparisonGap, ticketEvidence, paperClaim, unsupportedClaims, decisions };

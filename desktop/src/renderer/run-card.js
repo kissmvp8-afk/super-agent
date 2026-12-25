@@ -8,7 +8,7 @@
 //   RunCard.at(key, run, said)  它在聊天里排在什么时间（规则见 standsAt）；做完或停下就是那一刻
 //   RunCard.folded(run, saidAt, pinned) 做完以后你又说了别的：折成一行；点开过的（pinned）不再自动折。run.past：后面接着的一张已经在讲它了，也折
 //   RunCard.told(request, id, at) / newest(request)   哪条回答刚汇报过这件事：同一件事只有最新那张开着
-//   RunCard.plan(title, rows)   一份安排 → run（没有账可查的 :::steps）；rows：[{ name, state, tag?, note? }]
+//   RunCard.plan(title, rows, idle?)   一份安排 → run（没有账可查的 :::steps），一步都没动时右上角写 idle；rows：[{ name, state, tag?, note? }]
 //
 // run（run-lanes.js 给，电脑和手机同一份）：{ title, sub, question, state: 'plan'|'run'|'write'|'done'|'stopped'|'failed', words?, startedAt, endedAt?,
 //   unit, sources, tokens?, canStop?, full?, lanes: [{ id, title, ai?, state: 'busy'|'ask'|'wait'|'done'|'dropped'|'failed', startedAt?, endedAt?, end?, canDrop?,
@@ -57,9 +57,9 @@
   const open = state => ['busy', 'wait', 'ask'].includes(state);   // not over: what is under it stays in sight
   const told = new Map();   // request -> { id, at }
   const tell = (request, id, at) => { const was = told.get(request), first = !was || (was.id !== id && at > was.at); if (first) told.set(request, { id, at }); return first; };
-  function plan(title, rows) {
+  function plan(title, rows, idle = '') {
     const through = rows.filter(r => r.state === 'done').length, all = rows.length && through === rows.length;
-    return { plain: true, serial: true, icon: 'list', title: title || '安排', question: title || '安排', state: all ? 'done' : 'run', words: through + ' / ' + rows.length,
+    return { plain: true, serial: true, icon: 'list', title: title || '安排', question: title || '安排', state: all ? 'done' : 'run', words: idle && rows.every(r => r.state === 'wait') ? idle : through + ' / ' + rows.length,
       lanes: rows.map((r, i) => ({ id: 'p' + i, title: r.name, state: r.state, ...(r.tag ? { tag: r.tag } : {}), steps: r.note ? [{ id: 'n', icon: 'more', text: r.note, state: 'done' }] : [] })) };
   }
   // 在跑的卡片排在聊天的哪里（2026-12-24：以前一直排在最后，新回复落在它上面，像没人理）。没人说话时它在最后；你开口，或有人主动来找你说话，

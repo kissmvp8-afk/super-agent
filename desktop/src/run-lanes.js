@@ -237,7 +237,8 @@ function pastLane(past) {
 }
 function serial(template, got, room, on = {}) {
   const kind = WORK[template] ? template : 'build', list = got?.steps || [];
-  if (!list.length || (!on.running && !room.done && list.every(s => s.state === 'todo'))) return null;   // nothing has begun
+  const broken = room.research?.status === 'stopped' || Boolean(on.held && (room.research || room.document));   // stopped in its first step
+  if (!list.length || (!on.running && !room.done && !broken && list.every(s => s.state === 'todo'))) return null;   // nothing has begun
   const mods = kind === 'build' && Array.isArray(room.view?.modules) ? room.view.modules : [], paper = room.document?.paper;
   const seen = new Set();
   const lanes = list.map(st => {

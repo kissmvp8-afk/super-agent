@@ -349,7 +349,7 @@
           bound = true;
           run = data.run;
           if (run) ctx = tools.view.ctx.runCard?.(run, key) || {};
-          else run = window.RunCard.plan(title, data.steps.map(s => { const at = s.name.indexOf(' · '); return { name: at < 0 ? s.name : s.name.slice(0, at), state: LIVE[s.state] || 'wait', note: at < 0 ? s.live?.step || '' : s.name.slice(at + 3) }; }));
+          else run = window.RunCard.plan(title, data.steps.map(s => { const at = s.name.indexOf(' · '); return { name: at < 0 ? s.name : s.name.slice(0, at), state: LIVE[s.state] || 'wait', note: at < 0 ? s.live?.step || '' : s.name.slice(at + 3) }; }), '还没开始');
         } else if (host.firstChild && bound) return;   // it was the real one: a moment without it changes nothing
         else run = window.RunCard.plan(title, written.map(it => { const [name, s = '', note = ''] = cells(it.text), st = state(s); return { name, state: st, note, tag: /^(做完|完成|在做|正在做|没开始|等你|卡住)?$/.test(s.trim()) ? '' : s }; }));
         const node = window.RunCard.show(key, run, ctx);
