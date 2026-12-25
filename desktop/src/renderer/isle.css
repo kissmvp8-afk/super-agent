@@ -216,6 +216,27 @@
 .isle-opt.rec { background: linear-gradient(160deg, #8d3141, #6b1f2c); box-shadow: inset 0 0 0 1px rgba(216, 179, 108, .6); }
 .isle-opt.rec small { color: rgba(255, 244, 230, .8); }
 .isle-opts.busy .isle-opt:not(.on) { opacity: .2; scale: .96; }
+.isle-opt.red { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--isle-wait) 62%, transparent); }
+.isle-opt.red b { color: var(--isle-wait); }
+/* the whole of it: grows open under the question; a long one scrolls by itself */
+.isle-detail { display: grid; grid-template-rows: auto 0fr; justify-items: start; }
+.isle-detail:not(:has(> .isle-whole)) { grid-template-rows: 1fr; }
+.isle-detail.open:has(> .isle-whole) { grid-template-rows: auto 1fr; }
+.isle-detail-in { min-height: 0; width: 100%; overflow: hidden; }
+.isle-detail-words { max-height: 176px; overflow-y: auto; padding: 8px 12px; border-radius: var(--r-m); background: rgba(0, 0, 0, .22); color: var(--isle-fg);
+  font-size: var(--fs-xs); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; scrollbar-color: var(--isle-dim) transparent; }
+.isle-detail > .isle-whole { margin-bottom: 4px; }
+/* why it goes back: tap one */
+.isle-reasons { display: flex; flex-wrap: wrap; gap: 8px; }
+.isle-reasons > small { flex-basis: 100%; }
+.isle-reason { padding: 8px 12px; border: 0; border-radius: var(--r-pill); background: rgba(255, 242, 214, .1); box-shadow: inset 0 0 0 1px var(--isle-line); color: var(--isle-fg); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.isle-reason:hover { background: rgba(255, 242, 214, .18); }
+.isle-reason:active { scale: .95; }
+.isle-reason.on { background: linear-gradient(160deg, #8d3141, #6b1f2c); }
+.isle-reason.own { background: none; color: var(--isle-dim); }
+.isle-reason:focus-visible, .isle-detail-words:focus-visible { outline: 2px solid var(--isle-gold); outline-offset: 1px; }
+.asking-why > .isle-why { display: none; }
+.isle-reasons.busy .isle-reason:not(.on) { opacity: .2; }
 .isle-card-error:empty { display: none; }
 .isle-card .isle-card-error { color: #ffb4a0; }
 .k-fork { width: 100%; height: auto; }
@@ -286,7 +307,10 @@
   .isle-more { transition: scale var(--isle-open) var(--isle-spring), translate var(--isle-open) var(--isle-spring), opacity var(--motion-fast) var(--ease-out), display var(--isle-open) allow-discrete; }
   .isle-more[hidden] { scale: .3; translate: -30px 0; opacity: 0; }
   @starting-style { .isle-more:not([hidden]) { scale: .3; translate: -30px 0; opacity: 0; } }
-  .isle-live, .isle-opt, .isle-later, .isle-whole { transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease-spring), opacity var(--motion-base) var(--ease); }
+  .isle-detail { transition: grid-template-rows var(--motion-slow) var(--ease-out); }
+  .isle-reasons > * { animation: isle-row-in var(--motion-base) var(--ease-out) backwards; }
+  .isle-reasons > :nth-child(n+3) { animation-delay: var(--motion-stagger, 40ms); }
+  .isle-live, .isle-opt, .isle-reason, .isle-later, .isle-whole { transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease-spring), opacity var(--motion-base) var(--ease); }
   .isle-held { transition: opacity var(--motion-base) var(--ease), scale var(--isle-open) var(--isle-spring), display var(--motion-base) allow-discrete; }
   .isle-held[hidden] { opacity: 0; scale: .7; }
   @starting-style { .isle-held:not([hidden]) { opacity: 0; scale: .7; } }

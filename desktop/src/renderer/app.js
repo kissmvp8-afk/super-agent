@@ -163,6 +163,7 @@
     if (words) showToast({ text: words, tone: 'warn' });   // one of several did not
     return 'done';
   }
+  const CARD_ACTS = new Set(['start', 'apply', 'merge', 'rent', 'road', 'pay', 'limit', 'idea', 'proof', 'fetch', 'say']);   // card-actions.js
   async function decideHome(c, i, reason) {
     const o = c.options[i], a = o?.act, live = district.items.find(x => x.id === c.id);
     if (!a || a.do === 'open') {
@@ -178,12 +179,18 @@
     }
     if (a.do === 'go-on') return goOnWith(a.list || [{ request: c.request, folder: folderOfCard(c) }]);
     if (a.do === 'answer' && a.why && !reason) return 'reason';
-    if (a.do === 'answer') await api.answerDecision(c.request, a.card, a.choice, reason);
-    else if (!live) throw new Error('这件事已经变了，打开「待你处理」看看现在的样子');
-    else { await decideOnBoard(live, a.value); return 'done'; }   // decideOnBoard refreshes by itself
-    await refresh();
-    await loadProjects();
-    return 'done';
+    if (a.do === 'answer' || CARD_ACTS.has(a.do)) {   // done in the project the card belongs to, wherever the person is
+      let r;
+      try { r = await api.cardAct({ project: c.project || null, request: c.request || null, act: a, reason: reason || null }); }
+      catch (error) { projectsSoon(); throw error; }   // part of it may have been done
+      if (r.words) window.Isle.say($('isle'), { text: r.words, tone: 'ok' });
+      await refresh();
+      await loadProjects();
+      return r.how;
+    }
+    if (!live) throw new Error('这件事已经变了，打开「待你处理」看看现在的样子');
+    await decideOnBoard(live, a.value);
+    return 'done';   // decideOnBoard refreshes by itself
   }
   if (api.onDistrictName) api.onDistrictName(name => { district = { ...district, name }; neighborhood.update(projectsCache, district); });
   let projectsCache = [];
@@ -410,8 +417,8 @@
     glide($('isle-ask'), false);
     window.Isle.closeAsk($('isle'));
   }
-  async function pickCard(c, i) {
-    const how = await decideHome(c, i);
+  async function pickCard(c, i, reason = null) {   // reason: which of the option's own reasons
+    const how = await decideHome(c, i, Number.isInteger(reason) ? c.options[i].reasons?.[reason] : null);
     if (how === 'reason') {   // not the recommended one: it asks why, in its own place
       const live = district.items.find(x => x.id === c.id);
       if (live) await openAttention(live); else if (c.request) openById(c.request);
@@ -427,9 +434,9 @@
     box.replaceChildren(window.Isle.askCard({ ...c, why: c.why || c.trouble?.advice || '' }, { live: c.kind === 'choose' ? liveOf(c.request) : null,
       onLater: () => { markSeen([c.id]); closeIsleAsk(); },
       onOpen: it ? () => { markSeen([c.id]); closeIsleAsk(); openAttention(it); } : null,
-      onPick: async i => {
+      onPick: async (i, reason) => {
         clearTimeout(isleAskTimer);
-        const how = await pickCard(c, i);
+        const how = await pickCard(c, i, reason);
         closeIsleAsk();
         if (how === 'done') window.Isle.say($('isle'), { text: c.options[i].label, tone: 'ok' });
         return how;
@@ -454,6 +461,7 @@
     catch (error) { openIsleAsk(isleCard(id) || c, { error: plainError(error) }); }
   }
   function isleNews(it) {
+    if (it.kind === 'choice' && !atHome && document.hasFocus() && it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId) return;   // the question itself just appeared in the conversation in front
     const c = isleCard(it.id), inView = atHome || it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId;
     if (c && !c.trouble && !inView && document.hasFocus() && !isleAsk && !window.ShareIsle?.isOpen() && ui.attentionPop.hidden) { openIsleAsk(c, { brief: true }); return; }
     window.Isle.flash($('isle'), [it.projectName, it.label].filter(Boolean).join(' · '),
@@ -523,7 +531,7 @@
     if (!api.isleDesk) return;
     // put off with 「稍后」: it does not come out by itself again, a tap on 待你处理 unfolds it, the one put off longest first
     const cards = (district.cards || []).filter(settles), halted = heldWorks(), forDesk = c => ({ id: c.id, question: c.question, where: c.where, projectName: c.projectName,
-      why: c.why || c.trouble?.advice || '', recommended: c.recommended, opens: c.kind === 'held' || c.options.some(o => o.act?.do === 'open'), options: c.options.map(o => ({ label: o.label, consequence: o.consequence })), live: c.kind === 'choose' ? liveOf(c.request) : null });
+      why: c.why || c.trouble?.advice || '', recommended: c.recommended, opens: c.kind === 'held' || c.options.some(o => o.act?.do === 'open'), detail: c.detail || '', options: c.options.map(o => ({ label: o.label, consequence: o.consequence, reasons: o.reasons || [] })), live: c.kind === 'choose' ? liveOf(c.request) : null });
     const fresh = cards.find(x => !deskLater.has(x.id)), c = fresh || [...deskLater].map(id => cards.find(x => x.id === id)).find(Boolean) || null, which = window.Isle.heldCard(halted);
     const view = { items: window.IsleFigure.urgent(projectsCache, state.project?.folder).slice(0, 4), waits: district.items.length, seen: district.items.every(it => it.seen), rest: isleRest(),
       held: { items: halted.slice(0, 20).map(({ request, name, project }) => ({ id: request, name, project })), card: which && forDesk(which) },
@@ -533,7 +541,7 @@
     deskSig = sig;
     api.isleDesk(view);
   }
-  api.onIsleAct?.(async ({ token, act, id, option }) => {
+  api.onIsleAct?.(async ({ token, act, id, option, reason }) => {
     const which = window.Isle.heldCard(heldWorks()), c = which?.id === id ? which : (district.cards || []).find(x => x.id === id);
     let answer = { how: 'open' };
     try {
@@ -545,7 +553,7 @@
       }
       else if (act === 'pick') {
         if (!c || !c.options[option]) throw new Error('这件事已经变了，打开软件看看现在的样子');
-        answer = { how: await pickCard(c, option) };
+        answer = { how: await pickCard(c, option, reason) };
       } else if (c) { const it = district.items.find(x => x.id === id); if (it) await openAttention(it); }
       else goHome();
     } catch (error) { answer = { how: 'error', words: plainError(error) }; }
@@ -803,7 +811,11 @@
     const items = collectAttention();
     show(ui.attentionButton, items.length > 0);
     renderIsle();
-    if (isleAsk && !isleAsk.startsWith('held:') && !items.some(it => it.id === isleAsk)) closeIsleAsk();   // answered somewhere else
+    if (isleAsk && !isleAsk.startsWith('held:') && !items.some(it => it.id === isleAsk)) {   // answered, here or somewhere else
+      const wrong = window.Isle.wrongOf($('isle-ask'));
+      closeIsleAsk();
+      if (wrong) window.Isle.say($('isle'), wrong);
+    }
     // nothing waits: the sheet can still be opened from the figure, with only the projects
     show(ui.attentionPop.querySelector('.attention-head'), items.length > 0);
     show(ui.attentionList, items.length > 0);
@@ -5119,7 +5131,7 @@
   api.onOpenHelpers(() => { closeOver(); openHelpers(); });
   // A run found an AI whose program cannot start: its card says so (and work goes to another AI meanwhile).
   // One changed because the quota will not last (quota-plan.js) opens the picture that shows it.
-  api.onAiNotice((words, open) => window.Isle.say($('isle'), { text: words, tone: 'swap', keep: true, ...(open === 'quota' ? { onOpen: openCosts } : {}) }));
+  api.onAiNotice((words, open, tone) => window.Isle.say($('isle'), { text: words, tone: tone || 'swap', keep: true, ...(open === 'quota' ? { onOpen: openCosts } : {}) }));
   api.onProvidersBroken(async () => {
     state = await api.state();
     renderHeader();
@@ -8404,6 +8416,7 @@
       await refresh();
       renderProjectHub();
       if (sent) tellPlaced(sent);
+      projectsSoon();   // the answer may end with a question to pick from: the capsule has it too
       if (res.action?.auto) runAssistantAction(res.action, res.reply);
     } catch (error) {
       // not sent: the words go back into the box (unless the person is already typing something else) with what went wrong
@@ -9177,7 +9190,7 @@
 
   if (api.onCoordinatorChanged) {
     api.onCoordinatorChanged((message) => {
-      if (message?.card) projectsSoon();   // a project card just written or filled in changes what waits on the first page
+      projectsSoon();   // a project card written or filled in, a question the 总管 asked: what waits on the first page and in the capsule changes
       if (message?.folder && state.project?.folder && message.folder !== state.project.folder) return;
       loadProjectHub();
     });

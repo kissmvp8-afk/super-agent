@@ -960,7 +960,14 @@ read answer
     assert.match(shared, /gh argv: \[api\] \[-X\] \[POST\] \[repos\/kissmvp8-afk\/Yu-Gong\/pulls\] \[--input\] /);
     assert.ok(!shared.match(/gh argv:.*(hunter2|记一笔账)/), 'nothing the user or the AI wrote is on a command line');
     await fold('done');
-    await page.getByRole('button', { name: '放进我的项目文件夹' }).click();
+    await page.getByRole('button', { name: '放进我的项目文件夹' }).waitFor();
+    // the same as a tap on 「放进项目」 in the capsule (card-actions.js), after a real one here
+    await page.keyboard.press('Shift');
+    const put = await page.evaluate(async () => {
+      const { projects, district } = await window.superAgent.listProjects(true), card = district.cards.find(c => c.kind === 'finished');
+      return [card.options[card.recommended].label, await window.superAgent.cardAct({ project: card.project, request: card.request, act: card.options[card.recommended].act }), projects.length > 0];
+    });
+    assert.deepEqual(put, ['放进项目', { how: 'done', words: '放进「记账小工具」了，5 个文件' }, true]);
     await page.locator('[data-fold="done"] .leaf-stamp .seal').waitFor();
     await page.getByText(/全部完成，已经放进你的项目文件夹（5 个文件）/).waitFor();
     // The summary for someone who does not read code: what each module does, how many files, and how to try it (the writing AI's words).
@@ -1343,6 +1350,7 @@ read answer
       'surveyFramingOptions', 'surveyFramingUpdate', 'surveyExportPrisma', 'surveyVerifySource',
       'activateFloor', 'addAttachments', 'addFloors', 'addServer', 'checkServer', 'listServers', 'onServersChanged', 'removeServer', 'revokeServer', 'stopServerJob', 'adoptRole', 'answerBudget', 'answerDecision', 'answerRecommended', 'appUpdateStatus', 'backstage',
       'applyWork', 'approveOutline', 'askAnswer', 'askReady', 'arenaAdopt', 'arenaStart', 'askAssistant', 'assistantAct', 'assistantPrep', 'attentionSeen',
+      'cardAct',
       'authorizeModelDrive', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkAppUpdate', 'checkMachine', 'checkQuota', 'chooseProject',
       'chooseProviders', 'cleaning', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'diagnosticsStatus',
       'designAdd', 'designAttachments', 'designChoose', 'designImage', 'designList', 'designPin',

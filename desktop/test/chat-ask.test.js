@@ -120,3 +120,17 @@ test('以后默认分享 comes only with a yes, and only when the card offered i
   }
   assert.equal(s.ask.touched(), true); s.tick(600000); assert.equal(s.ask.touched(), false);
 });
+
+test('the capsule on the desktop answers with one real tap of its own, red lines too; a click in the other window does not count', async () => {
+  const s = setup();
+  const answer = s.ask.dialog.showMessageBox(s.win, { type: 'warning', message: '删掉？', buttons: ['删除', '先不'], cancelId: 1 });
+  const [card] = s.ask.list();
+  s.ask.input('desk');
+  assert.throws(() => s.ask.answer(card.id, 0, 'desk'), /直接点/, 'it had only just appeared');
+  s.tick(500); s.ask.input('page');
+  assert.throws(() => s.ask.answer(card.id, 0, 'desk'), /直接点/);
+  assert.throws(() => s.ask.answer(card.id, 0, 'phone'), /电脑上/);
+  s.ask.input('desk');
+  s.ask.answer(card.id, 0, 'desk');
+  assert.equal((await answer).response, 0);
+});

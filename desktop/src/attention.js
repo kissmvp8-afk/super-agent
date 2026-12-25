@@ -107,7 +107,7 @@ function mergeFieldVerdicts(rooms) {
 // Kinds that only tell the person something: seen once is enough. Everything else waits for an answer.
 const NOTICE_KINDS = new Set(['patrol', 'audit']);
 const REDLINE_KINDS = new Set(['paid', 'budget', 'machine-release']);
-const DIRECTION_KINDS = new Set(['roadmap', 'pivot', 'field-verdict', 'choose', 'joint-plan', 'review-split', 'outline', 'project-card']);
+const DIRECTION_KINDS = new Set(['roadmap', 'pivot', 'field-verdict', 'choose', 'joint-plan', 'review-split', 'outline', 'project-card', 'choice']);
 function decisionTier(kind, notice) {
   if (notice || kind === 'finished' || kind === 'merge') return 'notice';
   if (REDLINE_KINDS.has(kind)) return 'redline';
@@ -176,6 +176,8 @@ function districtView(projects, state) {
           ...(need.pivot ? { pivot: need.pivot } : {}),
           ...(need.go ? { go: need.go } : {}),   // the one button to press there
           ...(need.fork ? { fork: need.fork } : {}),   // the ways the next round can go (isle-live.js)
+          ...(need.kind === 'paid' && state.rentOf?.(room.id) ? { rent: state.rentOf(room.id) } : {}),   // this round's price and what it binds to
+          ...(need.kind === 'roadmap' && state.roadOf?.(room.id) ? { road: state.roadOf(room.id) } : {}),
           ...(need.identity ? { chapter: need.chapter, identity: need.identity, issues: need.issues || [] } : {}),
           // No complete recommendation yet: the only valid answer is to carry on as planned.
           ...(need.continueOnly ? { continueOnly: true } : {}),
@@ -218,7 +220,10 @@ function districtView(projects, state) {
     for (const c of p.archived ? [] : (state.projectCards || []).filter(c => c.project === project))
       add(project + ':project-card:' + c.id, 'project-card', c.moveTo ? '请决定转到旧项目还是继续新建' : !c.prepared ? '项目卡还没整理好，请让项目总管接着整理'
         : c.ready ? '项目卡整理好了，等你确认' : c.missing.length ? '项目卡还差「' + c.missing.join('」「') + '」' : '项目总管有一句话要问你', place,
-      { text: c.reply || '', title: c.title, missing: c.missing, prepared: c.prepared, ready: c.ready, moveTo: c.moveTo });
+      { text: c.reply || '', title: c.title, missing: c.missing, prepared: c.prepared, ready: c.ready, moveTo: c.moveTo, intake: { id: c.id, version: c.version } });
+    // a question the project's 总管 asked in the conversation (coordinator-choice.js): only where the page asks for it (main.js questionsNow)
+    for (const c of p.archived ? [] : (state.choices || []).filter(c => c.project === project))
+      add(project + ':choice:' + c.id, 'choice', c.question, place, { message: c.id, options: c.options, recommended: c.recommended, why: c.why });
     for (const r of raw.values()) roomNeeds(r, {}, requestNeeds(r, planning.has(r.id)));
     // an outline that was not written leaves nothing in the ledger
     for (const t of state.troubles || []) {
@@ -228,9 +233,10 @@ function districtView(projects, state) {
   }
   const spending = state.budget;
   if (spending?.error || spending?.reached)
-    add('budget:' + (spending.month || ''), 'budget', spending.error || '本月花钱已到上限，请查看预算');
+    add('budget:' + (spending.month || ''), 'budget', spending.error || '本月花钱已到上限，请查看预算', {},
+      spending.error ? {} : { limit: spending.limit, spent: spending.spent });
   for (const p of spending?.pending || [])
-    add('pay:' + p.id, 'budget', '请确认这次付费调用，最多约 ¥' + p.amount, {}, { text: p.label, payment: p.id });
+    add('pay:' + p.id, 'budget', '请确认这次付费调用，最多约 ¥' + p.amount, {}, { text: [p.label, p.words].filter(Boolean).join('。'), payment: p.id, amount: p.amount, terms: p.version });
   for (const d of state.expertDrafts || []) {
     const summary = [
       d.triggers?.length ? '出场：' + d.triggers.slice(0, 3).join('、') : '',

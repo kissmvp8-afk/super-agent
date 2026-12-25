@@ -326,6 +326,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   pushwardTest: () => ipcRenderer.invoke('pushward:test'),
   pushwardDemo: () => ipcRenderer.invoke('pushward:demo'),
   onNotifyOpen: callback => ipcRenderer.on('notify:open', (_event, message) => callback(message)),
+  cardAct: input => ipcRenderer.invoke('card:act', input),   // 卡片点一下就办 (card-actions.js): { project, request, act, reason }
   ideaCard: (action, scope, ref, options) => ipcRenderer.invoke('ideas:card', action, scope, ref, options),
   askAssistant: (text, folder, history, ref = null, files = null) => ipcRenderer.invoke('assistant:ask', String(text), typeof folder === 'string' ? folder : null,
     Array.isArray(history) ? history.slice(-30).map(m => ({ role: m && m.role === 'me' ? 'me' : 'ai', text: String((m && m.text) || '').slice(0, 1000), idea: Boolean(m && m.idea) })) : [], ref,
@@ -361,7 +362,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onUpdates: callback => ipcRenderer.on('updates:changed', (_event, list) => callback(list)),
   onOpenHelpers: callback => ipcRenderer.on('helpers:open', () => callback()),
   onProvidersBroken: callback => ipcRenderer.on('providers:broken', () => callback()),
-  onAiNotice: callback => ipcRenderer.on('ai:notice', (_event, m) => callback(String(m?.words || m || ''), m?.open === 'quota' ? 'quota' : null)),
+  onAiNotice: callback => ipcRenderer.on('ai:notice', (_event, m) => callback(String(m?.words || m || ''), m?.open === 'quota' ? 'quota' : null, ['ok', 'warn'].includes(m?.tone) ? m.tone : null)),
   // 额度和花费的河流图 (quota-map.js)
   quotaMap: () => ipcRenderer.invoke('quota:map'),
   onTerminalExit: callback => ipcRenderer.on('terminal:exit', (_event, message) => callback(message)),
