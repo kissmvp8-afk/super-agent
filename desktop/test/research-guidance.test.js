@@ -191,11 +191,11 @@ test('survey drafting can request more than one distinct supplement; repeated mi
   const docs = new Documents({ dir, changed() {}, manager: { literature: async (_, q) => { asked.push(q.text); return { status: 'done' }; } } });
   docs.create(dir, 'survey', 'survey', 'tita 刹车');
   const s = docs.get('survey');
-  for (const q of ['低附着对照', '传感器延迟', '不同初速度']) assert.equal(await docs.supplementSurvey(s, q), true);
-  assert.deepEqual(asked, ['低附着对照', '传感器延迟', '不同初速度']);
+  for (const q of ['低附着对照', '传感器延迟']) assert.equal(await docs.supplementSurvey(s, q), true);
+  assert.deepEqual(asked, ['低附着对照', '传感器延迟']);
   assert.equal(await docs.supplementSurvey(s, '低附着对照'), 'open');
-  assert.equal(asked.length, 3);
-  assert.deepEqual(s.unverified.map(p => p.text), ['低附着对照']);
+  assert.equal(asked.length, 2);
+  assert.deepEqual(s.unverified, [{ text: '低附着对照', kind: 'gap' }]);
 });
 
 test('a supplement the floor could not find goes on as unverified instead of stopping the survey', async t => {
@@ -236,9 +236,10 @@ test('public technical queries with slashes and omitted platformQueries work, pr
   const docs = new Documents({ dir, changed() {}, manager: { literature: async () => ({ status: 'done' }) } });
   docs.create(dir, 'survey', 'survey', 'tita 刹车');
   const s = docs.get('survey');
-  for (let i = 1; i <= 6; i++) assert.equal(await docs.supplementSurvey(s, '独立问题 ' + i), true);
-  assert.equal(await docs.supplementSurvey(s, '独立问题 7'), 'open');
-  assert.equal(s.surveySearchHistory.length, 6);
+  for (let i = 1; i <= 2; i++) assert.equal(await docs.supplementSurvey(s, '独立问题 ' + i), true);
+  assert.equal(await docs.supplementSurvey(s, '独立问题 3；独立问题 4'), 'open');
+  assert.equal(s.surveySearchHistory.length, 2);
+  assert.deepEqual(s.unverified.map(p => [p.text, p.cut]), [['独立问题 3', true], ['独立问题 4', true]]);
 });
 
 test('没有 AI 交回检索计划时，按课题公开词兜底一批，且计划能进入去重记录', () => {
