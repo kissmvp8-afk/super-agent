@@ -349,8 +349,9 @@ test('kill: the running program is cancelled and its half-done changes are throw
     assert.equal(state.modules[0].state, 'waiting');
     assert.equal(fs.existsSync(path.join(files, 'module1.txt')), false, 'the unfinished change is gone');
     assert.equal(worker.busy(), false);
-    await new Promise(r => setTimeout(r, 300));
-    const left = execFileSync('ps', ['-eo', 'args']).toString().split('\n').filter(l => /^sleep 20$/.test(l.trim()));
+    const running = () => execFileSync('ps', ['-eo', 'args']).toString().split('\n').filter(l => /^sleep 20$/.test(l.trim()));
+    let left = running();
+    for (let i = 0; i < 30 && left.length; i++) { await new Promise(r => setTimeout(r, 100)); left = running(); }
     assert.deepEqual(left, [], 'what the program started is stopped too');
   } finally { box.cleanup(); }
 });

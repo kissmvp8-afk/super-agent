@@ -464,13 +464,20 @@ function codexTokens(text) {
   return Number.isFinite(total) && total > 0 ? { total } : null;
 }
 
-function killTree(child, platform) {
-  try {
-    if (platform === 'win32') execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
-    else process.kill(-child.pid, 'SIGTERM');
-  } catch {
-    try { child.kill(); } catch { /* gone */ }
+// Stop a program and whatever it started. One SIGTERM to its group is not enough (2026-12-25, macOS CI): a child that is just being
+// forked can miss it, and a program may ignore it; either would go on working after 「停下」. So the group is told once more when the
+// program itself is gone, and whatever is still there after KILL_MS is ended for good.
+const KILL_MS = 5000;
+function killTree(child, platform, grace = KILL_MS) {
+  if (platform === 'win32') {
+    try { execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {}); }
+    catch { try { child.kill(); } catch { /* gone */ } }
+    return;
   }
+  const tell = signal => { try { process.kill(-child.pid, signal); return true; } catch { return false; } };   // false: nobody left
+  if (!tell('SIGTERM')) try { child.kill(); } catch { /* gone */ }
+  if (child.exitCode === null && child.signalCode === null) child.once('exit', () => tell('SIGTERM'));
+  setTimeout(() => tell('SIGKILL'), grace).unref();
 }
 
 // Why a program ended badly, in plain words, when its own output says so (the page turns these into one sentence and a "帮我解决"
@@ -860,4 +867,4 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   }
 }
 
-module.exports = { CLAUDE_TEST_COMMANDS, winShellArg, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, codexStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, SEARCH, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, writeTimeNote, run, resolve: resolveProgram, PlannerError };
+module.exports = { CLAUDE_TEST_COMMANDS, winShellArg, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, codexStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, SEARCH, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, writeTimeNote, killTree, run, resolve: resolveProgram, PlannerError };
