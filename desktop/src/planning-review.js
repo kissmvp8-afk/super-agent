@@ -54,7 +54,7 @@ const settle = async (raw, reading, who, run, step, task) => (await usable(said(
 
 function words(value) {
   if (typeof value !== 'string' || !value.trim()) throw new Error('会审缺少理由');
-  return lessonText(value.replace(/\bBearer\s+[a-z0-9._~+/=-]+|\bgh[pousr]_[a-z0-9]{16,}\b/gi, '[已隐藏]'))
+  return lessonText(value.replace(/\bBearer\s+[a-z0-9._~+/=-]+|\bgh[pousr]_[a-z0-9]{16,}\b/gi, '[已隐藏]'), Infinity)
     .replace(/(?:token|secret|password|passwd|pwd|api[_ -]?key|密码|密钥)["']?\s*[:=：]\s*["']?\[已隐藏\]["']?/gi, '[已隐藏]');
 }
 
@@ -128,9 +128,9 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
       if (target) addressed.add(target);
     } catch { delete out.amendment; }
     return out;
-  }).sort((a, b) => (a.stance === 'agree') - (b.stance === 'agree')).slice(0, 10);
-  const items = feedback.map((row, i) => ({ id: randomUUID(), n: i + 1, point: words(row.point).slice(0, 600), stance: row.stance,
-    reason: words(row.reason).slice(0, 600), key: critical.has(row.topic) && (row.stance === 'agree' || row.amendment !== undefined) }));
+  }).sort((a, b) => (a.stance === 'agree') - (b.stance === 'agree'));
+  const items = feedback.map((row, i) => ({ id: randomUUID(), n: i + 1, point: words(row.point), stance: row.stance,
+    reason: words(row.reason), key: critical.has(row.topic) && (row.stance === 'agree' || row.amendment !== undefined) }));
   // 检查按难度 (2026-12-23): nothing to answer when the critic agrees with all of it, so the planner is not asked again
   const settled = items.every(item => item.stance === 'agree');
   const question = '对下面的会审意见逐条拍板，只回复一次，按编号回答。采纳（adopt）会直接应用点评改动；折中（modify）可附带新的 amendment 折中修改；拒绝（reject）则维持原方案。'
@@ -162,7 +162,7 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
           && (!outline || change === undefined || reply.amendment.path.join('.') === change.path.join('.'));
       } catch { isModify = false; }
     }
-    Object.assign(item, { reply: isModify ? 'adopt' : (reply.reply === 'modify' ? 'reject' : reply.reply), replyReason: words(reply.replyReason).slice(0, 600), choice: null, ...(isModify ? { modified: true } : {}) });
+    Object.assign(item, { reply: isModify ? 'adopt' : (reply.reply === 'modify' ? 'reject' : reply.reply), replyReason: words(reply.replyReason), choice: null, ...(isModify ? { modified: true } : {}) });
     // 托管 (省心 / 全交给 AI): a key split the two AIs could not settle is not put in front of the person; it is settled here by
     // the steadier side (arbiterSide) and written down as such, so the record still says who wanted what.
     if (arbitrate && pending(item)) {
@@ -170,10 +170,10 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
       item.arbitrated = side;
       if (side === 'critic') {
         item.reply = 'adopt';
-        item.replyReason = ('托管仲裁：采纳点评意见（' + ARBITER_WHY.critic + '）。规划原意：' + item.replyReason).slice(0, 600);
+        item.replyReason = ('托管仲裁：采纳点评意见（' + ARBITER_WHY.critic + '）。规划原意：' + item.replyReason);
       } else {
         item.key = false;
-        item.replyReason = ('托管仲裁：维持原方案（' + ARBITER_WHY.planner + '）。' + item.replyReason).slice(0, 600);
+        item.replyReason = ('托管仲裁：维持原方案（' + ARBITER_WHY.planner + '）。' + item.replyReason);
       }
     }
     if (item.stance === 'disagree' && item.reply === 'adopt') {

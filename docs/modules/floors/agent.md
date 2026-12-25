@@ -49,7 +49,7 @@ python3 -m unittest tests.test_step_templates
 
 能收就收，分三步，前一步能解决就不往后走：
 
-1. **太长、多几条、多一栏**：读的地方自己截、去掉那一条，不花 AI。例：检索词太长按词截断，带私人信息的那一条整条丢掉、不外发（`research-guidance.js` `parsePlan`）；大纲里坏的一条接口约定、一个新角色单独去掉（`local_planner.py` `_new_roles`、`outline_plans.py` `tidy`），专业约束太长就拆行、并行（`professional.py` `fitted`）。
+1. **长短和条数由 AI 自己定**（用户「能让ai自己完成的功能我们尽量不要限制或者自己写代码去完成」）：软件不替 AI 截断、删减、合并。大纲、约定、汇报、检查意见、点评、结论、检索词都整份留着，`LIMITS`、`REPORT_TEXT`、`WORDS` 只防失控的输出，提示词里也不写字数。只有界面上的名字（楼层、模块、方案名）会截短。软件只去掉不能用的：带私人信息的检索词不外发（`research-guidance.js` `parsePlan`），格式坏掉的一条附带项单独去掉（`outline_plans.py` `tidy`、`local_planner.py` `_new_roles`）。
 2. **缺一处、写错一处**：[answer-repair.js](../../../desktop/src/answer-repair.js) 的 `usable` 把原稿和「错在哪一处」交回同一家 AI 改一次。接在研究层每一步（`research.js` `_ai`）、会审（`planning-review.js` `settle`）、各层拍板（`research-offices.js` `draft`，两家都答坏以后）、领域现状判断（`floor-actions.js`）、模块检查（`worker.js` `readableReview`，账本用 `work.report_problem` 先看一眼）；大纲由 `main.js` `storeOutline` 照 `outlineWrong` 返工一次。
 3. 还不行才停，由 [mender.js](../../../desktop/src/mender.js) 换办法。
 

@@ -41,8 +41,8 @@ test('a search plan keeps what can be used: unknown tools and private queries ar
   const mixed = parse({ ...rawPlan('fatigue'), queries: ['fatigue', 'use /Users/me/private.txt', 'me@example.org results'] });
   assert.deepEqual(mixed.queries, ['fatigue']);
   assert.equal(parse({ ...rawPlan('fatigue'), limit: 50 }).limit, 12);
-  const long = parse(rawPlan('fatigue detection '.repeat(20))).queries[0];
-  assert.ok(long.length <= 160 && / (?:fatigue|detection)$/.test(long), 'cut between two words');
+  const long = 'fatigue detection '.repeat(20).trim();
+  assert.deepEqual(parse(rawPlan(long)).queries, [long], 'the words of a query are the AI\'s');
   const loose = parse({ ...rawPlan('fatigue'), kind: '综述', since: '去年', limit: null, snowball: 'yes', platformQueries: '没有' });
   assert.deepEqual([loose.kind, loose.limit, loose.snowball], ['hybrid', 10, false]);
   assert.throws(() => guidance.parsePlan('just ask the user', catalogue), /没有交回/);

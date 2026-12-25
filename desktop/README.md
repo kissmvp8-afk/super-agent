@@ -61,7 +61,7 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
 | `src/trouble-desk.js` | what went wrong and may mend itself: tries again after 1, 5 and 15 minutes, waits for the quota to come back, remembers the appointment across restarts |
 | `src/halt-notes.js` | one line in the chat for a step that stopped: says why and whether you need to do anything, follows it in place until it goes on |
 | `src/mender.js` | what retrying cannot cure: an AI reads the error, log and the bad answer, says how to put it right, and the step is done again (three ways at most, another AI from the second) |
-| `src/answer-repair.js` | an AI's answer that cannot be read goes back to the same AI once, with the one thing that is wrong named; it may not invent what is missing or turn a refusal into a pass. What is only too long is cut where it is read, with no AI |
+| `src/answer-repair.js` | an AI's answer that cannot be read goes back to the same AI once, with the one thing that is wrong named; it may not invent what is missing or turn a refusal into a pass. How long an answer is, is the AI's to decide: nothing is cut for it |
 | `src/trouble-actions.js` | connects the research floor, papers, modules and outlines to the trouble desk; every retry goes through the floor's own way |
 | `src/renderer/trouble-figure.js` | the picture of who is connected to whom and where it broke, one sentence and one button; shared by desktop and phone |
 | `src/renderer/friendly.js` | plain words for newcomers: what went wrong in one sentence and what "帮我解决" does about it (sign in again, install, wait for the quota or let another AI plan, try again); after the work is put into the project, what changed per module and how to try it |

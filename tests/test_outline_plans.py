@@ -78,7 +78,7 @@ class ValidationTests(unittest.TestCase):
             'unknown check': changed(lambda v: v['modules'][0]['criteria'][0].update(check='magic')),
             'one option': changed(lambda v: v['questions'][0].update(options=['只有一个'])),
             'answer missing': changed(lambda v: v['questions'][0].pop('answer')),
-            'too long goal': changed(lambda v: v.update(goal='长' * 301)),
+            'too long goal': changed(lambda v: v.update(goal='长' * 3001)),
             'control char': changed(lambda v: v.update(goal='a\x00b')),
             'not a dict': ['modules'],
             '21 modules': changed(lambda v: v.update(modules=[dict(copy.deepcopy(v['modules'][0]), name='m%d' % i) for i in range(21)])),
@@ -308,8 +308,8 @@ class TidyTests(unittest.TestCase):
             m['after'] = ['nowhere']
             m['reuse'] = [{'id': '乱写的'}]
         first = self.parse(slips)['modules'][0]
-        self.assertTrue(first['what'].endswith('。') and len(first['what']) <= 500 and len(first['tech']) == 2000)
-        self.assertEqual((len(first['parts']), len(first['criteria']), first['criteria'][0]['check'], first['reuse']), (12, 10, 'auto', []))
+        self.assertEqual((first['what'], first['tech']), ('说明。' * 200, '细节' * 1100))   # what the plan says is kept whole
+        self.assertEqual((len(first['parts']), len(first['criteria']), first['criteria'][0]['check'], first['reuse']), (13, 11, 'auto', []))
         self.assertNotIn('after', first)
 
     def test_what_the_plan_stands_on_is_not_guessed(self):
@@ -324,7 +324,7 @@ class TidyTests(unittest.TestCase):
         text = '%s\n%s\n%s' % (local_planner.SUGGESTIONS_START, json.dumps({'suggestions': [
             {'about': '甲', 'problem': '长' * 400, 'suggestion': '改', 'level': 1}, {'about': '乙'}]}), local_planner.SUGGESTIONS_END)
         rows = local_planner.parse_suggestions(text)['suggestions']
-        self.assertEqual([(r['about'], len(r['problem'])) for r in rows], [('甲', 300)])
+        self.assertEqual([(r['about'], len(r['problem'])) for r in rows], [('甲', 400)])
 
 
 class TwoLayerTests(unittest.TestCase):
@@ -345,7 +345,7 @@ class TwoLayerTests(unittest.TestCase):
             lambda o: o['modules'][0].update(reuse=[{'id': 'm-xyz', 'name': 'a', 'source': 'public', 'why': 'b'}]),
             lambda o: o['modules'][0].update(reuse=[{'id': 'm-0123456789abcdef', 'name': 'a', 'source': 'github', 'why': 'b'}]),
             lambda o: o['modules'][0].update(reuse=[{'id': 'm-0123456789abcdef', 'name': 'a', 'source': 'local', 'why': 'b'}] * 2),
-            lambda o: o['modules'][0].update(tech='x' * 2001),
+            lambda o: o['modules'][0].update(tech='x' * 20001),
             lambda o: o.update(technical=1),
         ]
         for change in bad_cases:

@@ -4684,7 +4684,7 @@
     if (!team.drafts) {
       const text = document.createElement('textarea');
       text.rows = 7;
-      text.maxLength = 60000;
+      text.maxLength = 200000;
       text.placeholder = '把你给 AI 写的提示词粘贴在这里，一段或一整套都行。也可以直接选文件。';
       text.value = team.text || '';
       const run = async pasted => {
@@ -5545,7 +5545,7 @@
     if (!inputs.hidden && !inputs.querySelector('textarea')) {
       for (const [key, name] of Object.entries(window.ProfessionalView.fields)) {
         const label = el('label', 'tag', name), input = el('textarea');
-        input.dataset.field = key; input.maxLength = 6000; input.placeholder = '留给 AI 拟定';
+        input.dataset.field = key; input.maxLength = 20000; input.placeholder = '留给 AI 拟定';
         label.append(input); inputs.querySelector('div').append(label);
       }
     }
@@ -6900,7 +6900,7 @@
       if (edit) {
         const input = el('textarea');
         input.value = model[key].text;
-        input.maxLength = 6000;
+        input.maxLength = 20000;
         input.setAttribute('aria-label', name);
         inputs[key] = input;
         label.append(input);

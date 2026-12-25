@@ -1034,7 +1034,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       // the whole answer first; when it alone is too long, its record (the request) is named so the asking office can read it
       const head = !answer ? '' : answer.length <= 3600 ? '本方向的交付：' + answer
         : '本方向的交付（前 3400 字，完整内容在研究记录 ' + t.request + '）：' + answer.slice(0, 3400);
-      t.handoff = (head ? head + '\n\n整层结论：' + text : text).slice(0, 4000);
+      t.handoff = (head ? head + '\n\n整层结论：' + text : text).slice(0, 20000);
     }
     // Every named 补单 this delivery answers (a pivot's or an ordinary one) keeps its own answer, so that asking by its number
     // reads that answer; waking the asker stays with the pivot tickets above.
@@ -2559,7 +2559,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   const startupChecks = new Map();   // research request -> the check of the development receipt it is about to read
   const UNCHECKED = '【未能和已应用的记录核对，下面的数值待核】';
   function markUnchecked(t) {
-    if (!t.verified && t.handoff && !t.handoff.startsWith(UNCHECKED)) { t.handoff = (UNCHECKED + t.handoff).slice(0, 4000); floors.save(); }
+    if (!t.verified && t.handoff && !t.handoff.startsWith(UNCHECKED)) { t.handoff = (UNCHECKED + t.handoff).slice(0, 20000); floors.save(); }
   }
   // The ticket precedes the backend insert. Its stable identifier recovers either side of a restart.
   for (const [folder, project] of Object.entries(floors.data.projects)) {

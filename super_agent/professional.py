@@ -15,24 +15,7 @@ REVIEW = ('在同一 REVIEW_JSON 中加入 constraints 数组，逐项给出 {id
           'covered 和 uncovered 写已测和未测的范围。没有就明确写无；没有运行测试不能写已通过。')
 
 
-MAX_TEXT, MAX_LINES, MAX_LINE = 6000, 12, 1200
-
-
-def fitted(text):
-    """An AI's own decisions made to fit: a line too long goes on in the next one, more than MAX_LINES lines share lines. Every word is
-    kept as long as it fits in MAX_TEXT, since each line is checked later against the code."""
-    lines = []
-    for line in (line.strip() for line in text.splitlines()):
-        while len(line) > MAX_LINE:
-            at = max(line.rfind(mark, 0, MAX_LINE) for mark in '。；;，, ') + 1 or MAX_LINE
-            lines.append(line[:at].strip())
-            line = line[at:].strip()
-        if line:
-            lines.append(line)
-    while len(lines) > MAX_LINES:   # the two neighbours that are shortest together become one line
-        at = min(range(len(lines) - 1), key=lambda n: len(lines[n]) + len(lines[n + 1]))
-        lines[at:at + 2] = [lines[at] + '；' + lines[at + 1]]
-    return '\n'.join(line[:MAX_LINE] for line in lines)[:MAX_TEXT].strip()
+MAX_TEXT = 20000   # room, not a target: how many decisions there are and how each is put is up to whoever writes them
 
 
 def entry(text, source, label, error):
@@ -41,8 +24,6 @@ def entry(text, source, label, error):
     if len(text) > MAX_TEXT:
         raise error(label + '太长了（现在 %d 字，最多 %d 字）' % (len(text), MAX_TEXT))
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if len(lines) > MAX_LINES or any(len(line) > MAX_LINE for line in lines):
-        raise error(label + '最多 %d 条，每条最多 %d 字' % (MAX_LINES, MAX_LINE))
     return {'text': '\n'.join(lines), 'source': source}
 
 
@@ -65,7 +46,6 @@ def sections(value, error, *, planner=False, previous=None):
         item = value[key]
         if planner:
             text = item.get('text') if isinstance(item, dict) else item
-            text = fitted(text) if isinstance(text, str) else text
             source = 'ai'
         elif isinstance(item, dict) and set(item) == {'text', 'source'}:
             text, source = item['text'], item['source']
@@ -90,7 +70,7 @@ def review(value, outline, idx):
         hits = [r for r in rows if isinstance(r, dict) and r.get('id') == key]
         row = hits[0] if len(hits) == 1 else {}
         evidence = row.get('evidence')
-        evidence = evidence.strip()[:400] if isinstance(evidence, str) else ''
+        evidence = evidence.strip() if isinstance(evidence, str) else ''
         verdict = row.get('result')
         if verdict == 'pass' and row.get('verified') is not True:
             verdict, evidence = 'fail', '引用的代码与本次检查的版本不符，请给出文件和可核对的原文'
@@ -109,6 +89,6 @@ def review(value, outline, idx):
         problems.append('专业汇报缺少接口新增、改动、删除或测试覆盖、未覆盖的说明')
         report = None
     else:
-        report = {k: report[k].strip()[:1200] for k in fields}
+        report = {k: report[k].strip() for k in fields}
         report['passed'] = passed
     return problems, report

@@ -31,10 +31,12 @@ function powershell(script) {
   const all = '$ProgressPreference="SilentlyContinue"; $raw=$null; $text=(. { try {' + script + '\n} catch { $_.Exception.Message } } 2>&1 | Out-String -Width 200); $o=[Console]::OpenStandardOutput(); $b=(New-Object Text.UTF8Encoding $false).GetBytes($text); $o.Write($b,0,$b.Length); if ($raw) { $o.Write($raw,0,$raw.Length) }; $o.Flush()';
   return 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + Buffer.from(all, 'utf16le').toString('base64');
 }
-// Over ssh, PowerShell now and then ends without having said a word. Only for what may safely run twice: silence is asked once more.
+// Over ssh, PowerShell now and then ends without having said a word, or the connection is cut while it speaks. Only for what may safely run
+// twice: either is asked once more.
 async function heard(ask) {
   const r = await ask();
-  return r.code === 255 || r.tail.trim() ? r : ask();
+  const cut = r.code === 255 && /connection reset|connection closed|broken pipe/i.test(r.tail);
+  return cut || (r.code !== 255 && !r.tail.trim()) ? ask() : r;
 }
 // PowerShell: the last bytes of a file that may still be written to, from a line's beginning, into $raw (decoded here, not there: see decodeText).
 const readTail = (file, bytes) => '$f=[IO.File]::Open(' + file + ",'Open','Read','ReadWrite'); try { $n=[Math]::Min($f.Length," + bytes + '); $cut=$n -lt $f.Length; [void]$f.Seek(-$n,2); $raw=New-Object byte[] $n; $n=$f.Read($raw,0,$n) } finally { $f.Close() }; '

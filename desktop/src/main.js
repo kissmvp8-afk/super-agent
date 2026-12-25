@@ -2292,7 +2292,7 @@ function registerActions() {
       catch (error) {
         // anything wrong with the outline itself is put right once by the AI that wrote it, before the person hears of it
         if (!error.outlineWrong || controller.signal.aborted) throw error;
-        const repair = await run(usedJob, ask.prompt + '\n上次的回答需要改一处：' + error.message + '。只改这一处，其余照旧，完整交回。\n' + result.tail.slice(-60000));
+        const repair = await run(usedJob, ask.prompt + '\n上次的回答需要改一处：' + error.message + '。只改这一处，其余照旧，完整交回。\n' + result.tail);
         stored = await storeOutline(repair.tail);
       }
       track.moved(request, moves);

@@ -309,7 +309,7 @@ test('a survey note split into sub-sections or with one bad entry never throws t
     hypotheses: [hypothesis, hypothesis, { claim: '没有推翻条件' }, 'not a record'], questions: ['继续查什么', ''] }, [], []);
   assert.equal(m.brief.approach, '单人连续面部视频；事件召回；每小时误报；范围：只做困倦');
   assert.equal(m.brief.resources, '8 GB 内存；AGPL-3.0；MIT');
-  assert.ok(m.brief.risk.length > 600 && m.brief.risk.length <= 1500);
+  assert.equal(m.brief.risk.length, 5000, 'kept whole');
   assert.ok(!('milestones' in m.brief));
   assert.equal(m.hypotheses.length, 1);
   assert.deepEqual(m.questions, ['继续查什么']);

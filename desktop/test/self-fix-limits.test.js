@@ -105,14 +105,21 @@ test('length alone no longer stops a chapter, an order, a research note, a floor
   assert.equal(validate({ steps, files: Array.from({ length: 40 }, (_, i) => 'src/f' + i + '.py') }, true).files.length, 40);
   assert.throws(() => validate({ steps, files: ['../x'] }, true), /允许改的项目文件/, 'a path outside the project is still refused');
   const method = require('../src/research-method');
-  assert.match(method.words('字'.repeat(9000)), /^字+…?$/);
+  assert.equal(method.words('字'.repeat(9000)).length, 9000, 'kept whole');
   assert.throws(() => method.words(' '), /缺少说明/);
   const { FloorStore } = require('../src/floors');
   const store = new FloorStore(path.join(temp(t), 'floors.json')), [id] = store.add('/p', [{ template: 'build', name: '名'.repeat(50), goal: '目'.repeat(900) }]);
   const f = store.floor('/p', id);
-  assert.deepEqual([f.name.length, f.goal.length], [30, 300]);
+  assert.deepEqual([f.name.length, f.goal.length], [30, 900]);
   const { readMetrics } = require('../src/machine');
   const read = readMetrics('\uFEFF{"metrics":{"reward":NaN,"loss":0.5},"curves":{"r":[[0,1],[1,Infinity],[2,3]]}}');
   assert.deepEqual(read.metrics, { loss: 0.5 }, 'a diverged value is no number, and never a pass');
   assert.deepEqual(read.curves.r, [[0, 1], [2, 3]]);
+});
+
+test('what one AI writes for the next is passed on whole: a design, a letter to the floor manager, a conclusion', () => {
+  assert.equal(require('../src/research-rooms').words('设'.repeat(3000)).length, 3000);
+  const letter = { to: '楼总管', floor: '调研层', kind: 'question', text: '问'.repeat(900) };
+  const { messages } = require('../src/floor-mail').splitReport('<<<RESULT_JSON\n' + JSON.stringify({ messages: [letter] }) + '\nRESULT_JSON>>>');
+  assert.equal(messages[0]?.text.length, 900, 'a long letter used to vanish without a word');
 });

@@ -15,7 +15,7 @@ function splitReport(output) {
     report.messages = report.messages.filter(m => {
       if (m?.to !== '楼总管') return true;
       if (messages.length < 3 && typeof m.floor === 'string' && ['question', 'reopen', 'answer'].includes(m.kind) &&
-          typeof m.text === 'string' && m.text.trim() && m.text.trim().length <= 400) messages.push(m);
+          typeof m.text === 'string' && m.text.trim()) messages.push(m);
       return false;
     });
     return '<<<' + mark + '\n' + JSON.stringify(report) + '\n' + mark + '>>>';
@@ -43,7 +43,7 @@ function latestMail(mail) {
   mail.forEach((m, i) => { if (m.ticketRef) last.set(m.ticketRef, i); });
   return mail.filter((m, i) => !m.ticketRef || last.get(m.ticketRef) === i);
 }
-function leave(floors, floor, key, text, { limit = 600, ...details } = {}) {
+function leave(floors, floor, key, text, { limit = 20000, ...details } = {}) {
   if ((floor.mail || []).some(m => m.key === key)) return;
   floor.mail = [...(floor.mail || []), { key, text: text.slice(0, limit), ...details }].slice(-32);
   floors.save();
@@ -66,7 +66,7 @@ async function deliver({ floors, folder, request, messages, reopen, brief, deliv
         const p = floors.data.projects[question.recipient];
         if (p) {
           const dest = p.floors.find(f => f.id === question.recipientFloor) || p;
-          leave(floors,dest,'answer:' + question.key,'小区总管转交「' + require('node:path').basename(folder) + '」的答复：' + lessonText(m.text),{district:true});
+          leave(floors,dest,'answer:' + question.key,'小区总管转交「' + require('node:path').basename(folder) + '」的答复：' + lessonText(m.text, Infinity),{district:true});
         }
       }
       continue;
@@ -110,7 +110,7 @@ async function deliver({ floors, folder, request, messages, reopen, brief, deliv
           const label = '「' + target.name + '」补单 ' + id + (t.request ? '（研究记录 ' + t.request + '）' : '');
           // the answer's own text is in its key: a corrected answer to the same question is sent, not kept out as a repeat
           if (own) leave(floors, from, key + ':' + id + ':done:' + createHash('sha256').update(own).digest('hex').slice(0, 12),
-            label + '的完整交付：' + lessonText(own, 3900), { limit: 4000, ticketRef: target.id + ':' + id });
+            label + '的完整交付：' + lessonText(own, 19000), { ticketRef: target.id + ':' + id });
           else if (t.declined) leave(floors, from, key + ':' + id + ':declined', label + '没有被用户批准，没有开工，也没有本单的结果。');
           else if (t.waiting) leave(floors, from, key + ':' + id + ':approval', label + '还在等用户批准，尚未开工，没有本单的结果。');
           else if (t.request && here && target.state !== 'done')

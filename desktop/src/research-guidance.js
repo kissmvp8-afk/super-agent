@@ -20,7 +20,7 @@ function planPrompt(goal, { indexes, platforms, web, remaining, critic = null, n
     web ? '未列出的官方库、注册库、监管机构、标准、负面结果和地方语言资料，可以把 site:域名 与问题写进 webQueries，交给已有 AI 联网搜索。不要编造网址。' : '本次没有已连接的 AI 联网搜索，webQueries 留空，从可调用的来源中选。',
     '本次剩余查阅额度：' + remaining + '。limit 是这一批要读的篇数：首批读 10 篇左右，补查按缺口定，不必用满。空批次也消耗一次查阅机会，避免无结果地循环。',
     '按课题选来源，不必每个库都搜。since 是最早年份，可为寻找经典或历史证据往前取；kind 只是展示分类，不限制选哪些来源。',
-    'queries/counterQueries 用适合所选论文库的检索词；platformQueries 给 code/model/dataset/pitfall 各自短词，可留空；webQueries 可用当地语言。只写可公开词，不发私人项目名、原话、路径、账号或密钥。',
+    'queries/counterQueries 用适合所选论文库的检索词；platformQueries 给 code/model/dataset/pitfall 各自短词，可留空；webQueries 可用当地语言。检索词要短，几个关键词就好，整句话搜不到东西。只写可公开词，不发私人项目名、原话、路径、账号或密钥。',
     '已经查过的批次（包括空结果）：' + JSON.stringify(history),
     ...(needsSources ? ['资料读取结果：尚未取得可核对的原始材料。请考虑别的来源或检索范围；不要把搜索摘要当成原文。'] : []),
     ...(critic ? ['独立点评：' + JSON.stringify(critic)] : []),
@@ -30,14 +30,6 @@ function planPrompt(goal, { indexes, platforms, web, remaining, critic = null, n
     '首批计划里用 simple 说明这次调研难不难：只是查事实、参数、出处或列清单，读到就能回答的写 true；要比较方案、判断创新性或价值、证据可能互相矛盾、会决定后面实验怎么做的写 false。拿不准写 false。',
     'finish 只需 action 和 reason。search 的三个查询数组至少一项非空；indexes/platforms 只填上面可调用的 id。',
   ].join('\n');
-}
-
-// A search box takes a handful of words: one too long is cut between two words (or anywhere in Chinese), never sent half a word.
-const QUERY = 160;
-function shortQuery(q) {
-  if (q.length <= QUERY) return q;
-  const cut = q.slice(0, QUERY + 1), space = cut.lastIndexOf(' ');
-  return (space > QUERY / 2 ? cut.slice(0, space) : cut.slice(0, QUERY)).trim();
 }
 
 function parsePlan(text, { indexes, platforms, web, remaining }) {
@@ -50,7 +42,8 @@ function parsePlan(text, { indexes, platforms, web, remaining }) {
   if (!scrubbed) throw Error('检索理由不是有效文本');
   const reason = scrubbed.text.slice(0, 800);
   if (raw.action === 'finish') return { action: raw.action, reason };
-  // 能收就收 (2026-12-25, the user): what cannot be used is left out by itself, a query too long is cut at a word. A query with
+  // 能收就收 (2026-12-25, the user): what cannot be used is left out by itself. How a query is worded is
+  // the AI's: it sees what each one found and asks again. A query with
   // private information never leaves the app: it is dropped, whole. The plan is refused only when nothing usable is left.
   let secret = 0;
   const list = (values, allowed = null) => [...new Set((Array.isArray(values) ? values : typeof values === 'string' ? [values] : [])
@@ -60,7 +53,7 @@ function parsePlan(text, { indexes, platforms, web, remaining }) {
     const open = !privatePattern.test(q) && publicText && !publicText.redactions.length;
     if (!open) secret += 1;
     return open;
-  }).map(shortQuery))];
+  }))];
   const queries = queryList(raw.queries), counterQueries = queryList(raw.counterQueries), asked = queryList(raw.webQueries);
   // 按角度分几路 (2026-12-23, the user): an angle that is not usable is left out; its words still pass the private-information check
   const angles = (web && Array.isArray(raw.angles) ? raw.angles : []).filter(a => typeof a?.title === 'string' && a.title.trim()
