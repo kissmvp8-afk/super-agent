@@ -280,7 +280,7 @@ function coverLetter(s, input = {}, context = {}) {
     .filter(Boolean)
     .map(validateCompliance);
   const approvals = [
-    ...new Set(ethics.filter((e) => e.needsApproval && e.ok).map((e) => e.compliance.ethics.approvalNumber)),
+    ...new Set(ethics.filter((e) => e.ok && e.compliance.ethics.isFormalApproval && e.compliance.ethics.approvalNumber).map((e) => e.compliance.ethics.approvalNumber)),
   ];
   const pre = checkPreprintConflicts(input.preprint || p.submission?.preprint || {});
   const declaration =

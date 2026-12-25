@@ -83,12 +83,30 @@
 .rs-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .rs-check { font-size: var(--fs-s); margin-top: 6px; }
 .rs-auto { font-size: var(--fs-s); color: var(--ink-soft); }
-.rs-auto input { width: 3.2em; margin: 0 4px; }
+.rs-auto input:not([type=checkbox]) { width: 3.2em; margin: 0 4px; }
+.rs-auto > input[type=checkbox], .rs-check > input[type=checkbox] { margin: 0 8px 0 0; vertical-align: middle; top: -1px; }
 .rs-actions { display: flex; gap: 12px; align-items: center; }
 .rs-options { display: grid; gap: 8px; }
 .rs-option { display: grid; gap: 3px; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--bg); color: var(--text); cursor: pointer; font: inherit; font-size: var(--fs-s);
   transition: border-color var(--motion-fast, .15s) var(--ease), box-shadow var(--motion-fast, .15s) var(--ease); }
 .rs-option:hover { border-color: var(--accent); box-shadow: var(--shadow-1); }
+/* 数据从哪来、要不要伦理批件：问在「开跑」那个位置（research-design.js ethics） */
+.rs-ethics { display: grid; gap: 10px; margin-top: 14px; padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: var(--r-m, 14px); background: var(--panel); }
+.rs-ethics p { margin: 0; }
+.rs-ethics-q { font-family: var(--font-serif, serif); font-size: var(--fs-l); line-height: 1.5; }
+.rs-ethics-why { white-space: pre-wrap; }
+.rs-ethics .rs-option { align-content: start; }
+.rs-ethics .rs-options { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+.rs-approval { display: grid; gap: 8px; justify-items: start; }
+.rs-approval .rs-field { width: 100%; margin: 0; }
+.rs-approval[hidden] { display: none; }
+.rs-ethics-jump { justify-self: start; }
+@media (prefers-reduced-motion: no-preference) {
+  .rs-ethics.is-new { animation: rs-ethics-in var(--motion-base) var(--ease-out) both; }
+  .rs-ethics-q.is-judging { animation: rs-ethics-wait calc(var(--motion-slow) * 4) var(--ease) infinite alternate; }
+}
+@keyframes rs-ethics-in { from { opacity: 0; translate: 0 8px; } }
+@keyframes rs-ethics-wait { to { opacity: .5; } }
 .rs-option.rec { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .rs-own { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
 .rs-own textarea { width: 100%; box-sizing: border-box; }

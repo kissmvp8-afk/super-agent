@@ -19,7 +19,10 @@
     const row = make('label');
     row.className = 'rs-field';
     input.setAttribute('aria-label', label);
-    row.append(make('span', label), input);
+    if (input.type === 'checkbox') {
+      row.className = 'rs-check';
+      row.append(input, make('span', label));
+    } else row.append(make('span', label), input);
     box.append(row);
     return input;
   }
@@ -63,70 +66,110 @@
     box.append(b, message);
     return b;
   }
-  const flagLabels = {
-    involvesHuman: '人体受试者',
-    involvesAnimal: '实验动物',
-    involvesSensitivePersonalData: '敏感个人数据',
-    involvesHighRiskAlgorithm: '高风险算法',
-  };
-  function compliance(box, draft, current = {}, screen = null) {
-    const state = (draft.ethicsForm ||= structuredClone(current || {}));
-    state.ethics ||= {};
-    const flagged = Object.keys(flagLabels).filter((k) => screen?.flags?.[k]);
-    const approved =
-      state.ethics.isFormalApproval && state.ethics.committee && state.ethics.approvalNumber && state.ethics.protocolVersion;
-    // The AI already judged the study: a pane that needs the approval number opens by itself.
-    if (draft.openEthics == null && flagged.length && !approved) draft.openEthics = true;
-    // (6th CartPole run) a pure-simulation study still showed 「伦理批件与资产许可」: when the AI judged nothing needs approval, the
-    // pane is about reused assets, and the approval fields fold away under one line (still there if the person disagrees)
-    const clear = !flagged.length && screen && screen.by !== 'none' && !approved;
-    const pane = details(clear ? '复用资产许可' : '伦理批件与资产许可' + (flagged.length && !approved ? ' · 需要正式批件' : ''), draft, 'openEthics');
-    if (screen && screen.by !== 'none')
-      pane.append(
-        make(
-          'p',
-          (flagged.length ? 'AI 判断涉及' + flagged.map((k) => flagLabels[k]).join('、') : 'AI 判断不涉及人体、动物或敏感数据') +
-            (screen.why ? '：' + screen.why : '') +
-            (flagged.length ? '。已替你勾选，取消勾选须写明理由。' : '')
-        )
-      );
-    const ethicsBox = clear ? details('其实涉及人体、动物或敏感数据？展开登记', draft, 'openEthicsFields') : pane;
-    for (const [key, label] of [
-      ['involvesHuman', '涉及人体受试者'],
-      ['involvesAnimal', '涉及实验动物'],
-      ['involvesSensitivePersonalData', '涉及敏感个人数据'],
-      ['involvesHighRiskAlgorithm', '涉及高风险算法'],
-    ])
-      input(ethicsBox, label, state, key, { type: 'checkbox' });
-    ethicsBox.append(
-      make('p', '任一项涉及伦理审批时，立项申报意见函不可替代正式伦理批件，须登记审批机构、正式批件号与方案版本。')
-    );
-    input(ethicsBox, '审批机构', state.ethics, 'committee');
-    input(ethicsBox, '正式批件号', state.ethics, 'approvalNumber');
-    input(ethicsBox, '批准的方案版本', state.ethics, 'protocolVersion');
-    input(ethicsBox, '已取得正式实施批件', state.ethics, 'isFormalApproval', { type: 'checkbox' });
-    if (ethicsBox !== pane) pane.append(ethicsBox);
-    if (flagged.length) {
-      draft.ethicsOverride ??= screen.override?.reason || '';
-      input(pane, '如取消了 AI 勾选的项目，请写明理由', draft, 'ethicsOverride');
+  // 数据从哪来、要不要伦理批件 (research-ethics.js): the app asks, in the place of 「开跑」. send(input) answers.
+  function ethics(box, { view, draft, send, busy }) {
+    const card = make('section');
+    card.className = 'rs-ethics' + (draft.ethicsStep === view.step ? '' : ' is-new');   // moves in once, not on every redraw
+    draft.ethicsStep = view.step;
+    card.setAttribute('aria-live', 'polite');
+    const head = make('p', view.question);
+    head.className = 'rs-ethics-q' + (view.step === 'judging' ? ' is-judging' : '');
+    card.append(head);
+    if (view.why) card.append(Object.assign(make('p', (view.recommended != null && view.step === 'source' ? '推荐：' : '') + view.why), { className: 'note' }));
+    const list = make('div');
+    list.className = 'rs-options';
+    view.options.forEach((o, i) => {
+      const b = make('button');
+      b.type = 'button';
+      b.disabled = busy;
+      b.className = 'rs-option' + (i === view.recommended ? ' rec' : '');
+      b.append(make('b', o.label + (i === view.recommended ? '（推荐）' : '')), make('span', o.consequence));
+      b.onclick = () => {
+        if (o.how !== 'have') return send({ at: view.at, ...(o.how ? { how: o.how } : { pick: o.pick }) });
+        draft.ethicsHave = true;
+        form.hidden = false;
+        form.querySelector('input').focus();
+      };
+      list.append(b);
+    });
+    if (view.options.length) card.append(list);
+    // Only the person has these three: nobody writes them for them.
+    const form = make('form'), have = (draft.approval ||= {});
+    form.className = 'rs-approval';
+    form.hidden = !draft.ethicsHave || view.step === 'source' || view.step === 'judging';
+    for (const [key, label] of [['committee', '审批机构'], ['approvalNumber', '批件号'], ['protocolVersion', '批准的方案版本']]) input(form, label, have, key);
+    const save = make('button', '登记批件');
+    save.className = 'primary small';
+    save.disabled = busy;
+    form.append(save);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      send({ at: view.at, how: 'have', ethics: { ...have } });
+    };
+    card.append(form);
+    if (view.step === 'source') {
+      const own = make('form'), words = make('textarea'), go = make('button', '就这样');
+      own.className = 'rs-own';
+      words.rows = 1;
+      words.maxLength = 400;
+      words.placeholder = '都不是？自己说一句数据从哪来……';
+      words.setAttribute('aria-label', '自己说数据从哪来');
+      words.value = draft.ethicsSay || '';
+      words.oninput = () => (draft.ethicsSay = words.value);
+      go.className = 'secondary small';
+      go.disabled = busy;
+      own.onsubmit = (e) => {
+        e.preventDefault();
+        if (words.value.trim()) send({ at: view.at, text: words.value });
+      };
+      own.append(words, go);
+      card.append(own);
     }
-    draft.licenseText ??= (state.licenses || []).map((l) => [l.asset, l.spdx, l.role].join(' | ')).join('\n');
-    input(pane, '复用资产（每行填写名称 | 许可证 | 用途）', draft, 'licenseText', { area: true });
+    if (view.detail) {
+      const more = make('details');
+      more.className = 'rs-cmds';
+      more.append(make('summary', view.step === 'source' ? 'AI 为什么这样问' : '软件写好的理由'), Object.assign(make('p', view.detail.replace(/^软件写好的理由：/, '')), { className: 'note rs-ethics-why' }));
+      more.open = view.step !== 'source';
+      card.append(more);
+    }
+    box.append(card);
+    return card;
+  }
+  // What was settled, in one line; the licences of reused assets fold under it.
+  function compliance(box, draft, current, screen, { asking = false, reopen = null } = {}) {
+    const line = make('p');
+    line.className = 'note rs-ethics-done';
+    const held = current?.ethics?.isFormalApproval && current.ethics.approvalNumber;
+    if (!asking) {
+      line.append(
+        held ? '伦理批件：' + current.ethics.committee + ' · ' + current.ethics.approvalNumber
+          : screen?.override ? '不用伦理批件：' + screen.override.reason
+            : screen && screen.by !== 'none' ? '不用伦理批件' + (screen.why ? '：' + screen.why : '') : '伦理批件：没有发现需要的地方'
+      );
+      if (reopen) {
+        const again = make('button', '改一下');
+        again.type = 'button';
+        again.className = 'link';
+        again.onclick = reopen;
+        line.append(' ', again);
+      }
+      box.append(line);
+    }
+    const pane = details('复用资产许可', draft, 'openLicenses');
+    draft.licenseText ??= (current?.licenses || []).map((l) => [l.asset, l.spdx, l.role].join(' | ')).join('\n');
+    input(pane, '用了别人的数据、代码或模型时填，每行一项：名称 | 许可证 | 用途', draft, 'licenseText', { area: true });
     box.append(pane);
   }
   function complianceValue(draft) {
-    if (!draft.ethicsForm) return {};
-    const licenses = (draft.licenseText || '')
+    if (draft.licenseText == null) return {};
+    const licenses = draft.licenseText
       .split('\n')
       .filter((s) => s.trim())
       .map((line) => {
         const [asset, spdx, role] = line.split('|').map((v) => v.trim());
         return { asset, spdx, role };
       });
-    return {
-      compliance: { ...draft.ethicsForm, licenses },
-      ...(draft.ethicsOverride ? { ethicsOverride: draft.ethicsOverride } : {}),
-    };
+    return { compliance: { licenses } };
   }
   function research(box, { v, api, request, act, state }) {
     const pane = details('立项预审、功效与预注册', state, 'openDesign'),
@@ -419,5 +462,5 @@
       }
     }
   }
-  window.ResearchDesign = { compliance, complianceValue, research, survey, keys };
+  window.ResearchDesign = { compliance, ethics, complianceValue, research, survey, keys };
 })();

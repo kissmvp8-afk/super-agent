@@ -273,11 +273,12 @@ const verdictLines = v => v.map(t => '- ' + t.label + '：' + fmt(t.value) + (t.
   + (t.value === null ? '，没有数据' : t.pass ? '，过了' : '，没过')).join('\n');
 // What the automatic gates found, appended to the roadmap card: the ethics judgement and the mock review's fatal risks.
 function gateWords(state) {
-  const c = require('./research-compliance'), rm = state.roadmap || {};
+  const c = require('./research-compliance'), rm = state.roadmap || {}, asking = require('./research-ethics').view(state);
   const set = c.flags.filter(k => rm.compliance?.[k]);
   const parts = [];
-  if (set.length) parts.push('AI 判断涉及' + set.map(k => c.labels[k]).join('、') + (rm.ethicsScreen?.why ? '（' + rm.ethicsScreen.why + '）' : '')
-    + (c.validateCompliance(rm.compliance).ok ? '，已登记正式伦理批件' : '，开跑前请填写审批机构、正式批件号和方案版本'));
+  if (asking) parts.push('开跑前先问你一句：' + asking.question.replace(/。$/, ''));
+  else if (set.length) parts.push('AI 判断涉及' + set.map(k => c.labels[k]).join('、') + (rm.ethicsScreen?.why ? '（' + rm.ethicsScreen.why + '）' : '')
+    + '，已登记正式伦理批件');
   const review = state.mockReviews?.at(-1);
   if (review && state.designAudit?.mockReview?.status === 'completed')
     parts.push('另一家 AI 做了立项预审（总评 ' + review.overallScore + '）' + (review.fatalRisks?.length ? '，提出 ' + review.fatalRisks.length + ' 条风险：' + review.fatalRisks.map(r => r.title).join('；') : ''));
@@ -756,7 +757,7 @@ class Research extends FloorRuns {
     const cards = require('./round-card').cards(state, top ? top.n : null);
     rounds.forEach((r, i) => { if (cards.has(r.n)) rounds[i] = { ...r, card: cards.get(r.n) }; });
     rounds.forEach((r, i) => { const drawn = figures.ofRound(state, state.rounds[i]); if (drawn.length) rounds[i] = { ...r, figures: drawn }; });
-    return { ...state,...office, rounds, mainSeries: require('./research-report').mainSeries(state), methodology: { ...require('./research-method').methodology(state),
+    return { ...state,...office, rounds, ethics: this.ethicsView(state), mainSeries: require('./research-report').mainSeries(state), methodology: { ...require('./research-method').methodology(state),
       compliance:design, mockReview:state.mockReviews?.at(-1) || null, audit:state.designAudit || {} },
       mockVenues:require('./research-mock-review').venues.map(v=>({ id:v.id, name:v.name })),
       mockVenue:require('./research-mock-review').planVenue(state) || require('./research-mock-review').DEFAULT_VENUE,
@@ -855,12 +856,78 @@ class Research extends FloorRuns {
     const kept = state.roadmap?.compliance || {};
     roadmap.compliance = compliance.validateCompliance({ ...screen.flags, ethics: kept.ethics, licenses: kept.licenses }).compliance;
     roadmap.ethicsScreen = { ...screen, at: this.now() };
+    const asked = raw.ethics?.ask && typeof raw.ethics.ask === 'object';
+    roadmap.ethicsAsk = asked ? { ask: require('./research-ethics').question(raw.ethics.ask), asked: true } : {};
+    require('./research-ethics').carry(roadmap, state.ethicsDecided);
     const venues = require('./research-mock-review').venues;
     if (typeof raw.venue === 'string' && venues.some(v => v.id === raw.venue)) roadmap.venue = raw.venue;
     const power = compliance.suggestedPower(raw.power);
     const audit = (state.designAudit ??= {});
     if (power && (!audit.power || audit.power.source === 'ai')) audit.power = { ...power, at: this.now() };
   }
+
+  // 数据从哪来、要不要伦理批件 (research-ethics.js). input: { pick } | { text } answers the first question; { how } settles the second:
+  // none | have (with the approval the person typed) | wait | public (the roadmap is drawn again for public data) | reopen.
+  // `at` ties the answer to the roadmap the card was drawn from. The caller resumes the floor afterwards.
+  answerEthics(request, input = {}) {
+    const ethics = require('./research-ethics'), state = this.get(request), rm = state?.roadmap;
+    if (!rm || state.confirmed || this.running(request)) throw new ResearchError('现在不用答这个问题了');
+    if (input.at !== undefined && input.at !== null && input.at !== rm.ethicsScreen?.at) throw new ResearchError('路线图更新过了，看一下新的问题');
+    const now = ethics.step(state, this.ethicsJudging?.has(request)), how = input.how;
+    if (how === 'reopen') {
+      if (now === 'judging') throw new ResearchError('AI 正在判断，稍等一下');
+      ethics.reopen(rm);
+      delete state.ethicsDecided;
+      this.save(state);
+      return {};
+    }
+    if (how) {
+      if (!['confirm', 'waiting'].includes(now) || !['none', 'have', 'wait', 'public'].includes(how)) throw new ResearchError('这个问题已经变了，看一下现在的样子');
+      if (how === 'public') {
+        delete state.ethicsDecided;
+        this.save(state);
+        this.retry(request, { note: '数据改用公开、已去标识的数据集，不自己收集。请换成合适的公开数据集重拟路线图。', regenRoadmap: true });
+        return { redraw: true };
+      }
+      try { state.ethicsDecided = ethics.decide(rm, how, input.ethics, this.now()); } catch (e) { throw new ResearchError(e.message); }
+      this._log(state, { who: 'user', text: { none: '定了不用伦理批件：' + (rm.ethicsScreen.override?.reason || ''), have: '登记了伦理批件', wait: '先不开跑，等伦理批件' }[how] });
+      this.save(state);
+      return {};
+    }
+    if (now !== 'source') throw new ResearchError('这个问题已经答过了');
+    const said = typeof input.text === 'string' ? text(input.text, 400, '回答') : null;
+    const option = said ? null : ethics.question(rm.ethicsAsk?.ask).options[input.pick];
+    if (!said && !option) throw new ResearchError('选一个，或者自己说一句');
+    const answer = { text: said || option.label, at: this.now() };
+    rm.ethicsAsk = { ...rm.ethicsAsk, answer };
+    delete rm.ethicsAsk.verdict;
+    delete rm.ethicsAsk.decided;
+    this._recordUserNotes(state, { note: '数据来源：' + answer.text });   // whoever plans next reads it too
+    const stop = new AbortController();
+    (this.ethicsJudging ??= new Map()).set(request, stop);
+    this.save(state);
+    return { judged: this._judgeEthics(request, answer, stop.signal) };
+  }
+
+  // One call; whatever goes wrong, the person still gets the second question, with their own answer as the reason.
+  async _judgeEthics(request, answer, signal) {
+    const ethics = require('./research-ethics'), state = this.get(request);
+    let verdict;
+    try {
+      const { maker, model } = this.who(null, 'analyze', 'normal');
+      const out = await this.runAI(maker, ethics.prompt(state), { mode: 'plan', model, level: 'normal', signal,
+        activity: { folder: state.folder, request, step: 'ethics', name: '判断要不要伦理批件' }, purpose: path.basename(state.folder) + ' · 判断要不要伦理批件' });
+      verdict = { ...ethics.parse(typeof out === 'string' ? out : out?.output || out?.tail), by: maker, at: this.now() };
+    } catch { verdict = null; }
+    if (this.ethicsJudging.get(request)?.signal === signal) this.ethicsJudging.delete(request);
+    const latest = this.get(request), e = latest?.roadmap?.ethicsAsk;
+    if (e?.answer?.at !== answer.at || e.answer.text !== answer.text || e.decided) return;   // drawn again or answered again meanwhile
+    e.verdict = verdict || ethics.fallback(latest.roadmap);
+    this.save(latest);
+  }
+
+  // What the cards ask about it now, or null.
+  ethicsView(state) { return require('./research-ethics').view(state, Boolean(this.ethicsJudging?.has(state?.request))); }
 
   // Before the roadmap card goes to the person: another AI reviews the plan once per roadmap version, so the card already
   // carries its fatal risks. No second AI, or a failed call, is recorded and never blocks the floor.
@@ -968,6 +1035,8 @@ class Research extends FloorRuns {
     if (state.roadmap.review?.items.some(pendingOpinion)) throw new ResearchError('请先选定路线图会审中的关键分歧');
     if (patch.pivotSettings !== undefined) state.pivotSettings = direction.settings({ ...state.pivotSettings, ...patch.pivotSettings });
     const rm = { ...state.roadmap };
+    const declares = require('./research-compliance').flags.some(k => typeof patch.compliance?.[k] === 'boolean') || patch.compliance?.ethics?.isFormalApproval === true;
+    if (!declares && this.ethicsView(state)) throw new ResearchError(this.ethicsView(state).step === 'judging' ? 'AI 正在看要不要正式伦理批件，马上就好' : require('./research-compliance').validateCompliance({ involvesHuman: true }).reasons[0]);
     if (patch.compliance !== undefined || rm.compliance !== undefined) {
       const submitted = patch.compliance;
       if (submitted != null && (typeof submitted !== 'object' || Array.isArray(submitted))) throw new ResearchError('伦理声明格式无效');
@@ -979,10 +1048,12 @@ class Research extends FloorRuns {
       const cleared = state.confirmed ? [] : require('./research-compliance').cleared(rm.ethicsScreen, gate.compliance);
       if (cleared.length) {
         const reason = typeof patch.ethicsOverride === 'string' ? patch.ethicsOverride.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 300) : '';
+        const settled = rm.ethicsScreen.override;
         const names = cleared.map(k => require('./research-compliance').labels[k]).join('、');
-        if (reason.length < 4) throw new ResearchError('AI 判断这个课题涉及' + names + '（' + (rm.ethicsScreen.why || '见路线图') + '）。如确实不涉及，请写明理由再取消勾选');
-        rm.ethicsScreen = { ...rm.ethicsScreen, override: { flags: cleared, reason, at: this.now() } };
-      } else if (rm.ethicsScreen?.override && !state.confirmed) rm.ethicsScreen = { ...rm.ethicsScreen, override: undefined };
+        if (!reason && settled && cleared.every(k => settled.flags.includes(k))) rm.ethicsScreen = { ...rm.ethicsScreen };   // settled on the card, with its reason
+        else if (reason.length < 4) throw new ResearchError('AI 判断这个课题涉及' + names + '，要写明理由才能去掉');
+        else rm.ethicsScreen = { ...rm.ethicsScreen, override: { flags: cleared, reason, at: this.now() } };
+      } else if (rm.ethicsScreen?.override && !state.confirmed && !rm.ethicsAsk?.decided) rm.ethicsScreen = { ...rm.ethicsScreen, override: undefined };
       if (!gate.ok) {
         state.roadmap.compliance = gate.compliance;
         this.save(state);
@@ -1346,6 +1417,7 @@ class Research extends FloorRuns {
 
   stop(request) {
     super.stop(request);
+    this.ethicsJudging?.get(request)?.abort();
     const state = this.get(request);
     if (state?.evidenceReview || state?.resumeAfterDecision) {
       if (state.evidenceReview) state.status = 'stopped';
@@ -1518,7 +1590,7 @@ class Research extends FloorRuns {
       if (state.confirmed && !(activeRun?.job && !activeRun.job.ended && completed?.step === 'run') && state.roadmap?.compliance &&
           !require('./research-compliance').validateCompliance(state.roadmap.compliance).ok) {
         state.confirmed=false; state.status='waiting';
-        state.ask={kind:'roadmap',words:'请补齐正式伦理批件后再确认路线图'};
+        state.ask={kind:'roadmap',words:'开跑前先答一下数据从哪来，再定要不要正式伦理批件'};
         this.save(state); return;
       }
       const envelopeOk = this._envelopeOk(state, machine);

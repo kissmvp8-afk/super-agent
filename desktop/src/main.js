@@ -3029,6 +3029,12 @@ function registerActions() {
         if (building.research.peek(request)?.folder !== folder) throw new Error('这个项目里找不到这轮实验');
         goAhead(request); building.research.confirm(request, {}); building.research.resume(request);
       },
+      ethics: async (folder, { request, act }) => {
+        if (building.research.peek(request)?.folder !== folder) throw new Error('这个项目里找不到这轮实验');
+        const how = typeof act.how === 'string' ? act.how : null;
+        building.answerEthics(request, { at: act.at, ...(how ? { how } : { pick: act.pick }) });
+        return { words: how === 'none' ? '记下了，不用批件' : how === 'wait' ? '好，先停着等批件' : how === 'public' ? '好，AI 按公开数据重拟路线图' : how ? '' : '好，AI 看一下要不要伦理批件' };
+      },
       proof: async (folder, { request, act }) => { await building.confirmPaperEvidence(folder, request, String(act.identity)); },
       fetch: async (folder, { request, act }) => {
         const left = (building.floors.data.projects[folder]?.models || []).filter(r => !r.path && (act.machine ? r.machine === act.machine : r.request === request));
@@ -3729,7 +3735,7 @@ function registerActions() {
       officeExperts: office ? ids => building.experts.residents(folder, ids) : null,
       maxParallel, troubleOf: (id, module) => troubles?.of(id, module) || null, heldOf: id => heldWork.has(id), planningOf: id => planningProgress.snapshot(folder, id),
       throttled: throttledInfo.length ? throttledInfo : null,
-      machineOf: id => building?.research?.machineStore?.get?.(id) || null,
+      machineOf: id => building?.research?.machineStore?.get?.(id) || null, ethicsOf: state => building.research.ethicsView(state),
       ...projectStore.standing(folder), document: id => building.documents.peek(id), research: id => {
         const state = building.research.peek(id);
         return state?.folder === folder ? state : null;

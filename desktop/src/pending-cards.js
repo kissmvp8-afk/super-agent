@@ -83,6 +83,8 @@ function directOptions(it, raw) {
         opt('去看花销', '打开软件，看钱花在哪再定。', OPEN),
       ], null, '不加的话，要花钱的步骤会一直等着。'] : null;
     case 'roadmap':
+      if (it.ethics) return [it.ethics.question, it.ethics.options.map(o => opt(o.label, o.consequence, o.how === 'have' ? OPEN
+        : { do: 'ethics', at: it.ethics.at, ...(o.how ? { how: o.how } : { pick: o.pick }) })), it.ethics.recommended, it.ethics.why, it.ethics.detail];
       return it.road ? ['实验路线图写好了，按它开始吗？', [
         opt('按这份路线开始', '从基线做起，每一轮照路线图来。', { do: 'road' }),
         opt('先看路线图', '打开软件，想改再改。', OPEN),
