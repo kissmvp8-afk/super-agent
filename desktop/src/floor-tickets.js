@@ -4,12 +4,23 @@ const { randomUUID } = require('node:crypto');
 const { words } = require('./research-rooms');
 const { conflict } = require('./research-offices');
 const { SingleFlight } = require('./single-flight');
+const { linksIn } = require('./source-link');
+// The papers a 文献单 names travel with it as links of their own. The question is cut to a length and handed to an AI, and a link that
+// was only in it got lost on the way (2026-12-25, 第二轮实测). Taken from the words as they came, before they are shortened.
+function linksOf(raw) {
+  const { openSource, sourceHint } = require('./literature-order');
+  const given = (Array.isArray(raw.links) ? raw.links : []).filter(x => typeof x === 'string');
+  return [...new Set(linksIn([...given, raw.text, raw.why].filter(x => typeof x === 'string').join('\n')).map(link => {
+    try { return openSource(link).url; } catch { return sourceHint(link); }
+  }).filter(link => /^https:/.test(link)))].slice(0, 8);
+}
 const KINDS = ['experiment', 'literature', 'data', 'check'];
 const active = (t) => ['asked', 'accepted', 'running'].includes(t.status);
 function publicTicket(t) {
   const { id, from, to, kind, text, why, status, decision, result, at } = t;
   return {
     id, from, to, kind, text, why, status, decision, result, at, ...(from === to ? { self: true } : {}),
+    ...(t.unread?.length ? { unread: t.unread } : {}),
     ...(t.needsUser ? { needsUser: true, ...(t.needsMaterial ? { needsMaterial: true } : !t.order ? { needsDetail: true } : {}) } : {}),
   };
 }
@@ -208,6 +219,7 @@ class FloorTickets {
     if (existing) return publicTicket(existing);
     if ([from.id, to.id].some((id) => tickets.filter((t) => active(t) && (t.to === id || t.from === id)).length >= 3))
       throw Error('同一层已有三张单子在办，等其中一张办完再递');
+    const links = kind === 'literature' ? linksOf(raw) : [];
     const t = {
       id: randomUUID(),
       from: from.id,
@@ -219,6 +231,7 @@ class FloorTickets {
       why,
       ...(to.requests.includes(raw.room) ? { room: raw.room } : {}),
       ...(typeof raw.metric === 'string' && /^[\w.-]{1,80}$/.test(raw.metric) ? { metric: raw.metric } : {}),
+      ...(links.length ? { links, ...(raw.linksOnly === true ? { linksOnly: true } : {}) } : {}),
       at: Date.now(),
       status: 'asked',
       decision: null,
@@ -234,6 +247,7 @@ class FloorTickets {
     return {
       text: t.text,
       why: t.why,
+      links: t.links,
       kind: t.kind,
       requester: from ? { floor: from.name, template: from.template, goal: clip(from.goal, 300), handoff: clip(from.handoff, 600) } : undefined,
       receiver: { floor: to.name, template: to.template, goal: clip(to.goal, 300) },
@@ -261,8 +275,12 @@ class FloorTickets {
     const brief = this.brief(folder, t, to), offices = brief.offices;
     // The floor looking a point up for itself: its own lead only writes the search, there is nothing to accept or decline.
     const self = t.from === to.id && t.kind === 'literature';
+    // The 调研层 asking itself: what its question names is read if it opens, and never keeps the rest of the question from being looked up.
+    const soft = self && to.template === 'survey';
+    const links = t.links || [];
     const prompt =
       (self ? '这不是别层递来的单子，而是本层自己要补查的文献：你是本层拍板方，status 一律写 accept，只需写好检索词和查证步骤。问题里列了几处缺口时，在 JSON 里多给一个 searches，每处缺口一组英文检索词（最多 4 组，按问题里的顺序），软件会逐处查。' : '') +
+      (links.length ? 'links 里的论文链接软件会自己先去读，不用抄进 sources；search 写还缺的证据，或这些链接打不开时能找到同类原文的词。' : '') +
       '你是收单层的拍板方。需要的实验写清配置、步数、评测和精度；文献优先复用已有原文，否则给出两组不同的英文学术检索词（文献库基本只认英文；第二组换同义词或上位主题，放宽范围），由执行员先自己去各文献库检索，不要让用户提供文献。limit 是最多读几篇，minimum 是为回答问题至少需要的独立来源数。用户指定篇数时照办，没有指定时按证据需要决定，单篇直接对照也可以。已有合法资料也可用 [[项目或笔记库内的相对文献路径]]。执行员只做列出的步骤。用 JSON {"status":"accept|decline|unsure","reason":"理由","steps":["具体动作"],"room":"使用哪间研究办公室的已批准命令和协议，无法复用时留空","sources":["公开链接"],"search":"首选检索词","alternative":"换个角度的检索词","limit":6,"minimum":1,"paid":false,"answer":"已有记录能回答时直接写结果，否则留空"}。' +
       '文献单已给出研究对象或使用场景、但未指定数据集名称、论文标题或 DOI 时，先搜索符合条件的公开候选并核对来源，不能仅因没有名称就停下。若明确只核对指定的一份资料，保留它的名称或链接，不能拿其他资料替代。' +
       '下面 offices 是收单层每间办公室的目标、已确认的训练/评估命令、协议（含种子）和已跑出的实测记录，按这些资料选办公室和命令，不要因为只看到 ID 就停下。如果已有记录已经能回答这张单，在 answer 里直接写出结果（注明办公室、轮次、指标和数值，数值只能照抄记录），steps 写「引用已有实测记录」。真缺资料时才 unsure，并在 reason 里写清缺哪一项。现有交接和申请：' +
@@ -296,12 +314,12 @@ class FloorTickets {
         if (t.kind === 'literature' && !(Array.isArray(v.sources) && v.sources.some(s => words(s))) && v.paid !== true) {
           const steps = Array.isArray(v.steps) ? v.steps : [];
           const needsName = /数据集名称|论文标题|DOI|发布页链接|dataset name|paper title/i.test([v.reason, ...steps].join(' '));
-          const exactSource = /https?:\/\/|\b10\.\d{4,9}\/|《[^》]+》|这(?:一)?篇|这(?:一)?份|该数据集|这个数据集|指定文献|只(?:读|用|查)(?:本地|已有)|私有数据/i.test(t.text);
+          const exactSource = !(soft && links.length) && /https?:\/\/|\b10\.\d{4,9}\/|《[^》]+》|这(?:一)?篇|这(?:一)?份|该数据集|这个数据集|指定文献|只(?:读|用|查)(?:本地|已有)|私有数据/i.test(t.text);
           if (!exactSource && (v.status === 'accept' ? !words(v.search) : needsName)) {
             const fp = require('./field-papers');
             const queries = fp.queriesFrom(JSON.stringify([v.search, v.alternative]));
             if (!queries.length) queries.push(...require('./topic-keywords').topicQueries(
-              [t.text, brief.requester?.goal, brief.receiver.goal].join(' '), require('node:path').basename(folder)));
+              [t.text.replace(/https?:\S+/g, ' '), brief.requester?.goal, brief.receiver.goal].join(' '), require('node:path').basename(folder)));
             if (queries.length) {
               const limit = Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10 ? v.limit : 6;
               Object.assign(v, { status: 'accept', search: queries[0], alternative: queries[1], limit,
@@ -340,13 +358,14 @@ class FloorTickets {
         }
         if (
           t.kind === 'literature' &&
-          !(sources.length || (words(v.search) && Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10))
+          !(sources.length || links.length || (words(v.search) && Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10))
         )
           continue;
         if (to.requests.includes(v.room)) t.room = v.room;
         t.order = {
           steps: v.steps.map((s) => ({ text: words(s), done: false })),
           sources, ...(unresolved.length ? { unresolved } : {}),
+          ...(soft ? { soft: true } : {}), ...(links.length ? { links, ...(t.linksOnly ? { linksOnly: true } : {}) } : {}),
           search: words(v.search), alternative: words(v.alternative),
           ...(self && Array.isArray(v.searches) && v.searches.filter(q => words(q)).length > 1 ? { searches: v.searches.map(q => words(q, 200)).filter(Boolean).slice(0, 4) } : {}),
           limit: Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10 ? v.limit : undefined,
