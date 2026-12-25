@@ -74,7 +74,8 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
   }
   function documentTrouble(d) {
     if (!d || d.status !== 'waiting' || !d.error || d.waitingForTicket || d.deep?.status === 'waiting') return null;
-    return { type: 'document', folder: d.folder, request: d.request, message: hidePaths(d.error), provider: d.author || null, place: d.step || null };
+    return { type: 'document', folder: d.folder, request: d.request, message: hidePaths(d.error), provider: (d.badAnswer && d.returned?.at(-1)?.by) || d.author || null, place: d.step || null,
+      extra: d.badAnswer ? { badAnswer: true } : null };
   }
   function moduleTroubles(folder, request, w) {
     return (w?.modules || []).flatMap((m, i) => {
@@ -106,7 +107,10 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
   }
 
   // what the AI that looks into it is shown besides the message, and whose writing it was
-  function evidence({ type, folder, request }) {
+  function evidence({ type, folder, request, extra }) {
+    // The answer itself was the trouble: what could not be read or looked up along the way has nothing to do with it (2026-12-25 实测:
+    // shown both, the AI asked the person to unblock web pages and to bring a server back).
+    if (extra?.badAnswer) return {};
     const b = building(), tickets = () => (b.tickets?.all(folder) || []).filter(t => t.source === request);
     const known = lines => keepLinks(lines.map(x => '- ' + x).join('\n')).slice(0, 5000);
     if (type === 'research') {

@@ -96,7 +96,8 @@ class Works {
     const names = dir && Array.isArray(bundle.files) ? bundle.files.filter(f => /^[\w.-]+$/.test(f)) : [];
     const md = () => {
       if (names.includes('paper.md')) return file('paper.md')().toString('utf8');
-      const sources = Array.isArray(d.sources) && d.sources.length ? '\n\n## 出处\n\n' + d.sources.map(x => '- ' + x).join('\n') : '';
+      const sources = Array.isArray(d.sources) && d.sources.length ? '\n\n## 出处\n\n' + d.sources.map(x => '- ' + x).join('\n')
+        + (d.moreSources?.length ? '\n\n另列的出处（没有逐条核对）\n\n' + d.moreSources.map(x => '- ' + x).join('\n') : '') : '';
       return survey ? surveyText(title, d) + sources : '# ' + title + '\n\n' + (d.document || '') + sources;
     };
     let text;
