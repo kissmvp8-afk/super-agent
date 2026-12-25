@@ -166,6 +166,7 @@ jobs:
           node test/isle-go-on-e2e.js
           node test/isle-decide-e2e.js
           node test/ethics-ask-e2e.js
+          node test/roadmap-route-e2e.js
           node test/result-views-e2e.js
           xvfb-run -a node test/gemini-extension-e2e.js
       - name: Window test (macOS)

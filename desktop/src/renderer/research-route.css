@@ -1,0 +1,103 @@
+/* 开跑前那一页的路线图（research-route.js）：一张图、一站的设置、一行说话和开跑 */
+.rs-book .leaf-page > .card.rs-route { container-type: inline-size; display: block; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.rs-route > .tag { display: block; margin: 0 0 10px; }
+.rs-route [hidden] { display: none !important; }
+.rr :is(.rr-stop, .rr-number, .rr-ground) { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; cursor: pointer; }
+.rr :is(.rr-stop, .rr-number, .rr-ground):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.rr-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px 40px; flex-wrap: wrap; margin-bottom: 22px; }
+.rr-title { flex: 1 1 300px; min-width: 0; }
+.rr-title .rs-goal { font: 400 calc(var(--fs-l) + 5px)/1.45 var(--font-serif); letter-spacing: 0; text-wrap: balance; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.rr-title .note { margin: 6px 0 0; }
+.rr-numbers { display: flex; flex-wrap: wrap; gap: 14px 34px; }
+.rr .rr-number { display: grid; gap: 4px; justify-items: start; text-align: left; border-radius: var(--r-xs); transition: transform var(--motion-fast) var(--ease); }
+.rr .rr-number:hover { transform: translateY(-2px); }
+.rr .rr-number:active { transform: scale(.98); }
+.rr-number b { font: 400 calc(var(--fs-hero) + 6px)/1 var(--font-serif); font-variant-numeric: tabular-nums; }
+.rr-number i { margin-right: 5px; font-style: normal; font-size: var(--fs-l); color: var(--gold); }
+.rr-number u { margin-left: 5px; text-decoration: none; font-size: var(--fs-s); color: var(--muted); }
+.rr-number span { font-size: var(--fs-xs); color: var(--muted); }
+
+.rr-map { --ring: 54px; display: grid; grid-template-columns: repeat(var(--stops), minmax(0, 1fr)); padding-top: 64px; }
+.rr .rr-stop { position: relative; display: grid; justify-items: center; align-content: start; gap: 4px; min-width: 0; text-align: center; border-radius: var(--r-m); }
+.rr-ring { position: relative; display: grid; place-items: center; width: var(--ring); height: var(--ring); margin-bottom: 6px; border: 1.5px solid var(--line); border-radius: 50%; background: var(--panel);
+  transition: transform var(--motion-base) var(--ease-spring), border-color var(--motion-fast) var(--ease), background-color var(--motion-slow) var(--ease), box-shadow var(--motion-fast) var(--ease); }
+.rr-mark { width: 26px; height: 26px; fill: none; stroke: var(--ink-soft); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: stroke var(--motion-slow) var(--ease); }
+.rr-stop b { font: 400 var(--fs-m)/1.3 var(--font-serif); }
+.rr-words { max-width: 100%; padding: 0 4px; box-sizing: border-box; font-size: var(--fs-xs); line-height: 1.4; color: var(--muted); }
+.rr-stop:hover .rr-ring { transform: translateY(-3px); border-color: var(--gold); }
+.rr-stop:active .rr-ring { transform: scale(.96); }
+.rr-stop.on .rr-ring { border-color: var(--gold); box-shadow: 0 0 0 4px color-mix(in srgb, var(--gold) 20%, transparent); }
+.rr-stop.off { color: var(--muted); }
+.rr-stop.off .rr-ring { border-style: dashed; }
+.rr-stop.off .rr-mark { stroke: var(--off); }
+/* the road: each stop draws the piece that leads to it */
+.rr-stop + .rr-stop::before { content: ''; position: absolute; top: calc(var(--ring) / 2); left: calc(-50% + var(--ring) / 2 + 9px); right: calc(50% + var(--ring) / 2 + 9px); height: 1.5px; background: var(--gold); transform-origin: left; }
+.rr-stop.need + .rr-stop::before, .rr-stop.off::before { background: repeating-linear-gradient(90deg, var(--off) 0 4px, transparent 4px 9px) !important; }
+.rr-stop.need .rr-ring { background: var(--accent); border-color: var(--accent); }
+.rr-stop.need .rr-mark { stroke: var(--accent-text); }
+.rr-stop.need .rr-words { color: var(--accent); }
+.rr-stop.need .rr-ring::after { content: ''; position: absolute; inset: -8px; border: 1.5px solid var(--accent); border-radius: 50%; opacity: .5; }
+.rr-back { position: absolute; left: 50%; width: 100%; bottom: calc(100% + 6px); height: 40px; pointer-events: none; }
+.rr-arc { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke: var(--gold); stroke-width: 1.5; }
+.rr-arc path { vector-effect: non-scaling-stroke; }
+.rr-back::after { content: ''; position: absolute; left: -5px; bottom: -2px; border: 5px solid transparent; border-top: 8px solid var(--gold); border-bottom: 0; }
+.rr-back-words { position: absolute; left: 50%; bottom: calc(100% + 1px); translate: -50%; white-space: nowrap; font-size: var(--fs-xs); color: var(--muted); }
+/* what the runs stand on: the training machine, under every stop but the data */
+.rr .rr-ground { display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-height: 36px; width: calc(100% * 5 / 6 - 14px); margin: 18px 0 0 auto; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-s); font-size: var(--fs-s);
+  background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--line) 45%, transparent) 7px 8px); transition: border-color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease); }
+.rr .rr-ground:hover, .rr .rr-ground.on { border-color: var(--gold); }
+.rr .rr-ground.on { box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 18%, transparent); }
+.rr-ground span { padding: 2px 8px; border-radius: var(--r-xs); background: var(--panel); }
+.rr-ground i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.rr .rr-ground.need { border: 1px dashed var(--accent); }
+.rr-ground.need i { background: var(--accent); }
+.rr-ground.need span { color: var(--accent); }
+
+.rr-slot { position: relative; min-height: 150px; margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
+.rr-slot.has-notch::before { content: ''; position: absolute; top: -6px; left: var(--at); width: 10px; height: 10px; margin-left: -6px; rotate: 45deg; background: var(--panel); border: solid var(--line); border-width: 1px 0 0 1px; transition: left var(--motion-slow) var(--ease); }
+.rr-panel { display: grid; gap: 12px; justify-items: stretch; }
+.rr-panel > * { margin: 0; }
+.rr-q { margin: 0; font: 400 calc(var(--fs-l) + 1px)/1.45 var(--font-serif); }
+.rr-panel .rs-ethics { margin: 0; padding: 0; border: 0; background: none; }
+.rr-panel .rs-ethics .rs-own textarea { min-height: 0; resize: none; field-sizing: content; }
+.rr-more > :not(summary) { margin: 10px 0 0; }
+.rr-panel .rs-auto:not(.rr-dial) { display: flex; align-items: baseline; }
+.rr-dial { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.rr-beads { position: relative; display: inline-flex; width: calc(var(--beads) * 30px); }
+.rr-beads i { box-sizing: border-box; width: 22px; height: 22px; margin: 4px; border: 1.5px solid var(--off); border-radius: 50%; transition: background-color var(--motion-base) var(--ease), border-color var(--motion-base) var(--ease); }
+.rr-beads i.on { background: var(--gold); border-color: var(--gold); }
+.rr-beads:has(input:focus-visible) { border-radius: var(--r-pill); outline: 2px solid var(--focus); outline-offset: 3px; }
+/* value v sits on the v-th bead, 0 just before the first one (the thumb is 16px wide) */
+.rs-route .rr-beads input[type=range] { position: absolute; top: 0; left: -23px; width: calc(var(--beads) * 30px + 16px); max-width: none; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.rr-beads input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height: 30px; }
+
+.rs-foot { display: flex; align-items: flex-end; gap: 14px; margin-top: 18px; }
+.rs-foot .material-supply { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; box-sizing: border-box; min-height: 44px; padding: 4px 6px 4px 8px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg); transition: border-color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease); }
+.rs-foot .material-supply:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+.rs-foot .material-supply textarea { order: 2; flex: 1 1 200px; width: auto; min-height: 0; max-height: 140px; field-sizing: content; padding: 6px; border: 0; background: none; box-shadow: none; resize: none; }
+.rs-foot .material-files { order: 4; flex-basis: 100%; padding: 0 4px 4px; }
+.rs-foot .material-files:empty { display: none; }
+.rs-foot .material-supply > .rs-actions { display: contents; }
+.rs-foot .material-pick { order: 1; display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); }
+.rs-foot .material-pick:hover { background: var(--soft); color: var(--text); }
+.rs-foot .material-send { order: 3; border-radius: var(--r-pill); transition: opacity var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring); }
+.rs-foot .material-send:disabled { opacity: 0; scale: .9; pointer-events: none; }
+.rs-foot > .primary { flex: none; min-height: 44px; margin: 0; padding: 0 30px; border-radius: var(--r-pill); font-size: var(--fs-m); transition: background-color var(--motion-base) var(--ease), color var(--motion-base) var(--ease), transform var(--motion-fast) var(--ease); }
+.rs-foot > .primary:disabled { opacity: 1; background: var(--soft); border-color: transparent; color: var(--muted); font-weight: 400; box-shadow: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .rr-stop.need .rr-ring::after { animation: rr-breathe var(--motion-tide) var(--ease-flow) infinite; }
+  .rr-stop.is-settled + .rr-stop::before { animation: rr-road var(--motion-draw) var(--ease-out) both; }
+  .rr-stop.is-settled .rr-ring { animation: rr-settle var(--motion-slow) var(--ease-out) both; }
+  .rr-slot.is-in > .rr-panel { animation: rr-in var(--motion-slow) var(--ease-out) both; }
+}
+@keyframes rr-breathe { 50% { transform: scale(1.12); opacity: .1; } }
+@keyframes rr-road { from { transform: scaleX(0); } }
+@keyframes rr-settle { from { background: var(--accent); border-color: var(--accent); } }
+@keyframes rr-in { from { opacity: 0; translate: 0 8px; } }
+@container (max-width: 680px) {
+  .rr-map { --ring: 42px; }
+  .rr-mark { width: 20px; height: 20px; }
+  .rr-numbers { gap: 12px 24px; }
+  .rs-foot { flex-direction: column; align-items: stretch; }
+}
