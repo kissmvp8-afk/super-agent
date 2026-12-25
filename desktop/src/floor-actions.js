@@ -1794,9 +1794,12 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         let judged = null;
         if (kept) try { judged = fp.parseVerdict(kept, material); } catch { /* 重写 */ }
         if (!judged) {
-          const text = await offices.call(lead, prompt, s.folder, s.request, '判断值不值得做', signal, 'plan');
-          if (first) checkpoint.saveAnswer(lead.provider, text);
-          judged = fp.parseVerdict(text, material);
+          const said = await offices.call(lead, prompt, s.folder, s.request, '判断值不值得做', signal, 'plan');
+          if (first) checkpoint.saveAnswer(lead.provider, said);
+          const { text, value, fixed } = await require('./answer-repair').usable(said, t => fp.parseVerdict(t, material),
+            words => offices.call(lead, words, s.folder, s.request, '改判断的格式', signal, 'plan'), { signal, task: prompt });
+          if (first && fixed) checkpoint.saveAnswer(lead.provider, text);
+          judged = value;
         }
         const assessSummary = j => {
           const vWord = fp.VERDICTS[j.verdict] || j.verdict;

@@ -2976,7 +2976,7 @@
             const revBox = el('div', 'doc-revise-body');
             const note = el('textarea');
             note.rows = 2;
-            note.maxLength = 1200;
+            note.maxLength = 8000;
             note.placeholder = '例如：把这一章精简三分之一，补上控制频率和实验环境说明';
             note.setAttribute('aria-label', '修改「' + c.title + '」的意见');
             const revActs = el('div', 'doc-actions');
@@ -5545,7 +5545,7 @@
     if (!inputs.hidden && !inputs.querySelector('textarea')) {
       for (const [key, name] of Object.entries(window.ProfessionalView.fields)) {
         const label = el('label', 'tag', name), input = el('textarea');
-        input.dataset.field = key; input.maxLength = 2400; input.placeholder = '留给 AI 拟定';
+        input.dataset.field = key; input.maxLength = 6000; input.placeholder = '留给 AI 拟定';
         label.append(input); inputs.querySelector('div').append(label);
       }
     }
@@ -6900,7 +6900,7 @@
       if (edit) {
         const input = el('textarea');
         input.value = model[key].text;
-        input.maxLength = 2400;
+        input.maxLength = 6000;
         input.setAttribute('aria-label', name);
         inputs[key] = input;
         label.append(input);
@@ -7949,7 +7949,7 @@
     const box = el('form', 'tweak');
     const input = document.createElement('input');
     input.type = 'text';
-    input.maxLength = 500;
+    input.maxLength = 4000;
     input.placeholder = '哪里不满意？说一句就行，比如“按钮再大一点”';
     input.value = tweakDraft.text;
     input.setAttribute('aria-label', '说一句要改的地方');

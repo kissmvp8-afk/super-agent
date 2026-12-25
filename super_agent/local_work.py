@@ -85,7 +85,7 @@ MAX_EXPORTS = 40      # what the app read from a module's real code after a writ
 BOARD_DIR = '.super-agent-board'   # in a writing step's work copy: board.md (the project's notice board), inbox.md (live messages)
 MAX_RESCUES = 2       # rounds another AI gets, with a different approach, after MAX_ROUNDS failed checks (出错先自救)
 MAX_FAILOVERS = 1     # automatic cross-AI failovers per module after MAX_FAILURES consecutive provider/program failures
-MAX_TWEAK = 500       # one sentence of what to change after delivery
+MAX_TWEAK = 4000      # what to change after delivery: whatever the person has to say about it
 MAX_TWEAKS = 50       # tweaks remembered per request
 MAX_FINALS = 2        # 成品检查: times a fresh AI looks at the whole finished product (each time its findings go back to be fixed)
 MAX_WEAK = 3          # what is still weak or could not be checked: lines per report, and shown to the user at delivery
@@ -647,8 +647,8 @@ def _wait(item):
 def _contract_change(item):
     if type(item) is not dict:
         raise WorkError('AI 改的接口约定写得不对')
-    why = item.get('why')   # other modules build on the text, so it gets more room than the plan's own agreements before it is cut
-    return {'name': _text(item.get('name'), 60, '约定名称'), 'text': _text(item.get('text'), CONTRACT_TEXT * 3, '约定'),
+    why = item.get('why')
+    return {'name': _text(item.get('name'), 60, '约定名称'), 'text': _text(item.get('text'), CONTRACT_TEXT, '约定'),
             'why': clip(why, 200) if isinstance(why, str) and why.strip() else None}
 
 
@@ -2283,6 +2283,22 @@ class WorkLedger:
         files.update(dict.fromkeys(p['file'] for p in parts))
         return steps, parts, list(files), json.loads(latest_exports) if latest_exports is not None else []
 
+    def report_problem(self, request_id, step_no, output):
+        """What is wrong with a checker's report (None: it can be read), without recording anything: the app has the same AI put that
+        one thing right before the check counts as failed."""
+        begun = self.db.execute('SELECT * FROM work_steps WHERE request_id=? AND step_no=?', (request_id, step_no)).fetchone()
+        if begun is None or begun['outcome'] is not None or begun['kind'] != 'review':
+            return None
+        _, outline = self._plan(request_id)
+        try:
+            if begun['role_id'] is None:
+                parse_review(output, len(outline['modules'][begun['idx']]['criteria']), outline, begun['idx'])
+            else:
+                parse_check(output)
+        except WorkError as error:
+            return str(error)
+        return None
+
     def _step_result(self, request_id, step_no):
         row = self.db.execute('SELECT * FROM work_steps WHERE request_id=? AND step_no=?', (request_id, step_no)).fetchone()
         return {'step': row['step_no'], 'outcome': row['outcome'], 'summary': row['summary']}
@@ -2545,7 +2561,7 @@ class WorkLedger:
         now = time.time() if now is None else now
         if type(idx) is not int or not isinstance(text, str) or not text.strip() or len(text) > MAX_TWEAK \
                 or any(ord(c) < 32 and c not in '\n\t' for c in text):
-            raise WorkError('请用一句话说说要改哪里（最多 %d 字）' % MAX_TWEAK)
+            raise WorkError('请说说要改哪里（最多 %d 字）' % MAX_TWEAK)
         text = text.strip()
         if feedback_key is not None and (not isinstance(feedback_key, str) or not re.fullmatch(r'[0-9a-f]{64}', feedback_key)):
             raise WorkError('GitHub 反馈编号无效')

@@ -15,12 +15,34 @@ REVIEW = ('在同一 REVIEW_JSON 中加入 constraints 数组，逐项给出 {id
           'covered 和 uncovered 写已测和未测的范围。没有就明确写无；没有运行测试不能写已通过。')
 
 
+MAX_TEXT, MAX_LINES, MAX_LINE = 6000, 12, 1200
+
+
+def fitted(text):
+    """An AI's own decisions made to fit: a line too long goes on in the next one, more than MAX_LINES lines share lines. Every word is
+    kept as long as it fits in MAX_TEXT, since each line is checked later against the code."""
+    lines = []
+    for line in (line.strip() for line in text.splitlines()):
+        while len(line) > MAX_LINE:
+            at = max(line.rfind(mark, 0, MAX_LINE) for mark in '。；;，, ') + 1 or MAX_LINE
+            lines.append(line[:at].strip())
+            line = line[at:].strip()
+        if line:
+            lines.append(line)
+    while len(lines) > MAX_LINES:   # the two neighbours that are shortest together become one line
+        at = min(range(len(lines) - 1), key=lambda n: len(lines[n]) + len(lines[n + 1]))
+        lines[at:at + 2] = [lines[at] + '；' + lines[at + 1]]
+    return '\n'.join(line[:MAX_LINE] for line in lines)[:MAX_TEXT].strip()
+
+
 def entry(text, source, label, error):
-    if source not in ('ai', 'user') or not isinstance(text, str) or not text.strip() or len(text) > 2400:
-        raise error(label + '需要写明决定（最多 2400 字）')
+    if source not in ('ai', 'user') or not isinstance(text, str) or not text.strip():
+        raise error(label + '需要写明决定')
+    if len(text) > MAX_TEXT:
+        raise error(label + '太长了（现在 %d 字，最多 %d 字）' % (len(text), MAX_TEXT))
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if not 1 <= len(lines) <= 12 or any(len(line) > 400 for line in lines):
-        raise error(label + '最多 12 条，每条最多 400 字')
+    if len(lines) > MAX_LINES or any(len(line) > MAX_LINE for line in lines):
+        raise error(label + '最多 %d 条，每条最多 %d 字' % (MAX_LINES, MAX_LINE))
     return {'text': '\n'.join(lines), 'source': source}
 
 
@@ -43,6 +65,7 @@ def sections(value, error, *, planner=False, previous=None):
         item = value[key]
         if planner:
             text = item.get('text') if isinstance(item, dict) else item
+            text = fitted(text) if isinstance(text, str) else text
             source = 'ai'
         elif isinstance(item, dict) and set(item) == {'text', 'source'}:
             text, source = item['text'], item['source']
@@ -61,7 +84,7 @@ def constraints(outline):
 def review(value, outline, idx):
     """Missing, duplicate or unsubstantiated verdicts go back to the writer like any other must-fix."""
     rows = value.get('constraints')
-    rows = rows if isinstance(rows, list) and len(rows) <= 48 else []
+    rows = rows if isinstance(rows, list) else []
     problems, passed = [], []
     for key, label, text in constraints(outline):
         hits = [r for r in rows if isinstance(r, dict) and r.get('id') == key]
@@ -82,10 +105,10 @@ def review(value, outline, idx):
     report = value.get('report')
     fields = ('added', 'changed', 'removed', 'covered', 'uncovered')
     if not isinstance(report, dict) or any(not isinstance(report.get(k), str) or
-                                            not 0 < len(report[k].strip()) <= 1200 for k in fields):
+                                            not report[k].strip() for k in fields):
         problems.append('专业汇报缺少接口新增、改动、删除或测试覆盖、未覆盖的说明')
         report = None
     else:
-        report = {k: report[k].strip() for k in fields}
+        report = {k: report[k].strip()[:1200] for k in fields}
         report['passed'] = passed
     return problems, report

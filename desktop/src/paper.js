@@ -384,7 +384,8 @@ const STRUCTURAL_NUMBERS = new RegExp([
 const ownWork = title => OWN_WORK.test(String(title || ''));
 const OWN_WORK = /实验|结果|评估|方法|设置|设定|结论|摘要|消融|复现|experiment|result|evaluation|method|setup|conclusion|abstract|ablation/i;
 function checkBody(body, data, title = '') {
-  if (typeof body !== 'string' || !body.trim() || body.length > 14000) throw new Error('本章正文缺失或过长');
+  // How long a chapter may be is not decided here: page limits are kept on the typeset PDF (paper-length.js)
+  if (typeof body !== 'string' || !body.trim()) throw new Error('本章没有交回正文');
   const withoutMath = body.replace(MATH_SPAN, (span, _m, at) => {
     if (!safeMathSpan(span)) throw new Error('公式里只能写符号和小整数（不能有实测数值、百分比或少见的 TeX 命令）；实验数值请用 {{F编号}} 引用');
     // "$x$%" or "$n$ 倍" would put a measurement just outside the formula.

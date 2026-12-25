@@ -40,6 +40,7 @@ const figures = require('./research-figures');
 
 const { splitReport } = require('./floor-mail');
 const { runWithRelay, requireReport } = require('./provider-relay');
+const { usable } = require('./answer-repair');
 const { canonical } = require('./providers');
 const { updateLiveMetrics } = require('./live-metrics');
 const { maximum } = require('./budget');
@@ -117,7 +118,6 @@ const RULES = {
   think: '只根据上面给出的数据回答，不要编造没给出的数字。',
 };
 const STEP_WORDS = { fork: '同时试几个方案', roadmap: '定路线图', collect: '等你录入实测', change: '改配置', review: '审改动', run: '跑训练', analyze: '写结论', critique: '挑毛病', decided: '这一轮做完了', stuck: '卡住了' };
-const MAX_OUTPUT = 400000;
 async function pause(ms, signal) {
   try {
     await delay(ms, undefined, { signal });
@@ -135,8 +135,16 @@ function text(value, limit, what) {
   return v;
 }
 
+// What each step's report has to hold, read the way the step itself reads it further down.
+const READ = {
+  change: said => parseResult(said),
+  review: said => parseVerdict(said, MARKS.review),
+  critique: said => parseVerdict(said, MARKS.critique),
+  analyze: said => parseConclusion(said),
+};
+
 function between(output, [start, end]) {
-  if (typeof output !== 'string' || output.length > MAX_OUTPUT) throw new ResearchError('AI 没有给出可用的汇报');
+  if (typeof output !== 'string') throw new ResearchError('AI 没有给出可用的汇报');
   const at = output.lastIndexOf(start);
   const stop = at >= 0 ? output.indexOf(end, at + start.length) : -1;
   if (at < 0 || stop < 0) throw new ResearchError('AI 没有按要求的格式汇报');
@@ -1016,8 +1024,8 @@ class Research extends FloorRuns {
       if (state.confirmed) throw new ResearchError('这份专业路线图已经确认');
       rm.professional = Object.fromEntries(Object.entries(rm.professional).map(([k, current]) => {
         const value = patch.professional[k];
-        if (typeof value !== 'string' || !value.trim() || value.length > 2400 || value.trim().split(/\r?\n/).length > 12 ||
-            value.split(/\r?\n/).some(line => line.length > 400)) throw new ResearchError('请核对专业约束，每栏最多 12 条');
+        if (typeof value !== 'string' || !value.trim() || value.length > 6000 || value.trim().split(/\r?\n/).length > 12 ||
+            value.split(/\r?\n/).some(line => line.length > 1200)) throw new ResearchError('请核对专业约束，每栏最多 12 条');
         return [k, value.trim() === current.text ? current : { text: value.trim(), source: 'user' }];
       }));
     }
@@ -1851,8 +1859,24 @@ class Research extends FloorRuns {
       const fallback=this.manager.fallbackResearch(provider);
       ({provider,model,substitution}=fallback);output=await run();
     }
-    const report = splitReport(typeof output === 'string' ? output : output?.output || '');
-    const raw = between(report.clean,MARKS[stepId]) || {};
+    let report = splitReport(typeof output === 'string' ? output : output?.output || '');
+    // One field written wrong does not stop the floor: the same AI puts that one thing right (answer-repair.js), then it is read again.
+    const readable = async said => {
+      const value = between(said, MARKS[stepId]) || {};
+      if (READ[stepId]) READ[stepId](said);
+      if (opts.check) await opts.check(value);
+      return value;
+    };
+    const { text: clean, value: raw, fixed } = await usable(report.clean, readable, async words => {
+      const r = await this.runAI(provider, words, { activity: { folder: state.folder, request: state.request, step: s.id, name: s.name + ' · 改格式', round: round?.n, attempt }, stage,
+        purpose: path.basename(state.folder) + ' · ' + state.goal.slice(0, 32) + ' · 改格式', mode: 'plan', signal, ...(model ? { model } : {}), rootRequest,
+        ...(exclude.length ? { excludeProviders: exclude } : {}) });
+      return splitReport(typeof r === 'string' ? r : r?.output || r?.tail || '').clean;
+    }, { signal, task: prompt });
+    if (fixed) {
+      report = { ...report, clean };
+      this._log(state, { who: provider, step: stepId, text: s.name + '的汇报有一处写得不对，已让它只改那一处，接着往下做' });
+    }
     const proposed = Array.isArray(raw.tickets) ? raw.tickets.slice(0,3) : [];
     const literature = checksLiterature ? proposed.filter(t=>t?.kind==='literature') : [];
     const cleanQuestions = list => list.map(t => {
@@ -1966,11 +1990,16 @@ class Research extends FloorRuns {
       const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '',
         papers: known.length ? '调研里读过的论文（comparators 只能从这里挑）：\n' + known.map(p => '- ' + p.title + ' ' + p.link).join('\n') : '' }) + hint + exp;
       let got;
-      try { got = await this._ai('roadmap', prompt, { cwd: snap, signal, state }); }
+      const check = async raw => {
+        normalizeRoadmap(raw);
+        if (raw.checkpoint) require('./model-files').checkpoint(raw.checkpoint);
+        if (pro) await this.manager.contract(state, 'plan', { sections: raw.professional });
+      };
+      try { got = await this._ai('roadmap', prompt, { cwd: snap, signal, state, check }); }
       catch (e) {
         if (!e.restated) throw e;
         // the plan leaned on a claim the literature did not support: its author rewrites it once, told which one
-        got = await this._ai('roadmap', prompt, { cwd: snap, signal, state,
+        got = await this._ai('roadmap', prompt, { cwd: snap, signal, state, check,
           correction: '\n上一版方案把这些没有证据的说法当成了依据：' + e.restated.join('；') + '。请改为只依据原文支持的结果，这些只能列为待测问题。' });
       }
       const { output, provider,model,substitution,receipts,choices } = got;

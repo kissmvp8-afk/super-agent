@@ -228,7 +228,7 @@
         draft.professional ||= Object.fromEntries(Object.entries(rm.professional).map(([k, row]) => [k, row.text]));
         for (const [key, label] of Object.entries(window.ProfessionalView.fields)) {
           const field = el('label', 'rs-field'), input = el('textarea');
-          input.value = draft.professional[key]; input.maxLength = 2400;
+          input.value = draft.professional[key]; input.maxLength = 6000;
           input.oninput = () => { draft.professional[key] = input.value; };
           field.append(document.createTextNode(label + ' · ' + window.ProfessionalView.label(rm.professional[key].source, false)), input);
           card.append(field);

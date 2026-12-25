@@ -207,13 +207,13 @@ test('a survey that failed after the verdict was written resumes from it: no new
   assert.equal(state.field.method.evidence.length, 0);
   assert.equal(fs.existsSync(saved('survey')), false, 'an accepted verdict leaves no checkpoint');
 
-  // 交回的原话真读不懂：材料留着，判断重写一次
+  // 交回的原话真读不懂：先请它只改那一处，仍读不懂才停；材料留着，判断重写一次
   finds = 0; verdicts = 0; garbled = true;
   const second = start('survey2');
   await assert.rejects(run(second), /不是完整的 JSON/);
   garbled = false;
   await run(second);
-  assert.equal(finds, 1); assert.equal(verdicts, 2);
+  assert.equal(finds, 1); assert.equal(verdicts, 3);
 });
 
 test('a checkpoint is only used for the same goal and settings, within a day, and by the same AI', t => {

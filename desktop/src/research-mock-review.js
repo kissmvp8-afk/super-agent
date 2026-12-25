@@ -121,9 +121,9 @@ function parseMockReview(rawText, venue) {
   const v = typeof venue === 'string' ? getVenue(venue) : venue;
   const o = parseJson(rawText, '模拟预审');
   const { dimensions } = checkScores(o, v);
-  if (!Array.isArray(o.fatalRisks) || o.fatalRisks.length < 3 || o.fatalRisks.length > 5)
+  if (!Array.isArray(o.fatalRisks) || o.fatalRisks.length < 3)
     throw Error('请返回最重要的 3～5 条拒稿风险');
-  const risks = o.fatalRisks.map((r) => {
+  const risks = o.fatalRisks.slice(0, 5).map((r) => {
     if (!r || !['high', 'medium'].includes(r.severity)) throw Error('风险等级无效');
     const title = words(r.title),
       why = words(r.why),

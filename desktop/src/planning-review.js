@@ -3,6 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const { lessonText, scrubText, blockingKinds } = require('./redaction');
 const { canonical, hasHardModel } = require('./providers');
+const { usable } = require('./answer-repair');
 
 const critical = new Set(['direction', 'floor', 'threshold', 'protocol']);
 const exhausted = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|resource.?exhausted/i;
@@ -36,7 +37,7 @@ function selectCritic(planner, { preferred = [], available, fallback }) {
 
 function read(raw, mark) {
   const text = typeof raw === 'string' ? raw : raw?.text || raw?.tail;
-  if (!text || text.length > 200000) throw new Error('会审回复为空或太长');
+  if (!text) throw new Error('会审回复是空的');
   const tagged = text.match(new RegExp('<<<' + mark + '\\s*([\\s\\S]*?)\\s*' + mark + '>>>'));
   let body = (tagged ? tagged[1] : text).trim();
   if (body.startsWith('```')) {
@@ -46,6 +47,10 @@ function read(raw, mark) {
   try { return JSON.parse(body); }
   catch { throw new Error('会审回复的格式不对，请重试'); }
 }
+
+// A reply that cannot be read costs the hearing, and the plan with it: the same AI first puts right the one thing that is wrong.
+const said = raw => (typeof raw === 'string' ? raw : raw?.text || raw?.tail || '');
+const settle = async (raw, reading, who, run, step, task) => (await usable(said(raw), reading, async prompt => said(await run(who, prompt, step)), { task })).value;
 
 function words(value) {
   if (typeof value !== 'string' || !value.trim()) throw new Error('会审缺少理由');
@@ -58,7 +63,7 @@ function words(value) {
 function amendOutline(proposal, change) {
   const { path, value } = change || {};
   if (!change || Object.keys(change).some(k => k !== 'path' && k !== 'value') ||
-      typeof value !== 'string' || !value.trim() || value.length > 4000 || !Array.isArray(path)) throw new Error('点评的修改不完整');
+      typeof value !== 'string' || !value.trim() || !Array.isArray(path)) throw new Error('点评的修改不完整');
   const key = path.join('.');
   if (!/^(?:goal|notes|technical|modules\.\d+\.(?:what|tech|criteria\.\d+\.text|parts\.\d+\.what))$/.test(key)
       || path.some(segment => !(Number.isSafeInteger(segment) && segment >= 0) && !(typeof segment === 'string' && /^[a-z]+$/.test(segment)))) throw new Error('点评不能更改这项分配或约束');
@@ -104,11 +109,16 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
   }
   // 能收就收 (2026-12-23, the user): one badly written opinion does not cost the whole hearing and the plan with it. An opinion whose
   // change cannot be applied stays as an opinion: the planner answers it, with a change of its own when it agrees.
-  const given = read(raw, 'PANEL_CRITIC_JSON')?.items;
-  if (!Array.isArray(given)) throw new Error('点评没有给出意见清单');
+  const clear = row => ['agree', 'disagree'].includes(row?.stance) && typeof row.point === 'string' && row.point.trim()
+    && typeof row.reason === 'string' && row.reason.trim();
+  const given = await settle(raw, text => {
+    const items = read(text, 'PANEL_CRITIC_JSON')?.items;
+    if (!Array.isArray(items)) throw new Error('点评没有给出意见清单');
+    if (items.length && !items.some(clear)) throw new Error('点评的意见都没有写清立场和理由');
+    return items;
+  }, critic, run, 'review', instruction);
   const addressed = new Set();
-  const feedback = given.filter(row => ['agree', 'disagree'].includes(row?.stance) && typeof row.point === 'string' && row.point.trim()
-    && typeof row.reason === 'string' && row.reason.trim()).map(row => {
+  const feedback = given.filter(clear).map(row => {
     const out = { ...row, topic: critical.has(row.topic) ? row.topic : 'detail' };
     if (row.stance !== 'disagree') { delete out.amendment; return out; }
     try {
@@ -119,19 +129,22 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
     } catch { delete out.amendment; }
     return out;
   }).sort((a, b) => (a.stance === 'agree') - (b.stance === 'agree')).slice(0, 10);
-  if (given.length && !feedback.length) throw new Error('点评的意见都没有写清立场和理由');
   const items = feedback.map((row, i) => ({ id: randomUUID(), n: i + 1, point: words(row.point).slice(0, 600), stance: row.stance,
     reason: words(row.reason).slice(0, 600), key: critical.has(row.topic) && (row.stance === 'agree' || row.amendment !== undefined) }));
   // 检查按难度 (2026-12-23): nothing to answer when the critic agrees with all of it, so the planner is not asked again
   const settled = items.every(item => item.stance === 'agree');
-  const answer = settled ? items.map(item => ({ n: item.n, reply: 'adopt', replyReason: '点评同意，照原方案' }))
-    : read(await run(planner, '对下面的会审意见逐条拍板，只回复一次，按编号回答。采纳（adopt）会直接应用点评改动；折中（modify）可附带新的 amendment 折中修改；拒绝（reject）则维持原方案。'
+  const question = '对下面的会审意见逐条拍板，只回复一次，按编号回答。采纳（adopt）会直接应用点评改动；折中（modify）可附带新的 amendment 折中修改；拒绝（reject）则维持原方案。'
     + '意见里没有 amendment 而你同意时，用 modify 并给出你的 amendment。'
     + '\n只输出 <<<PANEL_REPLY_JSON\n{"replies":[{"n":1,"reply":"adopt、modify 或 reject","replyReason":"一句话理由","amendment":"仅 modify 时填写，格式与该条意见的 amendment 相同；其他情况省略"}]}\nPANEL_REPLY_JSON>>>'
     + '\n方案：' + JSON.stringify(proposal) + '\n材料：' + material.slice(0, 32000)
-    + '\n意见：' + JSON.stringify(items.map((item,i) => ({...item, amendment: feedback[i].amendment}))), 'plan'), 'PANEL_REPLY_JSON')?.replies;
-  if (!Array.isArray(answer) || items.some(item => item.stance === 'disagree' && !answer.some(row => row?.n === item.n && ['adopt', 'modify', 'reject'].includes(row.reply))))
-    throw new Error('规划还没有逐条回应点评');
+    + '\n意见：' + JSON.stringify(items.map((item,i) => ({...item, amendment: feedback[i].amendment})));
+  const answer = settled ? items.map(item => ({ n: item.n, reply: 'adopt', replyReason: '点评同意，照原方案' }))
+    : await settle(await run(planner, question, 'plan'), text => {
+      const replies = read(text, 'PANEL_REPLY_JSON')?.replies;
+      if (!Array.isArray(replies) || items.some(item => item.stance === 'disagree' && !replies.some(row => row?.n === item.n && ['adopt', 'modify', 'reject'].includes(row.reply))))
+        throw new Error('规划还没有逐条回应点评');
+      return replies;
+    }, planner, run, 'plan', question);
   let decided = proposal;
   const alternatives = {}, changes = {};
   for (const [i, item] of items.entries()) {

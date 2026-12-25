@@ -438,7 +438,7 @@ def _score(value):
 # API route, a data format, a file), in technical words for the AIs. Frozen with the outline; during the work only the owner may
 # change one, and the work ledger then tells every user of it. A contract that names a module no longer in the outline (the user
 # removed or renamed it) loses that user, or is dropped with its owner, rather than making the outline invalid.
-MAX_CONTRACTS, CONTRACT_NAME, CONTRACT_TEXT = 20, 60, 800
+MAX_CONTRACTS, CONTRACT_NAME, CONTRACT_TEXT = 20, 60, 2400
 
 
 def contracts(value, folders=()):

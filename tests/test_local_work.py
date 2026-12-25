@@ -505,7 +505,7 @@ class LedgerTests(unittest.TestCase):
         self.ledger.close()
         self.ledger = WorkLedger(Path(self.dir.name) / 'other.sqlite')
         self.deliver()
-        with self.assertRaisesRegex(WorkError, '一句话'):
+        with self.assertRaisesRegex(WorkError, '要改哪里'):
             self.ledger.tweak('r1', 1, '  ')
         state = self.ledger.tweak('r1', 1, '总数的数字再大一点', now=T0 + 7)
         self.assertEqual((state['finished'], state['applied']), (False, False))

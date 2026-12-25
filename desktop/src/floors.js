@@ -49,6 +49,8 @@ function relay(f, next) {
 }
 const LIMITS = { name: 30, goal: 300, handoff: 4000, package: 60000, document: 400000 };   // document: a survey's or an article's own text, whatever its length
 
+// The app's own label for a floor or a note between floors: cut to fit rather than refused (the request itself keeps every word).
+const short = (text, limit) => { const v = typeof text === 'string' ? text.trim() : ''; return v.length > limit ? v.slice(0, limit - 1) + '…' : v; };
 function clean(text, limit, what, { allowEmpty = false } = {}) {
   if (typeof text !== 'string') throw new FloorError(what + '必须是文字');
   const value = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, ' ').trim();
@@ -158,11 +160,11 @@ class FloorStore {
       const t = template(item.template);
       let routine;
       if (t === 'ops') {
-        const goal = clean(item.goal || '', LIMITS.goal, '定期要做的事');
+        const goal = clean(short(item.goal, LIMITS.goal), LIMITS.goal, '定期要做的事');
         routine = { enabled:true, schedule:require('./routines').schedule(goal, item.schedule), status:'scheduled', reports:[] };
       }
-      return { ...(routine ? {routine} : {}), id: newId(), name: clean(item.name || TEMPLATES[t].floor, LIMITS.name, '楼层名称'), template: t,
-        goal: clean(item.goal || '', LIMITS.goal, '这一层的目标', { allowEmpty: true }), ...(item.idea ? {idea:item.idea} : {}), state: routine ? 'active' : 'shell', requests: [], handoff: '',
+      return { ...(routine ? {routine} : {}), id: newId(), name: clean(short(item.name, LIMITS.name) || TEMPLATES[t].floor, LIMITS.name, '楼层名称'), template: t,
+        goal: clean(short(item.goal, LIMITS.goal), LIMITS.goal, '这一层的目标', { allowEmpty: true }), ...(item.idea ? {idea:item.idea} : {}), state: routine ? 'active' : 'shell', requests: [], handoff: '',
         createdAt: Date.now() };
     });
     const at = before ? p.floors.findIndex(f => f.id === before && f.state === 'shell') : p.floors.length;
@@ -274,7 +276,7 @@ class FloorStore {
     const p = this._project(folder);
     const target = this.floor(folder, targetId);
     if (target.state !== 'done' && !target.followups?.length) throw new FloorError('这一层还在进行中，可以直接继续补充');
-    const cleanNote = clean(note, 400, '补充说明');
+    const cleanNote = clean(short(note, 400), 400, '补充说明');
     let fromFloorName = '上层';
     if (fromFloorId) {
       const from = p.floors.find(x => x.id === fromFloorId);

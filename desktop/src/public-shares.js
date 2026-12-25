@@ -42,8 +42,8 @@ class PublicShares {
     if (!match) throw new Error('AI 没有返回完整的分享说明，请重试');
     const result = JSON.parse(match[1]);
     const info = share.checkedSubmission(result.submission, type);
-    if (typeof result.explanation !== 'string' || !result.explanation.trim() || result.explanation.length > 240) throw new Error('AI 没有用一句话说明分享情况');
-    return { submission: info, explanation: result.explanation.trim() };
+    if (typeof result.explanation !== 'string' || !result.explanation.trim()) throw new Error('AI 没有用一句话说明分享情况');
+    return { submission: info, explanation: result.explanation.trim().slice(0, 240) };
   }
   async expandLesson(text) {
     if (blockingKinds(text).length) throw new Error('分享内容仍有疑似密钥，请先完成脱敏再填写说明');

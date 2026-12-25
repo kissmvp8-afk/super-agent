@@ -394,6 +394,8 @@ def _work(channel, method, params):
                                exports=params.get('exports'),
                                provider=params.get('provider'), model=params.get('model'), effort=params.get('effort'),
                                extend=params.get('extend') is True)
+        if method == 'work.report_problem':
+            return {'problem': work.report_problem(rid, _int(params.get('step')), params.get('output'))}
         if method == 'work.live':
             if params.get('step') is not None:
                 return work.live(rid, _int(params.get('step')))

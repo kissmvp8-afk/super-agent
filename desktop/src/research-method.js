@@ -5,8 +5,8 @@ const { sourceKey } = require('./source-link');
 const { registerHypothesis, digest } = require('./research-protocol');
 const copy = value => JSON.parse(JSON.stringify(value));
 function words(value) {
-  if (typeof value !== 'string' || !value.trim() || value.length > 4000) throw Error('科研记录需要 1～4000 字的说明');
-  return lessonText(value).trim();
+  if (typeof value !== 'string' || !value.trim()) throw Error('科研记录缺少说明');
+  return lessonText(value.trim().slice(0, 4000)).trim();   // cut plainly: a quote is compared letter by letter with its source
 }
 function list(value) {
   if (!Array.isArray(value)) throw Error('科研记录的条目必须是列表');
