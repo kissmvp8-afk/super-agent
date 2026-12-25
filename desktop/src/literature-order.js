@@ -228,6 +228,7 @@ async function readFirst(read, s, fetcher = fetch) {
   throw last;
 }
 // Keep safe identifiers for a catalogue lookup. Never pass an unverified publisher URL to the downloader.
+const UNKNOWN = '未识别的指定来源';
 function sourceHint(label) {
   try {
     const url = new URL(linkIn(label));
@@ -235,7 +236,7 @@ function sourceHint(label) {
       return url.href.slice(0, 800);
   } catch { /* a title can still identify a paper in a catalogue */ }
   if (typeof label === 'string' && !/[:/\\@\[\]]/.test(label)) return words(label, 300);
-  return '未识别的指定来源';
+  return UNKNOWN;
 }
 function requiredSources(order, ticket = {}) {
   if (!order) return undefined;
@@ -318,7 +319,7 @@ async function perform({
   const { order } = t;
   const notes = (t.papers ??= []);
   const missing = (message, retryable = false) => Object.assign(Error(message), { needsMaterial:true, retryable });
-  if (offline && !order.sources.length)
+  if (offline && !order.sources.length && !order.links?.length)
     throw missing('离线时无法下载新文献，已保留读到的资料', true);
   if (vault && !(await allow())) throw Error('等你批准将本单的文献和摘录写入 Obsidian');
   const seen = new Set(notes.map(p => sourceKey(p.link)));
@@ -525,24 +526,39 @@ async function perform({
     }
     if (stopped) throw stopped.error;
   }
-  const required = requiredSources(order, t);
-  const named = [...new Set([...(order.sources || []), ...(order.unresolved || [])])];
+  const asked = [...new Set([...(order.sources || []), ...(order.unresolved || [])])];
+  // soft: the 调研层 looking something up for itself (floor-tickets.js); there nothing named is an obligation
+  const named = order.soft ? [] : asked;
+  const required = requiredSources(order.soft ? { ...order, sources: [], unresolved: [] } : order, t);
   // Old saved orders may contain a link that can no longer be opened. Keep it outstanding.
   const pending = () => named.filter(label => !notes.some(p => [p.link, p.requested].filter(Boolean).some(x => sourceKey(x) === sourceKey(label))));
+  // links: papers the question mentions. They are read first, but one that does not open is only reported (t.unread): it neither
+  // fails the order nor narrows the search to itself, as a named source does.
+  const isPaper = (label, p) => [p.link, p.url, p.download, p.title, p.requested, ...(p.aliases || [])].filter(Boolean).some(x => sourceKey(x) === sourceKey(label));
+  const links = [...(order.links || []), ...(order.soft ? asked : [])].filter((label, i, all) => label !== UNKNOWN
+    && all.findIndex(x => sourceKey(x) === sourceKey(label)) === i && !named.some(x => sourceKey(x) === sourceKey(label)));
+  const unread = () => links.filter(label => !notes.some(p => isPaper(label, p)));
   // searches: one per gap when a single lookup asks for several (floor-tickets.js); each gets its share of the papers
   const gaps = [...new Set((order.searches || []).filter(Boolean))];
-  const limit = Math.min(10, Math.max(gaps.length, Number.isInteger(order.limit) && order.limit > 0 ? order.limit : required || 1));
-  await take(pending().flatMap(label => {
+  const limit = Math.min(10, Math.max(gaps.length, Number.isInteger(order.limit) && order.limit > 0 ? order.limit : required || 1, links.length ? links.length + Math.max(1, gaps.length) : 0));
+  await take([...pending(), ...unread()].flatMap(label => {
     try { return [{ ...openSource(label), requested: label }]; }
     catch (error) { failed(error); return []; }
   }), limit, { goOn: true });
-  const share = i => (gaps.length > 1 && !pending().length ? Math.ceil(limit * (i + 1) / gaps.length) : limit);
+  // what the links already took is not counted against the first gap
+  const held = links.length ? notes.filter(p => links.some(label => isPaper(label, p))).length : 0;
+  const share = i => (gaps.length > 1 && !pending().length ? held + Math.ceil((limit - held) * (i + 1) / gaps.length) : limit);
   const queries = gaps.length > 1 ? gaps : [...new Set([order.search, order.alternative || (order.search || '').replace(/\s+AND\s+.+$/i, '').replace(/^(\w+(?:[ -]+\w+){2,})\s+\w+$/, '$1')].filter(Boolean))];
-  const enough = () => !pending().length && notes.length >= (named.length ? required : limit);
+  const enough = () => !pending().length && notes.length >= (named.length || (order.linksOnly && !unread().length) ? required : limit);
   // A different paper cannot discharge a named obligation. Match catalogue identifiers or a full title.
   const forNamed = (records) => {
     const missingNames = pending();
-    if (!missingNames.length) return records;
+    if (!missingNames.length) {
+      const wanted = unread();   // another copy of a mentioned paper goes first
+      if (!wanted.length) return records;
+      const tagged = records.map(record => { const requested = wanted.find(label => isPaper(label, record)); return requested ? { ...record, requested } : record; });
+      return [...tagged.filter(r => r.requested), ...tagged.filter(r => !r.requested)];
+    }
     return records.flatMap(record => {
       const keys = [record.url, record.download, record.title, ...(record.aliases || [])].filter(Boolean).map(sourceKey);
       const requested = missingNames.find(label => keys.includes(sourceKey(label)));
@@ -573,10 +589,11 @@ async function perform({
   // what was searched, so the person sees the floor looked for itself before asking
   const searchedNote = queries.length ? '已用「' + queries.join('」「') + '」在' + ([...searched].slice(0, 8).join('、') + (searched.size > 8 ? ' 等 ' + searched.size + ' 个库' : '') || '文献库') + '检索。' : '';
   const firstProblem = problems[0] ? problems[0].replace(/[。.；;\s]+$/, '') : '';
+  if (unread().length) t.unread = unread(); else delete t.unread;
   if (pending().length) throw missing('指定的资料没读到原文：' + pending().slice(0, 4).join('、') + (firstProblem ? '，' + firstProblem : ''), retryable);
   if (!notes.length) throw missing(problems.length && !searched.size ? '文献库暂时连不上，' + firstProblem : searchedNote + '没找到能核对原句的相关文献', retryable);
   if (required && notes.length < required) throw missing('读到 ' + notes.length + ' 篇，还差 ' + (required - notes.length) + ' 篇能核对的原文。' + searchedNote + '已读的摘录都留着', retryable);
-  return '已读 ' + notes.length + ' 篇' + (order.limit ? '（检索上限 ' + order.limit + ' 篇）' : '') + '。\n'
+  return '已读 ' + notes.length + ' 篇' + (order.limit ? '（检索上限 ' + order.limit + ' 篇）' : '') + '。' + (t.unread ? '还没读到原文的链接：' + t.unread.slice(0, 3).join('、') + (t.unread.length > 3 ? ' 等 ' + t.unread.length + ' 个' : '') + '。' : '') + '\n'
     + notes.map(p => p.title + ' ' + p.link + ' ' + p.result + (p.depth === '摘要' ? '（仅据摘要）' : '') + (p.gap ? '（缺证据：' + p.gap + '）' : p.checkedBy ? '' : '（未经核对，只能按原句理解）')).join('\n');
 }
 async function readSurveySource(label) {

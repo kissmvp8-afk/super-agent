@@ -154,7 +154,7 @@ async function run(browser, scheme) {
   await shot(desk, '8-desk-card', { x: 0, y: 0, width: 560, height: 260 });
   await desk.locator('.isle-opt.rec').click();
   await desk.locator('#isle-ask').waitFor({ state: 'hidden' });
-  assert.deepEqual(await desk.evaluate(() => acts.splice(0)), [['pick', 'k2', 0]]);
+  assert.deepEqual(await desk.evaluate(() => acts.splice(0)), [['pick', 'k2', 0, null]]);
   assert.deepEqual(errors, []);
   await context.close();
 }

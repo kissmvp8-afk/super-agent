@@ -22,7 +22,7 @@ const RULES = [
   { kind: 'IP 地址', re: /(?<![\d.])(?!127\.|0\.0\.0\.0|192\.0\.2\.1(?![\d]))(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g,
     might: s => s.includes('.'), with: () => '192.0.2.1' },
 ];
-const LOCATIONS_RE = /(?<=["'「“‘])(?:file:\/\/\/?|[a-z]:[\\/]|~[\\/]|\/)[^"'」”’\n]*(?=["'」”’])|https?:\/\/[^\s，。；、"'<>\x60]+|(?:file:\/\/\/?|[a-z]:[\\/]|\\\\|~[\\/]|\.{1,2}[\\/]|(?<![\w/])\/(?=[\w.~-]+[\\/]|[^\s/\\，。；、]+[\\/][^\s，。；、]*\.[a-z\d]{1,12}(?![a-z\d]))|(?<=^|[\s"'(（:：=「【])\/(?=[^\s/\\，。；、]+[\\/]))(?:[^\s，。；、"'<>()\x60]|[ \t](?=[^\s，。；、"'<>()\x60]*[\\/]))*|(?<![\w.\\/-])(?:Users|home|Desktop|Documents|Downloads|OneDrive|桌面|文档|下载)[\\/][^\s，。；、"'<>()\x60]+/gi;
+const LOCATIONS_RE = /(?<=["'「“‘])(?:file:\/\/\/?|[a-z]:[\\/]|~[\\/]|\/)[^"'」”’\n]*(?=["'」”’])|https?:\/\/[^\s，。；、（）「」『』《》【】"'<>\x60]+|(?:file:\/\/\/?|[a-z]:[\\/]|\\\\|~[\\/]|\.{1,2}[\\/]|(?<![\w/])\/(?=[\w.~-]+[\\/]|[^\s/\\，。；、]+[\\/][^\s，。；、]*\.[a-z\d]{1,12}(?![a-z\d]))|(?<=^|[\s"'(（:：=「【])\/(?=[^\s/\\，。；、]+[\\/]))(?:[^\s，。；、"'<>()\x60]|[ \t](?=[^\s，。；、"'<>()\x60]*[\\/]))*|(?<![\w.\\/-])(?:Users|home|Desktop|Documents|Downloads|OneDrive|桌面|文档|下载)[\\/][^\s，。；、"'<>()\x60]+/gi;
 const INLINE_SECRET_RE = /(?:token|password|passwd|api[_-]?key|secret|密码)\s*[:=]\s*[^\s，。；]+/gi;
 const LINEBREAK_RE = /[\r\n]+/g;
 const HTML_COMMENT_RE = /<!--|-->/g;
@@ -110,7 +110,9 @@ function lessonText(value, limit = 600) {
     try {
       const url = new URL(location);
       if (!url.hostname.includes('.') || LOCAL_HOST_RE.test(url.hostname)) return '[本地链接]';
-      return url.origin + url.pathname;
+      // an OpenReview paper is named by its id alone: without it the address opens nothing
+      const paper = url.hostname === 'openreview.net' && /^\/(?:forum|pdf)$/.test(url.pathname) && url.searchParams.get('id')?.match(/^[A-Za-z0-9_-]{4,64}/)?.[0];
+      return url.origin + url.pathname + (paper ? '?id=' + paper : '');
     } catch { return '[链接]'; }
   })
     .replace(INLINE_SECRET_RE, '[已隐藏]')
