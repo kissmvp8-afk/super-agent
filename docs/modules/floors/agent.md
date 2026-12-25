@@ -43,3 +43,17 @@ python3 -m unittest tests.test_step_templates
 **一条任务一张过程卡**（2026-12-24，用户「以后汇报都用这个吧」；放不放由回答的 AI 判断，见 desktop-ui）　[neighborhood.js](../../../desktop/src/neighborhood.js) 给每条开工的需求挂 `rooms[].run`，由 [run-lanes.js](../../../desktop/src/run-lanes.js) 的 `card` 决定：几路同时做是并行卡，其余是 `serial`，照 `floorSteps` 一步一行；`live.trail` 的依据进 `more`（点开看），四维评分进 `scores`（画成小点）。大纲快照经 `planningOf` 进「写大纲」那一步。电脑和手机同一份。测试见 [run-lanes.test.js](../../../desktop/test/run-lanes.test.js)。 调研和文稿退回重写时，标题右边的头像是正在改这一稿的 AI，下面先写「上一稿」是谁写的，再列它的内容（2026-12-25，`floor-steps.js` `documentFacts`）。
 
 **AI 实时动作与步骤 `live` 字段**　[main.js](../../../desktop/src/main.js) 的 `runAIOnce`（`pushActivityChange` + `sawActivityStep` 防行解析覆盖结构化步骤）采集 `activity.liveAction` 并经 `projectBrief` 与 [neighborhood.js](../../../desktop/src/neighborhood.js) 传入 [floor-steps.js](../../../desktop/src/floor-steps.js) 的 `mergeActivityLive`（含 `surveyDraftLive`/`surveyReviewLive`/`researchStepLive`/`writingStepLive` 按状态推导子步与脱敏依据），为各层步骤挂 `step.live`；`floorTurn` 保存楼层回复时持久化当前 `replyRequest`（`view.steps.request`）防旧卡片被新需求覆盖；[floor-talk.js](../../../desktop/src/floor-talk.js) 的 `floorPrompt` 写入当前子步依据与 `:::steps ... floor=<id>` 绑定提示。测试见 [live-ai-progress.test.js](../../../desktop/test/live-ai-progress.test.js)。
+
+## 交回的东西不合格式，先自己改（2026-12-25）
+
+用户：「这种字数限制有什么用吗？还有没有类似会导致停滞的限制？软件在遇到限制时能不能自己更改然后使格式符合要求？」
+
+能收就收，分三步，前一步能解决就不往后走：
+
+1. **长短和条数由 AI 自己定**（用户「能让ai自己完成的功能我们尽量不要限制或者自己写代码去完成」）：软件不替 AI 截断、删减、合并。大纲、约定、汇报、检查意见、点评、结论、检索词都整份留着，`LIMITS`、`REPORT_TEXT`、`WORDS` 只防失控的输出，提示词里也不写字数。只有界面上的名字（楼层、模块、方案名）会截短。软件只去掉不能用的：带私人信息的检索词不外发（`research-guidance.js` `parsePlan`），格式坏掉的一条附带项单独去掉（`outline_plans.py` `tidy`、`local_planner.py` `_new_roles`）。
+2. **缺一处、写错一处**：[answer-repair.js](../../../desktop/src/answer-repair.js) 的 `usable` 把原稿和「错在哪一处」交回同一家 AI 改一次。接在研究层每一步（`research.js` `_ai`）、会审（`planning-review.js` `settle`）、各层拍板（`research-offices.js` `draft`，两家都答坏以后）、领域现状判断（`floor-actions.js`）、模块检查（`worker.js` `readableReview`，账本用 `work.report_problem` 先看一眼）；大纲由 `main.js` `storeOutline` 照 `outlineWrong` 返工一次。
+3. 还不行才停，由 [mender.js](../../../desktop/src/mender.js) 换办法。
+
+不放开的：真人点头、预算和时长、不编数据、引文和数字核对、写和查两家、改动只在允许的文件夹、三轮不过换人、同时跑几路。改格式时检查结论里的「不通过」不许变少，否则不算数。
+
+**新加上限前**：先想超了能不能截或只改一处；真要退，错误里写清是哪一项、现在多少、最多多少。测试 `self-fix-limits.test.js`、`tests/test_self_fix_limits.py`。

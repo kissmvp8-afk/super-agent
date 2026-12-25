@@ -5,8 +5,8 @@ const { sourceKey } = require('./source-link');
 const { registerHypothesis, digest } = require('./research-protocol');
 const copy = value => JSON.parse(JSON.stringify(value));
 function words(value) {
-  if (typeof value !== 'string' || !value.trim() || value.length > 4000) throw Error('科研记录需要 1～4000 字的说明');
-  return lessonText(value).trim();
+  if (typeof value !== 'string' || !value.trim()) throw Error('科研记录缺少说明');
+  return lessonText(value, Infinity).trim();
 }
 function list(value) {
   if (!Array.isArray(value)) throw Error('科研记录的条目必须是列表');
@@ -38,7 +38,7 @@ function hypotheses(value) {
 }
 
 // 真 AI 交回的栏目有时是列表（2026-12-22 实测）或分小项的对象（2026-12-23 实测：approach、resources）。都连成一段文字；
-// 中文小项名留着，英文键名不进正文。太长的截短，不因为格式退回整份判断。
+// 中文小项名留着，英文键名不进正文。长短由 AI 自己定，不因为格式退回整份判断。
 const joined = parts => parts.filter(Boolean).map((text, i, all) => (i < all.length - 1 ? text.replace(/[。；;.]+$/, '') : text)).join('；');
 function flat(value) {
   if (typeof value === 'string') return value.trim();
@@ -48,7 +48,7 @@ function flat(value) {
     .map(([k, v]) => { const text = flat(v); return text && /[\u4e00-\u9fff]/.test(k) ? k + '：' + text : text; }));
   return '';
 }
-const note = value => lessonText(flat(value), 1500).trim();   // 合并后的分小项比一句话长，不按单条的 600 字截
+const note = value => lessonText(flat(value), Infinity).trim();
 
 // 一条不合格只去掉那一条，并记下原因（surveyText 会写出来）；核对本身不放宽，对不上原文的摘录仍然不会留下。
 function survey(value, notes, items) {

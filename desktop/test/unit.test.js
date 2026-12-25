@@ -501,7 +501,7 @@ test('the local backend identifies an oversized request while another call still
   t.after(() => cleanup(backend, dir));
   await backend.request('hello');
   await Promise.all([
-    assert.rejects(backend.request('hello', { text: '句'.repeat(300000) }, { timeout: 1500 }), /内容太长了/),
+    assert.rejects(backend.request('hello', { text: '句'.repeat(4300000) }, { timeout: 15000 }), /内容太长了/),
     backend.request('hello').then(result => assert.ok(result.version)),
   ]);
 });

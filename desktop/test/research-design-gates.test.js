@@ -228,7 +228,7 @@ test('七条封板轨道含独立评分尺度和排除条款，总评、维度�
     for (const patch of [
       { overallScore: 'wrong' },
       { dimensions: good.dimensions.slice(1) },
-      { fatalRisks: [] },
+      { fatalRisks: null },
       { notViolatingOfficialExclusions: false },
     ])
       assert.throws(() => mock.parseMockReview({ ...good, ...patch }, v));

@@ -13,7 +13,7 @@ from pathlib import Path
 from . import professional, step_templates
 from .local_score import prepare_labels
 from .model_reply import MAX_OUTPUT, MarkedReply
-from .outline_plans import (CHECK_WORDS, LESSON_ID, LIMITS, MAX_PARTS, MAX_SUGGESTIONS, ROLE_ID, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
+from .outline_plans import (CHECK_WORDS, LESSON_ID, LIMITS, MAX_PARTS, MAX_SUGGESTIONS, ROLE_ID, ROLE_PROMPT, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
                             scale as _scale, clip, tidy, validate, validate_suggestions)
 
 OUTLINE_START, OUTLINE_END = '<<<OUTLINE_JSON', 'OUTLINE_JSON>>>'
@@ -51,7 +51,7 @@ SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "fold
 
 RULES = '''规则：
 1. goal：用一句话说明要做的东西。
-2. modules：按先后顺序（前置在前）拆成 1 到 20 个模块；每个写 name（不超过 60 字）、what（做什么，不超过 500 字）、criteria（1 到 10 条“怎么算做好了”）。
+2. modules：按先后顺序（前置在前）拆成 1 到 20 个模块；每个写 name（不超过 60 字）、what（做什么，写到够用为止）、criteria（至少 1 条“怎么算做好了”）。
 3. 每条验收标准必须具体、能检查，例如“打开页面能看到本月总支出”；不要写“好用”“美观”“流畅”这类无法判断的话。check 只能是：
    auto（能用自动测试检查）、screenshot（截图给用户看）、person（需要用户亲自试）。
    人的注意力最宝贵：能用自动测试、脚本或断言验证的标准一律写 auto，尽量减少开发途中打断用户；只有主观视觉观感或无法自动验证的真实人工操作才写 screenshot 或 person（大多数模块应全部为 auto）。
@@ -84,7 +84,7 @@ RULES = '''规则：
    new_roles：如果某个模块需要一个专门的分工，而用户的角色里没有合适的（例如做网页需要“界面设计师”写代码、涉及付款或登录需要
    “安全员”再查一遍、要给别人用需要“文档员”写完后补使用说明），可以自己建角色，最多 3 个：key 随便起（n1、n2……），name 用大白话，
    summary 一句话说它负责什么，step 只能是 write（写代码）、review（检查代码）、act（写完后补充，会改这个模块的文件）、
-   check（再查一遍，只读），prompt 写具体、能照做的要求（不超过 600 字）。在 modules 的 roles 里用 "new:n1" 引用它（act、check
+   check（再查一遍，只读），prompt 写具体、能照做的要求。在 modules 的 roles 里用 "new:n1" 引用它（act、check
    放进 roles.extra，并在 dispatch.extra 里用 "new:n1" 分配 AI）。能用用户的角色就不要新建，不需要就写空列表或不写。
    一个角色也可以由几家 AI 分工：不写 step，改写 parts（最多 4 项，每项一个 step，额外工作 act、check 最多一项），task 写这一项
    负责什么（不超过 80 字），ai 写由哪家来做（只能从“可以分配的 AI”里选，null 表示按模块分配；连上的不止一家时，按各家擅长的
@@ -99,7 +99,7 @@ RULES = '''规则：
    只有一个部分时写一组。软件会据此判断要不要建议用户让各部分分别细化设计，你不用自己判断。
 12. contracts：接口约定。模块会同时开发，彼此看不到对方还没写完的代码，所以凡是一个模块要用另一个模块的东西（函数、接口地址、
    数据格式、文件、事件名），都在开工前写成一条约定：name 用简短名称，owner 是提供它的模块的 folder，users 是用到它的模块的
-   folder，text 用技术语言写清楚到能直接照着写代码的程度（函数名和参数、返回值、字段名和类型、错误时怎么办，不超过 800 字）。
+   folder，text 用技术语言写清楚到能直接照着写代码的程度（函数名和参数、返回值、字段名和类型、错误时怎么办）。
    每对要对接的模块都要有约定；没有任何对接就写空列表。
 13. judge：给每个模块如实回答两道是非题，软件用它算难度分，再决定由哪一档模型来写、思考多深。格式：
    {"reason": {"yes": false, "why": ""}, "risk": {"yes": true, "why": "写错会丢掉已经记的账"}}
@@ -531,30 +531,41 @@ def _made_parts(item):
 MADE_STEPS = ('write', 'review', 'act', 'check')
 
 
+def _made_role(item):
+    """One role the planning AI wrote: (its key, the role). Too long is cut; what makes no role at all is refused."""
+    if type(item['key']) is not str or not 1 <= len(item['key']) <= 16 or not set(item['key']) <= KEY_CHARS:
+        raise OutlineError('AI 新建的角色写得不对')
+    steps, parts = _made_parts(item)
+    copy = role({'id': 'r-' + '0' * 16, 'name': clip(item['name'], LIMITS['name']), 'summary': clip(item['summary'], 300), 'steps': steps,
+                 'prompt': clip(item['prompt'], ROLE_PROMPT), 'ai': None, 'parts': parts})
+    copy['id'] = role_id(copy)
+    return item['key'], copy
+
+
 def _new_roles(value, offered):
     """The roles the planning AI made for this request (new_roles), as ordinary role copies with their ids (the same id the app gives
     the same content, so keeping one in the user's team keeps its id); the AI's "new:<key>" references are replaced by those ids."""
     items = value.pop('new_roles', None)
-    if items is None or items == []:
-        return []
-    if type(items) is not list or len(items) > MAX_NEW_ROLES:
-        raise OutlineError('AI 新建的角色最多 %d 个，请再试一次' % MAX_NEW_ROLES)
     made, ids = [], {}
-    names = {r['name'] for r in offered}
-    for item in items:
-        if type(item) is not dict or set(item) not in ({'key', 'name', 'summary', 'step', 'prompt'}, {'key', 'name', 'summary', 'parts', 'prompt'}) \
-                or type(item['key']) is not str or not 1 <= len(item['key']) <= 16 or not set(item['key']) <= KEY_CHARS:
-            raise OutlineError('AI 新建的角色写得不对，请再试一次')
-        steps, parts = _made_parts(item)
-        copy = role({'id': 'r-' + '0' * 16, 'name': item['name'], 'summary': item['summary'], 'steps': steps,
-                     'prompt': _short(item['prompt'], 600), 'ai': None, 'parts': parts})
-        copy['id'] = role_id(copy)
-        if copy['name'] in names or 'new:' + item['key'] in ids:
-            raise OutlineError('AI 新建的角色和已有的重名了，请再试一次')
-        names.add(copy['name'])
-        ids['new:' + item['key']] = copy['id']
+    known = {r['name']: r for r in offered}
+    for item in items if type(items) is list else []:
+        try:
+            key, copy = _made_role(item)
+        except (OutlineError, KeyError, TypeError, AttributeError):
+            continue   # a badly written extra role is left out by itself: the step it was for is done by the plain AI
+        if 'new:' + key in ids:
+            continue
+        if copy['name'] in known:   # the team has one of that name: that one is meant
+            if set(copy['steps']) <= set(known[copy['name']]['steps']):
+                ids['new:' + key] = known[copy['name']]['id']
+            continue
+        if len(made) == MAX_NEW_ROLES:
+            continue
+        known[copy['name']] = copy
+        ids['new:' + key] = copy['id']
         made.append(copy)
-    swap = lambda v: ids.get(v, v) if type(v) is str else v
+    # None: the reference names a role that was left out (or never written)
+    swap = lambda v: ids.get(v) if type(v) is str and v.startswith('new:') else v
     for module in value.get('modules') or []:
         if type(module) is not dict:
             continue
@@ -564,10 +575,10 @@ def _new_roles(value, offered):
                 if kind in assigned:
                     assigned[kind] = swap(assigned[kind])
             if type(assigned.get('extra')) is list:
-                assigned['extra'] = [swap(v) for v in assigned['extra']]
+                assigned['extra'] = list(dict.fromkeys(v for v in map(swap, assigned['extra']) if v is not None))
         extra = (module.get('dispatch') or {}).get('extra') if type(module.get('dispatch')) is dict else None
         if type(extra) is dict:
-            module['dispatch']['extra'] = {swap(k): v for k, v in extra.items()}
+            module['dispatch']['extra'] = {swap(k): v for k, v in extra.items() if swap(k) is not None}
     return made
 
 
@@ -616,7 +627,7 @@ def parse_suggestions(output):
     value = PLAN_REPLY.read(output, SUGGESTIONS_START, SUGGESTIONS_END)
     if type(value) is not dict or type(value.get('suggestions')) is not list:
         raise OutlineError('挑毛病的结果格式不对')
-    limits = {'about': 80, 'problem': 300, 'suggestion': 300}
+    limits = {'about': 80, 'problem': LIMITS['what'], 'suggestion': LIMITS['what']}
     rows = [{k: clip(row[k], n) for k, n in limits.items()} for row in value['suggestions']
             if type(row) is dict and all(isinstance(row.get(k), str) and row[k].strip() for k in limits)]
     if value['suggestions'] and not rows:

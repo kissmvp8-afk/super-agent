@@ -15,12 +15,15 @@ REVIEW = ('在同一 REVIEW_JSON 中加入 constraints 数组，逐项给出 {id
           'covered 和 uncovered 写已测和未测的范围。没有就明确写无；没有运行测试不能写已通过。')
 
 
+MAX_TEXT = 20000   # room, not a target: how many decisions there are and how each is put is up to whoever writes them
+
+
 def entry(text, source, label, error):
-    if source not in ('ai', 'user') or not isinstance(text, str) or not text.strip() or len(text) > 2400:
-        raise error(label + '需要写明决定（最多 2400 字）')
+    if source not in ('ai', 'user') or not isinstance(text, str) or not text.strip():
+        raise error(label + '需要写明决定')
+    if len(text) > MAX_TEXT:
+        raise error(label + '太长了（现在 %d 字，最多 %d 字）' % (len(text), MAX_TEXT))
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if not 1 <= len(lines) <= 12 or any(len(line) > 400 for line in lines):
-        raise error(label + '最多 12 条，每条最多 400 字')
     return {'text': '\n'.join(lines), 'source': source}
 
 
@@ -61,13 +64,13 @@ def constraints(outline):
 def review(value, outline, idx):
     """Missing, duplicate or unsubstantiated verdicts go back to the writer like any other must-fix."""
     rows = value.get('constraints')
-    rows = rows if isinstance(rows, list) and len(rows) <= 48 else []
+    rows = rows if isinstance(rows, list) else []
     problems, passed = [], []
     for key, label, text in constraints(outline):
         hits = [r for r in rows if isinstance(r, dict) and r.get('id') == key]
         row = hits[0] if len(hits) == 1 else {}
         evidence = row.get('evidence')
-        evidence = evidence.strip()[:400] if isinstance(evidence, str) else ''
+        evidence = evidence.strip() if isinstance(evidence, str) else ''
         verdict = row.get('result')
         if verdict == 'pass' and row.get('verified') is not True:
             verdict, evidence = 'fail', '引用的代码与本次检查的版本不符，请给出文件和可核对的原文'
@@ -82,7 +85,7 @@ def review(value, outline, idx):
     report = value.get('report')
     fields = ('added', 'changed', 'removed', 'covered', 'uncovered')
     if not isinstance(report, dict) or any(not isinstance(report.get(k), str) or
-                                            not 0 < len(report[k].strip()) <= 1200 for k in fields):
+                                            not report[k].strip() for k in fields):
         problems.append('专业汇报缺少接口新增、改动、删除或测试覆盖、未覆盖的说明')
         report = None
     else:

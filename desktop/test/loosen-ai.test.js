@@ -93,14 +93,14 @@ test('the survey deals one angle to each search, with a number of searches; a st
   assert.match(out.tried.find(x => /反例/.test(x.name)).error, /没再等/);
 });
 
-test('the plan\'s angles: a badly written one is left out, private words are still refused', () => {
+test('the plan\'s angles: a badly written one is left out, private words never go out', () => {
   const plan = more => '<<<SURVEY_PLAN_JSON\n' + JSON.stringify({ action: 'search', reason: 'r', kind: 'academic', queries: ['a'], indexes: ['openalex'], platforms: [], since: 2020, limit: 5, snowball: false, ...more }) + '\nSURVEY_PLAN_JSON>>>';
   const read = more => parsePlan(plan(more), { indexes: { openalex: 'x' }, platforms: [], web: true, remaining: 10 });
   const p = read({ angles: [...angles, { title: '没有词' }, 7] });
   assert.equal(p.angles.length, 3);
   assert.deepEqual(p.webQueries, ['query 0', 'query 1', 'query 2']);
   assert.equal(read({}).angles, undefined);
-  assert.throws(() => read({ angles: [{ title: 'a', queries: ['/home/me/secret'] }] }), /私人信息/);
+  assert.doesNotMatch(JSON.stringify(read({ angles: [{ title: 'a', queries: ['/home/me/secret'] }, { title: '/home/me/plan', queries: ['b'] }] })), /home/);
 });
 
 // 界面做完自己看一眼

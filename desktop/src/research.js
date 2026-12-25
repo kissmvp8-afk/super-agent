@@ -40,6 +40,7 @@ const figures = require('./research-figures');
 
 const { splitReport } = require('./floor-mail');
 const { runWithRelay, requireReport } = require('./provider-relay');
+const { usable } = require('./answer-repair');
 const { canonical } = require('./providers');
 const { updateLiveMetrics } = require('./live-metrics');
 const { maximum } = require('./budget');
@@ -105,9 +106,9 @@ const FORMATS = {
     + '"comparators": [{"name": "同一任务上已发表方法的短名", "link": "它的论文链接，从资料里照抄", "how": "在这套代码里怎么实现、用论文推荐的哪些设置（不超过 200 字）"}], '
     + '"groups": ["这次要比较的实验组短名，只用英文字母、数字、下划线，例如 baseline、tuned（2～8 个）"], '
     + '"collection": "只有靠问卷、湿实验、人工测量采集数据时才写 manual，否则省略", "instrument": "manual 时写每轮采什么、怎么采、一份样本是什么"}',
-  change: '{"summary": "改了什么、为什么（不超过 500 字）", "files": ["改过的文件的相对路径"]}',
+  change: '{"summary": "改了什么、为什么", "files": ["改过的文件的相对路径"]}',
   review: '{"verdict": "ok", "problems": []}',
-  analyze: '{"conclusion": "数据支持的结论（不超过 600 字）", "options": [{"title": "方案名（不超过 20 字）", "what": "改什么、预期哪个指标怎么变（不超过 300 字）", "newSeed": false, "stop": false}], "recommended": 0}',
+  analyze: '{"conclusion": "数据支持的结论", "options": [{"title": "方案名（不超过 20 字）", "what": "改什么、预期哪个指标怎么变", "newSeed": false, "stop": false}], "recommended": 0}',
   critique: '{"verdict": "ok", "problems": []}',
 };
 // What the app always adds for each mode, whatever the template says.
@@ -117,7 +118,6 @@ const RULES = {
   think: '只根据上面给出的数据回答，不要编造没给出的数字。',
 };
 const STEP_WORDS = { fork: '同时试几个方案', roadmap: '定路线图', collect: '等你录入实测', change: '改配置', review: '审改动', run: '跑训练', analyze: '写结论', critique: '挑毛病', decided: '这一轮做完了', stuck: '卡住了' };
-const MAX_OUTPUT = 400000;
 async function pause(ms, signal) {
   try {
     await delay(ms, undefined, { signal });
@@ -128,6 +128,7 @@ async function pause(ms, signal) {
 }
 
 // ---- small pure helpers -------------------------------------------------------------------------------------------------------
+const WORDS = 20000;   // any one entry an AI writes: room, not a target; how long it needs to be is its own judgement
 function text(value, limit, what) {
   if (typeof value !== 'string') throw new ResearchError(what + '必须是文字');
   const v = value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim();
@@ -135,8 +136,16 @@ function text(value, limit, what) {
   return v;
 }
 
+// What each step's report has to hold, read the way the step itself reads it further down.
+const READ = {
+  change: said => parseResult(said),
+  review: said => parseVerdict(said, MARKS.review),
+  critique: said => parseVerdict(said, MARKS.critique),
+  analyze: said => parseConclusion(said),
+};
+
 function between(output, [start, end]) {
-  if (typeof output !== 'string' || output.length > MAX_OUTPUT) throw new ResearchError('AI 没有给出可用的汇报');
+  if (typeof output !== 'string') throw new ResearchError('AI 没有给出可用的汇报');
   const at = output.lastIndexOf(start);
   const stop = at >= 0 ? output.indexOf(end, at + start.length) : -1;
   if (at < 0 || stop < 0) throw new ResearchError('AI 没有按要求的格式汇报');
@@ -211,7 +220,7 @@ function componentsOf(list) {
 function parseResult(output) {
   const v = between(output, MARKS.change);
   if (!v || typeof v.summary !== 'string') throw new ResearchError('AI 的汇报格式不对');
-  return { summary: text(v.summary, 1000, '说明') };
+  return { summary: text(v.summary, WORDS, '说明') };
 }
 
 // How big this round's change is: 'hard' (algorithm, network, reward, or a change already sent back), 'light' (only settings), or null.
@@ -232,7 +241,7 @@ function conclusionSize(state, r) {
 function parseVerdict(output, marks) {
   const v = between(output, marks);
   if (!v || !['ok', 'changes'].includes(v.verdict) || !Array.isArray(v.problems)) throw new ResearchError('检查结果的格式不对');
-  const problems = v.problems.slice(0, 10).map(p => text(String(p), 300, '问题')).filter(Boolean);
+  const problems = v.problems.map(p => text(String(p), WORDS, '问题')).filter(Boolean);
   if (v.verdict === 'changes' && !problems.length) throw new ResearchError('要求修改，但没有写要改什么');
   return { verdict: v.verdict, problems };
 }
@@ -240,13 +249,13 @@ function parseVerdict(output, marks) {
 function parseConclusion(output) {
   const v = between(output, MARKS.analyze);
   if (!v || typeof v.conclusion !== 'string' || !Array.isArray(v.options)) throw new ResearchError('结论的格式不对');
-  const options = v.options.slice(0, 3).map(o => ({ title: text(String((o && o.title) || ''), 30, '方案名'), what: text(String((o && o.what) || ''), 400, '方案'),
+  const options = v.options.slice(0, 3).map(o => ({ title: text(String((o && o.title) || ''), 30, '方案名'), what: text(String((o && o.what) || ''), WORDS, '方案'),
     ...(o?.study == null ? {} : { study: require('./research-method').study(o.study) }),
     ...(o?.stop === true ? { stop: true } : o?.newSeed === true ? { newSeed: true } : {}) }))
     .filter(o => o.title && o.what);
   if (!options.length) throw new ResearchError('结论里没有下一轮的方案');
   const rec = Number.isInteger(v.recommended) && v.recommended >= 0 && v.recommended < options.length ? v.recommended : 0;
-  return { text: text(v.conclusion, 1200, '结论'), options, recommended: rec, ...(Array.isArray(v.messages)?{messages:require('./research-rooms').reportLetters(v.messages)}:{}) };
+  return { text: text(v.conclusion, WORDS, '结论'), options, recommended: rec, ...(Array.isArray(v.messages)?{messages:require('./research-rooms').reportLetters(v.messages)}:{}) };
 }
 
 // The app's own judgement of each threshold: [{...threshold, value, pass}] (a missing number does not pass).
@@ -1016,8 +1025,7 @@ class Research extends FloorRuns {
       if (state.confirmed) throw new ResearchError('这份专业路线图已经确认');
       rm.professional = Object.fromEntries(Object.entries(rm.professional).map(([k, current]) => {
         const value = patch.professional[k];
-        if (typeof value !== 'string' || !value.trim() || value.length > 2400 || value.trim().split(/\r?\n/).length > 12 ||
-            value.split(/\r?\n/).some(line => line.length > 400)) throw new ResearchError('请核对专业约束，每栏最多 12 条');
+        if (typeof value !== 'string' || !value.trim() || value.length > WORDS) throw new ResearchError('专业约束每栏都要写，最多 ' + WORDS + ' 字');
         return [k, value.trim() === current.text ? current : { text: value.trim(), source: 'user' }];
       }));
     }
@@ -1150,7 +1158,7 @@ class Research extends FloorRuns {
       if (!plan) throw new ResearchError('没有这个方案');
       if (plan.stop) throw new ResearchError('这个方案是到此为止，请点「够了，这一层到这里为止」');
     } else if (pick && typeof pick.what === 'string' && pick.what.trim()) {
-      plan = { title: text(String(pick.title || '你的方案'), 30, '方案名') || '你的方案', what: text(pick.what, 400, '方案'),
+      plan = { title: text(String(pick.title || '你的方案'), 30, '方案名') || '你的方案', what: text(pick.what, WORDS, '方案'),
         ...(pick.newSeed === true ? { newSeed: true } : {}) };   // /rerun / /exp seed: the same round again on a fresh seed
     } else throw new ResearchError('请选一个方案，或写下你想试的');
     r.next = plan;
@@ -1851,8 +1859,24 @@ class Research extends FloorRuns {
       const fallback=this.manager.fallbackResearch(provider);
       ({provider,model,substitution}=fallback);output=await run();
     }
-    const report = splitReport(typeof output === 'string' ? output : output?.output || '');
-    const raw = between(report.clean,MARKS[stepId]) || {};
+    let report = splitReport(typeof output === 'string' ? output : output?.output || '');
+    // One field written wrong does not stop the floor: the same AI puts that one thing right (answer-repair.js), then it is read again.
+    const readable = async said => {
+      const value = between(said, MARKS[stepId]) || {};
+      if (READ[stepId]) READ[stepId](said);
+      if (opts.check) await opts.check(value);
+      return value;
+    };
+    const { text: clean, value: raw, fixed } = await usable(report.clean, readable, async words => {
+      const r = await this.runAI(provider, words, { activity: { folder: state.folder, request: state.request, step: s.id, name: s.name + ' · 改格式', round: round?.n, attempt }, stage,
+        purpose: path.basename(state.folder) + ' · ' + state.goal.slice(0, 32) + ' · 改格式', mode: 'plan', signal, ...(model ? { model } : {}), rootRequest,
+        ...(exclude.length ? { excludeProviders: exclude } : {}) });
+      return splitReport(typeof r === 'string' ? r : r?.output || r?.tail || '').clean;
+    }, { signal, task: prompt });
+    if (fixed) {
+      report = { ...report, clean };
+      this._log(state, { who: provider, step: stepId, text: s.name + '的汇报有一处写得不对，已让它只改那一处，接着往下做' });
+    }
     const proposed = Array.isArray(raw.tickets) ? raw.tickets.slice(0,3) : [];
     const literature = checksLiterature ? proposed.filter(t=>t?.kind==='literature') : [];
     const cleanQuestions = list => list.map(t => {
@@ -1969,11 +1993,16 @@ class Research extends FloorRuns {
       const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '',
         papers: known.length ? '调研里读过的论文（comparators 只能从这里挑）：\n' + known.map(p => '- ' + p.title + ' ' + p.link).join('\n') : '' }) + hint + exp;
       let got;
-      try { got = await this._ai('roadmap', prompt, { cwd: snap, signal, state }); }
+      const check = async raw => {
+        normalizeRoadmap(raw);
+        if (raw.checkpoint) require('./model-files').checkpoint(raw.checkpoint);
+        if (pro) await this.manager.contract(state, 'plan', { sections: raw.professional });
+      };
+      try { got = await this._ai('roadmap', prompt, { cwd: snap, signal, state, check }); }
       catch (e) {
         if (!e.restated) throw e;
         // the plan leaned on a claim the literature did not support: its author rewrites it once, told which one
-        got = await this._ai('roadmap', prompt, { cwd: snap, signal, state,
+        got = await this._ai('roadmap', prompt, { cwd: snap, signal, state, check,
           correction: '\n上一版方案把这些没有证据的说法当成了依据：' + e.restated.join('；') + '。请改为只依据原文支持的结果，这些只能列为待测问题。' });
       }
       const { output, provider,model,substitution,receipts,choices } = got;
@@ -3391,7 +3420,7 @@ class Research extends FloorRuns {
   resumePivot(request, id, conclusion) {
     const state = this.get(request);
     if (state?.pivotTransfer?.id !== id) return false;
-    const handoff = text(conclusion, 4000, '楼层交接结论');
+    const handoff = text(conclusion, WORDS, '楼层交接结论');
     if (!handoff) throw new ResearchError('请等补单交回新结论');
     const p = state.pivot;
     const n = (state.cycleStarts?.at(-1)?.n || 1) + 1;

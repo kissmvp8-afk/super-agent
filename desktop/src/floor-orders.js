@@ -5,7 +5,7 @@ const path = require('node:path');
 const { words } = require('./research-rooms');
 const { locate } = require('./vault-files');
 function validate(raw, filesNeeded) {
-  if (!Array.isArray(raw?.steps) || !raw.steps.length || raw.steps.length > 12) throw Error('执行单缺少具体步骤');
+  if (!Array.isArray(raw?.steps) || !raw.steps.length) throw Error('执行单缺少具体步骤');
   const steps = raw.steps.map((s) => {
     const action = words(s?.action),
       result = words(s?.result);
@@ -13,7 +13,7 @@ function validate(raw, filesNeeded) {
     return { action, result, done: false };
   });
   const files = [...new Set(raw.files || [])];
-  if (files.length > 30 || files.some((p) => !safeInventoryPath(p) || assetPath(p)) || (filesNeeded && !files.length))
+  if (files.some((p) => !safeInventoryPath(p) || assetPath(p)) || (filesNeeded && !files.length))
     throw Error('请列出这次允许改的项目文件');
   return { steps, files };
 }

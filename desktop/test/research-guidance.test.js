@@ -34,10 +34,17 @@ test('the research lead chooses sources and historical scope without a keyword c
   assert.deepEqual(platforms.items, []);
 });
 
-test('search plan validation rejects unknown tools, private queries and excess allowance; local-language public searches work', () => {
-  assert.throws(() => parse({ ...rawPlan('fatigue'), indexes: ['imaginary'] }), /未连接/);
+test('a search plan keeps what can be used: unknown tools and private queries are left out, the allowance is never exceeded; local-language public searches work', () => {
+  assert.throws(() => parse({ ...rawPlan('fatigue'), indexes: ['imaginary'] }), /可调用的来源/, 'nothing usable is left');
+  assert.deepEqual(parse({ ...rawPlan('fatigue'), indexes: ['imaginary', 'pubmed'] }).indexes, ['pubmed']);
   assert.throws(() => parse(rawPlan('use /Users/me/private.txt')), /私人信息/);
-  assert.throws(() => parse({ ...rawPlan('fatigue'), limit: 50 }), /额度/);
+  const mixed = parse({ ...rawPlan('fatigue'), queries: ['fatigue', 'use /Users/me/private.txt', 'me@example.org results'] });
+  assert.deepEqual(mixed.queries, ['fatigue']);
+  assert.equal(parse({ ...rawPlan('fatigue'), limit: 50 }).limit, 12);
+  const long = 'fatigue detection '.repeat(20).trim();
+  assert.deepEqual(parse(rawPlan(long)).queries, [long], 'the words of a query are the AI\'s');
+  const loose = parse({ ...rawPlan('fatigue'), kind: '综述', since: '去年', limit: null, snowball: 'yes', platformQueries: '没有' });
+  assert.deepEqual([loose.kind, loose.limit, loose.snowball], ['hybrid', 10, false]);
   assert.throws(() => guidance.parsePlan('just ask the user', catalogue), /没有交回/);
   assert.deepEqual(parse({ ...rawPlan('疲劳检测'), webQueries: ['site:gov.cn 飞行员 疲劳'] }).webQueries, ['site:gov.cn 飞行员 疲劳']);
   assert.equal(parse({ action: 'finish', reason: '已有直接证据，可以开展验证' }).action, 'finish');

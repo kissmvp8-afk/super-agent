@@ -105,7 +105,7 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
     '这一层的目标：' + (floor.goal || '（没写）'),
     floor.routine?.note ? '用户补充关注：' + floor.routine.note : '',
     latestReport ? '最近一次巡检简报：' + [latestReport.body, latestReport.note].filter(Boolean).join('\n').slice(0, 1200) : '',
-    floor.handoff ? '下层交上来的结论：' + String(floor.handoff).slice(0, 1600) : '',
+    floor.handoff ? '下层交上来的结论：' + floor.handoff : '',
     steps ? '这一层现在的步骤：' + steps : '',
     liveStepsHint,
     !isOps ? (rooms.length ? '这一层的需求：\n' + rooms.join('\n') : '这一层还没有需求。') : '',

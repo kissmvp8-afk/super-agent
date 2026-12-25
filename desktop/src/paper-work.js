@@ -18,7 +18,8 @@ function reviseSection(s, index, note) {
   const i = Number(index);
   if (!Number.isInteger(i) || i < 0 || i >= s.paper.sections.length) throw new Error('找不到这一章');
   const words = typeof note === 'string' ? note.trim() : '';
-  if (!words || words.length > 1200) throw new Error('请用 1～1200 字说明这一章想怎么改');
+  if (!words) throw new Error('请说说这一章想怎么改');
+  if (words.length > 8000) throw new Error('这段说明太长了（现在 ' + words.length + ' 字，最多 8000 字），长材料请放进附件');
   if (!s.paper.sections[i].body && !s.paper.sections[i].previousBody) throw new Error('这一章还没有初稿');
   reopen(s, i, '用户修改意见：' + words);
 }

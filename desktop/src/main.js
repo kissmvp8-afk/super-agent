@@ -2262,18 +2262,24 @@ function registerActions() {
       // AI once written. The person's own critics and the professional mode keep the hearing.
       const simpleOutline = async output => {
         if (lists.professional || settings.critics.length) return false;
-        const { modules } = await callIn(project.folder, 'outline.review_input', { request, output, score_for: kind, professional: false,
-          roles: lists.roles, tiers: {}, difficulty_limits: settings.difficultyLimits });
+        const { modules } = await itsFault(callIn(project.folder, 'outline.review_input', { request, output, score_for: kind, professional: false,
+          roles: lists.roles, tiers: {}, difficulty_limits: settings.difficultyLimits }));
         return modules.length <= 2 && modules.every(m => m.difficulty === 'light');
       };
+      // what the outline itself has wrong, as against the plan having moved on meanwhile (approved, changed) or an AI that could not answer
+      const itsFault = work => work.catch(error => {
+        if (!/已经确认|刚有变化|还没有大纲|关键分歧|不支持的操作|已变化|当前细化|后台程序|请求格式不对/.test(error.message)) error.outlineWrong = true;
+        throw error;
+      });
       const storeOutline = async output => {
+        if (kind !== 'critique') await itsFault(callIn(project.folder, 'outline.review_input', { request, output }));
         if (kind !== 'critique' && lists.professional !== modeFor(project.folder, request)) throw new Error('规划期间专业模式设置已变化，请重新规划');
         const reviewed = kind === 'critique' || await simpleOutline(output) ? {output}
           : await reviewOutline(project.folder, request, usedJob, output, item.text, controller.signal, progress);
         await scoreFor(reviewed.output);
         progress.stage('store', null, kind === 'critique' ? '保存大纲点评' : undefined);
         const was = tuningOf(request)?.parts ? (await callIn(project.folder, 'outline.state', { request })).latest?.outline : null;
-        const saved = await callIn(project.folder,'outline.store',{request,kind,provider:usedId,...reviewed,version:ask.version,...lists});
+        const saved = await itsFault(callIn(project.folder,'outline.store',{request,kind,provider:usedId,...reviewed,version:ask.version,...lists}));
         // what was said for one module follows it to its new place in the rewritten outline
         if (was && kind !== 'critique') {
           const now = (await callIn(project.folder, 'outline.state', { request })).latest?.outline;
@@ -2284,8 +2290,9 @@ function registerActions() {
       let stored;
       try { stored = await storeOutline(result.tail); }
       catch (error) {
-        if (!['draft','revise'].includes(kind) || !/还没有给这条成功标准安排验收|总管已经问过|两个模块负责同一件事/.test(error.message)) throw error;
-        const repair = await run(usedJob, ask.prompt + '\n上次的大纲需要改一处：' + error.message + '\n' + result.tail.slice(-12000));
+        // anything wrong with the outline itself is put right once by the AI that wrote it, before the person hears of it
+        if (!error.outlineWrong || controller.signal.aborted) throw error;
+        const repair = await run(usedJob, ask.prompt + '\n上次的回答需要改一处：' + error.message + '。只改这一处，其余照旧，完整交回。\n' + result.tail);
         stored = await storeOutline(repair.tail);
       }
       track.moved(request, moves);
