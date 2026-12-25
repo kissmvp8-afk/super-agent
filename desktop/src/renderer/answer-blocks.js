@@ -337,6 +337,7 @@
         const fn = tools.view.ctx.floorSteps;
         if (typeof fn !== 'function') return null;
         const data = explicit ? fn({ floor: block.attrs.floor || null, request: block.attrs.request || null }) : fn(null);
+        if (data?.run && explicit) return data;
         if (!data || !Array.isArray(data.steps) || !data.steps.length) return null;
         if (bound || /进度|步骤/.test(title)) return data;
         const names = data.steps.map(s => base(s?.name)).filter(Boolean);

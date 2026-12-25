@@ -161,8 +161,8 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
     });
     const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw,
       maxParallel, machineOf, throttled, adjustments, troubleOf, ...(track ? { key: track + '\n' + f.id, now } : {}) });
-    // 过程卡 (run-lanes.js): every request that has begun has one in the chat room, whether done several ways at once or a step at a time; the
-    // parallel ones of earlier rounds stay where they ended. Of the finished ones only the last few: their cards are one folded line anyway.
+    // 过程卡 (run-lanes.js): every request that has begun has one, whether done several ways at once or a step at a time. The page shows it
+    // where an answer reports the request (:::steps, roles/answers.md). Of the finished ones only the last few: one folded line anyway.
     const recent = new Set(rooms.filter(r => r.done).slice(-6).map(r => r.id));
     rooms.forEach((r, i) => {
       const own = raw[i], v = byId.get(r.id);
@@ -173,7 +173,6 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
         startedAt: d ? d.createdAt : s ? s.createdAt : v?.outlinedAt || planning?.startedAt || v?.startedAt,
         endedAt: d ? (r.done && d.doneAt) || d.updatedAt : s ? (r.done && s.doneAt) || s.updatedAt : v?.finishedAt || v?.at }, listed, on);
       if (runs.length) r.run = runs.at(-1);
-      if (runs.length > 1) r.ranBefore = runs.slice(-6, -1);
     });
     let floorSwarm = steps?.swarmView ? { ...steps.swarmView, request: steps.request } : null;
     if (!floorSwarm && f.state !== 'shell') {
@@ -216,7 +215,7 @@ function districtBrief(brief) {
   const { pace, ...rest } = brief;
   return { ...rest, floors: rest.floors.map(({ chat, ...f }) => {
     const active = f.rooms.filter(room => room.need || room.running || room.retrying || room.fetching || room.paused);
-    return { ...f, roomCount: f.rooms.length, rooms: (active.length ? active : f.rooms.slice(0, 1)).map(({ ranBefore, ...room }) => room) };
+    return { ...f, roomCount: f.rooms.length, rooms: (active.length ? active : f.rooms.slice(0, 1)) };
   }) };
 }
 

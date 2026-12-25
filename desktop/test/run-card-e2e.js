@@ -1,6 +1,6 @@
 'use strict';
 // 并行过程卡 (run-card.js, run-lanes.js) in the real app window (Linux: run under xvfb-run). A survey splits into angles; the chat room
-// shows one card for it: a lane per angle, steps coming in, 「先放下」 one lane, the answer with its reasons; after the next thing you say
+// shows no card of its own accord (2026-12-25): the AI that answers you puts it in its answer when it thinks it helps: a lane per angle, steps coming in, 「先放下」 one lane, the answer with its reasons; after the next thing you say
 // it folds to a line; 「停下」 on the card really stops the work and 「接着做」 takes it up again. Fake `claude` and `codex` stand in for the
 // vendors' CLIs and the paper libraries answer from here; nothing leaves the computer.
 // Screenshots go to $SUPER_AGENT_E2E_SHOTS if set; SUPER_AGENT_E2E_DARK=1 takes them dark.
@@ -36,7 +36,11 @@ case "$input" in
   *PAPERS_JSON*) sleep 4; ${say('PAPERS_JSON', [1, 2, 3].map(n => ({ n, method: 'simulated braking', data: '2000 trials', result: 'stopping distance was 0.6 m', limits: 'level ground only' })))} ;;
   *FIELD_JSON*) sleep 3; ${say('FIELD_JSON', FIELD)} ;;
   *CRITIQUE_JSON*) ${say('CRITIQUE_JSON', { agree: true, note: '引用和结论对得上。' })} ;;
-  *COORD_JSON*) ${say('COORD_JSON', { action: 'answer', reply: '好的，我记下了。' })} ;;
+  *COORD_JSON*) case "$input" in
+      *'<<<用户输入
+'*进度怎么样*) tag=$(printf '%s' "$input" | grep -o 'floor=[^] <]* request=[^] <]*' | tail -1)
+        printf '%s\\n' '<<<REPLY' '正在查资料。' ":::steps 调研进展 $tag" ':::' 'REPLY>>>' '<<<COORD_JSON' '{"action":"answer"}' 'COORD_JSON>>>' ;;
+      *) ${say('COORD_JSON', { action: 'answer', reply: '好的，我记下了。' })} ;; esac ;;
   *) echo '好的' ;;
 esac
 `, { mode: 0o755 });
@@ -83,6 +87,12 @@ async function main() {
     await page.evaluate(() => window.superAgent.sendCoordinator('/research 四足机器人在湿滑地面怎么刹得更短'));
     const card = page.locator('.rn-card'), lane = title => card.locator('.rn-lane', { has: page.locator('.rn-title[aria-label="' + title + '"]') });
 
+    // 0. at work, and nobody asked: no card. Asked how it goes, the AI puts it in its answer
+    const running = n => page.waitForFunction(async k => { const all = (await window.superAgent.listFloors()).floors.flatMap(f => f.rooms.filter(r => r.run && r.running)); return all.length && all[0].run.lanes.length >= k; }, n, { timeout: 40000 });
+    await running(2); await page.waitForTimeout(800);
+    assert.equal(await card.count(), 0, 'no card of its own accord while it runs');
+    await page.fill('#input', '进度怎么样了'); await page.locator('#input').press('Enter');
+
     // 1. one card, a lane per angle and one for the libraries
     await card.waitFor({ timeout: 40000 });
     await lane(ANGLES[2].title).waitFor({ timeout: 40000 });
@@ -90,7 +100,7 @@ async function main() {
     await page.locator('.rn-step', { hasText: 'OpenAlex 找到' }).waitFor();
     const mine = await card.evaluate(n => { n._same = true; return true; });
     assert.ok(mine);
-    assert.equal(await page.locator('.hub-stream > *').last().evaluate(n => n.classList.contains('room-run')), true, 'while it runs it stays the last thing in the room');
+    assert.equal(await page.locator('.an-b-steps .rn-card').count(), 1, 'it is in the answer');
     assert.ok(await page.locator('#chat-scroll').evaluate(n => n.scrollHeight - n.scrollTop - n.clientHeight) < 140, 'the room follows the growing card');
     await shot('1-分路');
 
@@ -114,16 +124,15 @@ async function main() {
     assert.deepEqual(clocks.faded, [], 'a tick does not fade');
     assert.equal(clocks.plays, true, 'other numbers keep their transition');
 
-    // 1b. (2026-12-24) you ask something while it runs: the question and the answer stay below the card, in sight, also through redraws
-    await page.evaluate(() => { window._slid = []; const was = Element.prototype.animate; Element.prototype.animate = function (f, o) { if (o?.id === 'talk-shift') window._slid.push(this.dataset.id); return was.call(this, f, o); }; });
+    // 1b. (2026-12-24) you ask something while it runs: the question and the answer come below it, in sight, also through redraws
     await page.fill('#input', '今天做得怎么样，有什么要注意的吗');
     await page.locator('#input').press('Enter');
     const reply = page.locator('.hub-stream .hub-msg.coordinator:not(.drafting)', { hasText: '好的，我记下了。' }).last();
     await reply.waitFor({ timeout: 20000 });
     await shot('1b-问一句', 1200);
     await page.waitForTimeout(1500);
-    const order = () => page.locator('.hub-stream').evaluate(n => [...n.children].map(c => (c.classList.contains('room-run') ? 'card' : c.classList.contains('user') ? 'me' : c.classList.contains('coordinator') ? 'reply' : '')).filter(Boolean));
-    assert.deepEqual((await order()).filter((x, i, a) => x !== a[i - 1]), ['me', 'reply', 'card', 'me', 'reply']);
+    const order = () => page.locator('.hub-stream').evaluate(n => [...n.children].map(c => (c.classList.contains('user') ? 'me' : c.classList.contains('coordinator') ? 'reply' : '')).filter(Boolean));
+    assert.deepEqual((await order()).filter((x, i, a) => x !== a[i - 1]), ['me', 'reply', 'me', 'reply', 'me', 'reply']);
     const inSight = () => reply.evaluate(n => { const r = n.getBoundingClientRect(), v = document.querySelector('#chat-scroll').getBoundingClientRect(); return r.top >= v.top && r.bottom <= v.bottom; });
     assert.equal(await inSight(), true, 'the answer can be read without scrolling');
     // 2. 「先放下」 the lane that does not come back: the others finish, the survey goes on
@@ -140,9 +149,7 @@ async function main() {
     await page.locator('.rn-card[data-state=done]').waitFor({ timeout: 60000 });
     await page.locator('.rn-why', { hasText: '湿滑地面没有公开的测法' }).waitFor();
     assert.equal(await card.evaluate(n => n._same), true, 'redraws keep the same card');
-    assert.equal(await card.count(), 1);
-    assert.deepEqual((await order()).filter((x, i, a) => x !== a[i - 1]).slice(0, 5), ['me', 'reply', 'me', 'reply', 'card'], 'over, it goes down to where it ended');
-    assert.ok(await page.evaluate(() => window._slid.some(id => id?.startsWith('run:'))), 'and it slides there');
+    assert.equal(await card.count(), 1, 'over: it ends in the answer that showed it, no second one comes up');
     await shot('5-做好了', 2500);
     await page.locator('.rn-why:not(:disabled)').first().click();
     assert.equal(await lane('读论文').getAttribute('class').then(c => /is-open/.test(c)), true, 'a cited reason opens the lane it came from');
@@ -157,14 +164,17 @@ async function main() {
 
     // 5. another one, stopped from its card: it says so, keeps what was done, and goes on when told to
     await page.evaluate(() => window.superAgent.sendCoordinator('/research 履带车在湿滑地面怎么刹得更短'));
-    const second = card.nth(1);
+    await running(2);
+    await page.fill('#input', '现在进度怎么样'); await page.locator('#input').press('Enter');
+    const second = card.last(), stopped = second.and(page.locator('[data-state=stopped]'));
+    await page.waitForFunction(() => document.querySelectorAll('.rn-card').length === 2, null, { timeout: 30000 });
     await second.locator('.rn-lane').nth(1).waitFor({ timeout: 40000 });
     await second.getByRole('button', { name: '停下' }).click();
-    await page.locator('.rn-card[data-state=stopped]').waitFor({ timeout: 20000 });
-    assert.equal(await second.locator('.rn-lane.is-busy').count(), 0);
+    await stopped.waitFor({ timeout: 20000 });
+    assert.equal(await stopped.locator('.rn-lane.is-busy').count(), 0);
     await shot('7-已停下', 1500);
-    await second.getByRole('button', { name: '接着做' }).click();
-    await page.locator('.rn-card[data-state=run], .rn-card[data-state=plan]').waitFor({ timeout: 30000 });
+    await stopped.getByRole('button', { name: '接着做' }).click();
+    await second.and(page.locator(':is([data-state=run], [data-state=plan])')).waitFor({ timeout: 30000 });
     assert.deepEqual(errors, []);
     console.log('run card e2e ok');
   } catch (error) {

@@ -13,7 +13,6 @@
 .rn-spin circle { stroke: var(--line); }
 .rn-later-ring { animation: none; } .rn-later-ring circle { stroke: var(--off); stroke-dasharray: 2.2 2.5; }
 
-#project-hub .hub-msg.room-run { width: min(100%, 686px); max-width: none; }
 /* 整张卡和折起来的一行，两边各自把高度让出来 */
 .rn-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--motion-slow) var(--ease), opacity var(--motion-base) var(--ease); }
 .rn-box { min-height: 0; overflow: hidden; padding: 0 var(--sp-2); }

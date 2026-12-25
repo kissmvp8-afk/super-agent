@@ -285,7 +285,7 @@ function card(template, room, steps, on = {}) {
   // several ways at once is still that card; what comes after it, one step at a time, is a card of its own and the one before folds
   if (last && (last.state !== 'done' || !WORK[template] || template === 'build' || settled || (template === 'writing' && room.done))) return runs;
   const next = serial(template, steps(), room, on);
-  return next ? [...runs.map(r => ({ ...r, past: true })), { ...next, ...(last ? { from: last.endedAt } : {}) }] : runs;
+  return next ? [...runs.map(r => ({ ...r, past: true })), next] : runs;
 }
 
 const one = run => (run ? [run] : []);

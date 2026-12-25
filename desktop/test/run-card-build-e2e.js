@@ -26,7 +26,8 @@ if (argv.includes('acceptEdits')) {
   const name = (/这次只做模块 \\d+：(.*)/.exec(prompt) || [, '返工'])[1];
   fs.appendFileSync(name + '.html', '<h1>' + name + '</h1>');
   setTimeout(() => say('RESULT_JSON', JSON.stringify({ summary: name + '做好了，打开就能用', how_to_try: '打开 ' + name + '.html' })), 5000);
-} else if (prompt.includes('只判断「这句话」')) console.log('in');
+} else if (prompt.includes('COORD_JSON')) console.log(['<<<REPLY', '三个模块在做。', ':::steps 开发进展 ' + /floor=[^\\] ]* request=[^\\] ]*/.exec(prompt)[0], ':::', 'REPLY>>>', '<<<COORD_JSON', '{"action":"answer"}', 'COORD_JSON>>>'].join('\\n'));
+else if (prompt.includes('只判断「这句话」')) console.log('in');
 else say('OUTLINE_JSON', ${JSON.stringify(JSON.stringify(OUTLINE))});
 `);
   fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
@@ -84,6 +85,9 @@ async function main() {
     const card = page.locator('.rn-card'), lane = name => card.locator('.rn-lane').filter({ has: page.locator('.rn-title', { hasText: name }) });
 
     // two at once: three lanes, the third waits for the other two; no second list of the same steps over the box
+    await page.waitForFunction(async () => (await window.superAgent.listFloors()).floors.some(f => f.rooms.some(r => r.run?.lanes.length === 3 && r.running)), null, { timeout: 30000 });
+    assert.equal(await card.count(), 0, 'no card of its own accord');
+    await page.fill('#input', '进度怎么样了'); await page.locator('#input').press('Enter');
     await card.waitFor({ timeout: 30000 });
     await lane('月底汇总').getByText('等「记账首页」「账目保存」做完').waitFor();
     await page.waitForFunction(() => document.querySelectorAll('.rn-lane.is-busy').length === 2);

@@ -408,12 +408,14 @@ test('Improvement #1: ProjectStore.buildRollingContext surfaces floor live sub-s
       floors: [
         { id: 'f-done', name: '前期层', state: 'done', steps: doneSteps },
         { id: 'f-shell', name: '待建层', state: 'shell', steps: null },
-        { id: 'f-survey', name: '调研层', state: 'active', steps: surveySteps },
+        { id: 'f-survey', name: '调研层', state: 'active', steps: surveySteps, rooms: [{ id: 'req-survey-1', text: '湿滑制动调研', running: true }, { id: 'req-survey-2', text: '履带车刹车', running: true, words: '在读论文' }, { id: 'req-survey-3', text: '以前的', done: true }] },
         { id: 'f-research', name: '研究层', state: 'active', steps: researchSteps },
       ],
     });
 
     assert.match(ctx, /【各楼层当前步骤与实时判断】/);
+    assert.match(ctx, /\[floor=f-survey request=req-survey-2\] 调研层里同时在做「履带车刹车」：在读论文/, 'the AI can show either one');
+    assert.doesNotMatch(ctx, /req-survey-3/);
     assert.match(ctx, /\[floor=f-survey request=req-survey-1\] 调研层：判断值不值得做（在做）/);
     assert.match(ctx, /当前子步：主判断与四维价值评估/);
     assert.match(ctx, /负责：ChatGPT（Codex）/);
