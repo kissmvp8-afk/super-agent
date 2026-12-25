@@ -653,7 +653,7 @@ class Documents extends FloorRuns {
           ? (this.experienceFor(s.folder, s.goal, s.paper ? 'paper' : 'review') || '')
           : '';
         const prompt = (survey ? require('./research-guidance').METHODS + '\n' : '') + templates.say(t, s.step, { goal: s.goal + agreed(s), stairs: this.context(s.folder, id),
-          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + (/用户补充：/.test(s.feedback) ? goOnNote(s.feedback) : '') + (survey ? lookupsNote(s) + openNote(s) : '') + extraNotes + this.manager.context(s.folder, id)
+          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + (/用户补充：/.test(s.feedback) ? goOnNote(s.feedback) : '') + (survey ? lookupsNote(s) + openNote(s) + require('./web-access').NOTE : '') + extraNotes + this.manager.context(s.folder, id)
           + (records.length ? '\n实际读到的原文，按 S 编号核对：' + JSON.stringify(records) : '')
           + (s.step === 'review' && s.draft?.ownNotes?.length ? '\n稿子还引用了项目自己的笔记：' + JSON.stringify(s.draft.ownNotes)
             + '。它们是软件整理的，不是论文，没有原文可找：不要因此退回或填 evidenceGap，只靠它们支撑的说法按「待验证」看待。' : '')
@@ -671,7 +671,7 @@ class Documents extends FloorRuns {
           const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
             run:(pid,again='')=>{
               usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
-              return this.runAI(pid,prompt+extra+again,{mode:'plan',model:usedModel,signal,stage:s.step==='review'?'check':'draft',...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
+              return this.runAI(pid,prompt+extra+again,{mode:'plan',...(survey?{web:true}:{}),model:usedModel,signal,stage:s.step==='review'?'check':'draft',...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
               activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:path.basename(s.folder)+' · '+s.goal.slice(0,32)+' · '+stepName})
               .then(r=>requireReport(r,'DOCUMENT_JSON',pid));
             },

@@ -6092,7 +6092,7 @@ async function researchInDepth(question, signal, onStage = () => {}, owner = {})
 function searchWithAIs({ goal, queries, signal, check, gradeEvidence, onEngine, folder, request, cutoff, sites = [], angles = null, dropOf } = {}) {
   const usable = id => agents().some(a => a.id === id) && !coolingDown(id);
   // Standing in for libraries that could not be reached takes one AI, not all of them.
-  const engines = aiWebSearch.ENGINE_IDS.filter(usable).slice(0, sites.length ? 1 : undefined).map(id => ({ id,
+  const engines = aiWebSearch.enginesFor(usable).slice(0, sites.length ? 1 : undefined).map(id => ({ id,
     run: (prompt, s) => runAI(id, prompt, { mode: 'search', level: 'light', model: providers.modelFor(id, 'light'), signal: s, folder, request,
       secret: secretOf(id), timeout: aiWebSearch.TIMEOUT, purpose: '调研层 · ' + aiWebSearch.NAMES[id] }) }));
   return aiWebSearch.search({ goal, queries, engines, signal, check, gradeEvidence, onEngine, cutoff, sites, angles, dropOf });

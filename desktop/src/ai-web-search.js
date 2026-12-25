@@ -5,6 +5,9 @@
 //   Codex        web_search = "live" (a hosted OpenAI tool, outside the read-only sandbox)
 //   Antigravity  Google Search grounding
 //   Kimi         its own WebSearch tool (Moonshot's search service)
+//   Grok         its own web_search tool
+// DeepSeek and 智谱 (OpenCode) have no search of their own: OpenCode's goes to Exa's public service, and they are paid by use. They only
+// stand in when none of the others can work (enginesFor).
 // None of them needs the 浏览器小窗, and none sends a search engine request from the person's own address, so Google Scholar's
 // robot check never sees them. Each angle of the plan is searched by one of them, side by side (without angles: each installed one once), on its light model (gathering
 // information is light work). planner.js 'search' mode holds their command lines.
@@ -14,8 +17,14 @@
 
 const { doiOf } = require('./source-link');
 
-const ENGINE_IDS = Object.freeze(['claude', 'codex', 'antigravity', 'kimi']);
-const NAMES = Object.freeze({ claude: 'Claude 联网搜索', codex: 'ChatGPT（Codex）联网搜索', antigravity: 'Antigravity（Google 搜索）', kimi: 'Kimi 联网搜索' });
+const ENGINE_IDS = Object.freeze(['claude', 'codex', 'antigravity', 'kimi', 'grok']);
+const STAND_INS = Object.freeze(['deepseek', 'glm']);
+function enginesFor(usable) {
+  const own = ENGINE_IDS.filter(usable);
+  return own.length ? own : STAND_INS.filter(usable).slice(0, 1);
+}
+const NAMES = Object.freeze({ claude: 'Claude 联网搜索', codex: 'ChatGPT（Codex）联网搜索', antigravity: 'Antigravity（Google 搜索）', kimi: 'Kimi 联网搜索', grok: 'Grok 联网搜索',
+  deepseek: 'DeepSeek 联网搜索', glm: '智谱联网搜索' });
 const KINDS = Object.freeze(['paper', 'code', 'dataset', 'model', 'official_doc', 'benchmark', 'community']);
 const TIMEOUT = 8 * 60 * 1000;
 const PER_ENGINE = 20;
@@ -123,7 +132,7 @@ function toItem(lead, by, gradeEvidence = () => null) {
 // dropOf(id): an AbortSignal for one engine the person set aside (「先放下」): that one stops, the others go on.
 // Returns { groups: [{ from, items: papers }], items: platform findings, tried: [{ by, name, count, error }] }.
 async function search({ goal, queries = [], engines = [], signal = null, check = null, gradeEvidence = () => null, onEngine = () => {}, cutoff = null, sites = [], angles = null, laggard = LAGGARD, dropOf = () => null }) {
-  const able = engines.filter(e => e && ENGINE_IDS.includes(e.id) && typeof e.run === 'function');
+  const able = engines.filter(e => e && NAMES[e.id] && typeof e.run === 'function');
   // One run per angle, dealt round the engines; without angles every engine searches the whole question.
   const jobs = able.length && !sites.length && angles?.length > 1
     ? angles.map((a, i) => ({ ...able[i % able.length], part: a.title, queries: a.queries, prompt: searchPrompt(goal, a.queries, [], { title: a.title, others: angles.filter(b => b !== a).map(b => b.title) }) }))
@@ -188,4 +197,4 @@ function summaryLine(tried = []) {
   return 'AI 自带联网检索：' + (ok.length ? ok.join('、') : '都没交回结果') + (bad.length && ok.length ? '；没做成：' + bad.join('、') : bad.length ? '（' + bad.join('、') + '）' : '') + '。';
 }
 
-module.exports = { ENGINE_IDS, NAMES, TIMEOUT, PER_ENGINE, SEARCHES, LAGGARD, searchPrompt, parseSources, toPaper, toItem, search, summaryLine };
+module.exports = { ENGINE_IDS, enginesFor, NAMES, TIMEOUT, PER_ENGINE, SEARCHES, LAGGARD, searchPrompt, parseSources, toPaper, toItem, search, summaryLine };
