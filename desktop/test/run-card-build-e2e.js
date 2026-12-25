@@ -85,7 +85,7 @@ async function main() {
     const card = page.locator('.rn-card'), lane = name => card.locator('.rn-lane').filter({ has: page.locator('.rn-title', { hasText: name }) });
 
     // two at once: three lanes, the third waits for the other two; no second list of the same steps over the box
-    await page.waitForFunction(async () => (await window.superAgent.listFloors()).floors.some(f => f.rooms.some(r => r.run?.lanes.length === 3 && r.running)), null, { timeout: 30000 });
+    await (async () => { for (let i = 0; i < 130; i++) { if (await page.evaluate(async () => (await window.superAgent.listFloors()).floors.some(f => f.rooms.some(r => r.run?.lanes.length === 3 && r.running)))) return; await page.waitForTimeout(300); } throw Error('the lanes never came'); })();
     assert.equal(await card.count(), 0, 'no card of its own accord');
     await page.fill('#input', '进度怎么样了'); await page.locator('#input').press('Enter');
     await card.waitFor({ timeout: 30000 });

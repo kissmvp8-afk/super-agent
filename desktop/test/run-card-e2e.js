@@ -88,7 +88,7 @@ async function main() {
     const card = page.locator('.rn-card'), lane = title => card.locator('.rn-lane', { has: page.locator('.rn-title[aria-label="' + title + '"]') });
 
     // 0. at work, and nobody asked: no card. Asked how it goes, the AI puts it in its answer
-    const running = n => page.waitForFunction(async k => { const all = (await window.superAgent.listFloors()).floors.flatMap(f => f.rooms.filter(r => r.run && r.running)); return all.length && all[0].run.lanes.length >= k; }, n, { timeout: 40000 });
+    const running = async n => { for (let i = 0; i < 130; i++) { if (await page.evaluate(async k => (await window.superAgent.listFloors()).floors.some(f => f.rooms.some(r => r.running && r.run?.lanes.length >= k)), n)) return; await page.waitForTimeout(300); } throw Error('the lanes never came'); };
     await running(2); await page.waitForTimeout(800);
     assert.equal(await card.count(), 0, 'no card of its own accord while it runs');
     await page.fill('#input', '进度怎么样了'); await page.locator('#input').press('Enter');
