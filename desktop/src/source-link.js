@@ -16,6 +16,19 @@ function linkIn(label) {
   const raw = String(label ?? '').match(/https?:\/\/[^\s（）<>\[\]"'，。；、]+/i)?.[0];
   return raw ? trimLink(raw) : null;
 }
+// Every paper link written in a text, in order: web addresses, and the DOI or arXiv number a paper is also named by.
+function linksIn(text) {
+  const raw = String(text ?? ''), found = [];
+  const rest = raw.replace(/https?:\/\/[^\s（）「」『』《》【】<>\[\]"'，。；、]+/gi, (run, at) => {
+    for (const one of run.split(/[,;|]+(?=https?:\/\/)/i)) found.push([at, trimLink(one).replace(/^http:/i, 'https:')]);
+    return ' '.repeat(run.length);
+  });
+  for (const m of rest.matchAll(/\barxiv\s*[:：]\s*(\d{4}\.\d{4,5}(?:v\d+)?)/gi)) found.push([m.index, 'https://arxiv.org/abs/' + m[1]]);
+  for (const m of rest.matchAll(/(?<![\w./])10\.\d{4,9}\/[^\s（）「」『』《》【】<>\[\]"'，。；、]+/g)) found.push([m.index, 'https://doi.org/' + trimLink(m[0])]);
+  const links = new Map();
+  for (const [, link] of found.sort((a, b) => a[0] - b[0])) if (!links.has(sourceKey(link))) links.set(sourceKey(link), link);
+  return [...links.values()];
+}
 function doiOf(label) {
   const raw = String(label ?? '').match(/10\.\d{4,9}\/[^\s（）<>\[\]"'，。；、]+/i)?.[0];
   return raw ? trimLink(raw).toLowerCase() : null;
@@ -33,4 +46,4 @@ function sourceKey(label) {
   if (github) return 'github:' + (github[1] + '/' + github[2]).toLowerCase() + (github[3] || '').replace(/\/+$/, '');
   return /^https:/i.test(name) ? name : name.replace(/\.md$/i, '');
 }
-module.exports = { linkIn, doiOf, sourceKey };
+module.exports = { linkIn, linksIn, doiOf, sourceKey };

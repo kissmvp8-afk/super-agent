@@ -284,6 +284,7 @@ class ResearchOffices {
       ...(['light', 'normal', 'hard'].includes(job.level) ? { level: job.level } : {}),
       ...(job.effort ? { effort: job.effort } : {}),
       mode: 'plan',
+      ...(step === 'algorithm' ? {} : { web: true }),   // 读资料、判断、补查、复核都可能要上网核对
       ...(stage ? { stage } : {}),
       secret: this.secretOf(job.provider),
       signal,
