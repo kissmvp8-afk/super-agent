@@ -38,7 +38,10 @@ function codexModel(model, options = {}) {
   return newest || KNOWN_CODEX[model] || model;
 }
 
-function selectJob(kind, { settings, agents, available = () => true, cells, quotas = {}, exclude = [], task = null, work = null }) {
+// task: what the seat is wanted for. size: how hard this one task is ('light', 'normal'; anything else is hard). Simple work of the research
+// lead or the planner runs on the same AI's cheaper model (2026-12-24, the user: 简单的任务用便宜的，难的才用 Astra); a research model the person
+// picked themselves stays.
+function selectJob(kind, { settings, agents, available = () => true, cells, quotas = {}, exclude = [], task = null, size = null, work = null }) {
   const connected = agents().map((a) => a.id);
   const eligible = RANKING.plan.filter((id) => connected.includes(id) && available(id) && !exclude.includes(id));
   if (!eligible.length) throw new Error('请先连接一位有额度的 AI');
@@ -52,6 +55,7 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
   const preferredRunner = settings.roles.runner && coder && settings.roles.runner.model === modelFor(settings.roles.runner.provider, 'light')
     ? { ...settings.roles.runner, model: modelFor(settings.roles.runner.provider, 'normal') } : settings.roles.runner;
   const lead = kind === 'research';
+  const small = !runner && ['light', 'normal'].includes(size) && !(lead && researchChosen(settings)) ? size : null;
   const preferred = runner ? preferredRunner : lead ? research : plan;
   const fallback = runner ? null : lead ? plan : research;
   // 执行员 stays on the fast, cheap level in every dial position (the user: 「重点是快」). Research and algorithm work wants a strong
@@ -70,7 +74,8 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
   const job = [preferred, fallback].find(j => j && eligible.includes(j.provider));
   if (job) {
     // 按剩余额度轮流分 (fair-share.js), unless the person chose who sits here. work: what each AI did lately (null: not known, no sharing)
-    const chosen = runner ? Boolean(preferredRunner) : lead ? researchChosen(settings) : settings.pinnedRoles?.plan === true;
+    // task 'talk': a hard question the person asks a research floor is the research lead's own (2026-12-24, the user), never shared out
+    const chosen = runner ? Boolean(preferredRunner) : lead ? task === 'talk' || researchChosen(settings) : settings.pinnedRoles?.plan === true;
     if (!work || chosen) return assignment(job);
     const to = fair.next(job.provider, fair.suited(coder ? 'write' : 'plan', pickFrom), { quotas, work });
     return to === job.provider ? assignment(job) : { ...assignment({ provider: to, model: modelOf(to) }, true), reason: '按剩余额度轮到它' };
@@ -115,7 +120,8 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
   return assignment(pool[0]);
 
   function assignment({ provider, model }, personal = false) {
-    const level = coder ? 'normal' : runner ? 'light' : 'hard';
+    const level = coder ? 'normal' : runner ? 'light' : small || 'hard';
+    if (small) model = modelFor(provider, small);
     const effort = effortFor(provider, level, model);   // what runAI asks of the program for this level (main.js), kept with the grade
     const result = { provider, model, level, ...(effort ? { effort } : {}) };
     if (!personal && preferred && provider !== preferred.provider)

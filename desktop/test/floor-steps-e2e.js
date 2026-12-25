@@ -36,7 +36,8 @@ const SKETCH = answer('看图：\n:::sketch 出不去 h=120\n<p id="o">画面</p
 
 function fakeCli(bin, name, log, slow) {
   const answers = `
-    *"为什么前馈更短"*) printf '%s\\n' ${sq(SKETCH)} ;;
+    *"为什么前馈更短"*hand_up*) echo "handed-up $*" >> '${log}'; printf '%s\\n' ${sq(COORD[0] + '\n{"action":"hand_up"}\n' + COORD[1])} ;;
+    *"为什么前馈更短"*) echo "lead $*" >> '${log}'; printf '%s\\n' ${sq(SKETCH)} ;;
     *"我选「收紧限幅再跑一轮」"*COORD_JSON*) ${say(COORD, { action: 'answer', reply: '好，就走这条。' })} ;;
     *"三条线怎么样"*COORD_JSON*) ${streamed(FORK, slow + '-words')} ;;
     *"层内对话"*|*"这一层拍板的 AI"*) echo "floor-talk $*" >> '${log}'; ${say(COORD, { action: 'answer', reply: '调研已经交了：推荐先控制初速度。研究层的实验路线图拟好了，等你确认后就开跑。' })} ;;
@@ -235,7 +236,7 @@ async function main() {
     assert.ok(layout.composerHeight <= 140, 'composer stays compact, got ' + layout.composerHeight);
     assert.ok(layout.chatScrollHeight >= 350, 'conversation keeps generous room, got ' + layout.chatScrollHeight);
     const said = fs.readFileSync(log, 'utf8');
-    assert.match(said, /floor-talk/);
+    assert.match(said, /floor-talk .*haiku/, 'a simple question is answered by the quick, cheap model');
     assert.doesNotMatch(said, /coordinator/, 'the project 总管 was not asked');
     assert.equal(await page.locator('#project-hub .hub-msg.coordinator', { hasText: '实验路线图拟好了' }).count(), 0, 'the floor answered, not the 总管');
     await shot('2-研究层对话和步骤');
@@ -293,6 +294,10 @@ async function main() {
     assert.ok(Date.now() - asked < 2000, 'an endless sketch leaves the page alone');
     await page.locator('#input').fill('');
     await shot('AI现画');
+    const why = fs.readFileSync(log, 'utf8').split('\n').filter(l => /^(?:handed-up|lead) /.test(l));
+    assert.equal(why.length, 2, 'asked once each: ' + why.join(' / '));
+    assert.match(why[0], /^handed-up .*haiku/);
+    assert.match(why[1], /^lead .*gpt-6\.3-astra/, 'what needs judgment goes on to the research lead');
     assert.deepEqual(errors, []);
     console.log('floor steps e2e: ok');
   } catch (error) {

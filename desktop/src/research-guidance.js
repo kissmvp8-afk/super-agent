@@ -26,7 +26,8 @@ function planPrompt(goal, { indexes, platforms, web, remaining, critic = null, n
     ...(critic ? ['独立点评：' + JSON.stringify(critic)] : []),
     ...(history.length ? ['决定哪些缺口值得继续查。可以调整来源或范围；确实无需再搜时 action=finish，说明已有依据、仍未知什么或下一步如何实验，保留点评分歧。'] : ['这是首批查证，请先给 search 计划。']),
     '只返回 <<<SURVEY_PLAN_JSON 和 SURVEY_PLAN_JSON>>> 之间的 JSON：',
-    '{"action":"search|finish","reason":"本批要解决的问题与选源理由","kind":"applied|engineering|academic|product|hybrid","queries":[],"counterQueries":[],"webQueries":[],"angles":[{"title":"角度","queries":["检索词"]}],"platformQueries":{"code":[],"model":[],"dataset":[],"pitfall":[]},"indexes":[],"platforms":[],"since":2020,"limit":10,"snowball":false}',
+    '{"action":"search|finish","reason":"本批要解决的问题与选源理由","kind":"applied|engineering|academic|product|hybrid","queries":[],"counterQueries":[],"webQueries":[],"angles":[{"title":"角度","queries":["检索词"]}],"platformQueries":{"code":[],"model":[],"dataset":[],"pitfall":[]},"indexes":[],"platforms":[],"since":2020,"limit":10,"snowball":false,"simple":false}',
+    '首批计划里用 simple 说明这次调研难不难：只是查事实、参数、出处或列清单，读到就能回答的写 true；要比较方案、判断创新性或价值、证据可能互相矛盾、会决定后面实验怎么做的写 false。拿不准写 false。',
     'finish 只需 action 和 reason。search 的三个查询数组至少一项非空；indexes/platforms 只填上面可调用的 id。',
   ].join('\n');
 }
@@ -71,7 +72,7 @@ function parsePlan(text, { indexes, platforms, web, remaining }) {
     (![...queries, ...counterQueries, ...webQueries, ...Object.values(platformQueries).flat()].length))
     throw Error('请选可调用的来源并给出检索词');
   if (selectedIndexes.length && !queries.length && !counterQueries.length) throw Error('论文检索缺少关键词');
-  return { action: 'search', reason, kind: raw.kind, queries, counterQueries, webQueries, ...(angles.length > 1 ? { angles } : {}), platformQueries: { ...platformQueries, kind: raw.kind },
+  return { action: 'search', reason, kind: raw.kind, queries, counterQueries, webQueries, ...(angles.length > 1 ? { angles } : {}), ...(raw.simple === true ? { simple: true } : {}), platformQueries: { ...platformQueries, kind: raw.kind },
     indexes: selectedIndexes, platforms: selectedPlatforms, since: raw.since, limit: raw.limit, snowball: raw.snowball };
 }
 

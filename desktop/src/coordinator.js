@@ -422,15 +422,17 @@ const FLOOR_SIGNAL_RES = [
 // Fast local router for both 小区总管 and 项目总管:
 // most turns stay on `fast` (quick Q&A, low latency), while corrections, complex trade-offs, multi-floor coupling,
 // long specs, high-stakes topics, or image inputs automatically escalate to `deep` (strong reasoning / vision model).
-function classifyCoordinatorTurn(text, { hasImages = false, turns = 0 } = {}) {
+// floor: said straight to one floor (floor-talk.js). 「实验」「训练」 is what every sentence there is about, so those words alone do not
+// make it hard; the quick AI passes on what it finds too hard.
+function classifyCoordinatorTurn(text, { hasImages = false, turns = 0, floor = false } = {}) {
   const s = String(text || '').trim();
   if (hasImages) return { tier: 'deep', vision: true, reason: '带图提问' };
   if (!s) return { tier: 'fast', vision: false, reason: '快问快答' };
   if (turns > 0 && CORRECTION_ESCALATE_RE.test(s)) return { tier: 'deep', vision: false, reason: '纠错理解' };
   if (s.length >= 160) return { tier: 'deep', vision: false, reason: '长需求拆解' };
   if (s.length >= 14 && !statusQueryScope(s) && DEEP_REASON_RE.test(s)) return { tier: 'deep', vision: false, reason: '方案与深度分析' };
-  if (s.length >= 14 && HIGH_STAKES.test(s)) return { tier: 'deep', vision: false, reason: '高风险决策' };
-  if (s.length >= 24 && FLOOR_SIGNAL_RES.filter(re => re.test(s)).length >= 2) return { tier: 'deep', vision: false, reason: '跨楼层统筹' };
+  if (!floor && s.length >= 14 && HIGH_STAKES.test(s)) return { tier: 'deep', vision: false, reason: '高风险决策' };
+  if (!floor && s.length >= 24 && FLOOR_SIGNAL_RES.filter(re => re.test(s)).length >= 2) return { tier: 'deep', vision: false, reason: '跨楼层统筹' };
   if (chatTurn(s)) return { tier: 'chat', vision: false, reason: '闲聊谈心' };
   return { tier: 'fast', vision: false, reason: '快问快答' };
 }

@@ -21,7 +21,7 @@ const { Research, ResearchError, normalizeRoadmap, best: bestResearchRound } = r
 const { Machines, MachineStore, MachineError } = require('./machine');
 const { Workspace } = require('./workspace');
 const obsidian = require('./obsidian');
-const { Documents, isDocument } = require('./documents');
+const { Documents, isDocument, surveySize } = require('./documents');
 const floorMail = require('./floor-mail');
 const { topicPlan, topicManager } = require('./research-topic');
 const paper = require('./paper');
@@ -1333,10 +1333,10 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         for(const p of t.papers||[])if(!evidence.sources.includes(p.link))evidence.sources.push(p.link);
       return evidence;
     },
-    who: (author,template,step) => {
+    who: (author,template,step,size) => {
       const levels = costs.fastLevels(settings.dispatchMode);
       if(template==='survey' && step==='draft') {
-        const job=offices.job('research');
+        const job=offices.job('research',[],null,size);
         const checker=researchCritic(job.provider);
         return {maker:job.provider,model:job.model,checker,checkerModel:checker?providers.modelFor(checker,levels.review):null};
       }
@@ -1430,8 +1430,10 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           return plan;
         };
         const out = await offices.draft('research', inquiry.planPrompt(s.goal, context) + (s.framing ? '\n本项目已登记的构题与跨词反查：'+JSON.stringify(s.framing) : ''), s.folder, s.request, '安排查证路线', signal,
-          { check });
-        return check(out.text);
+          { check, size: history.length ? surveySize(s) : 'normal' });
+        const plan = check(out.text);
+        if (!history.length) s.simple = plan.simple === true;   // how hard this survey is, said by the AI that planned it
+        return plan;
       };
       const currentFloor = floors.floorOf(s.folder, s.request);
       signal.throwIfAborted();
@@ -1677,7 +1679,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const originalTexts = new Map();   // 核对数字时打开过的全文，重评时不再下载
       const history = [];
       let read = notes.filter(n => n.depth !== '未读到').length;
-      const lead = offices.job('research');
+      const lead = offices.job('research', [], null, surveySize(s));
       const leadName = providerLabel(lead?.provider);
       const criticId = researchCritic(lead?.provider);
       // 点评和撞车检查要和主判断分开：这家没做成就换别家，都不行才交给用户 (provider-relay.js reviewWithRelay)
@@ -2094,7 +2096,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     dir: path.join(dataDir, 'research'),
     pollMs: Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) > 0 ? Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) : 20000,
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
-    who: (author, step) => offices.roundJob(author, step),
+    who: (author, step, size) => offices.roundJob(author, step, size),
     workspaceFor: request => Workspace.for(workRoot, request),
     discard: dir => Workspace.discard(dir),
     machines, machineStore, budget,
@@ -2173,7 +2175,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     },
     decide: (folder, request, prompt, signal, check) => offices.draft('research', prompt, folder, request, '判断新资料是否影响研究', signal, { check }).then(r => r.text),
     refresh: (folder, request, prompt, signal) => offices.draft('research', prompt, folder, request, '更新跟进检索词', signal,
-      { check: text => require('./research-horizon').refreshedQueries(text, []) }).then(r => r.text),
+      { check: text => require('./research-horizon').refreshedQueries(text, []), size: 'light' }).then(r => r.text),
     // 可能被抢先：通知用户；研究办公室在下一轮结束时据此请规划和点评会审方向（research-cycles 的 scooped）
     scooped: async (folder, item) => {
       research.flagScoop?.(item.owner, item);

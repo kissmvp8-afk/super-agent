@@ -38,6 +38,10 @@ function packageOf(template, draft, { unsourced = false } = {}) {
   if (new Set(options.map(o => o.title)).size !== options.length || !options.some(o => o.title === draft.chosen)) throw new Error('推荐方向需要对应一个候选方案');
   return { options, chosen: draft.chosen, reason: words(draft.reason), discarded: options.filter(o => o.title !== draft.chosen), sources: [...new Set(sources)] };
 }
+// How hard this survey is: 'normal' when the AI that planned it said it only looks something up (research-guidance.js `simple`), until a
+// draft is sent back; null: hard, a strong model weighs it.
+const surveySize = s => (s.template === 'survey' && s.simple === true && !s.drafts && !s.feedback ? 'normal' : null);
+
 function handoff(template, data) {
   const comparison = (data.checks || []).map(c => c.option + '：' + c.reason + '（' + c.source + '：「' + c.quote + '」）');
   const body = (template === 'writing' ? data.title + '\n\n' + data.document : '推荐「' + data.chosen + '」。' + data.reason + '\n'
@@ -601,7 +605,7 @@ class Documents extends FloorRuns {
           // kept apart from the sources: a retried review no longer finds them there
           if (checked.notes.length) s.draft.ownNotes = checked.notes;
         }
-        const { maker, checker, model, checkerModel } = this.who(s.author,s.template,s.step);
+        const { maker, checker, model, checkerModel } = this.who(s.author,s.template,s.step,surveySize(s));
         let provider = s.step === 'draft' ? maker : checker;
         const stepModel = s.step === 'draft' ? model : checkerModel;
         if (!provider || (s.step === 'review' && provider === s.author)) throw new Error('需要另一家已连接的 AI 独立复核，请在「AI 助手」中连接后继续');
@@ -639,7 +643,7 @@ class Documents extends FloorRuns {
         // 按难度: a survey's report or a normal piece of writing is written by the strong AI itself; a brief or weekly by the 执行员
         const light = !survey && require('./swarm-router').classifyChapterDifficulty(s.goal, { format: s.format }).level === 'light' && s.drafts === 0;
         const order=this.manager.orders && s.step==='draft'?this.manager.orders.direct(s,id+'-draft-'+s.drafts,light?'runner':survey?'research':'algorithm',
-          light?null:{provider,model:stepModel??null,level:'hard'}):null;
+          light?null:{provider,model:stepModel??null,level:(survey && surveySize(s)) || 'hard'}):null;
         const result=order?await this.manager.orders.run(s,order,run):await run({provider,model:stepModel});
         signal.throwIfAborted();
         const report = splitReport(result.tail || result.output || '');
@@ -734,4 +738,4 @@ class Documents extends FloorRuns {
   }
 }
 
-module.exports = { Documents, isDocument, packageOf, handoff };
+module.exports = { Documents, isDocument, packageOf, handoff, surveySize };

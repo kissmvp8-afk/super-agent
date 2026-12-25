@@ -1,19 +1,57 @@
 'use strict';
 // Talking to one floor directly (2026-11-29, the user: "少走一层省点token"). With a floor picked, what the user types goes to that
 // floor, not through the project 总管: a plain new task with nothing open on the floor is written down at once (no AI); anything
-// else is one run of the AI that has the say on this floor (research / survey: the research lead, astra by default; build /
-// writing: the planner, Claude by default; research-roles.js), with only this floor in its prompt: its goal, what came up the
+// else goes to an AI (askFloor below, 2026-12-24 用户同意「简单问话用便宜快速的，要研究判断的才用 Astra」): a simple question to the quick,
+// cheap one the 总管 uses, a hard one to the AI that has the say on this floor (research / survey: the research lead, astra by
+// default; build / writing: the planner, Claude by default; research-roles.js). Either has only this floor in its prompt: its goal, what came up the
 // stairs, its requests and where they stand, its step checklist and the last few lines said here. It answers, adds to one of this
 // floor's open requests, or writes a new one on this floor. Its words stay in the floor's own conversation (floors.js say()), never
 // in the 总管's.
 
-const { COORD_START, COORD_END, parseCoordinatorOutput } = require('./coordinator');
+const { COORD_START, COORD_END, parseCoordinatorOutput, classifyCoordinatorTurn } = require('./coordinator');
+const { replyWithRelay } = require('./provider-relay');
 const replyDraft = require('./reply-draft');
 const { role } = require('./roles');
 
 const leadKind = template => (template === 'research' || template === 'survey' ? 'research' : 'plan');
 
-function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = null, folder = null, level = null, standing = '', stopped = '' }) {
+// What the quick AI writes instead of an answer when the sentence needs more judgment than it should give.
+const HAND_UP = 'hand_up';
+const handUpRule = () => [
+  '先掂量这句话要不要深想。问进度、问某个数或某个词是什么意思、问做过什么、找东西、简单的补充和安排、停下或接着做，你直接办。',
+  '需要专业判断的交给这一层的负责人：解释结果为什么这样、下一步怎么设计、选方法或指标、权衡方案、判断证据够不够、查根因、推导，或者要改方向、实验设计和验收标准。拿不准也交。',
+  '要交的话，不写给用户的话，也不要先答一半，整个回复只写这三行：',
+  COORD_START,
+  JSON.stringify({ action: HAND_UP }),
+  COORD_END,
+].join('\n');
+function handsUp(output) {
+  const text = String(output || ''), s = text.lastIndexOf(COORD_START);
+  const e = s >= 0 ? text.indexOf(COORD_END, s) : -1;
+  if (e < 0) return false;
+  try { return JSON.parse(text.slice(s + COORD_START.length, e).trim())?.action === HAND_UP; } catch { return false; }
+}
+
+// Who answers one sentence said to a floor. The wording alone sends the plainly hard ones (a correction, a comparison, a long ask)
+// to the lead; the rest is read by the quick AI, which either answers or hands it up. An attachment, or work on a server, is the lead's.
+// quick() -> the quick job or null; lead(exclude) -> the lead's job or null; ask(job, { mayHandUp, handedUp }) -> the parsed answer,
+// { handUp: true }, or null. When the quick AI cannot answer, the lead stands in. Returns what replyWithRelay returns.
+async function askFloor({ text, attached = false, server = [], quick, lead, ask }) {
+  let handedUp = false;
+  if (!attached && !server.length && classifyCoordinatorTurn(text, { turns: 1, floor: true }).tier !== 'deep') {
+    const job = quick();
+    if (job) {
+      const got = await replyWithRelay(job, failed => lead([failed]), j => ask(j, { mayHandUp: j === job, handedUp: false }));
+      if (got?.value.handUp) handedUp = true;
+      // its light model may be the only thing wrong: the lead of the same AI company was not asked yet (the relay skips a whole company)
+      else if (got || lead([])?.provider !== job.provider) return got;
+    }
+  }
+  const job = lead(server);
+  return job ? replyWithRelay(job, failed => lead([failed]), j => ask(j, { mayHandUp: false, handedUp })) : null;
+}
+
+function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = null, folder = null, level = null, standing = '', stopped = '', mayHandUp = false }) {
   // (9th CartPole run) floors.floor() has no level, so the prompt read 「（ 楼）」: the caller passes it, and with none nothing is said
   const at = Number.isInteger(level ?? floor.level) ? '（' + (level ?? floor.level) + ' 楼）' : '';
   const rooms = (view?.rooms || []).slice(-12).map(r => '- [' + r.id + '] ' + r.text.slice(0, 120) + '：' + (r.need?.words || r.words || ''));
@@ -76,6 +114,7 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
     stopped,
     said.length ? '最近在这一层说过的话：\n' + said.join('\n') : '',
     `用户刚刚对这一层说：\n<<<用户输入\n${String(userMessage || '').trim()}\n用户输入>>>`,
+    mayHandUp ? handUpRule() : '',
     // 先说话、后给动作（reply-draft.js）：和总管一样，这一层也是一边写一边显示
     replyDraft.replyFormat(COORD_START, 'JSON 里不要再写 reply'),
     JSON.stringify({ action: isOps ? 'answer' : 'answer | route_existing | create_request | stop | resume', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan' }),
@@ -83,7 +122,8 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
   ].filter(Boolean).join('\n\n');
 }
 
-function parseFloorOutput(output, open, floor = null) {
+function parseFloorOutput(output, open, floor = null, { mayHandUp = false } = {}) {
+  if (handsUp(output)) return mayHandUp ? { handUp: true } : null;
   const d = parseCoordinatorOutput(output);
   if (!d) return null;
   if (floor?.template === 'ops') return { ...d, action: 'answer' };
@@ -109,4 +149,4 @@ function plainStatus(view) {
     + '（' + done + ' / ' + s.steps.length + '）。';
 }
 
-module.exports = { leadKind, floorPrompt, parseFloorOutput, plainStatus };
+module.exports = { leadKind, askFloor, floorPrompt, parseFloorOutput, plainStatus };
