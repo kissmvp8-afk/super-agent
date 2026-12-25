@@ -151,6 +151,10 @@ async function main() {
       const got = await page.evaluate(t => window.superAgent.sendCoordinator(t), text);
       assert.match(got.reply.text, /^调研已经停下了：甲论文是 PDF/, text);
     }
+    // 「在等我决定什么」 used to be answered with the cards alone, no AI: 「路线图等你确认」 and not a word on what it waits for (2026-12-25)
+    const waits = await page.evaluate(() => window.superAgent.sendCoordinator('调研层在等我处理什么？'));
+    assert.match(waits.reply.text, /^调研已经停下了：甲论文是 PDF/);
+    assert.ok(waits.reply.needs?.length, 'and the card to press hangs under it');
     await say(at + ' 怎么停了？');
     await until('the floor tells why too', async () => /甲论文是 PDF/.test(await lastWords()));
     await shot('5-why');

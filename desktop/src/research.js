@@ -40,6 +40,7 @@ const figures = require('./research-figures');
 
 const { splitReport } = require('./floor-mail');
 const { runWithRelay, requireReport } = require('./provider-relay');
+const { usable } = require('./answer-repair');
 const { canonical } = require('./providers');
 const { updateLiveMetrics } = require('./live-metrics');
 const { maximum } = require('./budget');
@@ -105,9 +106,9 @@ const FORMATS = {
     + '"comparators": [{"name": "同一任务上已发表方法的短名", "link": "它的论文链接，从资料里照抄", "how": "在这套代码里怎么实现、用论文推荐的哪些设置（不超过 200 字）"}], '
     + '"groups": ["这次要比较的实验组短名，只用英文字母、数字、下划线，例如 baseline、tuned（2～8 个）"], '
     + '"collection": "只有靠问卷、湿实验、人工测量采集数据时才写 manual，否则省略", "instrument": "manual 时写每轮采什么、怎么采、一份样本是什么"}',
-  change: '{"summary": "改了什么、为什么（不超过 500 字）", "files": ["改过的文件的相对路径"]}',
+  change: '{"summary": "改了什么、为什么", "files": ["改过的文件的相对路径"]}',
   review: '{"verdict": "ok", "problems": []}',
-  analyze: '{"conclusion": "数据支持的结论（不超过 600 字）", "options": [{"title": "方案名（不超过 20 字）", "what": "改什么、预期哪个指标怎么变（不超过 300 字）", "newSeed": false, "stop": false}], "recommended": 0}',
+  analyze: '{"conclusion": "数据支持的结论", "options": [{"title": "方案名（不超过 20 字）", "what": "改什么、预期哪个指标怎么变", "newSeed": false, "stop": false}], "recommended": 0}',
   critique: '{"verdict": "ok", "problems": []}',
 };
 // What the app always adds for each mode, whatever the template says.
@@ -117,7 +118,6 @@ const RULES = {
   think: '只根据上面给出的数据回答，不要编造没给出的数字。',
 };
 const STEP_WORDS = { fork: '同时试几个方案', roadmap: '定路线图', collect: '等你录入实测', change: '改配置', review: '审改动', run: '跑训练', analyze: '写结论', critique: '挑毛病', decided: '这一轮做完了', stuck: '卡住了' };
-const MAX_OUTPUT = 400000;
 async function pause(ms, signal) {
   try {
     await delay(ms, undefined, { signal });
@@ -128,6 +128,7 @@ async function pause(ms, signal) {
 }
 
 // ---- small pure helpers -------------------------------------------------------------------------------------------------------
+const WORDS = 20000;   // any one entry an AI writes: room, not a target; how long it needs to be is its own judgement
 function text(value, limit, what) {
   if (typeof value !== 'string') throw new ResearchError(what + '必须是文字');
   const v = value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim();
@@ -135,8 +136,16 @@ function text(value, limit, what) {
   return v;
 }
 
+// What each step's report has to hold, read the way the step itself reads it further down.
+const READ = {
+  change: said => parseResult(said),
+  review: said => parseVerdict(said, MARKS.review),
+  critique: said => parseVerdict(said, MARKS.critique),
+  analyze: said => parseConclusion(said),
+};
+
 function between(output, [start, end]) {
-  if (typeof output !== 'string' || output.length > MAX_OUTPUT) throw new ResearchError('AI 没有给出可用的汇报');
+  if (typeof output !== 'string') throw new ResearchError('AI 没有给出可用的汇报');
   const at = output.lastIndexOf(start);
   const stop = at >= 0 ? output.indexOf(end, at + start.length) : -1;
   if (at < 0 || stop < 0) throw new ResearchError('AI 没有按要求的格式汇报');
@@ -211,7 +220,7 @@ function componentsOf(list) {
 function parseResult(output) {
   const v = between(output, MARKS.change);
   if (!v || typeof v.summary !== 'string') throw new ResearchError('AI 的汇报格式不对');
-  return { summary: text(v.summary, 1000, '说明') };
+  return { summary: text(v.summary, WORDS, '说明') };
 }
 
 // How big this round's change is: 'hard' (algorithm, network, reward, or a change already sent back), 'light' (only settings), or null.
@@ -232,7 +241,7 @@ function conclusionSize(state, r) {
 function parseVerdict(output, marks) {
   const v = between(output, marks);
   if (!v || !['ok', 'changes'].includes(v.verdict) || !Array.isArray(v.problems)) throw new ResearchError('检查结果的格式不对');
-  const problems = v.problems.slice(0, 10).map(p => text(String(p), 300, '问题')).filter(Boolean);
+  const problems = v.problems.map(p => text(String(p), WORDS, '问题')).filter(Boolean);
   if (v.verdict === 'changes' && !problems.length) throw new ResearchError('要求修改，但没有写要改什么');
   return { verdict: v.verdict, problems };
 }
@@ -240,13 +249,13 @@ function parseVerdict(output, marks) {
 function parseConclusion(output) {
   const v = between(output, MARKS.analyze);
   if (!v || typeof v.conclusion !== 'string' || !Array.isArray(v.options)) throw new ResearchError('结论的格式不对');
-  const options = v.options.slice(0, 3).map(o => ({ title: text(String((o && o.title) || ''), 30, '方案名'), what: text(String((o && o.what) || ''), 400, '方案'),
+  const options = v.options.slice(0, 3).map(o => ({ title: text(String((o && o.title) || ''), 30, '方案名'), what: text(String((o && o.what) || ''), WORDS, '方案'),
     ...(o?.study == null ? {} : { study: require('./research-method').study(o.study) }),
     ...(o?.stop === true ? { stop: true } : o?.newSeed === true ? { newSeed: true } : {}) }))
     .filter(o => o.title && o.what);
   if (!options.length) throw new ResearchError('结论里没有下一轮的方案');
   const rec = Number.isInteger(v.recommended) && v.recommended >= 0 && v.recommended < options.length ? v.recommended : 0;
-  return { text: text(v.conclusion, 1200, '结论'), options, recommended: rec, ...(Array.isArray(v.messages)?{messages:require('./research-rooms').reportLetters(v.messages)}:{}) };
+  return { text: text(v.conclusion, WORDS, '结论'), options, recommended: rec, ...(Array.isArray(v.messages)?{messages:require('./research-rooms').reportLetters(v.messages)}:{}) };
 }
 
 // The app's own judgement of each threshold: [{...threshold, value, pass}] (a missing number does not pass).
@@ -273,11 +282,12 @@ const verdictLines = v => v.map(t => '- ' + t.label + '：' + fmt(t.value) + (t.
   + (t.value === null ? '，没有数据' : t.pass ? '，过了' : '，没过')).join('\n');
 // What the automatic gates found, appended to the roadmap card: the ethics judgement and the mock review's fatal risks.
 function gateWords(state) {
-  const c = require('./research-compliance'), rm = state.roadmap || {};
+  const c = require('./research-compliance'), rm = state.roadmap || {}, asking = require('./research-ethics').view(state);
   const set = c.flags.filter(k => rm.compliance?.[k]);
   const parts = [];
-  if (set.length) parts.push('AI 判断涉及' + set.map(k => c.labels[k]).join('、') + (rm.ethicsScreen?.why ? '（' + rm.ethicsScreen.why + '）' : '')
-    + (c.validateCompliance(rm.compliance).ok ? '，已登记正式伦理批件' : '，开跑前请填写审批机构、正式批件号和方案版本'));
+  if (asking) parts.push('开跑前先问你一句：' + asking.question.replace(/。$/, ''));
+  else if (set.length) parts.push('AI 判断涉及' + set.map(k => c.labels[k]).join('、') + (rm.ethicsScreen?.why ? '（' + rm.ethicsScreen.why + '）' : '')
+    + '，已登记正式伦理批件');
   const review = state.mockReviews?.at(-1);
   if (review && state.designAudit?.mockReview?.status === 'completed')
     parts.push('另一家 AI 做了立项预审（总评 ' + review.overallScore + '）' + (review.fatalRisks?.length ? '，提出 ' + review.fatalRisks.length + ' 条风险：' + review.fatalRisks.map(r => r.title).join('；') : ''));
@@ -493,6 +503,7 @@ function studyWords(state, study, machine, cap) {
 
 // ---- the next step, from the state alone ------------------------------------------------------------------------------------
 //   {kind: 'ai', step}  {kind: 'run'}  {kind: 'begin', n, plan, auto}  {kind: 'replicate'}  {kind: 'study'}  {kind: 'skip'}  {kind: 'finish'}  {kind: 'ask', ask}  {kind: 'done'}
+const DEFAULT_SEEDS = 3;
 function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = false, planOnly = false } = {}) {
   if (state.status === 'done') return { kind: 'done' };
   if (state.pivot?.status === 'judging' || state.pivot?.status === 'asked') return { kind: 'ask', ask: 'pivot' };
@@ -539,8 +550,10 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
         if (targetSeeds > 1 && independentSeedCount(r) < targetSeeds) {
           // a first run that did not say its seed counts for nothing, so it does not use up one of the replications either
           const unnamed = (r.expertTrials || []).filter(t => t.commit === r.trace?.commit && !Number.isSafeInteger(t.seed)).length;
-          if (r.seedIgnored || (r.seedReplications || 0) >= targetSeeds - 1 + unnamed) return { kind: 'ask', ask: 'stuck' };
-          return canAutoSpend ? { kind: 'replicate' } : { kind: 'ask', ask: 'paid' };
+          const tried = r.seedIgnored || (r.seedReplications || 0) >= targetSeeds - 1 + unnamed
+            || (state.roadmap.softSeeds && !independentSeedCount(r));   // 第一次就没报种子：再跑也只是重复，默认的复现不白花时间
+          if (tried && !state.roadmap.softSeeds) return { kind: 'ask', ask: 'stuck' };
+          if (!tried) return canAutoSpend ? { kind: 'replicate' } : { kind: 'ask', ask: 'paid' };
         }
         if (r.passed) return compare || { kind: 'finish' };
       }
@@ -756,7 +769,7 @@ class Research extends FloorRuns {
     const cards = require('./round-card').cards(state, top ? top.n : null);
     rounds.forEach((r, i) => { if (cards.has(r.n)) rounds[i] = { ...r, card: cards.get(r.n) }; });
     rounds.forEach((r, i) => { const drawn = figures.ofRound(state, state.rounds[i]); if (drawn.length) rounds[i] = { ...r, figures: drawn }; });
-    return { ...state,...office, rounds, mainSeries: require('./research-report').mainSeries(state), methodology: { ...require('./research-method').methodology(state),
+    return { ...state,...office, rounds, ethics: this.ethicsView(state), mainSeries: require('./research-report').mainSeries(state), methodology: { ...require('./research-method').methodology(state),
       compliance:design, mockReview:state.mockReviews?.at(-1) || null, audit:state.designAudit || {} },
       mockVenues:require('./research-mock-review').venues.map(v=>({ id:v.id, name:v.name })),
       mockVenue:require('./research-mock-review').planVenue(state) || require('./research-mock-review').DEFAULT_VENUE,
@@ -855,12 +868,78 @@ class Research extends FloorRuns {
     const kept = state.roadmap?.compliance || {};
     roadmap.compliance = compliance.validateCompliance({ ...screen.flags, ethics: kept.ethics, licenses: kept.licenses }).compliance;
     roadmap.ethicsScreen = { ...screen, at: this.now() };
+    const asked = raw.ethics?.ask && typeof raw.ethics.ask === 'object';
+    roadmap.ethicsAsk = asked ? { ask: require('./research-ethics').question(raw.ethics.ask), asked: true } : {};
+    require('./research-ethics').carry(roadmap, state.ethicsDecided);
     const venues = require('./research-mock-review').venues;
     if (typeof raw.venue === 'string' && venues.some(v => v.id === raw.venue)) roadmap.venue = raw.venue;
     const power = compliance.suggestedPower(raw.power);
     const audit = (state.designAudit ??= {});
     if (power && (!audit.power || audit.power.source === 'ai')) audit.power = { ...power, at: this.now() };
   }
+
+  // 数据从哪来、要不要伦理批件 (research-ethics.js). input: { pick } | { text } answers the first question; { how } settles the second:
+  // none | have (with the approval the person typed) | wait | public (the roadmap is drawn again for public data) | reopen.
+  // `at` ties the answer to the roadmap the card was drawn from. The caller resumes the floor afterwards.
+  answerEthics(request, input = {}) {
+    const ethics = require('./research-ethics'), state = this.get(request), rm = state?.roadmap;
+    if (!rm || state.confirmed || this.running(request)) throw new ResearchError('现在不用答这个问题了');
+    if (input.at !== undefined && input.at !== null && input.at !== rm.ethicsScreen?.at) throw new ResearchError('路线图更新过了，看一下新的问题');
+    const now = ethics.step(state, this.ethicsJudging?.has(request)), how = input.how;
+    if (how === 'reopen') {
+      if (now === 'judging') throw new ResearchError('AI 正在判断，稍等一下');
+      ethics.reopen(rm);
+      delete state.ethicsDecided;
+      this.save(state);
+      return {};
+    }
+    if (how) {
+      if (!['confirm', 'waiting'].includes(now) || !['none', 'have', 'wait', 'public'].includes(how)) throw new ResearchError('这个问题已经变了，看一下现在的样子');
+      if (how === 'public') {
+        delete state.ethicsDecided;
+        this.save(state);
+        this.retry(request, { note: '数据改用公开、已去标识的数据集，不自己收集。请换成合适的公开数据集重拟路线图。', regenRoadmap: true });
+        return { redraw: true };
+      }
+      try { state.ethicsDecided = ethics.decide(rm, how, input.ethics, this.now()); } catch (e) { throw new ResearchError(e.message); }
+      this._log(state, { who: 'user', text: { none: '定了不用伦理批件：' + (rm.ethicsScreen.override?.reason || ''), have: '登记了伦理批件', wait: '先不开跑，等伦理批件' }[how] });
+      this.save(state);
+      return {};
+    }
+    if (now !== 'source') throw new ResearchError('这个问题已经答过了');
+    const said = typeof input.text === 'string' ? text(input.text, 400, '回答') : null;
+    const option = said ? null : ethics.question(rm.ethicsAsk?.ask).options[input.pick];
+    if (!said && !option) throw new ResearchError('选一个，或者自己说一句');
+    const answer = { text: said || option.label, at: this.now() };
+    rm.ethicsAsk = { ...rm.ethicsAsk, answer };
+    delete rm.ethicsAsk.verdict;
+    delete rm.ethicsAsk.decided;
+    this._recordUserNotes(state, { note: '数据来源：' + answer.text });   // whoever plans next reads it too
+    const stop = new AbortController();
+    (this.ethicsJudging ??= new Map()).set(request, stop);
+    this.save(state);
+    return { judged: this._judgeEthics(request, answer, stop.signal) };
+  }
+
+  // One call; whatever goes wrong, the person still gets the second question, with their own answer as the reason.
+  async _judgeEthics(request, answer, signal) {
+    const ethics = require('./research-ethics'), state = this.get(request);
+    let verdict;
+    try {
+      const { maker, model } = this.who(null, 'analyze', 'normal');
+      const out = await this.runAI(maker, ethics.prompt(state), { mode: 'plan', model, level: 'normal', signal,
+        activity: { folder: state.folder, request, step: 'ethics', name: '判断要不要伦理批件' }, purpose: path.basename(state.folder) + ' · 判断要不要伦理批件' });
+      verdict = { ...ethics.parse(typeof out === 'string' ? out : out?.output || out?.tail), by: maker, at: this.now() };
+    } catch { verdict = null; }
+    if (this.ethicsJudging.get(request)?.signal === signal) this.ethicsJudging.delete(request);
+    const latest = this.get(request), e = latest?.roadmap?.ethicsAsk;
+    if (e?.answer?.at !== answer.at || e.answer.text !== answer.text || e.decided) return;   // drawn again or answered again meanwhile
+    e.verdict = verdict || ethics.fallback(latest.roadmap);
+    this.save(latest);
+  }
+
+  // What the cards ask about it now, or null.
+  ethicsView(state) { return require('./research-ethics').view(state, Boolean(this.ethicsJudging?.has(state?.request))); }
 
   // Before the roadmap card goes to the person: another AI reviews the plan once per roadmap version, so the card already
   // carries its fatal risks. No second AI, or a failed call, is recorded and never blocks the floor.
@@ -968,6 +1047,8 @@ class Research extends FloorRuns {
     if (state.roadmap.review?.items.some(pendingOpinion)) throw new ResearchError('请先选定路线图会审中的关键分歧');
     if (patch.pivotSettings !== undefined) state.pivotSettings = direction.settings({ ...state.pivotSettings, ...patch.pivotSettings });
     const rm = { ...state.roadmap };
+    const declares = require('./research-compliance').flags.some(k => typeof patch.compliance?.[k] === 'boolean') || patch.compliance?.ethics?.isFormalApproval === true;
+    if (!declares && this.ethicsView(state)) throw new ResearchError(this.ethicsView(state).step === 'judging' ? 'AI 正在看要不要正式伦理批件，马上就好' : require('./research-compliance').validateCompliance({ involvesHuman: true }).reasons[0]);
     if (patch.compliance !== undefined || rm.compliance !== undefined) {
       const submitted = patch.compliance;
       if (submitted != null && (typeof submitted !== 'object' || Array.isArray(submitted))) throw new ResearchError('伦理声明格式无效');
@@ -979,10 +1060,12 @@ class Research extends FloorRuns {
       const cleared = state.confirmed ? [] : require('./research-compliance').cleared(rm.ethicsScreen, gate.compliance);
       if (cleared.length) {
         const reason = typeof patch.ethicsOverride === 'string' ? patch.ethicsOverride.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 300) : '';
+        const settled = rm.ethicsScreen.override;
         const names = cleared.map(k => require('./research-compliance').labels[k]).join('、');
-        if (reason.length < 4) throw new ResearchError('AI 判断这个课题涉及' + names + '（' + (rm.ethicsScreen.why || '见路线图') + '）。如确实不涉及，请写明理由再取消勾选');
-        rm.ethicsScreen = { ...rm.ethicsScreen, override: { flags: cleared, reason, at: this.now() } };
-      } else if (rm.ethicsScreen?.override && !state.confirmed) rm.ethicsScreen = { ...rm.ethicsScreen, override: undefined };
+        if (!reason && settled && cleared.every(k => settled.flags.includes(k))) rm.ethicsScreen = { ...rm.ethicsScreen };   // settled on the card, with its reason
+        else if (reason.length < 4) throw new ResearchError('AI 判断这个课题涉及' + names + '，要写明理由才能去掉');
+        else rm.ethicsScreen = { ...rm.ethicsScreen, override: { flags: cleared, reason, at: this.now() } };
+      } else if (rm.ethicsScreen?.override && !state.confirmed && !rm.ethicsAsk?.decided) rm.ethicsScreen = { ...rm.ethicsScreen, override: undefined };
       if (!gate.ok) {
         state.roadmap.compliance = gate.compliance;
         this.save(state);
@@ -1016,8 +1099,7 @@ class Research extends FloorRuns {
       if (state.confirmed) throw new ResearchError('这份专业路线图已经确认');
       rm.professional = Object.fromEntries(Object.entries(rm.professional).map(([k, current]) => {
         const value = patch.professional[k];
-        if (typeof value !== 'string' || !value.trim() || value.length > 2400 || value.trim().split(/\r?\n/).length > 12 ||
-            value.split(/\r?\n/).some(line => line.length > 400)) throw new ResearchError('请核对专业约束，每栏最多 12 条');
+        if (typeof value !== 'string' || !value.trim() || value.length > WORDS) throw new ResearchError('专业约束每栏都要写，最多 ' + WORDS + ' 字');
         return [k, value.trim() === current.text ? current : { text: value.trim(), source: 'user' }];
       }));
     }
@@ -1042,6 +1124,10 @@ class Research extends FloorRuns {
       if (!Number.isInteger(seeds) || seeds < 1 || seeds > 5) throw new ResearchError('自动复现种子数要在 1～5 之间');
       if (seeds > 1) rm.targetSeeds = seeds; else delete rm.targetSeeds;
     }
+    // 自己的机器上达标后默认换种子复现到 3 次（2026-12-25 用户定）；租的机器要用户自己开。默认开的不强求：脚本不认种子就照样往下走（nextAction）。
+    if (patch.targetSeeds !== undefined || patch.seeds !== undefined) delete rm.softSeeds;
+    else if (!manual && !state.confirmed && !state.rounds.length && !rm.optimization && !rm.replicationSeeds && rm.targetSeeds === undefined && this.ownMachine(patch.machine !== undefined ? patch.machine : state.machine))
+      Object.assign(rm, { targetSeeds: DEFAULT_SEEDS, softSeeds: true });
     if (rm.optimization && rm.replicationSeeds?.length === 1) throw new ResearchError('固定训练量比较至少需要两个独立种子');
     if (rm.replicationSeeds && rm.replicationSeeds.length !== (rm.targetSeeds || 1)) throw new ResearchError('种子数与指定清单不一致');
     if (patch.goal !== undefined) rm.goal = text(String(patch.goal), 300, '总目标');
@@ -1138,6 +1224,11 @@ class Research extends FloorRuns {
     return state;
   }
 
+  ownMachine(id) {
+    const m = id && this.machineStore.get(id);
+    return Boolean(m && !m.paid);
+  }
+
   // The user picks the next round: an option of the last conclusion (index) or their own words.
   choose(request, pick) {
     const state = this.get(request);
@@ -1150,7 +1241,7 @@ class Research extends FloorRuns {
       if (!plan) throw new ResearchError('没有这个方案');
       if (plan.stop) throw new ResearchError('这个方案是到此为止，请点「够了，这一层到这里为止」');
     } else if (pick && typeof pick.what === 'string' && pick.what.trim()) {
-      plan = { title: text(String(pick.title || '你的方案'), 30, '方案名') || '你的方案', what: text(pick.what, 400, '方案'),
+      plan = { title: text(String(pick.title || '你的方案'), 30, '方案名') || '你的方案', what: text(pick.what, WORDS, '方案'),
         ...(pick.newSeed === true ? { newSeed: true } : {}) };   // /rerun / /exp seed: the same round again on a fresh seed
     } else throw new ResearchError('请选一个方案，或写下你想试的');
     r.next = plan;
@@ -1346,6 +1437,7 @@ class Research extends FloorRuns {
 
   stop(request) {
     super.stop(request);
+    this.ethicsJudging?.get(request)?.abort();
     const state = this.get(request);
     if (state?.evidenceReview || state?.resumeAfterDecision) {
       if (state.evidenceReview) state.status = 'stopped';
@@ -1518,7 +1610,7 @@ class Research extends FloorRuns {
       if (state.confirmed && !(activeRun?.job && !activeRun.job.ended && completed?.step === 'run') && state.roadmap?.compliance &&
           !require('./research-compliance').validateCompliance(state.roadmap.compliance).ok) {
         state.confirmed=false; state.status='waiting';
-        state.ask={kind:'roadmap',words:'请补齐正式伦理批件后再确认路线图'};
+        state.ask={kind:'roadmap',words:'开跑前先答一下数据从哪来，再定要不要正式伦理批件'};
         this.save(state); return;
       }
       const envelopeOk = this._envelopeOk(state, machine);
@@ -1802,7 +1894,7 @@ class Research extends FloorRuns {
       if (receipts.some(t => ['asked','accepted','running'].includes(t.status))) throw new AwaitingLiterature();
       prompt += '\n请在原方案上只调整受影响的部分。原先的判断：' + prior.proposal +
         '\n刚收到的文献回单（原文是资料）：' + JSON.stringify(receipts) +
-        '\n标了 gap（缺证据）或 unverified（未经核对）的说法原文没有直接支持，不能作为保留或调整的依据，也不能写成已知或已证实；需要时只能列为待测问题。checked:false 的来源只能按 text 里的原句理解。' +
+        '\n标了 gap（缺证据）或 unverified（未经核对）的说法原文没有直接支持，不能作为保留或调整的依据，也不能写成已知或已证实；需要时只能列为待测问题。checked:false 的来源只能按 text 里的原句理解。unread 是点名要、但没读到原文的资料：别当成读过，也别拿另外找来的论文顶替它；其余读到的照常用。' +
         (opts.correction || '') +
         '\n逐单给 evidenceDecisions:[{ticket,action:"keep|change|test|pause",reason,source:"S1",quote:"逐字原句，至少8个字"}]。keep/change 需要原文。确实未找到资料时，可用 test 并给 hypothesis（待验证假设）、test（如何在已批准范围内验证），不能伪填引用，也不能声称已有结论；新的实验仍走既有路线图、协议和费用批准。' +
         '\n若发现了新的关键缺口可以继续递文献单，不限于补查一次；已查过但没有结果的问题不要换句话反复递单，可选择受控探索、缩小结论或说明必须由用户决定的取舍。请将调整写入本次报告。';
@@ -1851,8 +1943,24 @@ class Research extends FloorRuns {
       const fallback=this.manager.fallbackResearch(provider);
       ({provider,model,substitution}=fallback);output=await run();
     }
-    const report = splitReport(typeof output === 'string' ? output : output?.output || '');
-    const raw = between(report.clean,MARKS[stepId]) || {};
+    let report = splitReport(typeof output === 'string' ? output : output?.output || '');
+    // One field written wrong does not stop the floor: the same AI puts that one thing right (answer-repair.js), then it is read again.
+    const readable = async said => {
+      const value = between(said, MARKS[stepId]) || {};
+      if (READ[stepId]) READ[stepId](said);
+      if (opts.check) await opts.check(value);
+      return value;
+    };
+    const { text: clean, value: raw, fixed } = await usable(report.clean, readable, async words => {
+      const r = await this.runAI(provider, words, { activity: { folder: state.folder, request: state.request, step: s.id, name: s.name + ' · 改格式', round: round?.n, attempt }, stage,
+        purpose: path.basename(state.folder) + ' · ' + state.goal.slice(0, 32) + ' · 改格式', mode: 'plan', signal, ...(model ? { model } : {}), rootRequest,
+        ...(exclude.length ? { excludeProviders: exclude } : {}) });
+      return splitReport(typeof r === 'string' ? r : r?.output || r?.tail || '').clean;
+    }, { signal, task: prompt });
+    if (fixed) {
+      report = { ...report, clean };
+      this._log(state, { who: provider, step: stepId, text: s.name + '的汇报有一处写得不对，已让它只改那一处，接着往下做' });
+    }
     const proposed = Array.isArray(raw.tickets) ? raw.tickets.slice(0,3) : [];
     const literature = checksLiterature ? proposed.filter(t=>t?.kind==='literature') : [];
     const cleanQuestions = list => list.map(t => {
@@ -1969,11 +2077,16 @@ class Research extends FloorRuns {
       const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '',
         papers: known.length ? '调研里读过的论文（comparators 只能从这里挑）：\n' + known.map(p => '- ' + p.title + ' ' + p.link).join('\n') : '' }) + hint + exp;
       let got;
-      try { got = await this._ai('roadmap', prompt, { cwd: snap, signal, state }); }
+      const check = async raw => {
+        normalizeRoadmap(raw);
+        if (raw.checkpoint) require('./model-files').checkpoint(raw.checkpoint);
+        if (pro) await this.manager.contract(state, 'plan', { sections: raw.professional });
+      };
+      try { got = await this._ai('roadmap', prompt, { cwd: snap, signal, state, check }); }
       catch (e) {
         if (!e.restated) throw e;
         // the plan leaned on a claim the literature did not support: its author rewrites it once, told which one
-        got = await this._ai('roadmap', prompt, { cwd: snap, signal, state,
+        got = await this._ai('roadmap', prompt, { cwd: snap, signal, state, check,
           correction: '\n上一版方案把这些没有证据的说法当成了依据：' + e.restated.join('；') + '。请改为只依据原文支持的结果，这些只能列为待测问题。' });
       }
       const { output, provider,model,substitution,receipts,choices } = got;
@@ -2915,7 +3028,9 @@ class Research extends FloorRuns {
       optimization: r.comparison || r.ablationId ? state.roadmap.optimization : null,
       expectedBudget: state.roadmap.optimization && (r.comparison || r.ablationId) ? comparison.runBudget(state, r) : null,
     });
-    if (!contract.ok) {
+    // 软件自己加的复现遇到不认种子的脚本：不为这个改代码、不停下来，已达标的结果照用（nextAction 的 softSeeds）
+    const softSeed = !contract.ok && state.roadmap.softSeeds && r.seedReplications > 0 && !r.comparison && !r.ablationId && contract.issues.every(i => i.code === 'seed-mismatch');
+    if (!contract.ok && !softSeed) {
       r.contractIssues = contract.issues;
       r.lastContractIssues = contract.issues;
       const seedOnly = contract.issues.every(i => i.code === 'seed-mismatch');
@@ -3391,7 +3506,7 @@ class Research extends FloorRuns {
   resumePivot(request, id, conclusion) {
     const state = this.get(request);
     if (state?.pivotTransfer?.id !== id) return false;
-    const handoff = text(conclusion, 4000, '楼层交接结论');
+    const handoff = text(conclusion, WORDS, '楼层交接结论');
     if (!handoff) throw new ResearchError('请等补单交回新结论');
     const p = state.pivot;
     const n = (state.cycleStarts?.at(-1)?.n || 1) + 1;

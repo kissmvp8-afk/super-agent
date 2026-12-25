@@ -571,6 +571,8 @@ window.HomeSky = (() => {
           input.addEventListener('input', () => { d.text = input.value; });
           input.addEventListener('keydown', e => { if (e.key === 'Enter' && input.value.trim()) choose(c, i); });
           const go = el('button', 'dk-go', '退回'); go.type = 'button'; go.addEventListener('click', () => choose(c, i));
+          const why = (o.reasons || []).map(r => { const n = el('button', 'dk-go dk-why-pick', r); n.type = 'button'; n.addEventListener('click', () => { d.text = r; choose(c, i); }); return n; });
+          if (why.length) { const quick = el('div', 'dk-draft dk-why-row'); quick.append(...why); row.append(quick); }
           form.append(input, go); row.append(form);
           requestAnimationFrame(() => input.focus());
         }
@@ -751,7 +753,7 @@ window.HomeSky = (() => {
     async function choose(c, i, viaSwipe = false) {
       const o = c.options[i];
       if (!o || (busy.has(c.id) && busy.get(c.id).phase !== 'error')) return;
-      if (actOpens(o)) { await hooks.onDecide?.(c, i, null); return; }
+      if (actOpens(o)) { if (sheet) closeSheet(true); await hooks.onDecide?.(c, i, null); return; }   // the page it leads to is not left under this card
       const d = drafts.get(c.id);
       const reason = d && d.i === i ? d.text.trim() : null;
       if (o.act?.why && !reason) { drafts.set(c.id, { i, text: d?.text || '' }); redraw(); return; }
@@ -760,6 +762,7 @@ window.HomeSky = (() => {
       let res;
       try { res = await hooks.onDecide?.(c, i, reason); }
       catch (error) { ghosts.delete(c.id); busy.set(c.id, { i, phase: 'error', error: String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') }); redraw(); busy.delete(c.id); return; }
+      if (res === 'asked') { ghosts.delete(c.id); busy.delete(c.id); drafts.delete(c.id); if (sheet) closeSheet(true); redraw(); return; }   // the last word is asked for in its own card; this one stays until it is given
       if (res === 'reason') { ghosts.delete(c.id); busy.delete(c.id); drafts.set(c.id, { i, text: '' }); redraw(); return; }
       drafts.delete(c.id);
       busy.set(c.id, { i, phase: 'chosen landing' }); redraw();

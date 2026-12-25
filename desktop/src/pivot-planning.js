@@ -18,14 +18,14 @@ function targetsFor(floors, state) {
 
 function checkVerdict(value, targets) {
   if (!value || !['tune','survey','floor','stop','room'].includes(value.kind)
-      || ![value.question,value.reason].every(s => typeof s === 'string' && s.trim() && s.length <= 400)) return false;
+      || ![value.question,value.reason].every(s => typeof s === 'string' && s.trim() && s.length <= 4000)) return false;
   if (value.kind === 'room') return value.floor === null && targets.rooms?.includes(value.room);
   if (value.kind === 'tune' || value.kind === 'stop') return value.floor === null;
   return targets.some(f => f.id === value.floor && (value.kind !== 'survey' || f.template === 'survey'));
 }
 
 function cleanVerdict(raw) {
-  return { kind: raw.kind, floor: raw.floor, ...(raw.kind==='room'?{room:raw.room}:{}), question: lessonText(raw.question), reason: lessonText(raw.reason) };
+  return { kind: raw.kind, floor: raw.floor, ...(raw.kind==='room'?{room:raw.room}:{}), question: lessonText(raw.question, Infinity), reason: lessonText(raw.reason, Infinity) };
 }
 
 // Opinions refer to the proposal the critic actually saw. Treat kind + floor as one decision.
@@ -92,7 +92,7 @@ async function judgePivot({ state, pivot, signal, floors, experts, settings, age
   const prompt = '你负责研究规划。根据下面的实验记录、专家要求和下层的结论，给出一个有依据的方向。'
     + '只建议，不执行。kind 只能选 tune(继续调参)、survey(回调研层)、floor(回其他下层)、room(转同层其他办公室，room 填其 id，floor 填 null)、stop(停下来重定目标)。'
     + '回头时 floor 必须填可回的目标楼层 id，否则填 null。question 写明下一轮调整、交给下层的具体问题或需要重新定的目标。'
-    + 'reason 和 question 各用一句大白话，最多400字。用以下两行包住 JSON：\n'
+    + 'reason 和 question 各用一句大白话。用以下两行包住 JSON：\n'
     + '<<<PIVOT_JSON\n{"kind":"tune","floor":null,"question":"…","reason":"…"}\nPIVOT_JSON>>>\n' + material;
   let draft,held=[];
   try{draft=await run(planner,prompt);}catch(e){if(!canSubstitute(e))throw e;

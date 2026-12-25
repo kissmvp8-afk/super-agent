@@ -505,7 +505,7 @@ class LedgerTests(unittest.TestCase):
         self.ledger.close()
         self.ledger = WorkLedger(Path(self.dir.name) / 'other.sqlite')
         self.deliver()
-        with self.assertRaisesRegex(WorkError, '一句话'):
+        with self.assertRaisesRegex(WorkError, '要改哪里'):
             self.ledger.tweak('r1', 1, '  ')
         state = self.ledger.tweak('r1', 1, '总数的数字再大一点', now=T0 + 7)
         self.assertEqual((state['finished'], state['applied']), (False, False))
@@ -944,11 +944,11 @@ class ParsingTests(unittest.TestCase):
     def test_reports_are_parsed_strictly(self):
         self.assertEqual(parse_result(result('a', 'b')), {'summary': 'a', 'how_to_try': 'b', 'question': None, 'parts': [], 'waiting_for': [],
                                                        'messages': [], 'handled': [], 'contract_changes': [], 'weak': [], 'new_modules': []})
-        for bad in ([{'to': 'x'}], [{'to': '../up', 'text': 'a'}], [{'to': 'x', 'text': 'a' * 301}],
+        for bad in ([{'to': 'x'}], [{'to': '../up', 'text': 'a'}], [{'to': 'x', 'text': 'a' * 900}],
                     [{'to': 'x', 'text': 'a'}] * (local_work.MAX_MESSAGES + 1), {'to': 'x', 'text': 'a'}):
             kept = parse_result(result(messages=bad))['messages']   # a bad one is left out by itself, never the report around it
             self.assertLessEqual(len(kept), local_work.MAX_MESSAGES)
-            self.assertTrue(all(m['to'] == 'x' and len(m['text']) <= 300 for m in kept))
+            self.assertTrue(all(m['to'] == 'x' and len(m['text']) in (1, 900) for m in kept))
         bad = [
             '没有标记',
             '%s\n{"summary": "a", "summary": "b", "how_to_try": "c"}\n%s' % (local_work.RESULT_START, local_work.RESULT_END),
@@ -962,7 +962,7 @@ class ParsingTests(unittest.TestCase):
         report = parse_result(result('改好了。' * 300, 'b', tests=['x'], parts=[{'name': '没写行号', 'what': 'y', 'file': 'a.js'}],
                                      waiting_for=[{'folder': '../x', 'why': 'y'}], handled=[1, '2'],
                                      contract_changes=[{'name': 'a', 'text': 'x' * 801}, {'name': 'b', 'note': 1}]))
-        self.assertTrue(900 < len(report['summary']) <= 1000 and report['summary'].endswith('。'))
+        self.assertEqual(report['summary'], '改好了。' * 300)   # the length is the AI's to decide
         self.assertEqual((report['parts'], report['waiting_for'], report['handled']), ([], [], [1]))
         self.assertEqual([(c['name'], len(c['text'])) for c in report['contract_changes']], [('a', 801)])   # the modules that use it need all of it
         self.assertIn('没有写', parse_result('%s\n{"summary": "a"}\n%s' % (local_work.RESULT_START, local_work.RESULT_END))['how_to_try'])
@@ -972,7 +972,7 @@ class ParsingTests(unittest.TestCase):
             return '%s\n%s\n%s' % (local_work.REVIEW_START, json.dumps(value, ensure_ascii=False), local_work.REVIEW_END)
         parsed = parse_review(raw(verdict='changes', problems=['长' * 320] * 11, severity='high',
                                   criteria=[{'index': 1, 'result': 'partial', 'evidence': '据' * 520, 'note': 1}]), 1)
-        self.assertEqual((len(parsed['problems']), len(parsed['problems'][0]), len(parsed['criteria'][0]['evidence'])), (10, 300, 500))
+        self.assertEqual((len(parsed['problems']), len(parsed['problems'][0]), len(parsed['criteria'][0]['evidence'])), (11, 320, 520))   # the writer gets every finding, whole
         self.assertEqual(parsed['criteria'][0]['result'], 'fail')
         self.assertIn('没有满足：缺保存', parse_review(raw(verdict='changes', problems=[],
                       criteria=[{'index': 1, 'result': 'fail', 'evidence': '缺保存'}]), 1)['problems'][0])
@@ -1006,7 +1006,7 @@ class ParsingTests(unittest.TestCase):
         clean = validate(planned)
         self.assertIn('- EntryForm 组件：填写并校验一笔账', local_work.write_prompt('x', clean, 0, []))
         for bad in [[{'name': 'x'}], [{'name': 'x', 'what': 'y', 'extra': 1}], [{'name': '', 'what': 'y'}],
-                    [{'name': 'x', 'what': 'y'}] * 13]:
+                    [{'name': 'x', 'what': 'y'}] * 41]:
             changed = json.loads(json.dumps(planned))
             changed['modules'][0]['parts'] = bad
             with self.assertRaises(OutlineError):

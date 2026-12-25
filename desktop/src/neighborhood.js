@@ -17,22 +17,30 @@ const deliveryEta = require('./renderer/delivery-eta');
 const { roomLive, forkOf } = require('./isle-live');
 const { phaseOf } = require('./live-phase');
 const runLanes = require('./run-lanes');
+const { lookingUp } = require('./research-evidence');
+const { view: ethicsAsk } = require('./research-ethics');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
   paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看', collect: '等你录入这一轮的实测数据',
 };
-function researchRoom(item, state, running, mending = null) {
+function researchRoom(item, state, running, mending = null, ethics = null) {
   const round = state && state.rounds.at(-1);
   const kind = state && state.ask && state.ask.kind;
   const done = state?.status === 'done';
   const decisions = [...pivotNeeds(state?.pivot),...(!state?.confirmed?splitNeeds(state?.roadmap?.review):[])];
-  const need = decisions[0] || (kind === 'stuck' && mending ? null : Object.hasOwn(RESEARCH_NEEDS, kind) ? { kind, words: RESEARCH_NEEDS[kind], round: round?.n ?? null, ...(kind === 'choose' && forkOf(state) ? { fork: forkOf(state) } : {}) } : null);
-  const words = need?.words || (kind === 'stuck' && mending ? mending : done ? '实验已结束' : state?.status === 'stopped' ? '实验已暂停' : round ? (round.n ? '第 ' + round.n + ' 轮' : '基线') + ' · ' + (STEP_WORDS[round.step] || '准备下一步')
+  let need = decisions[0] || (kind === 'stuck' && mending ? null : Object.hasOwn(RESEARCH_NEEDS, kind) ? { kind, words: RESEARCH_NEEDS[kind], round: round?.n ?? null, ...(kind === 'choose' && forkOf(state) ? { fork: forkOf(state) } : {}) } : null);
+  // 数据从哪来、要不要伦理批件：问在路线图前头；AI 在判断的那一会儿不算等你
+  if (need?.kind === 'roadmap' && ethics) {
+    if (ethics.step === 'judging') need = null;
+    else need = { ...need, words: ethics.step === 'source' ? '开跑前想问你：数据从哪来' : ethics.step === 'waiting' ? '等你的伦理批件' : '要不要伦理批件，等你定', ethics };
+  }
+  const fetching = !running && !need && lookingUp(state);
+  const words = need?.words || (ethics?.step === 'judging' ? ethics.question : '') || (kind === 'stuck' && mending ? mending : fetching ? '在等要用的资料，拿到就接着做' : done ? '实验已结束' : state?.status === 'stopped' ? '实验已暂停' : round ? (round.n ? '第 ' + round.n + ' 轮' : '基线') + ' · ' + (STEP_WORDS[round.step] || '准备下一步')
     : running ? '在准备实验路线图' : '等待开始实验');
-  return { id: item.id, text: item.text.slice(0, 120), words, need, ...(decisions.length > 1 ? { needs: decisions } : {}), running, done };
+  return { id: item.id, text: item.text.slice(0, 120), words, need, ...(decisions.length > 1 ? { needs: decisions } : {}), running, done, ...(fetching ? { fetching: true } : {}) };
 }
 
-function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, board = null, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null, heldOf = () => false, troubleOf = () => null, planningOf = () => null }) {
+function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, board = null, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null, heldOf = () => false, troubleOf = () => null, planningOf = () => null, ethicsOf = ethicsAsk }) {
   const byId = new Map(views.map(v => [v.id, v]));
   // being mended by the app itself (trouble-desk.js): nothing waits for the person yet, only a few words of what is going on
   const mending = (id, module = null) => { const t = troubleOf(id, module); return t?.quiet ? t.head + (t.mending ? '，AI 在修' : '，我在自己再试') : null; };
@@ -62,7 +70,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
         lastActivity = Math.max(lastActivity, state?.updatedAt || 0);
         const isRunning = researchRunning(id);
         raw.push({ id, text: v.text, research: state, running: isRunning });
-        const room = researchRoom(v, state, isRunning, mending(id));
+        const room = researchRoom(v, state, isRunning, mending(id), state ? ethicsOf(state) : null);
         const phase = phaseOf({ template: 'research', research: state });
         if (phase) room.phase = phase;   // 灵动岛推到手机的那几段 (live-phase.js, pushward.js)
         // a roadmap that fixed how many rounds to compare says how far along it is
@@ -159,8 +167,8 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
     });
     const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw,
       maxParallel, machineOf, throttled, adjustments, troubleOf, ...(track ? { key: track + '\n' + f.id, now } : {}) });
-    // 过程卡 (run-lanes.js): every request that has begun has one in the chat room, whether done several ways at once or a step at a time; the
-    // parallel ones of earlier rounds stay where they ended. Of the finished ones only the last few: their cards are one folded line anyway.
+    // 过程卡 (run-lanes.js): every request that has begun has one, whether done several ways at once or a step at a time. The page shows it
+    // where an answer reports the request (:::steps, roles/answers.md). Of the finished ones only the last few: one folded line anyway.
     const recent = new Set(rooms.filter(r => r.done).slice(-6).map(r => r.id));
     rooms.forEach((r, i) => {
       const own = raw[i], v = byId.get(r.id);
@@ -171,7 +179,6 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
         startedAt: d ? d.createdAt : s ? s.createdAt : v?.outlinedAt || planning?.startedAt || v?.startedAt,
         endedAt: d ? (r.done && d.doneAt) || d.updatedAt : s ? (r.done && s.doneAt) || s.updatedAt : v?.finishedAt || v?.at }, listed, on);
       if (runs.length) r.run = runs.at(-1);
-      if (runs.length > 1) r.ranBefore = runs.slice(-6, -1);
     });
     let floorSwarm = steps?.swarmView ? { ...steps.swarmView, request: steps.request } : null;
     if (!floorSwarm && f.state !== 'shell') {
@@ -214,7 +221,7 @@ function districtBrief(brief) {
   const { pace, ...rest } = brief;
   return { ...rest, floors: rest.floors.map(({ chat, ...f }) => {
     const active = f.rooms.filter(room => room.need || room.running || room.retrying || room.fetching || room.paused);
-    return { ...f, roomCount: f.rooms.length, rooms: (active.length ? active : f.rooms.slice(0, 1)).map(({ ranBefore, ...room }) => room) };
+    return { ...f, roomCount: f.rooms.length, rooms: (active.length ? active : f.rooms.slice(0, 1)) };
   }) };
 }
 

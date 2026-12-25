@@ -1,7 +1,7 @@
 """How hard each module is (难度打分公式), and what the work ledger says about how it went, before UI history is truncated."""
 import re
 
-from .outline_plans import contracts
+from .outline_plans import OutlineError, contracts
 
 
 # ---- 难度打分公式 (2026-12-22, the user: 「我们做一个打分公式吧，以后就拿这个为标准」) ---------------------------------------------------
@@ -86,8 +86,13 @@ def _shared(outline):
     """The folders that offer or use an interface agreement."""
     folders = {m['folder'] for m in outline.get('modules') or [] if isinstance(m, dict) and isinstance(m.get('folder'), str)}
     found = set()
-    for contract in contracts(outline.get('contracts') or [], folders):
-        found.update([contract['owner']] if contract['users'] else [], contract['users'])
+    given = outline.get('contracts')
+    for item in given if isinstance(given, list) else []:
+        try:   # only a score depends on it here: tidy() and validate() judge the agreement itself
+            for contract in contracts([item], folders):
+                found.update([contract['owner']] if contract['users'] else [], contract['users'])
+        except OutlineError:
+            continue
     return found
 
 

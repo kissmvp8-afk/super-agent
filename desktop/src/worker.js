@@ -23,6 +23,7 @@ const { PlannerError, writeTimeNote } = require('./planner');
 const { Workspace } = require('./workspace');
 const { verifyReview } = require('./professional-report');
 const { scanExports } = require('./exports');
+const { usable } = require('./answer-repair');
 const scope = require('./request-scope');
 
 const STOPPING_ACTIONS = new Set(['finished', 'stopped', 'wait_person', 'blocked']);
@@ -449,6 +450,23 @@ class Worker {
     this.onEvent('changed', { request, running: true, stopping: active.stopping });
   }
 
+  // A check whose report cannot be read (one criterion without its judgement, broken JSON) counted as a failed AI and the whole check
+  // was made again. Now the same checker, still in front of the same version, puts that one thing right first; the ledger decides
+  // either way.
+  async readableReview({ request, folder, step, prompt, options, provider }, said) {
+    const wrong = async text => (await this.call('work.report_problem', { folder, request, step: step.step, output: text }).catch(() => null))?.problem || null;
+    try {
+      const { text } = await usable(said, async t => { const problem = await wrong(t); if (problem) throw new Error(problem); }, async words => {
+        const { resume, ...rest } = options;
+        return (await this.run(provider, words + '\n\n漏判的验收标准请在当前文件夹里真的核对后再补上；核对不了就写 fail，并说明为什么。', rest))?.tail || '';
+      }, { signal: options.signal, task: prompt });
+      return text;
+    } catch (error) {
+      if (error?.aborted || options.signal?.aborted) throw error;
+      return said;
+    }
+  }
+
   async perform(ws, active, step) {
     const { request, folder } = active;
     let snapshot = null, executed = false;
@@ -796,7 +814,8 @@ class Worker {
         const exports = step.live ? scanExports(options.cwd, { folder: step.folder, files }) : null;
         await report('ok', { output: result.tail, commit, files, ...gateExtra, ...(exports ? { exports } : {}) });
       } else {
-        const output = step.professional && !step.role ? await verifyReview(result.tail, ws, step.commit) : result.tail;
+        const said = await this.readableReview({ request, folder, step, prompt, options, provider: runProvider }, result.tail);
+        const output = step.professional && !step.role ? await verifyReview(said, ws, step.commit) : said;
         const finished = await report('ok', { output });
         if (finished && finished.outcome === 'ok' && typeof this.onModuleVerified === 'function') {
           Promise.resolve(this.onModuleVerified({ request, folder, module: step.module })).catch(() => {});

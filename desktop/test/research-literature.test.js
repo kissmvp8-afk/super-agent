@@ -174,7 +174,7 @@ test('alternative searches reuse papers across catalogues and keep partial work 
   const deps={t,folder:os.tmpdir(),lookup:async q=>{queries.push(q);return q==='broader'?[{...one,url:one.url.replace('/abs/','/pdf/')},...(enough?[two]:[])]:[one];},
     read:async addr=>{reads.push(addr);return {text:addr + " " + quote};},
     offices:{call:async()=>JSON.stringify({title:'对照',data:'合成',method:'对照',result:quote,trust:'合成',relevance:'考虑',quote})}};
-  await assert.rejects(perform(deps),e=>e.needsMaterial && /读到 1 篇/.test(e.message));
+  assert.match(await perform(deps),/^已读 1 篇（检索上限 6 篇），比要的少 1 篇。/);   // handed over as it is, with what is short
   assert.deepEqual(queries,['specific','broader']);assert.deepEqual(reads,['one']);
   enough=true;assert.match(await perform(deps),/已读 2 篇/);assert.deepEqual(reads,['one','two']);
 });
@@ -201,9 +201,9 @@ test('a single passage must identify both alternatives before it can back both c
 test('two different catalogue records with identical original text count as one and cost one extraction',async()=>{
   let extractions=0;
   const t={order:{sources:[],search:'braking',limit:2,minimum:2},why:'比较方法'};
-  await assert.rejects(perform({t,folder:os.tmpdir(),lookup:async()=>[1,2].map(n=>({url:'https://arxiv.org/abs/0000.0000'+n,download:'paper'+n})),
+  assert.match(await perform({t,folder:os.tmpdir(),lookup:async()=>[1,2].map(n=>({url:'https://arxiv.org/abs/0000.0000'+n,download:'paper'+n})),
     read:async()=>({text:quote}),offices:{call:async()=>{extractions++; return JSON.stringify({method:'对照',data:'实测',result:quote,relevance:'选方向',trust:'台架',quote});}}}),
-    e=>e.needsMaterial && /读到 1 篇，还差 1 篇/.test(e.message));
+    /^已读 1 篇（检索上限 2 篇），比要的少 1 篇。/);
   assert.equal(extractions,1);
 });
 
@@ -352,7 +352,7 @@ test('a paper with no checkable excerpt is skipped, not the whole order',async()
     call:async(job,prompt,f,s,purpose)=>purpose==='核对文献结论'?JSON.stringify({supported:true,kept:'x',unsupported:''})
       :JSON.stringify({method:'a',data:'b',result:'r',relevance:'c',trust:'d',quote:reading.startsWith('第一篇')?'从来没有写过的一句话':'低附着路面制动距离更长'})};
   const t={order:{sources:Object.keys(texts),limit:2},source:'r',why:'刹车',runner:{provider:'deepseek'}};
-  await assert.rejects(perform({t,folder:os.tmpdir(),read:async(url)=>{reading=texts[url.replace('/pdf/','/abs/').replace(/\.pdf$/,'')]||Object.values(texts)[Object.keys(texts).indexOf(url)]||'';return {text:reading};},offices}),/跳过/);
+  assert.match(await perform({t,folder:os.tmpdir(),read:async(url)=>{reading=texts[url.replace('/pdf/','/abs/').replace(/\.pdf$/,'')]||Object.values(texts)[Object.keys(texts).indexOf(url)]||'';return {text:reading};},offices}),/^已读 1 篇[^\n]*还没读到原文的指定资料：https:\/\/arxiv\.org\/abs\/2411\.00020/);
   assert.equal(t.papers.length,1);assert.match(t.papers[0].excerpt,/低附着/);
 });
 
@@ -422,17 +422,19 @@ test('a mixed order keeps every named source and searches for the exact missing 
   const pmlr = 'https://proceedings.mlr.press/v70/example.html';
   assert.equal(sourceKey(openSource(pmlr).download), sourceKey(pmlr));
   const first = 'https://arxiv.org/abs/2411.00001', target = 'https://publisher.example/paper/comparison';
-  const t = { order:{sources:[first], unresolved:[target], search:'braking comparison', limit:2} };
+  const t = { autoRetried:true, order:{sources:[first], unresolved:[target], search:'braking comparison', limit:2} };
   const calls = [], read = [];
   let available = false;
-  const deps = { t, folder:os.tmpdir(), read:async url => {read.push(url); return {text:url+' '+quote};},
+  const deps = { t, folder:os.tmpdir(), read:async url => {if (url === target) throw Error('要登录才能看'); read.push(url); return {text:url+' '+quote};},
     offices:{call:async()=>JSON.stringify({title:'对照', method:'比较',data:'论文',result:quote,trust:'台架',relevance:'验证基线',quote})},
     lookup:async q => {calls.push(q); return [{url:dois[0],download:'open.pdf',aliases: available ? [target] : []}];} };
-  await assert.rejects(perform(deps), e => e.needsMaterial && e.message.includes(target));
-  assert.equal(t.papers.length,1);
+  // not found anywhere: what was read is handed over with one other paper in its place, and the one missing is named, never passed off as read
+  assert.match(await perform(deps), /^已读 2 篇[^\n]*还没读到原文的指定资料：https:\/\/publisher\.example\/paper\/comparison（要登录才能看）。其中 1 篇是另外找来的/);
+  assert.deepEqual([t.unread, t.papers[1].requested], [[target], undefined]);
+  t.papers.length = 1; read.length = 1;
   available = true;
-  assert.match(await perform(deps), /已读 2 篇/);
-  assert.equal(t.papers[1].requested,target);
+  assert.match(await perform(deps), /^已读 2 篇（检索上限 2 篇）。\n/);
+  assert.equal(t.papers[1].requested,target); assert.equal(t.unread,undefined);
   assert.ok(calls.includes('braking comparison'));
   assert.deepEqual(read,['https://arxiv.org/pdf/2411.00001','open.pdf']);
 });

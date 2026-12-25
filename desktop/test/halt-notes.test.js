@@ -150,3 +150,33 @@ test('waiting for something to be looked up asks nothing of the person; a stop w
   assert.match(card.question, /继续这一步/);
   assert.match(card.why, /不用准备别的/);
 });
+
+// 2026-12-25 the user, over a card of seven dashed circles and 0 / 7: 「这里UI怎么突然失败了？」 The roadmap had been drafted and was
+// waiting for two papers to be looked up; the floor read that as not begun, so the answer drew a bare list in place of the task's card.
+test('a research floor waiting for papers before its roadmap stands is at work on step one, with its own card', () => {
+  const state = more => ({ request: 'e1', folder: '/p', goal: '判断疲劳', status: 'waiting', ask: null, roadmap: null, confirmed: false, rounds: [], createdAt: 1e12, updatedAt: 1e12,
+    evidenceReview: { step: 'roadmap', questions: [{ text: '公开的闭眼数据集许可能不能用于训练' }] }, ...more });
+  const brief = (s, held = false) => buildingBrief({ goal: '', running: () => false, document: () => null, research: () => s, heldOf: () => held,
+    floors: [{ id: 'f-2', level: 2, name: '研究层', template: 'research', state: 'active', ready: true, requests: ['e1'] }], views: [{ id: 'e1', text: '判断疲劳' }] });
+  const b = brief(state()), room = b.floors[0].rooms[0], step = b.floors[0].steps.steps[0];
+  assert.deepEqual([room.fetching, room.need, b.fetching], [true, null, 1]);
+  assert.match(room.words, /在等要用的资料/);
+  assert.equal(BoardFeed.word(b.floors[0]), '在等资料');
+  assert.match(b.floors[0].steps.lead, /拿到就接着定路线图/);
+  assert.equal(step.state, 'doing');
+  assert.deepEqual([room.run.state, room.run.words, room.run.lanes.length, room.run.lanes[0].state], ['run', '等资料', 7, 'busy']);
+  assert.match(room.run.lanes[0].steps[0].text, /在等补查的资料/);
+  assert.match(room.run.lanes[0].steps[0].more, /闭眼数据集/);
+  // in the middle of a round it is the step that asked
+  const round = brief(state({ roadmap: { thresholds: [] }, confirmed: true, rounds: [{ n: 1, step: 'analyze' }], evidenceReview: { step: 'analyze', questions: [] } }));
+  assert.deepEqual(round.floors[0].steps.steps.filter(s => s.state === 'doing').map(s => s.name), ['写结论']);
+  // told to stop, or cut off, before the roadmap was there: still its card, and it can go on
+  assert.equal(brief(state(), true).floors[0].rooms[0].run.state, 'stopped');
+  assert.equal(brief(state({ status: 'stopped', evidenceReview: null })).floors[0].rooms[0].run.state, 'stopped');
+  // stuck asks for you as before; nothing recorded yet is nothing begun
+  assert.equal(brief(state({ ask: { kind: 'stuck', words: '没查到' } })).floors[0].rooms[0].fetching, undefined);
+  assert.equal(brief(null).floors[0].rooms[0].run, undefined);
+  const RunCard = require('../src/renderer/run-card');
+  assert.equal(RunCard.plan('进展', [{ name: '定路线图', state: 'wait' }], '还没开始').words, '还没开始');
+  assert.equal(RunCard.plan('安排', [{ name: '备料', state: 'wait' }]).words, '0 / 1');
+});

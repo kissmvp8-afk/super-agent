@@ -213,11 +213,12 @@ test('a Windows machine: output in its own code page is read, and a command goes
   assert.match(powershell("'x'"), /^powershell [\w -]+ -EncodedCommand [\w+/=]+$/);
 });
 
-test('a Windows machine that said nothing is asked once more; one that cannot be reached is not', async () => {
+test('a Windows machine that said nothing, or was cut off, is asked once more; one that cannot be reached is not', async () => {
   const { heard } = require('../src/machine');
   const asked = async replies => { let n = 0; const r = await heard(async () => replies[n++]); return [n, r.tail]; };
   assert.deepEqual(await asked([{ code: 0, tail: 'a.py' }]), [1, 'a.py']);
   assert.deepEqual(await asked([{ code: 1, tail: '' }, { code: 0, tail: 'a.py' }]), [2, 'a.py']);
   assert.deepEqual(await asked([{ code: 0, tail: '\r\n' }, { code: 0, tail: '' }]), [2, '']);
   assert.deepEqual(await asked([{ code: 255, tail: '' }]), [1, '']);
+  assert.deepEqual(await asked([{ code: 255, tail: 'client_loop: send disconnect: Connection reset' }, { code: 0, tail: 'STARTED' }]), [2, 'STARTED']);
 });

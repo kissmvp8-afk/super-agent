@@ -315,6 +315,7 @@
 .dk-opt.faded { opacity: .4; }
 .dk-draft { display: flex; gap: 8px; margin-top: 8px; }
 .dk-draft input { flex: 1; min-width: 0; }
+.dk-why-row { flex-wrap: wrap; }
 .dk-foot { display: flex; align-items: center; gap: 2px; margin-left: auto; flex: none; }
 .dk-foot button { border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-s); padding: 4px 9px; border-radius: var(--r-s); cursor: pointer; }
 .dk-foot button:hover { color: var(--text); background: var(--soft); }

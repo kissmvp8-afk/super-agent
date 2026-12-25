@@ -20,7 +20,7 @@ function planPrompt(goal, { indexes, platforms, web, remaining, critic = null, n
     web ? '未列出的官方库、注册库、监管机构、标准、负面结果和地方语言资料，可以把 site:域名 与问题写进 webQueries，交给已有 AI 联网搜索。不要编造网址。' : '本次没有已连接的 AI 联网搜索，webQueries 留空，从可调用的来源中选。',
     '本次剩余查阅额度：' + remaining + '。limit 是这一批要读的篇数：首批读 10 篇左右，补查按缺口定，不必用满。空批次也消耗一次查阅机会，避免无结果地循环。',
     '按课题选来源，不必每个库都搜。since 是最早年份，可为寻找经典或历史证据往前取；kind 只是展示分类，不限制选哪些来源。',
-    'queries/counterQueries 用适合所选论文库的检索词；platformQueries 给 code/model/dataset/pitfall 各自短词，可留空；webQueries 可用当地语言。只写可公开词，不发私人项目名、原话、路径、账号或密钥。',
+    'queries/counterQueries 用适合所选论文库的检索词；platformQueries 给 code/model/dataset/pitfall 各自短词，可留空；webQueries 可用当地语言。检索词要短，几个关键词就好，整句话搜不到东西。只写可公开词，不发私人项目名、原话、路径、账号或密钥。',
     '已经查过的批次（包括空结果）：' + JSON.stringify(history),
     ...(needsSources ? ['资料读取结果：尚未取得可核对的原始材料。请考虑别的来源或检索范围；不要把搜索摘要当成原文。'] : []),
     ...(critic ? ['独立点评：' + JSON.stringify(critic)] : []),
@@ -42,38 +42,42 @@ function parsePlan(text, { indexes, platforms, web, remaining }) {
   if (!scrubbed) throw Error('检索理由不是有效文本');
   const reason = scrubbed.text.slice(0, 800);
   if (raw.action === 'finish') return { action: raw.action, reason };
-  const list = (values, allowed = null) => {
-    if (!Array.isArray(values) || values.some(v => typeof v !== 'string' || !v.trim())) throw Error('检索计划中的列表格式不对');
-    if (allowed && values.some(v => !allowed.includes(v))) throw Error('检索计划使用了未连接的来源');
-    return [...new Set(values.map(v => v.trim()))];
-  };
-  const queryList = values => (values == null ? [] : list(values)).map(q => {
+  // 能收就收 (2026-12-25, the user): what cannot be used is left out by itself. How a query is worded is
+  // the AI's: it sees what each one found and asks again. A query with
+  // private information never leaves the app: it is dropped, whole. The plan is refused only when nothing usable is left.
+  let secret = 0;
+  const list = (values, allowed = null) => [...new Set((Array.isArray(values) ? values : typeof values === 'string' ? [values] : [])
+    .filter(v => typeof v === 'string' && v.trim()).map(v => v.trim()).filter(v => !allowed || allowed.includes(v)))];
+  const queryList = values => [...new Set(list(values).filter(q => {
     const publicText = scrubText(q);
-    if (q.length > 160 || privatePattern.test(q) || !publicText || publicText.redactions.length) throw Error('检索词含私人信息或过长，请改成公开检索词');
-    return q;
-  });
+    const open = !privatePattern.test(q) && publicText && !publicText.redactions.length;
+    if (!open) secret += 1;
+    return open;
+  }))];
   const queries = queryList(raw.queries), counterQueries = queryList(raw.counterQueries), asked = queryList(raw.webQueries);
   // 按角度分几路 (2026-12-23, the user): an angle that is not usable is left out; its words still pass the private-information check
   const angles = (web && Array.isArray(raw.angles) ? raw.angles : []).filter(a => typeof a?.title === 'string' && a.title.trim()
     && Array.isArray(a.queries) && a.queries.some(q => typeof q === 'string' && q.trim()))
-    .map(a => ({ title: queryList([a.title.trim().slice(0, 60)])[0], queries: queryList(a.queries.filter(q => typeof q === 'string' && q.trim())).slice(0, 4) }))
-    .slice(0, 5);
-  const webQueries = [...new Set([...asked, ...angles.flatMap(a => a.queries)])];
-  if (!web && webQueries.length) throw Error('本次没有可调用的 AI 联网搜索');
+    .map(a => ({ title: queryList([a.title.trim().slice(0, 60)])[0], queries: queryList(a.queries).slice(0, 4) }))
+    .filter(a => a.title && a.queries.length).slice(0, 5);
+  const webQueries = web ? [...new Set([...asked, ...angles.flatMap(a => a.queries)])] : [];
   const selectedIndexes = list(raw.indexes ?? [], Object.keys(indexes)), selectedPlatforms = list(raw.platforms ?? [], platforms);
-  const rawPlatformQueries = raw.platformQueries == null ? {} : raw.platformQueries;
-  if (typeof rawPlatformQueries !== 'object' || Array.isArray(rawPlatformQueries)) throw Error('检索计划中的平台检索词格式不对');
+  const rawPlatformQueries = raw.platformQueries && typeof raw.platformQueries === 'object' && !Array.isArray(raw.platformQueries) ? raw.platformQueries : {};
   const platformQueries = Object.fromEntries(['code', 'model', 'dataset', 'pitfall'].map(k => [k, queryList(rawPlatformQueries[k])]));
-  if (!['applied', 'engineering', 'academic', 'product', 'hybrid'].includes(raw.kind) ||
-    !Number.isInteger(raw.since) || raw.since < 1800 || raw.since > new Date().getFullYear() ||
-    !Number.isInteger(raw.limit) || raw.limit < 1 || raw.limit > remaining || typeof raw.snowball !== 'boolean')
-    throw Error('检索计划的分类、年份或本批额度不对');
+  const kind = ['applied', 'engineering', 'academic', 'product', 'hybrid'].includes(raw.kind) ? raw.kind : 'hybrid';
+  const year = new Date().getFullYear(), asYear = Math.trunc(Number(raw.since)), asLimit = Math.trunc(Number(raw.limit));
+  const since = asYear >= 1800 ? Math.min(asYear, year) : year - 6;
+  const limit = Math.min(asLimit >= 1 ? asLimit : 10, remaining);   // never more than what is left to read
+  if (secret && ![...queries, ...counterQueries, ...webQueries, ...Object.values(platformQueries).flat()].length)
+    throw Error('检索词都含私人信息，请改成公开检索词');
   if ((!selectedIndexes.length && !selectedPlatforms.length && !webQueries.length) ||
     (![...queries, ...counterQueries, ...webQueries, ...Object.values(platformQueries).flat()].length))
     throw Error('请选可调用的来源并给出检索词');
-  if (selectedIndexes.length && !queries.length && !counterQueries.length) throw Error('论文检索缺少关键词');
-  return { action: 'search', reason, kind: raw.kind, queries, counterQueries, webQueries, ...(angles.length > 1 ? { angles } : {}), ...(raw.simple === true ? { simple: true } : {}), platformQueries: { ...platformQueries, kind: raw.kind },
-    indexes: selectedIndexes, platforms: selectedPlatforms, since: raw.since, limit: raw.limit, snowball: raw.snowball };
+  if (selectedIndexes.length && !queries.length && !counterQueries.length) {   // paper databases with no words of their own use the others'
+    queries.push(...[...webQueries, ...Object.values(platformQueries).flat()].slice(0, 4));
+  }
+  return { action: 'search', reason, kind, queries, counterQueries, webQueries, ...(angles.length > 1 ? { angles } : {}), ...(raw.simple === true ? { simple: true } : {}), platformQueries: { ...platformQueries, kind },
+    indexes: selectedIndexes, platforms: selectedPlatforms, since, limit, snowball: raw.snowball === true };
 }
 
 function planKey(plan) {

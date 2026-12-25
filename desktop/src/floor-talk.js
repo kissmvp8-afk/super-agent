@@ -80,7 +80,7 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
   };
   const steps = view?.steps ? (view.steps.title + '：' + view.steps.steps.map(formatStep).join('，')) : '';
   const liveStepsHint = floor.id
-    ? '用 :::steps 展示本层进度时，标题行请写成 `:::steps <标题> floor=' + floor.id
+    ? '这一层的真实进度可以画成一张过程卡，放不放由你判断。要放就用 :::steps，标题行请写成 `:::steps <标题> floor=' + floor.id
       + (view?.steps?.request ? ' request=' + view.steps.request : '')
       + '`，卡片会自动实时更新当前子步骤、AI 动作和判断依据。'
     : '';
@@ -105,7 +105,7 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
     '这一层的目标：' + (floor.goal || '（没写）'),
     floor.routine?.note ? '用户补充关注：' + floor.routine.note : '',
     latestReport ? '最近一次巡检简报：' + [latestReport.body, latestReport.note].filter(Boolean).join('\n').slice(0, 1200) : '',
-    floor.handoff ? '下层交上来的结论：' + String(floor.handoff).slice(0, 1600) : '',
+    floor.handoff ? '下层交上来的结论：' + floor.handoff : '',
     steps ? '这一层现在的步骤：' + steps : '',
     liveStepsHint,
     !isOps ? (rooms.length ? '这一层的需求：\n' + rooms.join('\n') : '这一层还没有需求。') : '',

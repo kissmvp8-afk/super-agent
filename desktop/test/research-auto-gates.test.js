@@ -117,8 +117,7 @@ test('a human study: flags prefilled, mock review before the card, approval numb
   assert.equal(v.methodology.audit.mockReview.status, 'completed');
   assert.equal(v.methodology.audit.mockReview.auto, true);
   assert.equal(v.methodology.mockReview.venueId, 'scientific-reports');
-  assert.match(v.ask.words, /AI 判断涉及人体受试者/);
-  assert.match(v.ask.words, /正式批件号/);
+  assert.match(v.ask.words, /开跑前先问你一句：这个课题用的数据从哪来/);
   assert.match(v.ask.words, /缺少对照组说明/);
   assert.equal(v.methodology.audit.power.status, 'completed');
   assert.equal(v.methodology.audit.power.source, 'ai');

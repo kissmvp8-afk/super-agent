@@ -34,17 +34,19 @@ function ownNote(label) {
   return !linkIn(name) && !doiOf(name) && OWN_NOTE.test(name);
 }
 
-async function surveySources(labels, papers, resolve) {
+// earlier: sourceKey -> text read for an earlier draft, for a source that does not open this time (source-ledger.js)
+async function surveySources(labels, papers, resolve, earlier = new Map()) {
   const unique = new Map();
   for (const label of labels) if (!unique.has(sourceKey(label))) unique.set(sourceKey(label), label);
   const sources = [...unique.values()];
-  const texts = {};
+  const texts = {}, held = new Set();
   for (const [i, source] of sources.entries()) {
     const stored = papers.find(p => p.excerpt && [p.link, p.requested].filter(Boolean).some(x => sourceKey(x) === sourceKey(source)));
-    if (stored) texts['S' + (i + 1)] = stored.excerpt;
+    if (stored) { texts['S' + (i + 1)] = stored.excerpt; held.add(source); }
   }
   const why = {};
   Object.assign(texts, await resolve({ sources, texts, why }));
+  for (const [i, source] of sources.entries()) if (!texts['S' + (i + 1)] && earlier.has(sourceKey(source))) texts['S' + (i + 1)] = earlier.get(sourceKey(source));
   const records = [], missing = [], unread = [], notes = [], seen = new Set();
   for (const [i, source] of sources.entries()) {
     const id = 'S' + (i + 1), text = clean(texts[id]);
@@ -52,7 +54,7 @@ async function surveySources(labels, papers, resolve) {
     else if (!text) { missing.push(source); unread.push({ source, ...(why[id] ? { why: why[id] } : {}) }); }
     else if (!seen.has(text)) {
       seen.add(text);
-      records.push({ id: 'S' + (records.length + 1), source, text: text.slice(0, Math.min(4000, Math.floor(24000 / sources.length))) });
+      records.push({ id: 'S' + (records.length + 1), source, text: text.slice(0, Math.min(4000, Math.floor(24000 / sources.length))), ...(held.has(source) ? { stored: true } : {}) });
     }
   }
   return { records, missing, unread, notes };
@@ -103,7 +105,8 @@ function comparisonGap(checks) {
 
 function ticketEvidence(ticket) {
   return { id: ticket.id, question: ticket.text, status: ticket.status, reason: ticket.decision,
-    sources: (ticket.papers || []).map((p, i) => ({ id: 'S' + (i + 1), source: p.link, text: p.excerpt || '', ...paperClaim(p), relevance: p.relevance, trust: p.trust })) };
+    ...(ticket.unread?.length ? { unread: ticket.unread } : {}),
+    sources: (ticket.papers || []).map((p, i) => ({ id: 'S' + (i + 1), source: p.link, text: p.excerpt || '', ...paperClaim(p), relevance: p.relevance, trust: p.trust, ...(p.title ? { title: p.title } : {}), ...(p.depth ? { depth: p.depth } : {}) })) };
 }
 // What a paper's note may be used for. A result another AI checked against the original is evidence; the part it did not find there
 // is 缺证据; a result nobody checked (both checkers out, or a note from before the check existed) is not evidence at all, only the
@@ -137,4 +140,7 @@ function decisions(raw, receipts) {
   });
 }
 
-module.exports = { linkIn, sourceKey, proposalSummary, evidenceGap, ownNote, surveySources, checkedRows, keptRows, surveyChecks, comparisonGap, ticketEvidence, paperClaim, unsupportedClaims, decisions };
+// The research floor has sent for papers and goes on by itself once they come: nobody is asked, nothing runs meanwhile
+const lookingUp = s => Boolean(s?.status === 'waiting' && s.evidenceReview && !s.ask);
+
+module.exports = { lookingUp, linkIn, sourceKey, proposalSummary, evidenceGap, ownNote, surveySources, checkedRows, keptRows, surveyChecks, comparisonGap, ticketEvidence, paperClaim, unsupportedClaims, decisions };

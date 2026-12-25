@@ -2,7 +2,7 @@
 const { freeze } = require('./research-method');
 const { checkedPair } = require('./research-design-export');
 const flags = ['involvesHuman', 'involvesAnimal', 'involvesSensitivePersonalData', 'involvesHighRiskAlgorithm'];
-const note = '立项申报意见函不可替代正式伦理批件，须先取得正式批件号与方案版本号';
+const note = '还没定要不要正式伦理批件：答一下数据从哪来就行；需要批件的，填上正式批件号和方案版本（立项意见函不能代替）';
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 function validateCompliance(input) {
   const c = input ?? {};
@@ -47,7 +47,10 @@ const ETHICS_PROMPT =
   '路线图须附 ethics:{involvesHuman,involvesAnimal,involvesSensitivePersonalData,involvesHighRiskAlgorithm,why}，四项均为布尔值：' +
   '按课题和项目文件判断是否招募或测量人体受试者（含问卷、访谈、用户实验、人工标注者以外的被试）、是否使用实验动物、' +
   '是否处理可识别个人或健康、生物特征等敏感数据、是否属于可能直接影响人身安全或权益的高风险算法。只用公开去标识数据集或纯仿真时写 false。' +
-  'why 用一两句话说明依据。' +
+  'why 用一两句大白话说明依据，用户会看到，不写 true、false 和字段名。' +
+  '四项里有 true，或看不出数据从哪来而答案会影响判断时，加 ask:{question,options:[{label,consequence}],recommended,why}，软件会拿它去问用户：' +
+  '先问清数据来源（例如用公开数据集还是自己收集），2～4 个选项，用大白话、按这个课题写，consequence 用一句话说明选了会怎样；' +
+  'recommended 是推荐那项的序号（从 0 数），why 是推荐理由。来源已经说清、又不涉及这四项时不写 ask。' +
   '可附 power：需要招募样本做组间比较或相关分析时给 {kind:"two-sample-mean|two-sample-proportion|correlation",effectSize 或 p1、p2,alpha,power,dropoutRate,source:"效应量出处"}；' +
   '只跑计算实验、样本量由数据集决定时给 {applicable:false,why}。可附 venue（目标投稿轨道 id，取自：' +
   require('./data/review-rubrics.json').venues.map((v) => v.id).join('、') + '）。';

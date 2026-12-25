@@ -9,6 +9,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require('playwright/test');
 const { Settings } = require('../src/settings');
+const { ProjectStore } = require('../src/project-store');
 const DESKTOP = path.resolve(__dirname, '..');
 
 const curve = { kind: 'curve', points: [.82, .79, .66, .58], target: .5, unit: 'm', label: '刹车距离' };
@@ -24,6 +25,11 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
   fs.symlinkSync(execFileSync('python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim(), path.join(bin, 'python3'));
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
   new Settings(path.join(data, 'settings.json')).setProject(project);
+  // one learned rule in this project: widening it to every project is a question for the person; and the 总管 asked something yesterday
+  fs.writeFileSync(path.join(data, 'permits.json'), JSON.stringify({ permits: [], streaks: {}, log: [], lifts: {}, resume: [],
+    rules: [{ id: 'r-e2e1', category: 'apply', folder: project, source: 'learned', createdAt: Date.now(), lastUsedAt: null, uses: 0 }] }));
+  new ProjectStore(path.join(data, 'projects-coord.json')).appendMessage(project, { role: 'coordinator', kind: 'answer', text: '先定一下颜色', choice: { question: '按钮用什么颜色？',
+    options: [{ label: '酒红', consequence: '和标题一致', say: '我选「酒红」' }, { label: '墨绿', consequence: '更安静', say: '我选「墨绿」' }], recommended: 0, why: '已经在用' } });
   const app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox', DESKTOP], cwd: DESKTOP,
     env: { PATH: [bin, path.dirname(process.execPath), '/usr/local/bin', '/usr/bin', '/bin'].join(path.delimiter), HOME: home, SHELL: '/bin/sh', LANG: 'C.UTF-8',
       SUPER_AGENT_USER_DATA: data, SUPER_AGENT_OFFLINE: '1', NPM_CONFIG_OFFLINE: 'true', DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '' } });
@@ -43,16 +49,26 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
     await page.waitForTimeout(800);
     const tell = view => page.evaluate(v => window.superAgent.isleDesk(v), view);
 
-    // nothing going on: nothing on the desktop
-    await main('blur');
-    await page.waitForTimeout(1200);
-    assert.ok(!(await deskState())?.visible, 'an idle app leaves the desktop alone');
-    // work going on
+    // what the 总管 asked is on the desktop as soon as the person is elsewhere, and a tap answers it in that project's conversation
     const opened = app.waitForEvent('window');
-    await tell(work);
+    await main('blur');
     const desk = await opened;
     desk.on('pageerror', e => errors.push('desk: ' + e.message));
-    const small = await until(s => s?.visible, '桌面上应当出现');
+    await desk.locator('.isle-opt.rec', { hasText: '酒红' }).waitFor();
+    assert.match(await desk.locator('.isle-card h3').innerText(), /按钮用什么颜色/);
+    await desk.waitForTimeout(600);
+    if (shots) { fs.mkdirSync(shots, { recursive: true }); await desk.screenshot({ path: path.join(shots, 'desk-choice.png'), omitBackground: true }); }
+    await desk.locator('.isle-opt', { hasText: '墨绿' }).click();
+    const answered = () => JSON.stringify(new ProjectStore(path.join(data, 'projects-coord.json')).get(project).messages.map(m => m.choiceAnswered ?? null));
+    for (let i = 0; i < 100 && !answered().includes('1'); i++) await page.waitForTimeout(100);
+    assert.match(answered(), /1/, 'the option is ticked in the conversation');
+    await desk.waitForFunction(() => document.getElementById('isle-ask').hidden);   // its window may already be away, where nothing fades
+    // nothing going on: nothing on the desktop
+    await tell({ items: [], waits: 0, card: null });
+    await until(s => !s?.visible, 'an idle app leaves the desktop alone');
+    // work going on
+    await tell(work);
+    const small = await until(s => s?.visible && s.bounds.height < 100, '桌面上应当出现');
     assert.equal(small.focusable, false, 'it never takes the keyboard from the program in front');
     assert.equal(small.top, true);
     await desk.locator('.isle-live .k-curve').waitFor();
@@ -93,6 +109,20 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
     await desk.waitForTimeout(900);
     if (shots) await desk.screenshot({ path: path.join(shots, 'desk-rest.png'), omitBackground: true });
     await tell(work);
+
+    // 「请你定夺」 stands here by itself while another program is in front: a script cannot answer it, one tap does, and the app stays behind
+    const widen = () => page.evaluate(() => { window.__widened = window.superAgent.widenRule('r-e2e1').then(v => v.rules.find(r => r.id === 'r-e2e1')); });
+    await widen();
+    const yes = desk.locator('.isle-opt', { hasText: '所有项目都自动放行' });
+    await yes.waitFor();
+    await desk.waitForTimeout(4000);   // the last real tap was a while ago
+    await yes.evaluate(b => b.click());
+    await desk.locator('.isle-card-error', { hasText: '直接点' }).waitFor();
+    if (shots) await desk.screenshot({ path: path.join(shots, 'desk-permit.png'), omitBackground: true });
+    await yes.click();
+    assert.equal((await page.evaluate(() => window.__widened)).folder, null, 'the tap widened the rule');
+    await desk.waitForFunction(() => document.getElementById('isle-ask').hidden);
+    await page.locator('#ask-dock .ask-card').waitFor({ state: 'detached' });   // answered once, everywhere
 
     // back in the app, or turned off in the settings: gone
     await main('focus');

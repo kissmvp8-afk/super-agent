@@ -135,7 +135,7 @@ async function run(browser, scheme) {
   await desk.addInitScript(() => { window.acts = []; window.deskIsle = { ready: async () => {}, over: async () => {}, size: async () => {}, onView: f => { window.tell = f; }, act: async (...a) => { window.acts.push(a); await new Promise(r => setTimeout(r, 200)); return { how: 'done' }; } }; });
   await desk.goto(at('desk-isle.html'));
   if (shots) await desk.addStyleTag({ content: `html{background:${scheme === 'dark' ? '#2a2c30' : '#cdd6d8'}!important}` });
-  const base = { items: [], waits: 0, seen: true, card: null, rest: '托管 · 我盯着' }, item = (id, name) => ({ id, name, project: '城市热岛调研' });
+  const base = { items: [], waits: 0, seen: true, card: null, asks: [], rest: '托管 · 我盯着' }, item = (id, name) => ({ id, name, project: '城市热岛调研' });
   await desk.evaluate(v => tell(v), { ...base, held: { items: [item('r2', '热岛成因综述')], card: null } });
   await desk.locator('.isle-held .isle-go').waitFor();
   assert.equal(await desk.locator('#isle-rest').isVisible(), false);
@@ -154,7 +154,7 @@ async function run(browser, scheme) {
   await shot(desk, '8-desk-card', { x: 0, y: 0, width: 560, height: 260 });
   await desk.locator('.isle-opt.rec').click();
   await desk.locator('#isle-ask').waitFor({ state: 'hidden' });
-  assert.deepEqual(await desk.evaluate(() => acts.splice(0)), [['pick', 'k2', 0]]);
+  assert.deepEqual(await desk.evaluate(() => acts.splice(0)), [['pick', 'k2', 0, null]]);
   assert.deepEqual(errors, []);
   await context.close();
 }

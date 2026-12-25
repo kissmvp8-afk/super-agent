@@ -315,9 +315,10 @@ async function main() {
     await page.locator('.rs-ask .tag', { hasText: '实验路线图' }).waitFor({ timeout: 30000 });
     assert.equal(await page.locator('.rs-th').count(), 2);
     // (2026-12-13) no training machine yet: the grey 开跑 says why and offers to add one (3rd CartPole run: it went grey silently)
-    assert.equal(await page.locator('.rs-ask button.primary', { hasText: '开跑' }).isDisabled(), true);
-    assert.match(await page.locator('.rs-ask .rs-why').innerText(), /还没有训练机，加一台才能开跑/);
-    assert.equal(await page.locator('.rs-ask .rs-actions button', { hasText: '加一台训练机' }).count(), 1);
+    const start = page.locator('.rs-foot > .primary');
+    assert.equal(await start.isDisabled(), true);
+    assert.match(await start.innerText(), /加一台训练机就能开跑/);
+    assert.equal(await page.locator('.rr-panel:visible button', { hasText: '加一台训练机' }).count(), 1);
     // 4. A training machine: this computer (the commands run in the floor's own work copy).
     // (2026-12-02) said in the roadmap's box, not a button
     await page.locator('.rs-ask .material-supply textarea').fill('加一台训练机');
@@ -326,8 +327,9 @@ async function main() {
     await page.locator('.rs-machine-form select[name=kind]').selectOption('local');
     await page.locator('.rs-machine-form button[type=submit]').click();
     await page.locator('.rs-machine.on', { hasText: '这台电脑' }).waitFor();
-    assert.equal(await page.locator('.rs-ask .rs-why').count(), 0, 'the reason goes once a machine is picked');
-    await page.locator('.rs-auto input[type="number"]').fill('1');
+    assert.equal(await start.innerText(), '开跑', 'the reason goes once a machine is picked');
+    await page.locator('.rr-stop[data-stop=loop]').click();
+    await page.locator('.rr-beads input').fill('1');
     await shot('2-路线图.png');
     await page.locator('.rs-ask button.primary', { hasText: '开跑' }).click();
     // 5. Baseline, then one round by itself; then it asks which way to go next (only one automatic round was allowed).
@@ -439,6 +441,7 @@ async function main() {
     await doc.getByRole('button', { name: '返回项目' }).click();
     await submitOn('research', '按调研结论设计复核实验');
     await page.locator('.rs-ask .tag', { hasText: '实验路线图' }).waitFor();
+    await page.locator('.rr-stop[data-stop=base]').click();
     await page.locator('.rs-ask').getByText('接口 · AI 定的，等你确认').waitFor();
     assert.ok(fs.readFileSync(log, 'utf8').includes('read survey handoff'));
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
@@ -478,6 +481,7 @@ async function main() {
     await pickFloor('research');
     await page.locator('.message button').first().click();
     await page.locator('.rs-ask .tag',{hasText:'实验路线图'}).waitFor();
+    await page.locator('.rr-ground').click();
     await page.locator('.rs-machine',{hasText:'这台电脑'}).click();
     await page.locator('.rs-ask button.primary',{hasText:'开跑'}).click();
     const paper=await waitState(id=>window.superAgent.floorDocument(id),topic[2].seed,v=>v.status==='done',90000);

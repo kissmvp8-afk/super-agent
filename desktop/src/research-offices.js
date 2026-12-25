@@ -7,6 +7,7 @@ const { convene, pending, canSubstitute } = require('./planning-review');
 const providers = require('./providers');
 const { saysStopped, STILL_STOPPED } = require('./provider-relay');
 const { GO_ON } = require('./stop-words');
+const { usable } = require('./answer-repair');
 const { words } = room;
 const { modelFor } = providers;
 
@@ -339,9 +340,11 @@ class ResearchOffices {
       const paused = saysStopped(out.text);   // told once more that the person went on; another AI would read the same words the same way
       size = null;
       const again = await ask([...new Set([...exclude, ...down, ...(paused ? [] : [out.job.provider])])], paused ? '\n\n' + GO_ON : '\n上一位的回答没法用（' + why + '）。请严格按上面要求的格式，只交回结果。');
-      try {
-        check(again.text);
+      try {   // the last answer there is: what is wrong in it is put right by the one who wrote it, before the person hears of it
+        again.text = (await usable(again.text, check, async words => (await this.runJob(again.job, words, folder, request, purpose, signal, step)).text,
+          { signal, task: prompt })).text;
       } catch (e2) {
+        if (e2?.aborted || signal?.aborted) throw e2;
         if (paused && saysStopped(again.text)) throw Object.assign(Error(STILL_STOPPED), { unusableAnswer: true });
         throw Object.assign(Error(unusableWords([out.job.provider, again.job.provider], purpose, room.words(e2.message).slice(0, 80))), { unusableAnswer: true });
       }
