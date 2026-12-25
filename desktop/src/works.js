@@ -347,7 +347,7 @@ const ms = t => { const n = Number(t) || 0; return Math.round(n < 1e11 ? n * 100
 const firstLine = goal => String(goal || '').split(/\r?\n/).map(l => l.trim()).find(Boolean)?.slice(0, 80) || '未命名';
 function surveyText(title, d) {
   return '# ' + title + '\n\n## 选了「' + d.chosen + '」\n\n' + (d.reason || '')
-    + (d.unverified?.length ? '\n\n## 待核实\n\n补查过，没拿到原文，先别当结论用。\n\n' + d.unverified.map(p => '- ' + p).join('\n') : '') + (d.discarded || []).map(o => '\n\n## 没选「' + o.title + '」\n\n' + o.tradeoff).join('')
+    + (d.unverified?.length ? '\n\n## 待核实\n\n没拿到原文，先别当结论用。\n\n' + d.unverified.map(p => '- ' + p).join('\n') : '') + (d.discarded || []).map(o => '\n\n## 没选「' + o.title + '」\n\n' + o.tradeoff).join('')
     + (d.checks?.length ? '\n\n## 核对依据\n\n' + d.checks.map(c => '- ' + c.option + '：' + c.reason + '（' + c.source + '）').join('\n') : '');
 }
 

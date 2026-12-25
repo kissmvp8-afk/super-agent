@@ -15,7 +15,7 @@ function proposalSummary({ goal, notes, thresholds, conclusion, options, verdict
 const NO_GAP = /^(?:无|没有|暂无|无缺口|没有缺口|资料充足|none|n\/a|null)[。.!]?$/i;
 
 function evidenceGap(report, prose) {
-  const gap = words(report?.evidenceGap);
+  const gap = words(Array.isArray(report?.evidenceGap) ? report.evidenceGap.filter(g => words(g)).join('；') : report?.evidenceGap);
   if (gap && !NO_GAP.test(gap)) return gap;
   // A model can write evidenceGap "无" and still say in its notes that missing evidence decides the direction; that sentence wins.
   // Only sentences that name both the missing evidence and the decision it blocks count, so ordinary caveats are not caught.
@@ -66,19 +66,25 @@ function quoted(record, raw) {
   return fq.length >= 8 && fold(record.text).text.includes(fq);
 }
 
-// One row per option, null where the reviewer's quote is not in the source.
-function checkedRows(draft, review, records) {
+// Rows of an earlier review whose option has not changed a word since and whose quote is still in what was read this time.
+function keptRows(draft, records, rows) {
+  return (Array.isArray(rows) ? rows : []).flatMap(({ tradeoff, ...row }) =>
+    draft.options.some(o => o.title === row.option && o.tradeoff === tradeoff) && quoted(records.find(r => r.source === row.source), row.quote) ? [row] : []);
+}
+
+// One row per option, null where the reviewer's quote is not in the source. kept: rows from keptRows, for options not looked at again.
+function checkedRows(draft, review, records, kept = []) {
   return draft.options.map(({ title }) => {
     const row = Array.isArray(review.checks) && review.checks.find(c => c?.option === title);
     const record = row && records.find(r => r.id === row.source);
-    if (!quoted(record, row?.quote) || !words(row.reason)) return null;
+    if (!quoted(record, row?.quote) || !words(row.reason)) return (!row && kept.find(k => k.option === title)) || null;
     const quote = clean(row.quote);
     const term = words(row.term) || title;
     return { option: title, source: record.source, quote, reason: words(row.reason), ...(quote.includes(term) ? { term } : {}) };
   });
 }
-function surveyChecks(draft, review, records) {
-  const checks = checkedRows(draft, review, records);
+function surveyChecks(draft, review, records, kept = []) {
+  const checks = checkedRows(draft, review, records, kept);
   return checks.every(Boolean) ? checks : null;
 }
 
@@ -130,4 +136,4 @@ function decisions(raw, receipts) {
   });
 }
 
-module.exports = { linkIn, sourceKey, proposalSummary, evidenceGap, ownNote, surveySources, checkedRows, surveyChecks, comparisonGap, ticketEvidence, paperClaim, unsupportedClaims, decisions };
+module.exports = { linkIn, sourceKey, proposalSummary, evidenceGap, ownNote, surveySources, checkedRows, keptRows, surveyChecks, comparisonGap, ticketEvidence, paperClaim, unsupportedClaims, decisions };

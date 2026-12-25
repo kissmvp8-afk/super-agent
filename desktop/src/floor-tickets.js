@@ -262,7 +262,7 @@ class FloorTickets {
     // The floor looking a point up for itself: its own lead only writes the search, there is nothing to accept or decline.
     const self = t.from === to.id && t.kind === 'literature';
     const prompt =
-      (self ? '这不是别层递来的单子，而是本层自己要补查的文献：你是本层拍板方，status 一律写 accept，只需写好检索词和查证步骤。' : '') +
+      (self ? '这不是别层递来的单子，而是本层自己要补查的文献：你是本层拍板方，status 一律写 accept，只需写好检索词和查证步骤。问题里列了几处缺口时，在 JSON 里多给一个 searches，每处缺口一组英文检索词（最多 4 组，按问题里的顺序），软件会逐处查。' : '') +
       '你是收单层的拍板方。需要的实验写清配置、步数、评测和精度；文献优先复用已有原文，否则给出两组不同的英文学术检索词（文献库基本只认英文；第二组换同义词或上位主题，放宽范围），由执行员先自己去各文献库检索，不要让用户提供文献。limit 是最多读几篇，minimum 是为回答问题至少需要的独立来源数。用户指定篇数时照办，没有指定时按证据需要决定，单篇直接对照也可以。已有合法资料也可用 [[项目或笔记库内的相对文献路径]]。执行员只做列出的步骤。用 JSON {"status":"accept|decline|unsure","reason":"理由","steps":["具体动作"],"room":"使用哪间研究办公室的已批准命令和协议，无法复用时留空","sources":["公开链接"],"search":"首选检索词","alternative":"换个角度的检索词","limit":6,"minimum":1,"paid":false,"answer":"已有记录能回答时直接写结果，否则留空"}。' +
       '文献单已给出研究对象或使用场景、但未指定数据集名称、论文标题或 DOI 时，先搜索符合条件的公开候选并核对来源，不能仅因没有名称就停下。若明确只核对指定的一份资料，保留它的名称或链接，不能拿其他资料替代。' +
       '下面 offices 是收单层每间办公室的目标、已确认的训练/评估命令、协议（含种子）和已跑出的实测记录，按这些资料选办公室和命令，不要因为只看到 ID 就停下。如果已有记录已经能回答这张单，在 answer 里直接写出结果（注明办公室、轮次、指标和数值，数值只能照抄记录），steps 写「引用已有实测记录」。真缺资料时才 unsure，并在 reason 里写清缺哪一项。现有交接和申请：' +
@@ -348,6 +348,7 @@ class FloorTickets {
           steps: v.steps.map((s) => ({ text: words(s), done: false })),
           sources, ...(unresolved.length ? { unresolved } : {}),
           search: words(v.search), alternative: words(v.alternative),
+          ...(self && Array.isArray(v.searches) && v.searches.filter(q => words(q)).length > 1 ? { searches: v.searches.map(q => words(q, 200)).filter(Boolean).slice(0, 4) } : {}),
           limit: Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10 ? v.limit : undefined,
           ...(Number.isInteger(v.minimum) && v.minimum >= 1 && v.minimum <= v.limit ? { minimum: v.minimum } : {}),
         };

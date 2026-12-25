@@ -68,7 +68,7 @@ test('an AI that keeps asking for material: the draft is used, the reviewer retu
   const s = await x.run();
   assert.equal(s.status, 'done', s.error);
   assert.deepEqual(x.calls.map(c => c.step), ['draft', 'draft', 'review', 'draft', 'review']);
-  assert.ok(s.draft.unverified.includes('湿地面的直接对照'));
+  assert.ok(s.draft.unverified.includes('湿地面的直接对照（补查满 2 轮，这一处没再查）'));
 });
 
 test('a real objection still holds the report back', async t => {

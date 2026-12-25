@@ -299,6 +299,8 @@ async function wideSearch(query, limit, fetcher, indexes, searched, seeds = [], 
   return fp.rank(fp.merge([...held, ...groups]), now.getFullYear()).filter(p => !p.retracted).flatMap(wideRecord);
 }
 const { fold } = require('./paper-sources');
+// 几篇论文同时读（2026-12-25，用户「改」）: as many as the 调研层's own reading (field-papers.js PARALLEL).
+const READ_TOGETHER = 3;
 async function perform({
   folder,
   t,
@@ -328,7 +330,8 @@ async function perform({
     problems.push(words(error.message));
     retryable ||= error.retryable === true || /timeout|超时|ECONN|ENET|EAI_AGAIN|暂时不可用|暂时未能访问|fetch failed/i.test([error.code,error.message].join(' '));
   }
-  async function extract(record) {
+  // Papers are read side by side: an excerpt goes where its paper stood in the list, not where it happened to finish.
+  async function extract(record, add) {
     let s, doc, abstractOnly = false;
     try {
       if (offline && !record.local) throw missing('离线时无法下载新文献，已保留读到的资料', true);
@@ -348,6 +351,7 @@ async function perform({
     if (!original) { problems.push('未能从开放原文取得内容'); return; }
     const fingerprint = createHash('sha256').update(original.replace(/\s+/g, ' ')).digest('hex');
     if (fingerprints.has(fingerprint)) return;
+    fingerprints.add(fingerprint);   // taken at once: the same text under another link is not read beside it
     let fullText = null;
     if (Buffer.isBuffer(doc.body)) {
       const root = vault || folder,
@@ -398,16 +402,17 @@ async function perform({
     };
     const ask = (job) => offices.call(job, prompt, folder, t.source, '整理开放文献', undefined, 'draft');
     const others = (skip) => { try { return typeof offices.job === 'function' ? offices.job('runner', skip) : null; } catch { return null; } };
-    let v, author = t.runner;
+    const runner = t.runner;
+    let v, author = runner;
     try {
-      v = excerpt(await ask(t.runner));
+      v = excerpt(await ask(runner));
     } catch (error) {
       // The 执行员 could not run, or handed back no usable excerpt: the next fast, cheap one reads the same text once
       // (2026-12-01 simulation: one failed run declined the whole literature order and sent it back unread).
       if (error?.aborted) throw error;
-      const next = others([t.runner?.provider].filter(Boolean));
+      const next = others([runner?.provider].filter(Boolean));
       let last = error;
-      if (next && next.provider !== t.runner?.provider) {
+      if (next && next.provider !== runner?.provider) {
         try { v = excerpt(await ask(next)); t.runner = author = next; last = null; } catch (again) { last = again; }
       }
       if (last) {
@@ -440,8 +445,7 @@ async function perform({
       }
       return { unchecked: true };
     })();
-    fingerprints.add(fingerprint);
-    notes.push({
+    add({
       fingerprint,
       ...(fullText ? { fullText } : {}),
       title: s.title || words(v.title),
@@ -494,28 +498,46 @@ async function perform({
     }
     persist();
   }
-  async function take(records, limit) {
-    for (const record of records) {
-      if (limit && notes.length >= limit) break;
-      const key = sourceKey(record.url);
-      const attempt = JSON.stringify([key, record.download || null]);
-      if (seen.has(key) || tried.has(attempt)) continue;
-      tried.add(attempt);
-      const count = notes.length;
-      await extract(record);
-      if (notes.length > count) seen.add(key);
+  // Never more under way than there is room for (limit), so reading side by side costs no extra excerpt. A service that cannot run
+  // ends the order as before, after the papers already under way are kept; goOn: each one's failure is only noted (named sources).
+  async function take(records, limit, { goOn = false } = {}) {
+    const queue = records.map((record, at) => ({ record, at, key: sourceKey(record.url) }));
+    const from = notes.length, places = [], running = new Map();
+    let stopped = null;
+    for (;;) {
+      while (!stopped && running.size < READ_TOGETHER && !(limit && notes.length + running.size >= limit)) {
+        const free = queue.findIndex(q => !running.has(q.key));   // another copy of a paper under way waits for how that one ends
+        if (free < 0) break;
+        const [{ record, at, key }] = queue.splice(free, 1);
+        const attempt = JSON.stringify([key, record.download || null]);
+        if (seen.has(key) || tried.has(attempt)) continue;
+        tried.add(attempt);
+        const add = note => {
+          const later = places.findIndex(p => p > at), i = later < 0 ? places.length : later;
+          places.splice(i, 0, at);
+          notes.splice(from + i, 0, note);
+          seen.add(key);
+        };
+        running.set(key, extract(record, add).catch(error => { if (goOn) failed(error); else stopped ??= { error }; }).finally(() => running.delete(key)));
+      }
+      if (!running.size) break;
+      await Promise.race(running.values());
     }
+    if (stopped) throw stopped.error;
   }
   const required = requiredSources(order, t);
   const named = [...new Set([...(order.sources || []), ...(order.unresolved || [])])];
   // Old saved orders may contain a link that can no longer be opened. Keep it outstanding.
   const pending = () => named.filter(label => !notes.some(p => [p.link, p.requested].filter(Boolean).some(x => sourceKey(x) === sourceKey(label))));
-  const limit = Math.min(10, Number.isInteger(order.limit) && order.limit > 0 ? order.limit : required || 1);
-  for (const label of pending()) {
-    try { await take([{ ...openSource(label), requested: label }], limit); }
-    catch (error) { failed(error); }
-  }
-  const queries = [...new Set([order.search, order.alternative || (order.search || '').replace(/\s+AND\s+.+$/i, '').replace(/^(\w+(?:[ -]+\w+){2,})\s+\w+$/, '$1')].filter(Boolean))];
+  // searches: one per gap when a single lookup asks for several (floor-tickets.js); each gets its share of the papers
+  const gaps = [...new Set((order.searches || []).filter(Boolean))];
+  const limit = Math.min(10, Math.max(gaps.length, Number.isInteger(order.limit) && order.limit > 0 ? order.limit : required || 1));
+  await take(pending().flatMap(label => {
+    try { return [{ ...openSource(label), requested: label }]; }
+    catch (error) { failed(error); return []; }
+  }), limit, { goOn: true });
+  const share = i => (gaps.length > 1 && !pending().length ? Math.ceil(limit * (i + 1) / gaps.length) : limit);
+  const queries = gaps.length > 1 ? gaps : [...new Set([order.search, order.alternative || (order.search || '').replace(/\s+AND\s+.+$/i, '').replace(/^(\w+(?:[ -]+\w+){2,})\s+\w+$/, '$1')].filter(Boolean))];
   const enough = () => !pending().length && notes.length >= (named.length ? required : limit);
   // A different paper cannot discharge a named obligation. Match catalogue identifiers or a full title.
   const forNamed = (records) => {
@@ -528,24 +550,25 @@ async function perform({
     });
   };
   const searched = new Set();
-  for (const query of queries) {
+  for (const [i, query] of queries.entries()) {
     if (enough() || offline) break;
     for (const catalogue of lookup ? [lookup] : catalogues(query)) {
-      if (enough()) break;
+      if (enough() || (gaps.length > 1 && notes.length >= share(i))) break;
       let records;
       try { records = await catalogue(query, limit, fetcher); }
       catch (error) { failed(error); continue; }
       if (!lookup) searched.add({ searchArxiv: 'arXiv', searchPMC: 'Europe PMC', searchOpenAlex: 'OpenAlex', searchOpenReview: 'OpenReview' }[catalogue.name] || '开放文献库');
-      await take(forNamed(records), limit);
+      await take(forNamed(records), share(i));
     }
   }
   const indexes = wide !== undefined ? wide : lookup ? null : wideIndexes();
-  for (const query of indexes && Object.keys(indexes).length ? queries : []) {
+  for (const [i, query] of (indexes && Object.keys(indexes).length ? queries : []).entries()) {
     if (enough() || offline) break;
+    if (gaps.length > 1 && notes.length >= share(i)) continue;
     let records;
     try { records = await wideSearch(query, limit, fetcher, indexes, searched, seeds); }
     catch (error) { failed(error); continue; }
-    await take(forNamed(records), limit);
+    await take(forNamed(records), share(i));
   }
   // what was searched, so the person sees the floor looked for itself before asking
   const searchedNote = queries.length ? '已用「' + queries.join('」「') + '」在' + ([...searched].slice(0, 8).join('、') + (searched.size > 8 ? ' 等 ' + searched.size + ' 个库' : '') || '文献库') + '检索。' : '';

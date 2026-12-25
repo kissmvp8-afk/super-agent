@@ -45,7 +45,7 @@ const surveySize = s => (s.template === 'survey' && s.simple === true && !s.draf
 function handoff(template, data) {
   const comparison = (data.checks || []).map(c => c.option + '：' + c.reason + '（' + c.source + '：「' + c.quote + '」）');
   const body = (template === 'writing' ? data.title + '\n\n' + data.document : '推荐「' + data.chosen + '」。' + data.reason + '\n'
-    + (data.unverified?.length ? '待核实（补查过，没拿到原文，先别当结论用）：' + data.unverified.join('；') + '\n' : '')
+    + (data.unverified?.length ? '待核实（没拿到原文，先别当结论用）：' + data.unverified.join('；') + '\n' : '')
     + data.discarded.map(o => '暂不选「' + o.title + '」：' + o.tradeoff).join('\n')) + (comparison.length ? '\n核对依据：\n' + comparison.join('\n') : '');
   const sources = (data.sources.length ? '\n出处：' + data.sources.join('、') : '')
     + (data.ownNotes?.length ? '\n另参考项目笔记（待验证，不算出处）：' + data.ownNotes.join('、') : '');
@@ -90,15 +90,44 @@ function takeAngle(s) {
   s.goal = s.field.suggestion + '（原题：' + s.askedGoal.replace(/\s+/g, ' ').trim().slice(0, 200) + '）';
   return true;
 }
-// 补不到的证据标「待核实」继续（2026-12-24，用户选定）: the lookup was already made, or six were. The point is kept on the document,
+// 补查最多两轮（2026-12-25，用户「改」；原来六轮，一次实机的比较和复核用了 97 分钟）: each round asks for everything missing at once.
+const LOOKUPS = 2;
+// 补不到的证据标「待核实」继续（2026-12-24，用户选定）: the lookup was already made, or both rounds were. The point is kept on the document,
 // told to the AIs and printed in the report; stopping here helped nobody, a retry met the same history and stopped again.
-function openPoint(s, text, kind = 'gap') {
-  const point = String(text).replace(/\s+/g, ' ').trim().replace(/[。.；;]+$/, '').slice(0, 200);
+// cut: the rounds ran out before this one was looked for; the report says so instead of 查过没有. One question may hold several gaps.
+function openPoint(s, text, kind = 'gap', cut = false) {
   const list = (s.unverified ??= []);
-  if (point && !list.some(p => p.text === point) && list.length < 12) list.push({ text: point, kind });
+  for (const part of kind === 'gap' ? String(text).split(/[；;\n]+/) : [String(text)]) {
+    const point = part.replace(/\s+/g, ' ').trim().replace(/[。.；;]+$/, '').slice(0, 200);
+    if (point && !list.some(p => p.text === point) && list.length < 12) list.push({ text: point, kind, ...(cut ? { cut: true } : {}) });
+  }
 }
-const openNote = s => (s.unverified?.length ? '\n下面几处已经补查过，没有拿到原文，按「待核实」处理：' + s.unverified.map(p => '「' + p.text + '」').join('、')
-  + '。不要再索要这些材料，evidenceGap 留空；报告里照实写明待核实，不把它们写成已证实。只因为这几处缺原文，不算不通过。' : '');
+const pointText = p => p.text + (p.cut && p.kind === 'gap' ? '（补查满 ' + LOOKUPS + ' 轮，这一处没再查）' : '');
+const lookupsNote = s => {
+  const left = LOOKUPS - (s.surveySearchHistory?.length || 0) - (s.surveySearch?.used ? 1 : 0);
+  return left > 0 ? '\n补查一共 ' + LOOKUPS + ' 轮，还剩 ' + left + ' 轮：确实缺关键依据时，把缺的几处一次写全在 evidenceGap 里，用「；」隔开，最影响结论的写在前面。'
+    : '\n补查已经用完，不会再查。仍然缺的照样写进 evidenceGap，软件会把它标成「待核实」；其余照现有材料做完。';
+};
+// 只重写受影响的部分（2026-12-25，用户「改」）: what came back from a lookup or a review touches one or two options, so the writer hands
+// back only those and the rest stays word for word. An answer with full `options` is still a whole new comparison.
+function revised(base, answer) {
+  if (!base || (Array.isArray(answer?.options) && answer.options.length)) return answer;
+  if (!['changed', 'dropped', 'chosen', 'reason', 'sources', 'evidenceGap'].some(k => answer?.[k]?.length)) return answer;
+  const changed = new Map((Array.isArray(answer.changed) ? answer.changed : []).filter(o => typeof o?.title === 'string').map(o => [o.title.trim(), o]));
+  const dropped = Array.isArray(answer.dropped) ? answer.dropped : [];
+  const options = base.options.filter(o => !dropped.includes(o.title)).map(o => ({ title: o.title, tradeoff: changed.get(o.title)?.tradeoff || o.tradeoff }));
+  for (const [title, o] of changed) if (!base.options.some(b => b.title === title)) options.push({ title, tradeoff: o.tradeoff });
+  return { ...answer, options, chosen: answer.chosen || base.chosen, reason: answer.reason || base.reason,
+    sources: Array.isArray(answer.sources) && answer.sources.length ? answer.sources : base.sources };
+}
+const reviseNote = ({ draft, only }) => '\n这次不用整份重写。上一稿：' + JSON.stringify(draft)
+  + '\n只改受上面的意见和新材料影响的方案' + (only.length ? '（点名的是：' + only.map(t => '「' + t + '」').join('、') + '）' : '') + '，别的方案软件会一字不动地留着，不要再写一遍。'
+  + '返回的 JSON 换成 {"changed":[{"title":"方案原名（新加的方案写新名）","tradeoff":"改后的收益与代价"}],"dropped":["要去掉的方案原名，没有就空"],"chosen":"推荐的方案名","reason":"改后的选择理由","sources":["改后全部出处"]}。'
+  + '只有新材料推翻了整个比较，才按前面的格式把 options 全部重写。';
+const baseOf = d => ({ options: d.options.map(o => ({ title: o.title, tradeoff: o.tradeoff })), chosen: d.chosen, reason: d.reason, sources: d.sources });
+const named = (draft, list) => draft.options.map(o => o.title).filter(t => Array.isArray(list) && list.includes(t));
+const openNote = s => (s.unverified?.length ? '\n下面几处没有拿到原文，也不会再查，按「待核实」处理：' + s.unverified.map(p => '「' + p.text + '」').join('、')
+  + '。不要再索要这些材料，evidenceGap 里别再写这几处；报告里照实写明待核实，不把它们写成已证实。只因为这几处缺原文，不算不通过。' : '');
 const agreed = s => (s.askedGoal ? '\n用户已经同意从原题换成现在这个角度，直接按新角度做，不用再征求同意。' : '');
 
 class Documents extends FloorRuns {
@@ -231,6 +260,8 @@ class Documents extends FloorRuns {
       delete s.surveySearch;
       delete s.surveySearchHistory;
       delete s.unverified;
+      delete s.revise;
+      delete s.keptChecks;
       delete s.openRedraft;
       delete s.openReturned;
     }
@@ -470,7 +501,7 @@ class Documents extends FloorRuns {
     if (s.field?.status !== 'asked' && s.field?.status !== 'stopped') throw new Error('这一层现在不需要你决定');
     if (go) {
       s.field.status = 'done'; s.field.answer = 'go';
-      if (takeAngle(s)) s.feedback = '用户同意换角度：' + s.field.suggestion;
+      if (takeAngle(s)) { delete s.revise; delete s.keptChecks; s.feedback = '用户同意换角度：' + s.field.suggestion; }
       s.status = 'running'; s.error = null;
       this.save(s);
       this.resume(id);
@@ -538,8 +569,9 @@ class Documents extends FloorRuns {
       delete s.surveySearch;
     }
     const asked = s.surveySearchHistory || [];
-    if (asked.length >= 6 || asked.some(q => same(q) === same(question))) {
-      openPoint(s, point, kind);
+    const again = asked.some(q => same(q) === same(question));
+    if (again || asked.length >= LOOKUPS) {
+      openPoint(s, point, kind, !again);
       this.save(s);
       return 'open';
     }
@@ -564,7 +596,7 @@ class Documents extends FloorRuns {
     }
     s.surveySearch.used = true;
     s.feedback = String(s.surveySearch.question).replace(/[。.\s]+$/, '') + '。请根据已经送达的原文重新比较，并引用回单里的出处。已补查：' + JSON.stringify(s.surveySearchHistory || [])
-      + '。可以提出新的关键查证问题；不要换个说法重复索要同一份材料。';
+      + '。问的几处里还有没查到原文的，写进 evidenceGap，不要当成已证实；不要换个说法重复索要同一份材料。';
     this.save(s);
     return true;
   }
@@ -594,17 +626,21 @@ class Documents extends FloorRuns {
           // no sources left on the draft: what it cited could not be read and is already marked 待核实
           if (s.draft.sources.length && (!checked.records.length || checked.missing.length)) {
             const unread = checked.missing.slice(0, 3).join('、');
+            s.revise = { draft: baseOf(s.draft), only: [] };
             const got = await this.supplementSurvey(s, '要判断「' + s.goal.slice(0, 160) + '」，需补可打开的对照依据。'
               + (unread ? '当前未读到：' + unread : '目前只引用了项目自己的笔记'),
               unread ? '没读到原文的出处：' + unread + (checked.missing.length > 3 ? ' 等 ' + checked.missing.length + ' 条' : '') : '只引用了项目自己的笔记，没有可以打开的出处', 'source');
             if (!got) return;
             if (got !== 'open') continue;
+            delete s.revise;
           }
           records = checked.records;
           s.draft.sources = records.map(r => r.source);
           // kept apart from the sources: a retried review no longer finds them there
           if (checked.notes.length) s.draft.ownNotes = checked.notes;
         }
+        // what an earlier review already held against the original and nobody has touched since: not checked a second time
+        const kept = survey && s.step === 'review' ? evidence.keptRows(s.draft, records, s.keptChecks) : [];
         const { maker, checker, model, checkerModel } = this.who(s.author,s.template,s.step,surveySize(s));
         let provider = s.step === 'draft' ? maker : checker;
         const stepModel = s.step === 'draft' ? model : checkerModel;
@@ -617,12 +653,16 @@ class Documents extends FloorRuns {
           ? (this.experienceFor(s.folder, s.goal, s.paper ? 'paper' : 'review') || '')
           : '';
         const prompt = (survey ? require('./research-guidance').METHODS + '\n' : '') + templates.say(t, s.step, { goal: s.goal + agreed(s), stairs: this.context(s.folder, id),
-          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + (/用户补充：/.test(s.feedback) ? goOnNote(s.feedback) : '') + (survey ? openNote(s) : '') + extraNotes + this.manager.context(s.folder, id)
+          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + (/用户补充：/.test(s.feedback) ? goOnNote(s.feedback) : '') + (survey ? lookupsNote(s) + openNote(s) : '') + extraNotes + this.manager.context(s.folder, id)
           + (records.length ? '\n实际读到的原文，按 S 编号核对：' + JSON.stringify(records) : '')
           + (s.step === 'review' && s.draft?.ownNotes?.length ? '\n稿子还引用了项目自己的笔记：' + JSON.stringify(s.draft.ownNotes)
             + '。它们是软件整理的，不是论文，没有原文可找：不要因此退回或填 evidenceGap，只靠它们支撑的说法按「待验证」看待。' : '')
           + (s.step === 'review' && s.reviewRedo ? '\n上一次复核没有做完：' + s.reviewRedo + '。这次请补全再给结论。' : '')
+          + (kept.length ? '\n这几个方案上一轮已经对着原文核对过，之后一个字没改：' + JSON.stringify(kept) + '。不用重新核对，checks 里可以不写；'
+            + (kept.length < s.draft.options.length ? '只核对改过的：' + s.draft.options.filter(o => !kept.some(k => k.option === o.title)).map(o => '「' + o.title + '」').join('、') + '，' : '')
+            + '再看整体推荐是否仍然成立。' : '')
           + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) + exp : '')
+          + (survey && s.step === 'draft' && s.revise ? reviseNote(s.revise) : '')
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
         const exclude = s.step === 'review' ? [s.author] : [];
         let usedModel;
@@ -649,14 +689,29 @@ class Documents extends FloorRuns {
         const report = splitReport(result.tail || result.output || '');
         const match = report.clean.match(/<<<DOCUMENT_JSON\s*([\s\S]+?)\s*DOCUMENT_JSON>>>/);
         if (!match) throw new Error('没有收到完整报告，可从这一步重试');
-        const parsed = JSON.parse(match[1]);
+        const answer = JSON.parse(match[1]);
+        const parsed = survey && s.step === 'draft' ? revised(s.revise?.draft, answer) : answer;
+        const packed = d => packageOf(s.template, d, { unsourced: survey && s.unverified?.length > 0 });
+        if (survey && s.step === 'draft' && s.revise && parsed !== answer) {
+          // a change that does not fit the comparison (a pick that is no option any more): written whole, once
+          try { packed({ ...parsed, sources: parsed.sources?.length ? parsed.sources : ['-'] }); } catch { delete s.revise; this.save(s); continue; }
+        }
         for(const ticket of (parsed.tickets || []).slice(0,3)) {
           try { await this.manager.ticket?.(s.folder,id,ticket); } catch { /* bonus ticket failure must not discard a draft */ }
         }
         // With points already marked 待核实 the prose is expected to name them; only a gap put in evidenceGap is a new one.
-        const gap = survey && (evidence.evidenceGap(parsed, s.unverified?.length ? '' : parsed.note || parsed.reason) ||
+        const gap = survey && (evidence.evidenceGap(answer, s.unverified?.length ? '' : answer.note || answer.reason) ||
           (parsed.pass === false && /(?:缺少|缺乏|尚无|还缺).*(?:原文|资料|文献|对照|证据)/.test(parsed.note) && parsed.note));
+        if (survey && s.step === 'review') {
+          const touched = parsed.affected;   // left out of what is kept: the reviewer wants these looked at again
+          s.keptChecks = parsed.pass === false && !gap && !touched?.length ? []
+            : evidence.checkedRows(s.draft, parsed, records, kept).flatMap((r, i) => (r && !touched?.includes?.(r.option) ? [{ ...r, tradeoff: s.draft.options[i].tradeoff }] : []));
+        }
         if (survey && (gap || (s.step === 'draft' && (!Array.isArray(parsed.sources) || !parsed.sources.length)))) {
+          if (s.step === 'review') s.revise = { draft: baseOf(s.draft), only: named(s.draft, parsed.affected) };
+          else {
+            try { const d = packageOf(s.template, parsed, { unsourced: true }); s.revise = { draft: baseOf(d), only: named(d, parsed.affected) }; } catch { /* nothing written yet to keep */ }
+          }
           const got = await this.supplementSurvey(s, gap || '为「' + s.goal.slice(0, 200) + '」查清现有方法、可比较的条件和反例', gap || '没有找到可以引用的出处');
           if (!got) return;
           if (got !== 'open') continue;
@@ -674,8 +729,8 @@ class Documents extends FloorRuns {
           }
         }
         if (s.step === 'draft') {
-          s.draft = packageOf(s.template, parsed, { unsourced: survey && s.unverified?.length > 0 });
-          delete s.openRedraft;
+          s.draft = packed(parsed);
+          delete s.openRedraft; delete s.revise;
           if (s.unverified) s.unverified = s.unverified.filter(p => p.kind !== 'source');   // about the sources of the draft before
           s.author = provider; s.authorModel = usedModel || null; s.drafts++; s.step = 'review';
         } else {
@@ -683,9 +738,12 @@ class Documents extends FloorRuns {
           const gate=this.manager.inspect?.(s.folder,id,'document',s.drafts,{sources:s.draft.sources,options:s.draft.options?.length,independent:provider!==s.author,unsourced:survey && s.unverified?.length>0},parsed.expertChecks);
           if (gate) { s.advice=gate.advice; if (gate.problems.length) { parsed.pass=false; parsed.note=gate.problems.join('；'); } }
           if (survey && parsed.pass) {
-            const checks = evidence.surveyChecks(s.draft, parsed, records);
+            const checks = evidence.surveyChecks(s.draft, parsed, records, kept);
             const missingComparison = checks && evidence.comparisonGap(checks);
             if (missingComparison) {
+              const only = s.draft.options.map(o => o.title).filter(title => missingComparison.includes('「' + title + '」'));
+              s.revise = { draft: baseOf(s.draft), only };
+              s.keptChecks = s.keptChecks.filter(r => !only.includes(r.option));
               const got = await this.supplementSurvey(s, missingComparison, missingComparison.replace(/^请补查/, '').split('；')[0]);
               if (!got) return;
               if (got !== 'open') continue;
@@ -699,7 +757,7 @@ class Documents extends FloorRuns {
               this.save(s);
               continue;
             } else if (s.unverified?.length) {
-              const rows = evidence.checkedRows(s.draft, parsed, records);
+              const rows = evidence.checkedRows(s.draft, parsed, records, kept);
               s.draft.checks = rows.filter(Boolean);
               s.draft.options.forEach((o, i) => { if (!rows[i]) openPoint(s, '「' + o.title + '」没有核对到原文'); });
             } else { parsed.pass = false; parsed.note = '复核两次都没能逐个方案核对原句，请起草方把每个方案的出处写得更具体'; }
@@ -715,10 +773,12 @@ class Documents extends FloorRuns {
             if (s.reviewHistory.length > 6) s.reviewHistory = s.reviewHistory.slice(-6);
           }
           s.step = parsed.pass ? 'publish' : 'draft';
+          if (survey && !parsed.pass) s.revise = { draft: baseOf(s.draft), only: named(s.draft, parsed.affected) };
+          else { delete s.revise; delete s.keptChecks; }
           if (parsed.pass && s.reviewHistory?.length && typeof this.onExperience === 'function') {
             Promise.resolve().then(() => this.onExperience(s)).catch(() => {});
           }
-          if (!parsed.pass && s.drafts >= 3) { s.drafts = 0; throw new Error('三稿仍未通过复核：' + s.feedback); }
+          if (!parsed.pass && s.drafts >= 3) { s.drafts = 0; delete s.revise; delete s.keptChecks; throw new Error('三稿仍未通过复核：' + s.feedback); }
         }
         if (parsed.expertCandidate) this.manager.suggest?.(s.folder, id, parsed.expertCandidate);
         this.save(s);
@@ -726,7 +786,7 @@ class Documents extends FloorRuns {
       }
       if(this.manager.waitingTickets?.(s.folder,id)){s.waitingForTicket=true;s.status='waiting';this.save(s);return;}
       delete s.waitingForTicket;
-      if (survey && s.unverified?.length) s.draft.unverified = s.unverified.map(p => p.text);
+      if (survey && s.unverified?.length) s.draft.unverified = s.unverified.map(pointText);
       s.handoff = handoff(s.template, s.draft);
       await this.publish(s);
       s.status = 'done'; s.doneAt = Date.now(); this.save(s);
@@ -738,4 +798,4 @@ class Documents extends FloorRuns {
   }
 }
 
-module.exports = { Documents, isDocument, packageOf, handoff, surveySize };
+module.exports = { Documents, isDocument, packageOf, handoff, surveySize, LOOKUPS };
