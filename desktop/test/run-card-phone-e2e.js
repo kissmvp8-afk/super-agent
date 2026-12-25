@@ -133,6 +133,27 @@ async function main() {
       await report.last().getByRole('button', { name: '停下' }).tap();
       for (let i = 0; i < 40 && !log.length; i++) await page.waitForTimeout(50);
       assert.deepEqual(log.shift(), ['stop', 's2', PAPER]);
+      // (2026-12-25) many at once: only the ones in sight move; what comes in for the others is there when you get to them
+      await page.evaluate(() => {
+        const box = document.createElement('div'); box.id = 'many'; box.style.cssText = 'position:fixed;inset:0;overflow:auto;z-index:99;background:#fff'; document.body.append(box);
+        window._many = (n, text, state = 'run', isFolded = false) => window.RunCard.show('many' + n, { request: 'many' + n, title: '调研', question: '第 ' + n + ' 件', state, startedAt: Date.now(), ...(state === 'done' ? { endedAt: Date.now() } : {}), sources: 1,
+          lanes: [{ id: 'a', title: '读论文', state: state === 'done' ? 'done' : 'busy', startedAt: Date.now(), steps: [{ id: 's', icon: 'read', text, state: 'now' }] }] }, { isFolded });
+        for (let n = 0; n < 8; n++) box.append(window._many(n, '旧的'));
+      });
+      const nth = n => page.locator('#many .rn-card').nth(n), moving = n => nth(n).evaluate(c => c.querySelector('.rn-step').checkVisibility({ contentVisibilityAuto: true }) && c.getAnimations({ subtree: true }).filter(a => a.effect.getComputedTiming().iterations === Infinity).length || 0);
+      await page.locator('#many .rn-card.is-away').last().waitFor({ state: 'attached' });
+      assert.ok(await moving(0) > 0); assert.equal(await moving(7), 0, 'out of sight it stands still');
+      const tall = () => page.locator('#many').evaluate(b => b.scrollHeight), before = await tall();
+      await page.evaluate(() => { for (let n = 0; n < 8; n++) window._many(n, '新的'); });
+      assert.equal(await nth(0).locator('.rn-step .rn-tx').textContent(), '新的'); assert.equal(await nth(7).locator('.rn-step .rn-tx').textContent(), '旧的', 'not drawn while nobody sees it');
+      await nth(7).evaluate(c => c.scrollIntoView());
+      await page.waitForFunction(() => document.querySelectorAll('#many .rn-card')[7].querySelector('.rn-step .rn-tx').textContent === '新的');
+      assert.ok(await moving(7) > 0); assert.equal(await moving(0), 0);
+      assert.equal(await tall(), before, 'the room does not change its height under you');
+      await page.evaluate(() => window._many(0, '完了', 'done'));
+      assert.equal(await nth(0).getAttribute('data-state'), 'done', 'how it ended is never late');
+      await page.evaluate(() => window._many(7, '新的', 'run', true)); assert.equal(await moving(7), 0, 'folded: still');
+      await page.evaluate(() => document.getElementById('many').remove());
       assert.deepEqual(errors, []);
       await page.context().close();
     }

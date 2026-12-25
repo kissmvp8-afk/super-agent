@@ -81,9 +81,19 @@
   const LATER = () => pic('<svg viewBox="0 0 16 16" class="rn-spin rn-later-ring" aria-hidden="true"><circle cx="8" cy="8" r="6"/></svg>');
   const mark = { wait: LATER, busy: SPIN, done: TICK, dropped: REST, failed: () => icon('alert'), ask: () => icon('ask') };
 
+  // 对话里可以同时有好几张在跑的卡（2026-12-25）：滚出视线的和折起来的不动、不走表、来了新进展先记着，快滚到它时一次补上
+  const cardOf = new WeakMap();
+  const eye = typeof IntersectionObserver === 'function' ? new IntersectionObserver(seen => { for (const e of seen) cardOf.get(e.target)?.look(e.isIntersecting); }, { rootMargin: '240px', scrollMargin: '240px' }) : null;
+  // every card is in the same room: whether that is at its end is read once for all that change together, before the first of them does
+  let atEnd = null, following = null;
+  function roomAtEnd(ctx) {
+    if (atEnd === null) { atEnd = Boolean(ctx.near?.()); setTimeout(() => { atEnd = null; }); }
+    return atEnd;
+  }
+
   class Card {
     constructor() {
-      this.el = el('section', 'rn-card');
+      this.el = el('section', 'rn-card'); this.away = false; cardOf.set(this.el, this); requestAnimationFrame(() => eye?.observe(this.el));   // by then it is on the page
       this.lanes = new Map(); this.quiet = true;
       const line = this.line = el('button', 'rn-one'); line.type = 'button';
       line.append(this.slotOf('rn-ic', TICK()), this.lineText = el('span', 'rn-one-text'), icon('go'));
@@ -156,10 +166,15 @@
     }
     update(run, ctx) {
       this.ctx = ctx || this.ctx || {}; this.run = run;
+      if (this.lost && this.el.isConnected) { this.lost = false; eye?.unobserve(this.el); eye?.observe(this.el); }
       const stamp = JSON.stringify([run, Boolean(this.ctx.isFolded)]);
       if (stamp === this.stamp) return;
+      const fold = Boolean(this.ctx.isFolded), same = this.el.dataset.state === run.state && this.el.classList.contains('is-folded') === fold;
+      if (same && (this.away || fold)) { this.late = true; if (fold) this.lineText.textContent = oneLine(run); return; }
       this.stamp = stamp;
-      if (this.ctx.near?.()) this.follow();
+      if (this.away || this.late) this.quiet = true;   // nobody saw what came in between: it is simply there
+      this.late = false;
+      if (!this.away && roomAtEnd(this.ctx)) this.follow();
       this.el.dataset.state = run.state; this.el.setAttribute('aria-label', run.title + '：' + run.question);
       this.el.classList.toggle('is-plan', Boolean(run.plain));
       this.title.textContent = run.title; this.sub.textContent = run.sub || ''; this.sub.hidden = !run.sub; this.question.textContent = run.question;
@@ -171,15 +186,29 @@
       this.act.hidden = !over(run) && run.canStop === false; this.more.hidden = !(run.full && run.state === 'done');
       this.nums[1].firstChild.textContent = run.unit || '来源'; this.nums[1].hidden = !Number.isFinite(run.sources); this.nums[2].hidden = !run.tokens;
       this.lineText.textContent = oneLine(run);
-      const fold = Boolean(this.ctx.isFolded); this.el.classList.toggle('is-folded', fold); this.body.inert = fold; this.line.inert = !fold;
-      this.clock();
+      this.el.classList.toggle('is-folded', fold); this.body.inert = fold; this.line.inert = !fold;
+      this.rest();
       this.quiet = false;
     }
+    look(inSight) {
+      if (!this.el.isConnected) { this.lost = true; return; }   // looked at again once it is back on the page
+      if (this.away === !inSight) return;
+      this.away = !inSight;
+      if (inSight && this.late) this.update(this.run); else this.rest();
+    }
+    // the browser leaves a card out of sight alone, once what was opening or folding has ended: it keeps exactly the height it has then
+    nap() {
+      clearTimeout(this.napping); this.sleep(0);
+      if (this.away) this.napping = setTimeout(() => { if (this.away && this.el.isConnected) this.sleep(this.el.offsetHeight); }, 1600);
+    }
+    sleep(height) { this.el.classList.toggle('is-away', Boolean(height)); this.el.style.containIntrinsicBlockSize = height ? height - 2 + 'px' : ''; }
+    rest() { this.el.classList.toggle('is-still', this.away || Boolean(this.ctx.isFolded)); this.nap(); this.clock(); }
     // the room was at its end: it stays there while the new rows open, unless you scroll meanwhile
     follow() {
-      const end = performance.now() + (window.Motion?.ms('slow', 1.6) || 0), here = this.following = {};
-      const off = () => { this.following = null; };
-      const step = now => { if (this.following !== here) return; this.ctx.follow?.(); if (now < end) requestAnimationFrame(step); else window.removeEventListener('wheel', off); };
+      const end = performance.now() + (window.Motion?.ms('slow', 1.6) || 0);
+      if (following) { following.end = end; following.go = () => this.ctx.follow?.(); return; }
+      const here = following = { end, go: () => this.ctx.follow?.() }, off = () => { if (following === here) following = null; };
+      const step = now => { if (following !== here) return; here.go(); if (now < here.end) requestAnimationFrame(step); else { off(); window.removeEventListener('wheel', off); } };
       window.addEventListener('wheel', off, { once: true, passive: true });
       requestAnimationFrame(step);
     }
@@ -299,7 +328,7 @@
       for (const v of this.lanes.values()) { const l = v.data; put(v.time, l.tag || (l.took ? secs(l.took) : '') || (l.startedAt ? secs((l.endedAt || (over(run) ? run.endedAt || l.startedAt : now)) - l.startedAt) : '')); }
     }
     clock() {
-      this.numbers(); const ticking = !over(this.run);
+      this.numbers(); const ticking = !over(this.run) && !this.away && !this.ctx.isFolded;
       if (ticking && !this.timer) this.timer = setInterval(() => { if (!this.el.isConnected) { clearInterval(this.timer); this.timer = null; return; } this.numbers(); }, 1000);
       if (!ticking && this.timer) { clearInterval(this.timer); this.timer = null; }
     }

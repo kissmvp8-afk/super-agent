@@ -157,7 +157,7 @@ async function main() {
     // 4. what you say next folds it to one line; a click opens it, and it stays open
     await page.evaluate(() => window.superAgent.sendCoordinator('知道了'));
     await page.locator('.rn-card.is-folded').waitFor({ timeout: 20000 });
-    assert.match(await page.locator('.rn-one-text').innerText(), /^调研 · \d 路 · .*秒$/);
+    assert.match(await page.locator('.rn-one-text').textContent(), /^调研 · \d 路 · .*秒$/);
     await shot('6-折起', 900);
     await page.locator('.rn-one').click();
     await page.locator('.rn-card:not(.is-folded)').waitFor();
