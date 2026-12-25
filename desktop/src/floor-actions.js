@@ -2238,6 +2238,10 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     return p;
   };
   const requestIds = async folder => (await backend().request('request.list', { folder, all: true })).map(r => r.id);
+  // 数据从哪来、要不要伦理批件 (research-ethics.js), answered on the page or on a card. The judgement goes on by itself.
+  function answerEthics(request, input) {
+    if (research.answerEthics(request, input).redraw) { goAhead(request); research.resume(request); }
+  }
   const guard = fn => async (...args) => { try { return await fn(...args); } catch (error) { throw plain(error); } };
   const id = value => { if (typeof value !== 'string' || !value || value.length > 80) throw new Error('refused'); return value; };
 
@@ -2245,7 +2249,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     const v = research.view(request);
     if (!v) return null;
     const last = v.rounds[v.rounds.length - 1];
-    return { status: v.status, running: v.running, ask: v.ask, rounds: v.rounds.filter(r => r.verdict).length, best: v.best,
+    return { status: v.status, running: v.running, ask: v.ask, rounds: v.rounds.filter(r => r.verdict).length, best: v.best, ethics: v.ethics?.step || null,
       step: last ? last.step : v.roadmap ? null : 'roadmap', passed: Boolean(last && last.passed) };
   }
 
@@ -3061,6 +3065,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   handle('research:view', guard(async request => research.view(req(request))));
   handle('research:figure-image', guard(async (request, id) => research.figureImage(req(request), id)));   // 一张样例图
   handle('research:confirm', guard(async (request, patch) => { goAhead(request); research.confirm(req(request), patch || {}); research.resume(request); return research.view(request); }));
+  handle('research:ethics', guard(async (request, input) => { answerEthics(req(request), input || {}); return research.view(request); }));
   handle('research:start', guard(async request => { goAhead(request); research.goOn(req(request)); return research.view(request); }));
   handle('research:stop', guard(async request => { const st=research.get(req(request)); if(st) { stopSynthesis(st.folder,request); heldWork?.hold(request, { folder: st.folder }); } research.stop(request); return research.view(request); }));
   handle('research:record', guard(async (request, input) => { research.record(req(request), input && typeof input === 'object' ? input : {}); goAhead(request); research.resume(request); return research.view(request); }));
@@ -3312,7 +3317,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
   const seriesOf = id => { const state = research.get(id); return state ? require('./research-report').mainSeries(state) : null; };
-  return { wakeProject, dropLane, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { answerEthics, wakeProject, dropLane, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor, finalSummaries };

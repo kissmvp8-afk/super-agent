@@ -129,6 +129,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   researchPivot: input => ipcRenderer.invoke('research:pivot', input),
   reviewChoice: input => ipcRenderer.invoke('outline:review-choice', input),
   researchConfirm: (request, patch) => ipcRenderer.invoke('research:confirm', String(request), JSON.parse(JSON.stringify(patch || {}))),
+  researchEthics: (request, input) => ipcRenderer.invoke('research:ethics', String(request), JSON.parse(JSON.stringify(input || {}))),   // 数据从哪来、要不要伦理批件
   researchStart: request => ipcRenderer.invoke('research:start', String(request)),
   researchStop: request => ipcRenderer.invoke('research:stop', String(request)),
   researchChoose: (request, pick) => ipcRenderer.invoke('research:choose', String(request), typeof pick === 'number' ? pick | 0

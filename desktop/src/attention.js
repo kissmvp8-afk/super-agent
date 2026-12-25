@@ -159,7 +159,7 @@ function districtView(projects, state) {
       for (const need of needs) {
         // Pairing the extension once unblocks every survey on this computer. Keep one stable notification linked to a waiting room.
         const connection = need.kind === 'gemini-member-connect';
-        const key = connection ? need.kind : [project, room.id, need.kind, need.card ?? need.item ?? need.pivot ?? need.module ?? need.round ?? (need.requests ? need.requests.join('+') : '')].join(':');
+        const key = connection ? need.kind : [project, room.id, need.kind, need.ethics?.step ?? need.card ?? need.item ?? need.pivot ?? need.module ?? need.round ?? (need.requests ? need.requests.join('+') : '')].join(':');
         if (connection && items.some(it => it.id === key)) continue;
         const trouble = troubleFor(room.id, need);
         if (aside.has(room.id) || trouble?.quiet) { held.add(key); continue; }
@@ -177,7 +177,8 @@ function districtView(projects, state) {
           ...(need.go ? { go: need.go } : {}),   // the one button to press there
           ...(need.fork ? { fork: need.fork } : {}),   // the ways the next round can go (isle-live.js)
           ...(need.kind === 'paid' && state.rentOf?.(room.id) ? { rent: state.rentOf(room.id) } : {}),   // this round's price and what it binds to
-          ...(need.kind === 'roadmap' && state.roadOf?.(room.id) ? { road: state.roadOf(room.id) } : {}),
+          ...(need.ethics ? { ethics: need.ethics } : {}),   // asked before the roadmap itself (research-ethics.js)
+          ...(need.kind === 'roadmap' && !need.ethics && state.roadOf?.(room.id) ? { road: state.roadOf(room.id) } : {}),
           ...(need.identity ? { chapter: need.chapter, identity: need.identity, issues: need.issues || [] } : {}),
           // No complete recommendation yet: the only valid answer is to carry on as planned.
           ...(need.continueOnly ? { continueOnly: true } : {}),

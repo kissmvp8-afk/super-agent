@@ -419,7 +419,12 @@
         input.oninput = () => { draft.seedList = input.value; };
         label.append(el('span', '', '预先指定的训练种子'), input); card.append(label);
       }
-      window.ResearchDesign?.compliance(card,draft,rm.compliance,rm.ethicsScreen);
+      const sendEthics = async input => {   // 「改用公开数据集」 draws the roadmap again: what was typed on this one goes with it
+        await act(() => api.researchEthics(request, input));
+        if (error) return;
+        if (input.how === 'public') { draft = null; render(); }
+      };
+      window.ResearchDesign?.compliance(card, draft, rm.compliance, rm.ethicsScreen, { asking: Boolean(v.ethics), reopen: () => sendEthics({ how: 'reopen' }) });
       const go = el('button', 'primary', '路线图没问题，开跑');
       go.type = 'button';
       go.disabled = (!manual && !draft.machine) || busy;
@@ -431,6 +436,13 @@
         ...(draft.seedList ? { seeds: draft.seedList.split(/[,，]/).map(s => s.trim() ? Number(s) : null) } : {}), professional: draft.professional, reproduce:draft.reproduce===true, remoteResume:draft.remoteResume,
         hypothesis: draft.hypothesis, components: String(draft.components || '').split(/[,，、]/),
         ...(draft.protocolId ? { protocol: protocolInput(protocols.find(p => p.id === draft.protocolId), savedFields[draft.protocolId]) } : {}) })));
+      // Asked where 「开跑」 stands; a line at the top leads down to it.
+      if (v.ethics && window.ResearchDesign?.ethics) {
+        const asked = window.ResearchDesign.ethics(card, { view: v.ethics, draft, busy, send: sendEthics });
+        if (error) asked.append(el('p', 'error rs-ethics-error', error));
+        if (v.ethics.step !== 'judging') card.querySelector('.tag').after(button('开跑前有一个问题要你答 ↓', 'link rs-ethics-jump', () => asked.scrollIntoView({ behavior: 'smooth', block: 'center' })));
+        return card;
+      }
       const bar = el('div', 'rs-actions'); bar.append(go);
       // A grey button says why (3rd CartPole run: no training machine set, the button went grey without a word).
       if (!manual && !draft.machine && !busy) {
@@ -443,6 +455,7 @@
       return card;
     }
 
+    const planningNow = () => v.ask?.kind === 'roadmap' && Boolean(v.roadmap);
     function endButton() {
       return button('够了，这一层到这里为止', 'link', () => act(() => api.researchEnd(request)));
     }
@@ -850,7 +863,7 @@
       title.title = title.textContent;
       head.append(button('← 返回项目', 'link', onBack), title, el('span', 'note rs-head-right', v.floorName || '研究层'));
       const line = [head, status()];
-      if (error) line.push(el('div', 'error', error));
+      if (error && !(v.ethics && planningNow())) line.push(el('div', 'error', error));   // said on the question itself (research-design.js ethics)
       if (v.envelopeActive && v.budgetEnvelope) {
         const env = v.budgetEnvelope, bar = el('div', 'note');
         bar.append(

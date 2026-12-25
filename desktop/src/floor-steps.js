@@ -167,8 +167,8 @@ function research(s, running) {
     if (at === 0) steps[at].progressLabel = '起草实验路线图';
     else if (s.roadmap.compliance) {
       try {
-        if (!require('./research-compliance').validateCompliance(s.roadmap.compliance).ok) steps[at].progressLabel = '伦理与合规门禁';
-      } catch { steps[at].progressLabel = '伦理与合规门禁'; } // An incomplete legacy declaration also needs a decision.
+        if (!require('./research-compliance').validateCompliance(s.roadmap.compliance).ok) steps[at].progressLabel = '先说数据来源和伦理批件';
+      } catch { steps[at].progressLabel = '先说数据来源和伦理批件'; } // An incomplete legacy declaration also needs a decision.
     }
     return { title: '实验路线图', steps };
   }

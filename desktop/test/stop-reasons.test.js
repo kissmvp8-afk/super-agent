@@ -92,6 +92,11 @@ test('a roadmap that waits: the approval, every risk of the pre-review, the mach
   const approved = { ...roadmapWaits, roadmap: { compliance: { involvesHuman: true, ethics: { isFormalApproval: true, committee: '校伦理委员会', approvalNumber: 'A1', protocolVersion: '1' } } } };
   assert.doesNotMatch(researchFacts(approved).join('\n'), /伦理这一关/, 'an approval that is there is not asked for');
   assert.doesNotMatch(researchFacts({ ...roadmapWaits, confirmed: true, ask: null }).join('\n'), /风险 1/, 'a confirmed roadmap no longer waits for it');
+  // the ethics questions (research-ethics.js): the one open now, not the one the card was written with
+  const at = ethicsAsk => researchFacts({ ...roadmapWaits, roadmap: { ...roadmapWaits.roadmap, ethicsAsk } }).join('\n'), answer = { text: '我自己收集', at: 1 };
+  assert.match(at({ asked: true }), /现在要用户答的一题：这个课题用的数据从哪来/);
+  assert.match(at({ asked: true, answer }), /已经答了「我自己收集」，AI 正在看/);
+  assert.match(at({ asked: true, answer, verdict: { needs: 'yes', why: '要招募被试' } }), /要招募被试.*「已经有批件」/);
   assert.match(await lab({ reachOf: async () => { throw new Error('坏了'); } }).text('/p'), /伦理/, 'not being able to ask the machine hides nothing else');
 });
 

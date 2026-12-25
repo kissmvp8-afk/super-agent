@@ -63,6 +63,10 @@ function gateFacts(s) {
     out.push('开跑前必须先过伦理这一关，只有用户能定' + (set.length ? '：涉及' + set.join('、') : '') + (rm.ethicsScreen?.why ? '（' + cut(rm.ethicsScreen.why, 240) + '）' : '')
       + '。' + gate.reasons.map(x => cut(x, 160)).join('；'));
   }
+  // the question that is open now (research-ethics.js): the words of the card were written with the roadmap, this one may have moved on since
+  const asking = require('./research-ethics').view(s), asked = rm.ethicsAsk;
+  if (asking) out.push(asked?.answer && !asked.verdict && !asked.decided ? '数据从哪来，用户已经答了「' + cut(asked.answer.text, 120) + '」，AI 正在看要不要伦理批件'
+    : '伦理这一关现在要用户答的一题：' + cut(asking.question, 240) + (asking.options.length ? ' 可选：' + asking.options.map(o => '「' + cut(o.label, 40) + '」').join('') : ''));
   const review = list(s.mockReviews).at(-1), audit = s.designAudit?.mockReview;
   if (review && audit?.status === 'completed') {
     const risks = list(review.fatalRisks);

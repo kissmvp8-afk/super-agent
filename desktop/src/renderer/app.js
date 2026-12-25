@@ -163,7 +163,7 @@
     if (words) showToast({ text: words, tone: 'warn' });   // one of several did not
     return 'done';
   }
-  const CARD_ACTS = new Set(['start', 'apply', 'merge', 'rent', 'road', 'pay', 'limit', 'idea', 'proof', 'fetch', 'say']);   // card-actions.js
+  const CARD_ACTS = new Set(['start', 'apply', 'merge', 'rent', 'road', 'ethics', 'pay', 'limit', 'idea', 'proof', 'fetch', 'say']);   // card-actions.js
   async function decideHome(c, i, reason) {
     const o = c.options[i], a = o?.act, live = district.items.find(x => x.id === c.id);
     if (!a || a.do === 'open') {
@@ -1749,7 +1749,7 @@
         li.append(el('div', 'text', item.text), el('div', 'state', fl.name), planRow); return li;
       }
       if (rs) {   // a research request: how its experiments stand, not an outline
-        const rsLabel = rs.status === 'done' ? '做完了，看实验 ✓' : rs.ask ? '等你：' + (rs.ask.kind === 'roadmap' ? '确认路线图' : rs.ask.kind === 'paid' ? '同意开跑' : rs.ask.kind === 'choose' ? '选下一轮' : '看一下')
+        const rsLabel = rs.status === 'done' ? '做完了，看实验 ✓' : rs.ask ? '等你：' + (rs.ask.kind === 'roadmap' ? (rs.ethics === 'judging' ? '马上问你要不要批件' : rs.ethics ? '说一下数据来源和批件' : '确认路线图') : rs.ask.kind === 'paid' ? '同意开跑' : rs.ask.kind === 'choose' ? '选下一轮' : '看一下')
           : rs.running ? (rs.step === 'run' ? '训练在跑 · 查看' : '在做 · 查看') : rs.rounds ? '做了 ' + rs.rounds + ' 轮 · 查看' : '查看';
         const rb = el('button', (rs.ask ? 'primary small' : 'secondary small') + (rs.status === 'done' ? ' finished' : ''), rsLabel);
         rb.addEventListener('click', () => openOutline(item));

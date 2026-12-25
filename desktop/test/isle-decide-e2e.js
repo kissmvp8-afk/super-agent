@@ -40,6 +40,7 @@ const accept = both(item({ kind: 'accepting', label: '等你验收', module: 1 }
   why: '检查的 AI 看过，觉得都满足了', status: 'waiting', open: true, going: false, chosen: null, reason: null, options: [{ label: '通过', consequence: '这个模块算完成。' }, { label: '不通过，退回重做', consequence: '退回重做。' }] }] });
 const asked = both(item({ kind: 'choice', request: null, label: '热岛强度用哪种算法？', message: 'm1', recommended: 0, why: '审稿人最认这种',
   options: [{ label: '城郊温差法', consequence: '最常用，和别的论文能比', say: 'a' }, { label: '缓冲区法', consequence: '更细，多跑一天', say: 'b' }] }));
+const source = both(item({ kind: 'roadmap', label: '开跑前想问你：数据从哪来', ethics: require('../src/research-ethics').view({ status: 'waiting', roadmap: { compliance: { involvesHuman: true }, ethicsScreen: { at: 5, why: '课题里提到「志愿者」' } } }) }));
 const ask = over => askCard({ id: 'f'.repeat(24), message: '放进项目「城市热岛调研」？', detail: '改 2 个文件，新加 3 个：\n· 地图.html\n· data/气温.csv\n· 说明.md\n原文件会先备份。', buttons: ['先不', '放进项目'], cancelId: 0, defaultId: 1, level: 'ask', ...over }).card;
 const red = ask({ id: 'e'.repeat(24), message: '退回到上一版？现在的改动会被换掉。', detail: '会换掉 4 个文件：\n· 地图.html\n· 图例.js\n· 样式.css\n· 说明.md', buttons: ['先不', '退回上一版'], level: 'red' });
 
@@ -75,6 +76,16 @@ async function run(browser, scheme) {
   await pick('开工，这条做完为止').click();
   await ask1.waitFor({ state: 'hidden' });
   await calls(); await calm(page);
+
+  // where the data comes from, asked before a roadmap (research-ethics.js): one tap answers it
+  await tell(source);
+  await open();
+  await pick('用公开数据集').waitFor();
+  await shot(page, '8-source', TOP);
+  await pick('用公开数据集').click();
+  await ask1.waitFor({ state: 'hidden' });
+  assert.deepEqual((await calls())[0].act, { do: 'ethics', at: 5, pick: 0 });
+  await calm(page);
 
   // sent back with a tapped reason; 返回 brings the options back
   await tell(accept);
