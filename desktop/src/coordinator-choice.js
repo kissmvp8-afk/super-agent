@@ -54,10 +54,19 @@ function pick(messages, text) {
   return null;
 }
 
+// The question still open at the end of the conversation: asked, not answered, and nothing said by the person since.
+function waiting(messages) {
+  for (const m of (messages || []).slice(-LOOKBACK).reverse()) {
+    if (m.role === 'user') return null;
+    if (m.role === 'coordinator' && m.choice) return Number.isInteger(m.choiceAnswered) ? null : m;
+  }
+  return null;
+}
+
 // What the coordinator reads for a plain pick: the question, the option and what it leads to, in the person's voice.
 function words(choice, index) {
   const o = choice.options[index];
   return '关于「' + choice.question + '」，我选「' + o.label + '」' + (o.consequence ? '（' + o.consequence + '）' : '') + '。';
 }
 
-module.exports = { clean, pick, words, defaultSay, MAX_OPTIONS };
+module.exports = { clean, pick, waiting, words, defaultSay, MAX_OPTIONS };

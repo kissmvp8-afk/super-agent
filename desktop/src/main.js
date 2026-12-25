@@ -85,6 +85,7 @@ const { Memory, PreferenceError } = require('./memory');
 const { ProjectStore, ProjectStoreError } = require('./project-store');
 const coordinator = require('./coordinator');
 const coordinatorChoice = require('./coordinator-choice');
+const { rentalQuote, thresholdLines } = require('./research');
 const answerParts = require('./renderer/answer-parts');
 const { role } = require('./roles');
 const requestSplit = require('./request-split');
@@ -539,6 +540,26 @@ function districtInputs() {
     planningNow:[...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]) };
 }
 
+// The same for this computer's own page, with what only its cards can settle: the questions the projects' 总管 asked in the conversation,
+// the price of a paid round and what a waiting roadmap says. Never sent to a page as it is (rentOf and roadOf are functions).
+const ASKED_LATELY_MS = 7 * 24 * 3600 * 1000;
+function questionsNow() {
+  const choices = !projectStore ? [] : settings.projects.flatMap(folder => {
+    const m = coordinatorChoice.waiting(projectStore.get(folder).messages);
+    return m && Date.now() - m.at < ASKED_LATELY_MS ? [{ project: projectId(folder), id: m.id, ...m.choice }] : [];
+  });
+  const lab = request => building?.research?.peek(request) || null;
+  return { ...districtInputs(), choices,
+    rentOf: request => {
+      const s = lab(request), q = s?.machine ? rentalQuote(s, building.research.machineStore.get(s.machine), budget) : null;
+      return q && { words: q.words, version: q.version };
+    },
+    roadOf: request => {
+      const r = lab(request)?.roadmap;
+      return r ? [r.goal, r.thresholds?.length ? '做到算成：\n' + thresholdLines(r.thresholds) : ''].filter(Boolean).join('\n') : null;
+    } };
+}
+
 // The phone reads the project and live activity. Desktop-only settings and usage reports are built when the desktop asks for them.
 function activityState() {
   return { project: projectInfo(), handsOff: settings.handsOff, working: worker ? worker.current() : [], ...districtInputs() };
@@ -608,12 +629,14 @@ function cardPushSoon() {
 // 对话框里的权限请求 (chat-ask.js): every question that needs the person's yes is a card above the chat box, answered only after
 // a real click or key there (input-event below); before the page has mounted the card it is the native dialog, as before.
 const decisionLog = require('./decision-log').create({ file: path.join(app.getPath('userData'), 'decisions.json') });   // 决定账本·项目这一级
-const chatAsk = require('./chat-ask').create({ dialog, getWindow: () => window, send: (c, p) => send(c, p), onChange: () => tellPhone('asks', null),
+const chatAsk = require('./chat-ask').create({ dialog, getWindow: () => window, send: (c, p) => send(c, p), onChange: () => { tellPhone('asks', null); deskIsle?.refresh(); },
+  onDesk: () => Boolean(deskIsle?.showing()),   // the capsule on the desktop asks it there
   onAnswer: (view, index, via) => { const p = projectInfo(); if (p && decisionLog.add(p.folder, view, index, via)) send('floors:changed', { folder: p.folder }); } });
 const askDialog = chatAsk.dialog;
 
 function send(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
+  if (channel === 'ai:notice' || channel === 'share:news') deskIsle?.say(typeof payload === 'string' ? { text: payload } : { text: payload?.words || payload?.text, tone: payload?.tone });   // what became of a tap there is said there too
   if (CARD_PUSH_CHANNELS.has(channel) && !(channel === 'work:event' && payload && payload.kind === 'progress')) { cardPushSoon(); pushward?.soon(); }
   if (channel === 'research:changed' || channel === 'floors:changed') { tellPhone('requests', payload && payload.request); noteFinished(payload); }
   if (channel === 'coordinator:changed') tellPhone('messages', null);   // the project conversation on the phone too
@@ -2616,8 +2639,8 @@ function registerActions() {
   async function attentionSeen(ids) {
     if (!Array.isArray(ids) || ids.length > 500 || ids.some(id => typeof id !== 'string' || id.length > 200)) throw new Error('refused');
     const raw = await phoneActions.listProjects({ allRooms: true });
-    markSeen(ids, districtView(raw, { ...districtInputs(), seen: {} }).ids);
-    return districtView(raw, districtInputs());
+    markSeen(ids, districtView(raw, { ...questionsNow(), seen: {} }).ids);
+    return districtView(raw, questionsNow());
   }
   const phoneActions = {
     attentionSeen,
@@ -2980,6 +3003,54 @@ function registerActions() {
     return { ...page, entries: page.entries.map(m => messages.get(m.id) || m) };
   }
   handle('ideas:card',ideaAction);
+
+  // ---- 卡片点一下就办 (card-actions.js): the options of the cards on the first page and in the capsule, done in the project the card belongs to ----
+  const DELEGATE = '还缺的你按最合适的替我定，定好直接往下走，不用再问我。';
+  require('./card-actions').register({
+    handle, touched: chatAsk.touched, asks: chatAsk.list, say: (words, tone) => send('ai:notice', { words, tone }),
+    changed: request => send('work:event', { kind: 'changed', request }),   // its page may be the one that is open
+    folderFor: id => phoneActions.folderFor(id), owns: (folder, request) => phoneActions.ownsRequest(folder, request),
+    run: {
+      start: async (folder, { request, act }) => { await phoneActions.approveOutline(request, { version: act.version, scope: act.scope }, folder); },
+      answer: async (folder, { request, act, reason }) => { await phoneActions.answer(request, act.card, act.choice, reason, folder); },
+      apply: async (folder, { request }) => {
+        if (github.link(folder)) { await deliverToGitHub(folder, request); return { words: '在 GitHub 上开好合并请求了' }; }
+        const r = await applyWork(request, { folder, id: projectId(folder), name: path.basename(folder) || folder });
+        return r.applied ? { words: '放进「' + (path.basename(folder) || folder) + '」了，' + r.files.length + ' 个文件' } : {};
+      },
+      merge: async (_folder, { request }) => ((await mergeAsked(request)).merged ? { words: '合并好了' } : {}),
+      rent: async (folder, { request, act }) => {
+        if (building.research.peek(request)?.folder !== folder) throw new Error('这个项目里找不到这轮实验');
+        if (act.end === true) { await building.research.end(request); return; }
+        building.research.approveRun(request, String(act.version), null);
+        goAhead(request); building.research.resume(request);
+      },
+      road: async (folder, { request }) => {
+        if (building.research.peek(request)?.folder !== folder) throw new Error('这个项目里找不到这轮实验');
+        goAhead(request); building.research.confirm(request, {}); building.research.resume(request);
+      },
+      proof: async (folder, { request, act }) => { await building.confirmPaperEvidence(folder, request, String(act.identity)); },
+      fetch: async (folder, { request, act }) => {
+        const left = (building.floors.data.projects[folder]?.models || []).filter(r => !r.path && (act.machine ? r.machine === act.machine : r.request === request));
+        if (!left.length) throw new Error('没有要取的模型了');
+        for (const r of left) await building.actions['fetch-model'](folder, { request: r.request, round: r.round });
+        return { words: '取回来了，' + left.length + ' 份模型' };
+      },
+      pay: async (_folder, { act }) => { budget.answer(act.id, act.allow === true, act.version); },
+      limit: async (_folder, { act }) => { budget.setLimit(act.amount); },
+      idea: async (folder, { project, act }) => {
+        const ref = { id: act.id, version: act.version };
+        if (act.action === 'delegate') { await phoneActions.sendCoordinator(DELEGATE, folder, null, ref); return; }
+        const made = await ideaAction(act.action, project, ref);
+        if (act.action === 'confirm' && made?.request) cardConfirmed(made.folder || folder, made.request);
+      },
+      say: async (folder, { act }) => {   // the option's own words, read here: the page cannot put others in the person's mouth
+        const m = projectStore.get(folder).messages.find(x => x.id === act.message && x.role === 'coordinator' && x.choice && !Number.isInteger(x.choiceAnswered));
+        if (!m?.choice.options[act.index]) throw new Error('这个问题已经答过了');
+        await phoneActions.sendCoordinator(m.choice.options[act.index].say, folder);
+      },
+    },
+  });
 
   // ---- 从列表移除、放回来 (project-shelf.js) ----------------------------------------------------------------------------------------
   // Everything a project has going, by request: its modules, its experiments, its reports, its outlines.
@@ -3438,10 +3509,9 @@ function registerActions() {
   // Putting the finished work into the project folder, listing the files. With a deletion in it this is a red line (asked every time);
   // otherwise it is asked until the person has approved it LEARN_AFTER times in a row in this project, then it goes ahead by itself and
   // says so (permits.js).
-  handle('work:apply', async request => {
+  async function applyWork(request, project = projectInfo()) {
     if (typeof request !== 'string') throw new Error('refused');
-    const project = projectInfo();
-    const state = await backendCall('work.state', { request });
+    const state = project && await callIn(project.folder, 'work.state', { request });
     if (!project || !state || !state.finished) throw new Error('还有模块没做完');
     if (state.applied) throw new Error('已经放进项目文件夹了');
     if (github.link(project.folder)) throw new Error('这个项目在 GitHub 上：做好的改动会开成合并请求，你点「合并」就放进去了');
@@ -3473,11 +3543,11 @@ function registerActions() {
     const pendingTweak = (state.tweaks || []).find(t => !t.applied);
     const applyLabel = pendingTweak ? '一句话修改：' + pendingTweak.text.slice(0, 60) : '放进项目';
     const result = await ws.apply(project.folder, path.join(app.getPath('userData'), 'backups', workKey(request)), { label: applyLabel });
-    await backendCall('work.applied', { request, files: result.files });
+    await callIn(project.folder, 'work.applied', { request, files: result.files });
     await building.buildApplied(project.folder, request);
     memory.noteProject(project.folder);
     // 做完能直接用: a file to double-click next time, next to the project's own files
-    launch.writeLauncher(project.folder, launch.detect(project.folder, (await backendCall('work.state', { request })).applied_files));
+    launch.writeLauncher(project.folder, launch.detect(project.folder, (await callIn(project.folder, 'work.state', { request })).applied_files));
     if (projectStore) {
       projectStore.appendMessage(project.folder, {
         role: 'report',
@@ -3493,10 +3563,11 @@ function registerActions() {
     return { applied: true, files: result.files, backedUp: Boolean(result.backup), restoreId: result.restoreId, auto: !decision.ask,
       risk: { level: risk.level, summary: risk.summary },
       learned: learned ? PERMIT_LEARNABLE[learned.category] : null };
-  });
+  }
+  handle('work:apply', request => applyWork(request));
 
   // ---- 项目放在 GitHub 上 -------------------------------------------------------------------------------------------------------
-  require('./github-actions').register({
+  const { merge: mergeAsked } = require('./github-actions').register({
     handle, app, dialog: askDialog, shell, getWindow: () => window,
     settings, github, projectInfo, deliverToGitHub, mergeWith,
   });
@@ -3698,7 +3769,7 @@ function registerActions() {
   // finished or not.
   handle('projects:list', async withDistrict => {
     const raw = await phoneActions.listProjects({ allRooms:true });
-    const district = districtView(raw, districtInputs());
+    const district = districtView(raw, questionsNow());
     const counts = new Map();
     for (const item of district.items) counts.set(item.project,(counts.get(item.project) || 0) + 1);
     // 预计交付 (renderer/delivery-eta.js): a project that has not finished something of a kind yet borrows how long it took elsewhere
@@ -3711,7 +3782,7 @@ function registerActions() {
         error:p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null };
     }));
     // the home page's deck of cards (renderer/home-sky.js): what waits for you, each with options and the recommended one
-    return withDistrict ? { projects, removed: shelf.removed(), district: { ...district, cards: pendingCards.homeCards(district.items, raw) } } : projects;
+    return withDistrict ? { projects, removed: shelf.removed(), district: { ...district, cards: pendingCards.homeCards(district.items, raw, { direct: true }) } } : projects;
   });
 
   // The person opened 待你处理 (or an entry of it): what they saw is marked, so notices leave and decisions show as seen.
@@ -6173,7 +6244,7 @@ function createWindow() {
   window.once('ready-to-show', showMain);
   window.on('close', event => holdUpdates(event) || holdClose(event));
   // a real click, tap or key in the page: the only thing that lets a card in the chat box be answered (chat-ask.js)
-  window.webContents.on('input-event', (_event, input) => { if (/^(mouse(Down|Up)|rawKeyDown|keyDown|keyUp|char|touch(Start|End)|gestureTap)$/.test(input?.type || '')) chatAsk.input(); });
+  window.webContents.on('input-event', (_event, input) => { if (require('./chat-ask').REAL_INPUT.test(input?.type || '')) chatAsk.input(); });
   window.webContents.on('did-start-navigation', (_e, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) chatAsk.ready(null); });
   window.on('closed', () => chatAsk.cancelAll());
   deskIsle?.watch(window);
@@ -6551,7 +6622,7 @@ app.whenReady().then(async () => {
     shell,
     downloadsDir: () => app.getPath('downloads'),
   });
-  deskIsle = require('./desk-isle').register({ handle, send, getWindow: () => window, settings, electron: { BrowserWindow, ipcMain, screen } });
+  deskIsle = require('./desk-isle').register({ handle, send, getWindow: () => window, settings, asks: chatAsk, electron: { BrowserWindow, ipcMain, screen } });
   createWindow();
   budget.update();
   aiKnown.then(resumeWork);

@@ -51,7 +51,7 @@ function register({
     return deliverToGitHub(project.folder, request);
   });
 
-  handle('github:merge', async request => {
+  const merge = async request => {
     if (typeof request !== 'string') throw new Error('refused');
     return mergeWith(request, async (pr, link) => {
       const words = { A: '新增', M: '修改', D: '删除' };
@@ -66,7 +66,8 @@ function register({
       });
       return answer.response === 0;
     });
-  });
+  };
+  handle('github:merge', merge);
 
   handle('github:open', async request => {
     const project = projectInfo();
@@ -77,6 +78,7 @@ function register({
     await shell.openExternal(url);
     return true;
   });
+  return { merge };
 }
 
 module.exports = { register };

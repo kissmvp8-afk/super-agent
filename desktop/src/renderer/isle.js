@@ -217,7 +217,9 @@
   }
 
   // ---- 等你定 ----
-  // card: pending-cards.js (opens: one of its options already leads to its page). onPick(i) resolves to 'done' | 'reason' | 'open' or throws; only 'done' draws the tick
+  // card: pending-cards.js (opens: one of its options already leads to its page). onPick(i, reason) resolves to 'done' | 'asked' | 'reason' | 'open' or throws; only 'done' draws the tick.
+  // detail: the whole of it, unfolded at once when it is short or the app itself asks (unfolded). An option with reasons asks why with
+  // a second row to tap; 「我自己写」 passes no reason, and the app's own page takes it from there.
   function askCard(card, { live = null, onPick, onLater, onOpen }) {
     const box = el('div', 'isle-card');
     const head = el('div', 'isle-card-head'), words = el('div', 'isle-card-words');
@@ -229,31 +231,77 @@
     box.append(head);
     const fork = F().fork(live, card.options.length, card.recommended);
     if (fork) box.append(fork);
+    if (card.detail) box.append(detail(card));
     const row = el('div', 'isle-opts');
     row.style.setProperty('--n', card.options.length === 4 ? 2 : Math.min(3, card.options.length));
     const error = el('p', 'isle-card-error');
     error.setAttribute('role', 'alert');
+    async function press(within, b, i, reason) {
+      if (within.classList.contains('busy')) return;
+      within.classList.add('busy');
+      b.classList.add('on');
+      error.textContent = '';
+      try { if (await onPick(i, reason) !== 'done') { within.classList.remove('busy'); b.classList.remove('on'); } }
+      catch (e) { within.classList.remove('busy'); b.classList.remove('on'); error.textContent = plain(e); }
+    }
+    // why: the options turn into reasons to tap, and back
+    function askWhy(o, i) {
+      if (row.classList.contains('busy')) return;
+      const why = el('div', 'isle-reasons'), chips = o.reasons.map((r, n) => {
+        const b = el('button', 'isle-reason', r);
+        b.type = 'button';
+        b.addEventListener('click', () => press(why, b, i, n));
+        return b;
+      });
+      const own = el('button', 'isle-reason own', '我自己写'), back = el('button', 'isle-reason own', '返回');
+      own.type = back.type = 'button';
+      own.addEventListener('click', () => press(why, own, i));
+      back.addEventListener('click', () => { error.textContent = ''; box.classList.remove('asking-why'); why.replaceWith(row); });
+      why.append(el('small', '', o.label + '：哪里不行？'), ...chips, own, back);
+      box.classList.add('asking-why');
+      row.replaceWith(why);
+      chips[0].focus({ preventScroll: true });
+    }
     card.options.forEach((o, i) => {
-      const b = el('button', 'isle-opt' + (i === card.recommended ? ' rec' : ''));
+      const b = el('button', 'isle-opt' + (i === card.recommended ? ' rec' : '') + (card.red && i < card.options.length - 1 ? ' red' : ''));
       b.type = 'button';
       const name = el('b', '', o.label);
       if (i === card.recommended) name.append(el('em', '', '推荐'));
       b.append(name);
       if (o.consequence) b.append(el('small', '', o.consequence));
-      b.addEventListener('click', async () => {
-        if (row.classList.contains('busy')) return;
-        row.classList.add('busy');
-        b.classList.add('on');
-        error.textContent = '';
-        try { if (await onPick(i) !== 'done') { row.classList.remove('busy'); b.classList.remove('on'); } }
-        catch (e) { row.classList.remove('busy'); b.classList.remove('on'); error.textContent = plain(e); }
-      });
+      b.addEventListener('click', () => (o.reasons?.length ? askWhy(o, i) : press(row, b, i)));
       row.append(b);
     });
     box.append(row);
     if (card.recommended !== null && card.why) box.append(el('p', 'isle-why', card.why));
     if (onOpen && !card.opens && !card.options.some(o => o.act?.do === 'open')) { const go = el('button', 'isle-whole', '看全部'); go.type = 'button'; go.addEventListener('click', onOpen); box.append(go); }
     box.append(error);
+    return box;
+  }
+
+  // a card that leaves with something gone wrong on it: the capsule says that
+  const wrongOf = box => { const text = box.querySelector('.isle-card-error')?.textContent; return text ? { text, tone: 'warn', keep: true } : null; };
+  const SHORT = 90;
+  function detail(card) {
+    const box = el('div', 'isle-detail'), words = el('div', 'isle-detail-words', card.detail), inner = el('div', 'isle-detail-in');
+    inner.append(words);
+    words.tabIndex = 0;   // long ones scroll, with the keyboard too
+    const always = card.unfolded || (card.detail.length <= SHORT && card.detail.split('\n').length <= 3);
+    box.classList.toggle('open', Boolean(always));
+    if (!always) {
+      const see = el('button', 'isle-whole', '看细节');
+      see.type = 'button';
+      see.setAttribute('aria-expanded', 'false');
+      words.inert = true;
+      see.addEventListener('click', () => {
+        const on = box.classList.toggle('open');
+        words.inert = !on;
+        see.textContent = on ? '收起细节' : '看细节';
+        see.setAttribute('aria-expanded', String(on));
+      });
+      box.append(see);
+    }
+    box.append(inner);
     return box;
   }
 
@@ -301,7 +349,7 @@
   // every project with where it stands, the one open now first
   const projects = (box, rows) => section(box, '全部项目', rows);
 
-  const api = { sync, show, say, flash, learned, held, heldCard, goButton, plain, askCard, openAsk, closeAsk, section, working, paused, projects, morph, FLASH_MS };
+  const api = { sync, show, say, flash, learned, held, heldCard, goButton, plain, askCard, wrongOf, openAsk, closeAsk, section, working, paused, projects, morph, FLASH_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Isle = api;
 })();

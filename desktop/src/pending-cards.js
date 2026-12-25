@@ -41,8 +41,91 @@ function isPendingAsk(text) {
 const opt = (label, consequence, act) => ({ label, consequence, act });
 const OPEN = { do: 'open' };
 
+// 电脑首页和灵动岛上的卡片点一下就办（2026-12-25 用户：「所有问题尽量能让用户在灵动岛就能选择选项，不要再让用户打开软件」）：
+// 选项带着要做的事（card-actions.js 按项目去办），「打开看看」只作为另一个选项。手机和总管对话里的卡片不走这里。
+// 退回也点一下就行，不用打字；说得更细就选「我自己写」，到软件里写。
+const REASONS = ['没做到这一条', '和我想的不一样', '用起来有问题', '样子不好看'];
+const raised = limit => { const step = limit >= 200 ? 100 : 50; return Math.ceil(limit * 1.5 / step) * step; };
+function directOptions(it, raw) {
+  switch (it.kind) {
+    case 'outline': {
+      const names = (raw?.modules || []).map(m => m?.name).filter(Boolean), version = raw?.outline?.versions;
+      if (!Number.isInteger(version)) return null;
+      return ['大纲写好了，开工吗？' + (names.length ? '一共 ' + names.length + ' 个模块。' : ''), [
+        opt('开工，这条做完为止', '做完前不再问你；删文件、花钱、碰账号仍会单独问。', { do: 'start', scope: 'request', version }),
+        opt('开工，这个项目 7 天内不再问', '这 7 天里这个项目的新需求也直接开工。', { do: 'start', scope: 'project', version }),
+        opt('先看大纲', '打开软件看大纲，想改再改。', OPEN),
+      ], 0, '在软件自己的副本里做，做完放进项目前还会问你。', names.map((n, i) => (i + 1) + '. ' + n).join('\n')];
+    }
+    case 'finished':
+      return ['全部做好了，放进项目吗？', [
+        opt('放进项目', '先列出要改哪些文件，你点头就放。', { do: 'apply' }),
+        opt('先试一下', '打开软件，跑起来看看再定。', OPEN),
+      ], 0, '每个模块都验收过了；原文件会先备份，能退回上一版。'];
+    case 'merge':
+      return ['改动在 GitHub 上等你合并。', [
+        opt('合并', '先列出改了哪些文件，你点头就合并，电脑上跟着更新。', { do: 'merge' }),
+        opt('先看改动', '打开软件看这次改了什么。', OPEN),
+      ], 0, '每个模块都验收过了；GitHub 上每一版都留着。'];
+    case 'paid':
+      return it.rent ? ['这一轮训练要花钱，跑吗？', [
+        opt('同意，跑这一轮', '只管这一轮，下一轮再单独问你。', { do: 'rent', version: it.rent.version }),
+        opt('不花，到此为止', '不再跑新的一轮，用已有的结果收尾。', { do: 'rent', end: true }),
+        opt('先看看', '打开这条实验，看结果再定。', OPEN),
+      ], null, '', it.rent.words] : null;
+    case 'budget':
+      if (it.payment) return ['这次调用最多花 ¥' + it.amount + '，同意吗？', [
+        opt('同意这一次', '只管这一次，下次再问。', { do: 'pay', id: it.payment, version: it.terms, allow: true }),
+        opt('不花', '这一步停下，不花这笔钱。', { do: 'pay', id: it.payment, version: it.terms, allow: false }),
+      ], null, '', it.text];
+      return it.limit > 0 ? ['本月花钱到上限了（¥' + it.limit + '），加一点吗？', [
+        opt('加到 ¥' + raised(it.limit), '到了新的上限再停下问你。', { do: 'limit', amount: raised(it.limit) }),
+        opt('去看花销', '打开软件，看钱花在哪再定。', OPEN),
+      ], null, '不加的话，要花钱的步骤会一直等着。'] : null;
+    case 'roadmap':
+      return it.road ? ['实验路线图写好了，按它开始吗？', [
+        opt('按这份路线开始', '从基线做起，每一轮照路线图来。', { do: 'road' }),
+        opt('先看路线图', '打开软件，想改再改。', OPEN),
+      ], 0, '中途还能改主意、换方向。', it.road] : null;
+    case 'project-card': {
+      if (!it.intake) return null;
+      const go = action => ({ do: 'idea', action, ...it.intake });
+      if (it.moveTo) return ['这个新项目像是「' + it.moveTo.name + '」的延续，转过去吗？', [
+        opt('转到旧项目', '说过的话和资料一起带过去，接着做。', go('transfer')), opt('继续新建', '当成一个新项目做。', go('stay')),
+      ], 0, it.moveTo.reason || ''];
+      if (!it.prepared) return ['项目卡还没整理好。', [opt('接着整理', '项目总管再整理一次，之前说的都还在。', go('prepare')), opt('去看看', '打开项目。', OPEN)], 0, ''];
+      if (it.ready) return ['项目卡整理好了，开始规划吗？', [opt('确认，开始规划', '照这张卡片出大纲，开工前还会问你。', go('confirm')), opt('先看项目卡', '打开项目看一眼。', OPEN)], 0, '', it.text];
+      return [it.missing?.length ? '项目卡还差「' + it.missing.join('」「') + '」。' : it.text || '项目总管有一句话要问你。', [
+        opt('你替我定', '项目总管按最合适的定，接着往下走。', go('delegate')), opt('我来说', '打开项目，在对话里说一句。', OPEN),
+      ], 0, '定了还能改。', it.missing?.length ? it.text : ''];
+    }
+    case 'paper-proof':
+      return it.identity ? [it.label + '。', [
+        opt('核对过了，放行', '这几句保留，论文接着往下写。', { do: 'proof', identity: it.identity }), opt('逐句去看', '打开论文，对着原文看。', OPEN),
+      ], null, '软件没能自动核实这几句，要你看过才算数。', (it.issues || []).map(x => '· ' + x).join('\n')] : null;
+    case 'ticket':
+      if (it.needsMaterial) return ['「' + (it.fromName || '另一层') + '」要一份资料，软件没找到全文。', [
+        opt('不等了，先往下做', '按手上已有的材料继续。', { do: 'board', value: { approve: false } }), opt('我来补', '打开软件，贴链接或导入文献。', OPEN),
+      ], 0, '手上有这份资料再补，不然不用等。', it.text];
+      return it.needsDetail ? ['「' + (it.fromName || '另一层') + '」想请「' + (it.floorName || '这一层') + '」' + (TICKET_KIND[it.ticketKind] || '帮忙做一件事') + '，做到什么程度没说清。', [
+        opt('你们看着办', '做到够对方接着往下做为止，结果自动送回去。', { do: 'board', value: { approve: true, detail: '做到够提出这张单子的那一层接着往下做为止，范围和深度你来定，结果写进本层的交付里。' } }),
+        opt('不做', '这张单子作废，对方按手上的材料继续。', { do: 'board', value: { approve: false } }),
+        opt('我来补一句', '打开软件，写清楚要什么。', OPEN),
+      ], 0, '对方要用到这份结果。', it.text] : null;
+    case 'machine-release':
+      return ['训练机上还有 ' + it.left + ' 份模型没取回来。', [
+        opt('先取回来', '存到你选的文件夹，取完就能放心释放。', { do: 'fetch', machine: it.machine }), opt('去看看', '打开软件看是哪几份。', OPEN),
+      ], 0, '机器释放以后就取不回来了。'];
+    case 'model-copy-failed':
+      return ['有一份模型没能取回来。', [opt('再取一次', '从训练机重新取。', { do: 'fetch' }), opt('去看看', '打开这条实验。', OPEN)], 0, '', it.text];
+    case 'choice':
+      return [it.label, (it.options || []).map((o, i) => opt(o.label, o.consequence, { do: 'say', message: it.message, index: i })), it.recommended, it.why];
+    default: return null;
+  }
+}
+
 // 一件待你处理的事 → 一张卡片。it 是看板条目（attention.js），raw 是它那条需求在列表里的样子（找等你验收的那张卡）。
-function cardFor(it, raw) {
+function cardFor(it, raw, { direct = false } = {}) {
   const base = { id: it.id, kind: it.kind, request: it.request || null, module: Number.isInteger(it.module) ? it.module : null,
     where: [it.floorName, it.request ? words(raw?.text || '', 24) : ''].filter(Boolean).join(' · ') };
   // 问题太长：卡片上只放第一句，全文进 detail（点开看）。自己写好摘要和详情的（detail 给了）不再截。
@@ -54,10 +137,12 @@ function cardFor(it, raw) {
       recommended: Number.isInteger(recommended) && recommended >= 0 && recommended < options.length ? recommended : null, why: words(why, 300),
       ...(more ? { detail: words(more, 3000) } : {}) };
   };
+  const now = direct && !it.trouble ? directOptions(it, raw) : null;
+  if (now) return make(...now);
   const ledgerCard = c => {
     const v = cardView(c);
     if (!v) return null;
-    return make(v.question, v.options.map((o, i) => opt(o.label, o.consequence, { do: 'answer', card: v.number, choice: i, why: i > 0 })),
+    return make(v.question, v.options.map((o, i) => opt(o.label, o.consequence, { do: 'answer', card: v.number, choice: i, why: i > 0 })).map(o => (direct && o.act.why ? { ...o, reasons: REASONS } : o)),
       v.recommended, (v.going ? '已经按推荐「' + v.options[v.recommended].label + '」先往下做了，还没放进项目，随时能改。' : '') + v.why);
   };
   // 出错：一张图、一个按钮（trouble-figure.js）；登录、安装这类要在电脑上做的，页面照 trouble.kind 带过去
@@ -203,11 +288,12 @@ function cardsFor(items, rawItems = []) {
 // 首页牌桌（renderer/home-sky.js）：所有项目里待你处理的事，每件一张卡片，带上是哪个项目（看板已按要紧程度排好）。
 // raw 是 listProjects 的项目（带 items），用来找每件事那条需求里的决定卡片。最多 MAX_HOME 张。
 const MAX_HOME = 12;
-function homeCards(items, raw = []) {
+// direct：电脑上的（首页、灵动岛），点一下就办。
+function homeCards(items, raw = [], { direct = false } = {}) {
   const byId = new Map();
   for (const p of raw || []) for (const r of p.items || []) byId.set(r.id, r);
   return (items || []).slice(0, MAX_HOME).map(it => {
-    const c = cardFor(it, byId.get(it.request));
+    const c = cardFor(it, byId.get(it.request), { direct });
     return c && c.options.length ? { ...c, project: it.project || null, projectName: words(it.projectName || '', 40) } : null;
   }).filter(Boolean);
 }
