@@ -505,11 +505,13 @@ function chapterFacts(c) {
 function documentFacts(d, i) {
   if (!d) return [];
   const dr = d.draft || {};
-  if (i === 0) return [fact('方案', Array.isArray(dr.options) ? dr.options.map(o => o.title).join(' / ') : dr.title,
+  // being rewritten: what is here is the sent-back draft, by whoever wrote that one, not by the AI on it now (whose face the step carries)
+  const redo = i === 0 && d.step === 'draft' && d.drafts > 0 && d.status !== 'done';
+  if (i === 0) return [fact('上一稿', redo && d.author ? '第 ' + d.drafts + ' 稿，' + aiName(d.author) + ' 写的，内容如下' : ''), fact('方案', Array.isArray(dr.options) ? dr.options.map(o => o.title).join(' / ') : dr.title,
       Array.isArray(dr.options) && dr.options.length ? { kind: 'options', items: dr.options.slice(0, 4).map(o => ({ title: clip(o.title, 40), chosen: o.title === dr.chosen })) } : null),
     fact('推荐', dr.chosen ? dr.chosen + (dr.reason ? '：' + dr.reason : '') : ''),
     fact('出处', Array.isArray(dr.sources) && dr.sources.length ? dr.sources.length + ' 条' : '', Array.isArray(dr.sources) && dr.sources.length ? { kind: 'size', refs: dr.sources.length } : null),
-    fact('写的', [d.author ? aiName(d.author) : '', d.drafts > 1 ? '第 ' + d.drafts + ' 稿' : ''].filter(Boolean).join(' · '))].filter(Boolean);
+    fact('写的', redo ? '' : [d.author ? aiName(d.author) : '', d.drafts > 1 ? '第 ' + d.drafts + ' 稿' : ''].filter(Boolean).join(' · '))].filter(Boolean);
   if (i === 1) {
     const back = (d.reviewHistory || []).slice(-2).map(h => '第 ' + h.draft + ' 稿：' + h.note).join('；');
     return [fact('复核', d.reviewer ? aiName(d.reviewer) + (d.step === 'publish' || d.status === 'done' ? ' 通过' : '') : ''), fact('意见', d.feedback), fact('退回过', back, listOf((d.reviewHistory || []).slice(-3).map(h => '第 ' + h.draft + ' 稿：' + h.note), true)),
@@ -845,8 +847,7 @@ function surveyDraftLive(d, state) {
     : '依据：结合领域现状与已读材料，对比 2–3 个候选方案利弊并附可核对出处';
   return {
     step: d?.drafts > 0 ? '修订比较方案（第 ' + (d.drafts + 1) + ' 稿）' : '比较方案',
-    basis: clip(basis, 360),
-    ...(d?.author ? { who: aiName(d.author) } : {}),
+    basis: clip(basis, 360),   // no name here: the author on the ledger wrote the draft before, whoever is on this one comes from the activity
   };
 }
 

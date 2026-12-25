@@ -199,7 +199,7 @@ function research(s, on = {}) {
 const WORK = { survey: ['search', '调研'], research: ['test', '实验'], writing: ['write', '写作'], build: ['code', '开发'] };
 const LANE = { done: 'done', doing: 'busy', wait: 'ask', stuck: 'failed', todo: 'wait' };
 const TRAIL = { trend: 'table', assess: 'think', critic: 'check', collision: 'search', gate: 'test', measure: 'write' };
-const FACT = { 方案: 'think', 改了: 'code', 文件: 'read', 审出: 'check', 挑出: 'check', 复核: 'check', 意见: 'check', 退回过: 'retry', 种子: 'test', 参数: 'table', 指标: 'table', 结果: 'table', 结论: 'think', 出处: 'read', 写的: 'write' };
+const FACT = { 上一稿: 'retry', 方案: 'think', 改了: 'code', 文件: 'read', 审出: 'check', 挑出: 'check', 复核: 'check', 意见: 'check', 退回过: 'retry', 种子: 'test', 参数: 'table', 指标: 'table', 结果: 'table', 结论: 'think', 出处: 'read', 写的: 'write' };
 const SAYS = ['改了', '审出', '结果', '指标', '挑出', '推荐', '复核'];   // the fact that says how a finished step came out
 const plainBasis = t => String(t || '').replace(/^依据：/, '');
 // a step's name in three: 「判断值不值得做 · 你决定继续」「写「方法」（等你核对几句）」 → its name, and how it came out or what it waits for
@@ -210,12 +210,13 @@ function named(name) {
 // what is under one step: the smaller steps with what each rests on (opened by a tap), else what is being done now, else what it left
 function under(st) {
   const lv = st.live || {}, rows = [];
+  const redo = lv.step && (st.facts || []).some(f => f.k === '上一稿');   // two drafts, often two AIs: say who is on this one
   if (st.trouble?.quiet && st.trouble.head) rows.push({ id: 'again', icon: 'retry', text: clip(st.trouble.head, 60), state: 'now' });
   if (lv.trail?.length) for (const [i, t] of lv.trail.entries()) {
     if (t.state === 'todo') continue;
     rows.push({ id: 't' + (t.id || i), icon: TRAIL[t.id] || 'more', text: t.label, state: t.state === 'doing' ? 'now' : 'done', ...(t.basis ? { more: plainBasis(t.basis) } : {}), ...(t.scores ? { scores: t.scores } : {}) });
   }
-  else if (st.state === 'doing' && (lv.step || lv.action)) rows.push({ id: 'now', icon: 'think', text: lv.step || lv.action, state: 'now', ...(lv.basis ? { more: plainBasis(lv.basis) } : {}) });
+  else if (st.state === 'doing' && (lv.step || lv.action)) rows.push({ id: 'now', icon: 'think', text: (redo && lv.who ? lv.who + ' 正在' : '') + (lv.step || lv.action), state: 'now', ...(lv.basis ? { more: plainBasis(lv.basis) } : {}) });
   if (lv.action && lv.action !== lv.step && st.state === 'doing') rows.push({ id: 'act', icon: 'go', text: lv.action, state: 'now' });
   for (const [i, x] of (st.tree || []).entries()) rows.push({ id: 'x' + i, icon: 'fork', text: x.label + (x.detail ? '：' + clip(x.detail, 40) : ''), state: x.state === 'doing' ? 'now' : x.state === 'stuck' ? 'bad' : 'done' });
   if (!lv.trail?.length) for (const f of st.facts || []) if (!/^(当前子步|判断依据|查证依据)$/.test(f.k)) rows.push({ id: 'f' + f.k, icon: FACT[f.k] || 'more', text: f.k + '：' + f.v, state: 'done', ...(f.full ? { more: f.full } : {}) });

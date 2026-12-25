@@ -26,6 +26,8 @@ function documentFacts(d, tickets = []) {
   if (!d) return [];
   const out = [], f = d.field || null, chapter = d.paper?.sections?.[d.paper.index];
   if (d.error) out.push('停下的原因（账上原话）：' + cut(d.error, 1500));
+  const back = d.badAnswer && list(d.returned).at(-1);
+  if (back) out.push('这次停下只因为 AI 交回的稿子有这一处不合要求，原稿（' + back.chars + ' 字）存着，再做时会带上它只补这一处；下面没读到的出处、补查这些不是这次停下的原因');
   if (d.waitingForTicket) out.push('在等补查的资料送到，到了会自己接着做');
   if (d.deep?.status === 'waiting') out.push('在等深度调研的报告');
   if (f?.status === 'asked') out.push('读完论文后的判断是「' + (VERDICT[f.verdict] || f.verdict) + '」，在等用户决定要不要往下做：' + cut(f.reason, 500) + (f.suggestion ? '；建议的角度：' + cut(f.suggestion, 300) : ''));

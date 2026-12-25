@@ -222,3 +222,17 @@ test('a task has one card open: the newest report of it', () => {
   const plan = RunCard.plan('这周', [{ name: 'a', state: 'done' }, { name: 'b', state: 'wait', tag: '09:30', note: '说明' }]);
   assert.deepEqual([plan.state, RunCard.chipOf(plan), RunCard.oneLine(plan), plan.lanes[1].tag], ['run', '1 / 2', '这周 · 2 步', '09:30']);
 });
+
+test('第 1 稿是 Codex 写的、第 2 稿换 Gemini 改：头像和「正在」写 Gemini，下面的内容写明是上一稿 Codex 的', () => {
+  const { floorSteps } = require('../src/floor-steps');
+  const doc = { id: 's', template: 'survey', status: 'running', step: 'draft', drafts: 1, author: 'codex', reviewer: 'claude', feedback: '出处不够',
+    reviewHistory: [{ draft: 1, note: '出处不够', at: T }], draft: { options: [{ title: '甲' }, { title: '乙' }], chosen: '乙', reason: '更稳', sources: ['https://a.example', 'https://b.example'] } };
+  const room = { id: 's', text: '题目', running: true, startedAt: T, document: doc, activity: [{ provider: 'antigravity', step: 'draft', startedAt: T }] };
+  const lane = r => card('survey', r, () => floorSteps({ template: 'survey', rooms: [r] }), { running: true }).at(-1).lanes.find(l => /^比较方案/.test(l.title));
+  const l = lane(room);
+  assert.equal(l.ai, 'Gemini');
+  assert.deepEqual(l.steps.map(s => s.text), ['Gemini 正在修订比较方案（第 2 稿）', '上一稿：第 1 稿，Codex 写的，内容如下', '方案：甲 / 乙', '推荐：乙：更稳', '出处：2 条']);
+  assert.equal(lane({ ...room, activity: [] }).ai, undefined, 'nobody is on it yet: the last author does not stand in');
+  const kept = lane({ ...room, document: { ...doc, step: 'review' }, activity: [{ provider: 'claude', step: 'review', startedAt: T }] });
+  assert.equal(kept.steps.at(-1).text, '写的：Codex', 'once it is written, the author is the author');
+});
