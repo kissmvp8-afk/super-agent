@@ -4191,6 +4191,7 @@ function registerActions() {
     documentOf: id => building.documents.peek(id), researchOf: id => building.research.peek(id), troubleOf: id => troubles?.of(id) || null,
     ticketsOf: (folder, id) => building.tickets.all(folder).filter(t => t.source === id),
     workOf: (folder, request) => callIn(folder, 'work.state', { request }),
+    reachOf: require('./machine-reach').make({ list: () => building.machineStore.list(), exec: (...a) => building.machineRunner.exec(...a), sshArgs: require('./machine').sshArgs, wordsOf: require('./machine').sshWords }),
     clean: text => require('./redaction').scrubText(require('./stop-reasons').hidePaths(text))?.text || '',
   });
   // 并行过程卡上的「停下」「接着做」：和说一句是同一件事
@@ -4524,7 +4525,13 @@ function registerActions() {
   async function pendingCardsOf(folder, scope = null) {
     const { items, mine: all } = await pendingOf(folder);
     const mine = pendingCards.onFloor(all, scope);
-    return { cards: pendingCards.cardsFor(mine, items), total: mine.length };
+    return { cards: await withWhy(folder, pendingCards.cardsFor(mine, items)), total: mine.length };
+  }
+  // 「路线图等你确认」 alone does not say what to look at: the card opens to what its floor has on the ledger (stop-reasons.js).
+  async function withWhy(folder, cards) {
+    if (!cards.some(pendingCards.wantsWhy)) return cards;
+    const told = await stopReasons.told(folder).catch(() => new Map());
+    return cards.map(c => (pendingCards.wantsWhy(c) && told.get(c.request) ? { ...c, detail: told.get(c.request) } : c));
   }
   // The floor these words name, if any: { floor } found, { missing } named but not in this building, {} no floor named.
   async function pendingScopeOf(folder, text, here = null) {
@@ -4534,9 +4541,10 @@ function registerActions() {
     const sc = floorScope(text, floors);
     return sc.asked ? (sc.floor ? mark(sc.floor) : { missing: true }) : {};
   }
-  async function pendingTurn(project, cleanText) {
+  // said: the person's words are in the conversation already (the AI that was to answer could not).
+  async function pendingTurn(project, cleanText, { said = false } = {}) {
     const folder = project.folder;
-    projectStore.appendMessage(folder, { role: 'user', text: cleanText });
+    if (!said) projectStore.appendMessage(folder, { role: 'user', text: cleanText });
     const scope = await pendingScopeOf(folder, cleanText);
     if (scope.missing) {
       const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'answer', text: '这栋楼里还没有你说的那一层，所以没有它在等你的事。要看整个项目的，问我「有什么要我处理的」。' });
@@ -4544,7 +4552,8 @@ function registerActions() {
       return { hub: await projectHubView(folder), reply, created: null, state: appState() };
     }
     const { cards, total } = await pendingCardsOf(folder, scope.floor);
-    const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'needs', text: pendingCards.replyFor(cards, total, '', scope.floor?.label || ''), needs: cards });
+    const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'needs', needs: cards,
+      text: [pendingCards.replyFor(cards, total, '', scope.floor?.label || ''), await stopReasons.plain(folder, { floor: scope.floor?.id || null }).catch(() => '')].filter(Boolean).join('\n') });
     send('coordinator:changed', { folder });
     return { hub: await projectHubView(folder), reply, created: null, state: appState() };
   }
@@ -4560,7 +4569,7 @@ function registerActions() {
       const { cards, record } = cardPush.fresh(mine, items, projectStore.cardsPushed(folder));
       projectStore.setCardsPushed(folder, record);
       // the project card is itself a message of this conversation: it is not said a second time
-      const said = cards.filter(c => c.kind !== 'project-card');
+      const said = await withWhy(folder, cards.filter(c => c.kind !== 'project-card'));
       if (!said.length) continue;
       for (const card of said) projectStore.appendMessage(folder, { role: 'coordinator', kind: 'needs', text: cardPush.textFor(card), needs: [card] });
       send('coordinator:changed', { folder });
@@ -4752,6 +4761,7 @@ function registerActions() {
   });
 
   async function processTurn(project, cleanText, images, floor, ref, attachmentKey, picked = false) {
+    let waiting = null;   // { cards, total }: the person asks what waits for them, and the AI answers with these cards under it
     // 停 pressed: a step that swallowed the stopped run's error (a quick judgment, a guess by keywords) must not act on its own
     const stopIfAsked = () => { if (doing.signal()?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true }); };
     doing.say('正在理解你的意思');
@@ -4766,7 +4776,12 @@ function registerActions() {
       const aside = snooze.parse(cleanText);
       if (aside) return snoozeTurn(project, cleanText, aside, floor);
       // 「有什么要我处理的？」: the 待你处理 of this project, one card each with a recommendation, no AI needed (pending-cards.js)
-      if (!floor && pendingCards.isPendingAsk(cleanText)) return pendingTurn(project, cleanText);
+      // Something has stopped there: the cards alone cannot say what it waits for, so the 总管 is asked, shown the ledger, and they hang under its answer.
+      if (!floor && pendingCards.isPendingAsk(cleanText)) {
+        const at = await pendingScopeOf(project.folder, cleanText);
+        if (at.missing || ideas.pending(projectId(project.folder)) || !(await stopReasons.text(project.folder, { floor: at.floor?.id || null }).catch(() => ''))) return pendingTurn(project, cleanText);
+        waiting = await pendingCardsOf(project.folder, at.floor || null);
+      }
       // 「你好」「谢谢」「好的」: answered at once, no AI (coordinator.smallTalk; an 「好的」 to a question still goes to the AI)
       const lastSaid = projectStore.get(project.folder).messages.filter(m => m.role === 'coordinator' && m.kind !== 'note').at(-1);
       // 总管上一句问过「要我记住这条吗」，回一句「好」「记住吧」就记下，和按「记住」一样（2026-12-11）
@@ -4860,7 +4875,7 @@ function registerActions() {
     // With a floor picked the user talks to that floor itself, not through the project 总管 (floor-talk.js). A short setting
     // command is still the project's and is handled below without any AI.
     if (targetFloor && !quickTuning.pureCommand) return floorTurn(project, targetFloor, cleanText, withImages ? images : null, quickTuning, attachmentKey);
-    if (!withImages && !quickTuning.pureCommand && !coordinator.statusQueryScope(cleanText)) {
+    if (!withImages && !waiting && !quickTuning.pureCommand && !coordinator.statusQueryScope(cleanText)) {
       const rooms = (settings.projects || []).map(folder=>({folder,name:path.basename(folder)}));
       doing.say('正在看这句话该谁来接');
       const relayed = await districtInquiry(building.floors,rooms,cleanText,project.folder,building.reopen);
@@ -4882,7 +4897,7 @@ function registerActions() {
     // An option picked answers the 总管's own question: the 总管 hears it, nobody asks 「补充还是新需求」 about it.
     // A sentence that may be a question goes to the 总管 too, and so does one the quick look below takes for talk (route 'talk').
     let route = null, splitEarly = null;
-    if (!picked && !require('./design-chat').feedback(project.folder) && ((withImages && !coordinator.mayBeAsking(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
+    if (!picked && !waiting && !require('./design-chat').feedback(project.folder) && ((withImages && !coordinator.mayBeAsking(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
       doing.say('正在判断这是补充还是新需求');
       // When the AI has to say whether this adds to an open request, how many things the sentence holds is asked at the same time
       // (two short runs side by side, not one after the other); its answer is only used if the sentence turns out to be new.
@@ -5015,7 +5030,7 @@ function registerActions() {
           rollingContext,
           userMessage: cleanText,
           proposeFirst: pState.pacing.proposeFirst,
-        }) + '\n软件查到的实情：' + await stopWork.standing(project.folder) + (stopped ? '\n' + stopped : '') + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
+        }) + '\n软件查到的实情：' + await stopWork.standing(project.folder) + (stopped ? '\n' + stopped : '') + (waiting ? '\n' + pendingCards.askNote(waiting) : '') + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
         // One run per message. When this AI cannot answer, the next coordinator answers the same message (replyWithRelay), and the person is told who did.
         doing.say('在想怎么回你');
         const got = await replyWithRelay(job, failed => coordinatorJobFor(project.folder, [failed], routeOpts), async j => {
@@ -5035,6 +5050,7 @@ function registerActions() {
     }
     stopIfAsked();
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
+    if (!decision && waiting) return pendingTurn(project, cleanText, { said: true });
     if (!decision) {
       decision = coordinator.heuristicTriage({ text: cleanText, overview, proposeFirst: pState.pacing.proposeFirst });
       if (stopped && decision.action === 'answer') decision.reply += '\n停着的：\n' + await stopReasons.plain(project.folder);
@@ -5105,9 +5121,9 @@ function registerActions() {
     if (!replyMsg) {
       // A progress question, or an answer that says something waits for the person: what waits hangs under it as cards with a
       // recommendation each (the AI only writes words; 2026-12-03 the person saw a plain list and nothing to press).
-      const pending = coordinator.statusQueryScope(cleanText) === 'project' || pendingCards.mentionsPending(decision.reply)
+      const pending = waiting || (coordinator.statusQueryScope(cleanText) === 'project' || pendingCards.mentionsPending(decision.reply)
         ? await pendingScopeOf(project.folder, cleanText, floor || null)
-          .then(sc => sc.missing ? null : pendingCardsOf(project.folder, sc.floor)).catch(() => null) : null;
+          .then(sc => sc.missing ? null : pendingCardsOf(project.folder, sc.floor)).catch(() => null) : null);
       replyMsg = projectStore.appendMessage(project.folder, {
         role: 'coordinator',
         kind: 'answer',

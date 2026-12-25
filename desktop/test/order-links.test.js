@@ -38,7 +38,7 @@ function floors(t, answer, template = 'survey') {
   const tickets = new FloorTickets({ floors: store, research: () => ({ get: () => null }), changed() {},
     offices: { job: () => ({ provider: 'glm' }), draft: async (_k, prompt) => { prompts.push(prompt); return { job: { provider: 'claude' }, text: JSON.stringify(answer) }; } },
     dispatch: async (_, ticket) => { ran.push(ticket.order); return '读到了'; } });
-  return { ran, prompts, ask: raw => tickets.request(project, 'r', { kind: 'literature', why: '核对', ...raw }) };
+  return { ran, prompts, tickets, ask: raw => tickets.request(project, 'r', { kind: 'literature', why: '核对', ...raw }) };
 }
 const accept = { status: 'accept', reason: '查', steps: ['检索'], search: 'braking low friction', limit: 6 };
 
@@ -87,7 +87,7 @@ test('a link that does not open is reported, never fails the lookup and does not
   const x = await run({ soft: true, links: [A], sources: [B], linksOnly: true }, { shut: ['1706.03762'] });
   assert.deepEqual(x.links.slice(0, 2), [B, found(1)[0].url]);
   assert.deepEqual(x.t.unread, [A]);
-  assert.match(x.result, /^已读 3 篇[^\n]*还没读到原文的链接：https:\/\/arxiv\.org\/abs\/1706\.03762。\n/);
+  assert.match(x.result, /^已读 3 篇[^\n]*还没读到原文的链接：https:\/\/arxiv\.org\/abs\/1706\.03762（打不开）。\n/);
 });
 
 test('another copy of a named paper found by the search counts as that paper', async () => {
@@ -126,4 +126,46 @@ test('a survey hands over all the links it needs, and is told which one stayed c
   assert.deepEqual([orders[0].links, orders[0].linksOnly], [sources, true]);
   assert.deepEqual([orders[1].links, orders[1].linksOnly], [[A], undefined]);
   assert.match(prompts[1], /这几个链接没读到原文，不要当出处：https:\/\/arxiv\.org\/abs\/2411\.00004/);
+});
+
+// 整张被退回（2026-12-25，用户）: one named source that stays closed used to void the order, and a page that is no paper was never opened
+const SITE = 'https://dataset.example.org/licence';
+test('a dataset page a question names is read as a page', async () => {
+  const x = await run({ sources: [A], unresolved: [SITE], search: '', limit: 2 });
+  assert.deepEqual(x.links, [A, SITE]);
+  assert.deepEqual([x.t.papers[1].depth, x.t.papers[1].fullText, x.t.unread], ['网页', undefined, undefined]);
+  assert.match(x.result, /^已读 2 篇（检索上限 2 篇）。\n[\s\S]*（网页）/);
+});
+
+test('one named source that stays closed: the rest is handed over, the missing one is named with its reason', async () => {
+  const x = await run({ sources: [A, B], unresolved: [SITE], limit: 3 }, { shut: ['dataset.example.org', 'openreview'] });
+  assert.deepEqual(x.links.slice(0, 1), [A]);
+  assert.deepEqual(x.t.unread, [B, SITE]);
+  assert.match(x.result, /还没读到原文的指定资料：https:\/\/openreview\.net\/forum\?id=AbCd1234（打不开）、https:\/\/dataset\.example\.org\/licence（打不开）。其中 2 篇是另外找来的，不是指定的那几份/);
+  const receipt = require('../src/research-evidence').ticketEvidence({ id: 't', text: '核对', status: 'done', ...x.t });
+  assert.deepEqual(receipt.unread, [B, SITE], 'the floor that asked is told as well');
+});
+
+test('a site that is only down for the moment gets its second try first; nothing read at all still goes back', async () => {
+  const down = { ...reading([]), read: async url => { if (url.includes('openreview')) throw Object.assign(Error('暂时不可用'), { retryable: true }); return { text: QUOTE }; } };
+  const t = { source: 'r', why: '比较', order: { sources: [A, B], limit: 2 } }, go = () => perform({ t, folder: os.tmpdir(), lookup: async () => [], ...down });
+  await assert.rejects(go(), e => e.needsMaterial && e.retryable);
+  t.autoRetried = true;
+  assert.match(await go(), /^已读 1 篇（检索上限 2 篇），比要的少 1 篇。还没读到原文的指定资料：https:\/\/openreview/);
+  await assert.rejects(run({ sources: [A], search: '' }, { shut: ['arxiv'] }), e => e.needsMaterial && /指定的资料没读到原文/.test(e.message));
+});
+
+test('an address with an account, a query or a private use in it is not opened as a page', async () => {
+  for (const bad of ['https://user:pw@dataset.example.org/x', 'https://dataset.example.org/x?key=1', 'http://dataset.example.org/x'])
+    await assert.rejects(run({ sources: [], unresolved: [bad], search: '' }), e => e.needsMaterial, bad);
+});
+
+test('an order whose reader gives out half way hands over what was read', async t => {
+  const x = floors(t, accept);
+  const store = x.tickets.floors, project = Object.keys(store.data.projects)[0];
+  x.tickets.dispatch = async (_, ticket) => { ticket.papers = [{ title: '甲', link: A, result: '更长', excerpt: QUOTE }]; throw Error('额度用完了'); };
+  await x.ask({ text: '一处缺口' });
+  const done = x.tickets.all(project)[0];
+  assert.equal(done.status, 'done');
+  assert.match(done.result, /^已读 1 篇，其余没读完（额度用完了）。\n?/);
 });

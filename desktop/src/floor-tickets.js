@@ -280,6 +280,7 @@ class FloorTickets {
     const links = t.links || [];
     const prompt =
       (self ? '这不是别层递来的单子，而是本层自己要补查的文献：你是本层拍板方，status 一律写 accept，只需写好检索词和查证步骤。问题里列了几处缺口时，在 JSON 里多给一个 searches，每处缺口一组英文检索词（最多 4 组，按问题里的顺序），软件会逐处查。' : '') +
+      (t.kind === 'literature' ? 'sources 是必须看的那几份：读不到会照实标出来，已经读到的照样交回，不会整张作废；同时给 search，读不到时软件照它找能代替的依据。' : '') +
       (links.length ? 'links 里的论文链接软件会自己先去读，不用抄进 sources；search 写还缺的证据，或这些链接打不开时能找到同类原文的词。' : '') +
       '你是收单层的拍板方。需要的实验写清配置、步数、评测和精度；文献优先复用已有原文，否则给出两组不同的英文学术检索词（文献库基本只认英文；第二组换同义词或上位主题，放宽范围），由执行员先自己去各文献库检索，不要让用户提供文献。limit 是最多读几篇，minimum 是为回答问题至少需要的独立来源数。用户指定篇数时照办，没有指定时按证据需要决定，单篇直接对照也可以。已有合法资料也可用 [[项目或笔记库内的相对文献路径]]。执行员只做列出的步骤。用 JSON {"status":"accept|decline|unsure","reason":"理由","steps":["具体动作"],"room":"使用哪间研究办公室的已批准命令和协议，无法复用时留空","sources":["公开链接"],"search":"首选检索词","alternative":"换个角度的检索词","limit":6,"minimum":1,"paid":false,"answer":"已有记录能回答时直接写结果，否则留空"}。' +
       '文献单已给出研究对象或使用场景、但未指定数据集名称、论文标题或 DOI 时，先搜索符合条件的公开候选并核对来源，不能仅因没有名称就停下。若明确只核对指定的一份资料，保留它的名称或链接，不能拿其他资料替代。' +
@@ -510,6 +511,9 @@ class FloorTickets {
         } else if (!t.chosen && !e.aborted && !/取消|拒绝/.test(t.decision) && /预算|超支|批准|付费|租机/.test(t.decision)) {
           t.status = 'asked';
           t.needsUser = true;
+        } else if (t.kind === 'literature' && !e.aborted && t.papers?.length) {
+          // the AI that reads gave out half way: what it had read by then is handed over
+          this.delivered(folder, t.id, '已读 ' + t.papers.length + ' 篇，其余没读完（' + words(t.decision, 120) + '）。\n' + t.papers.map(p => p.title + ' ' + p.link + ' ' + p.result).join('\n'));
         } else {
           t.status = 'declined';
           t.needsUser = false;
