@@ -139,16 +139,16 @@
       return input;
     }
     let designForm = {}, supplyDraft = { note: '', files: [] };
-    function supplyBox({ placeholder, submitLabel, submitCls = 'secondary small', onSend }) {
+    function supplyBox({ placeholder, submitLabel, submitCls = 'secondary small', compact = false, onSend }) {
       const box = el('div', 'material-supply');
       const ta = el('textarea');
-      ta.rows = 2;
+      ta.rows = compact ? 1 : 2;
       ta.maxLength = 2000;
       ta.value = supplyDraft.note;
       ta.placeholder = placeholder;
       ta.setAttribute('aria-label', '补充资料或说明');
       const filesRow = el('div', 'material-files');
-      const go = button(submitLabel, submitCls, async () => {
+      const go = button(submitLabel, submitCls + ' material-send', async () => {
         const note = supplyDraft.note.trim();
         const files = [...supplyDraft.files];
         if (!note && !files.length) return;
@@ -170,9 +170,10 @@
       };
       drawChips();
       ta.addEventListener('input', () => { supplyDraft.note = ta.value; syncSubmit(); });
+      if (compact) ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); go.click(); } });
       const bar = el('div', 'rs-actions');
       if (api.importFloorMaterial) {
-        const pick = button('导入本地资料（PDF/文档/数据）', 'link', async () => {
+        const pick = button(compact ? '' : '导入本地资料（PDF/文档/数据）', compact ? 'material-pick' : 'link', async () => {
           try {
             const res = await api.importFloorMaterial();
             if (res?.note) window.Isle.say(document.getElementById('isle'), res.note);
@@ -183,6 +184,7 @@
             }
           } catch (e) { error = plainError(e); render(); }
         });
+        if (compact) { pick.append(window.Icon ? window.Icon('plus') : '+'); pick.title = '导入本地资料（PDF/文档/数据）'; pick.setAttribute('aria-label', pick.title); }
         bar.append(pick);
       }
       syncSubmit();
@@ -191,17 +193,17 @@
       return box;
     }
 
-    // Words said to the roadmap that change the draft on the page (nothing runs until 「路线图没问题，开跑」). true = handled.
+    // Words said to the roadmap that change the draft on the page (nothing runs until 「开跑」). true = handled.
     function roadmapWords(note) {
       const words = String(note || '').trim();
       if (!words || words.length > 40 || !draft) return false;
       const find = text => draft.thresholds.find(t => t.label && (text.includes(t.label) || t.label.includes(text.trim()))) || (draft.thresholds.length === 1 ? draft.thresholds[0] : null);
-      if (/(?:加|添加|新增|再加|接)(?:一台|个)?(?:新的)?训练机|(?:租|用)(?:一台)?(?:新)?机器/.test(words)) { addingMachine = true; render(); return true; }
+      if (/(?:加|添加|新增|再加|接)(?:一台|个)?(?:新的)?训练机|(?:租|用)(?:一台)?(?:新)?机器/.test(words)) { addingMachine = true; draft.route.station = 'machine'; render(); return true; }
       if (/导出.{0,6}进展/.test(words)) { exportBrief(); return true; }
       const drop = /^(?:去掉|删掉|删除|不要)(.+?)(?:那条|这条|门槛)?[。！!]?$/.exec(words);
       if (drop && draft.thresholds.length > 1) {
         const t = find(drop[1]);
-        if (t) { draft.thresholds.splice(draft.thresholds.indexOf(t), 1); render(); return true; }
+        if (t) { draft.thresholds.splice(draft.thresholds.indexOf(t), 1); draft.route.station = 'gate'; render(); return true; }
       }
       const set = /^(.*?)(?:门槛|目标)?(?:改成|改为|设成|设为|定成|调到|要)\s*(不超过|不低于|小于|大于|低于|高于|至少|最多)?\s*(-?\d+(?:\.\d+)?)/.exec(words);
       if (set) {
@@ -209,7 +211,7 @@
         if (t) {
           t.target = set[3];
           if (set[2]) t.op = /不低于|大于|高于|至少/.test(set[2]) ? '>=' : '<=';
-          render(); return true;
+          draft.route.station = 'gate'; render(); return true;
         }
       }
       return false;
@@ -219,11 +221,51 @@
       catch (e) { error = plainError(e); render(); }
     }
 
+    // 开跑前那一页（2026-12-25，用户选「一条路线」）：路线画成图（research-route.js），每样设置放进它那一站；要用户答的那一站亮着，其余 AI 先填好。
     function roadmapCard() {
       const rm = v.roadmap;
-      if (!draft) draft = { collection: rm.collection || null, instrument: rm.instrument || '', thresholds: rm.thresholds.map(t => ({ ...t })), train: rm.train, eval: rm.eval, machine: v.machine || (v.machines[0] && v.machines[0].id) || null, autoRounds: v.autoRounds, targetSeeds: rm.targetSeeds || 1 };
-      const card = el('section', 'card rs-ask');
-      card.append(el('div', 'tag', '实验路线图 · 等你确认'), el('h3', 'rs-goal', rm.goal || v.goal));
+      if (!draft) draft = { collection: rm.collection || null, instrument: rm.instrument || '', thresholds: rm.thresholds.map(t => ({ ...t })), train: rm.train, eval: rm.eval, machine: v.machine || (v.machines[0] && v.machines[0].id) || null, autoRounds: v.autoRounds, targetSeeds: rm.targetSeeds || null, route: {} };
+      const card = el('section', 'card rs-ask rs-route'), manual = draft.collection === 'manual', pro = Boolean(rm.professional);
+      const stop = question => { const box = el('div'); if (question) box.append(el('p', 'rr-q', question)); return box; };
+      const data = stop(), base = stop('第一轮照原样跑，后面都和它比'), again = stop(), gate = stop('做到什么程度算成'), seed = stop('达标后换随机种子再跑，看看是不是碰巧'), versus = stop('达标以后和谁比'), where = stop('在哪台电脑上训练');
+      const machine = () => v.machines.find(m => m.id === draft.machine);
+      // 没动过就照默认：自己的机器凑满 3 个种子，租的机器不自动加钱（research.js confirm 里是同一条）
+      const seeds = () => draft.targetSeeds || (!draft.optimization && !rm.optimization && machine() && !machine().paid && !v.rounds.length ? 3 : 1);
+      const hasCommands = () => Boolean(String(draft.train || '').trim() && String(draft.eval || '').trim());
+      const comparing = () => Boolean(rm.optimization && draft.optimization !== null && !manual);
+
+      // 数据：从哪来、要不要批件（research-design.js ethics），再是线下采集和别人的资产
+      const sendEthics = async input => {   // 「改用公开数据集」 draws the roadmap again: what was typed on this one goes with it
+        draft.route.station = null;
+        await act(() => api.researchEthics(request, input));
+        if (error) return;
+        if (input.how === 'public') { draft = null; render(); }
+      };
+      if (v.ethics && window.ResearchDesign?.ethics) {
+        const asked = window.ResearchDesign.ethics(data, { view: v.ethics, draft, busy, send: sendEthics });
+        if (error) asked.append(el('p', 'error rs-ethics-error', error));
+      }
+      // 正在问的时候只看见这一题，不常用的收成一行
+      const more = v.ethics && !manual ? el('details', 'rs-cmds rr-more') : data;
+      if (more !== data) { more.append(el('summary', '', '线下采集、用了别人的资产')); more.open = Boolean(draft.moreData); more.addEventListener('toggle', () => { if (more.isConnected) draft.moreData = more.open; }); }
+      window.ResearchDesign?.compliance(more, draft, rm.compliance, rm.ethicsScreen, { asking: Boolean(v.ethics), reopen: () => sendEthics({ how: 'reopen' }) });
+      // Questionnaires, wet labs and hand measurements: no commands or machine; each round waits for a batch of data entered below.
+      const sourceRow = el('label', 'rs-auto rs-collection');
+      const sourceBox = el('input'); sourceBox.type = 'checkbox'; sourceBox.checked = manual;
+      sourceBox.addEventListener('change', () => { draft.collection = sourceBox.checked ? 'manual' : null; render(); });
+      sourceRow.append(sourceBox, document.createTextNode(' 数据靠线下采集（问卷、湿实验、人工测量），每轮由我录入实测，不用训练机'));
+      more.append(sourceRow);
+      if (more !== data) data.append(more);
+      if (manual) {
+        const l = el('label', 'rs-field'), ta = el('textarea');
+        ta.rows = 3; ta.maxLength = 400; ta.value = draft.instrument; ta.placeholder = '每轮采什么、怎么采、一份样本是什么，例如：每位受试者填一份满意度问卷（1～5 分）';
+        ta.addEventListener('input', () => { draft.instrument = ta.value; });
+        l.append(el('span', '', '采集方式'), ta);
+        data.append(l);
+      }
+
+      // 基线：训练和评估命令、接着哪个权重跑、AI 的说明
+      if (rm.notes) base.append(el('p', 'rs-notes', (nameOf(rm.by) || 'AI') + '：' + rm.notes));
       if (rm.professional) {
         draft.professional ||= Object.fromEntries(Object.entries(rm.professional).map(([k, row]) => [k, row.text]));
         for (const [key, label] of Object.entries(window.ProfessionalView.fields)) {
@@ -231,9 +273,83 @@
           input.value = draft.professional[key]; input.maxLength = 2400;
           input.oninput = () => { draft.professional[key] = input.value; };
           field.append(document.createTextNode(label + ' · ' + window.ProfessionalView.label(rm.professional[key].source, false)), input);
-          card.append(field);
+          base.append(field);
         }
       }
+      if (v.resume) {
+        const choice = el('label', 'rs-check'),
+          check = el('input');
+        check.type = 'checkbox';
+        check.checked = draft.reproduce === true;
+        check.onchange = () => (draft.reproduce = check.checked);
+        choice.append(check, document.createTextNode(' 这一次我要复现已有实验，使用我填写的训练命令'));
+        base.append(choice);
+        const paths = el('details', 'rs-cmds');
+        paths.append(el('summary', '', '训练机上的文件位置不同'));
+        draft.remoteResume ||= {};
+        for (const [key, name] of [
+          ['checkpoint', '训练机上的权重'],
+          ['config', '训练机上的配置'],
+        ]) {
+          const l = el('label', 'rs-field'),
+            i = el('input');
+          i.value = draft.remoteResume[key] || '';
+          i.placeholder = v.resume[key] || '';
+          i.oninput = () => (draft.remoteResume[key] = i.value);
+          l.append(el('span', '', name), i);
+          paths.append(l);
+        }
+        base.append(paths);
+      }
+      const cmds = el('details', 'rs-cmds');
+      // Always there to look at (2026-12-11 实测: with both commands filled in, the roadmap showed neither); opened when one is missing.
+      const hasBoth = hasCommands();
+      cmds.hidden = manual;
+      cmds.append(el('summary', '', hasBoth || pro ? '训练和评估命令（之后每轮照这两条原样跑，AI 改不了）' : '还缺训练或评估的命令，补上才能开跑'));
+      if (!hasBoth && !manual) cmds.open = true;
+      for (const [k, label] of [['train', '训练'], ['eval', '评估']]) {
+        const l = el('label', 'rs-field'); const ta = el('textarea', 'mono'); ta.rows = 2; ta.value = draft[k];
+        ta.addEventListener('input', () => { draft[k] = ta.value; });
+        l.append(el('span', '', label), ta); cmds.append(l);
+      }
+      base.append(cmds);
+
+      // 改进：没达标时自己连着改几轮
+      if (manual) again.append(el('p', 'rr-q', '每一轮采完数据，由你录进来'));
+      else if (machine()?.paid) again.append(el('p', 'rr-q', '这台是租的，每一轮开跑前都先问你'), el('p', 'note', '嫌麻烦的话，第一次问你时可以批一个总预算，后面就不用一轮一轮点'));
+      else {
+        const words = () => (Number(draft.autoRounds) ? '最多 ' + draft.autoRounds + ' 轮，在自己的机器上跑，不另花钱' : '跑完一轮就来问你');
+        const dial = el('div', 'rs-auto rr-dial'), note = el('span', 'note', words());
+        dial.append(window.ResearchRoute.beads({ max: 10, value: draft.autoRounds, label: '没达标时自动连跑几轮', onChange: n => { draft.autoRounds = n; note.textContent = words(); } }), note);
+        again.append(el('p', 'rr-q', '没达标时，AI 自己连着改几轮再来问你？'), dial);
+      }
+      if (rm.optimization && !manual) {
+        const o = rm.optimization;
+        const toggle = el('input'); toggle.type = 'checkbox'; toggle.checked = draft.optimization !== null; toggle.disabled = !draft.thresholds.length;
+        toggle.onchange = () => { draft.optimization = toggle.checked ? o : null; render(); };
+        const line = el('label', 'rs-auto');
+        line.append(toggle, document.createTextNode(' 在同样的训练量下比较 ' + o.rounds + ' 个方案（含基线），选 ' +
+          o.key + (o.direction === 'min' ? ' 最低' : ' 最高') + ' 的。每次 ' + o.budgetKey + ' = ' + o.budget +
+          (o.pilotBudget ? '，初筛减到 ' + o.pilotBudget : '') + '，先用同一种子初筛，再用独立种子确认。' + (draft.thresholds.length ? '取消勾选可改为达标即停。' : '')));
+        again.append(line);
+      }
+
+      // 达标：门槛、要证明什么、怎么量
+      // (2026-12-01) plain words for everyone; the metric's code name only in 专业模式
+      const table = el('div', 'rs-thresholds');
+      draft.thresholds.forEach((t, i) => {
+        const row = el('div', 'rs-th' + (pro ? '' : ' plain'));
+        const label = el('input', 'rs-th-label'); label.value = t.label; label.setAttribute('aria-label', '指标名称');
+        label.addEventListener('input', () => { t.label = label.value; });
+        const sel = el('select'); for (const o of ['<=', '>=']) { const x = el('option', '', o === '<=' ? '不超过' : '不低于'); x.value = o; x.selected = t.op === o; sel.append(x); }
+        sel.addEventListener('change', () => { t.op = sel.value; });
+        const target = el('input', 'rs-th-num'); target.value = String(t.target); target.inputMode = 'decimal'; target.setAttribute('aria-label', '门槛数字');
+        target.addEventListener('input', () => { t.target = target.value; });
+        const unit = el('span', 'rs-th-unit', t.unit || '');
+        row.append(label, ...(pro ? [el('code', 'rs-key-name', t.key)] : []), sel, target, unit, el('span'));   // 去掉一条: say it below
+        table.append(row);
+      });
+      gate.append(table);
       // The claim written down before the first run, and which parts of the method an ablation would switch off.
       draft.hypothesis ||= { claim: rm.hypothesis?.claim || '', falsification: rm.hypothesis?.falsification || '' };
       draft.components ??= (rm.components || []).join('，');
@@ -246,26 +362,8 @@
         i.oninput = () => { draft.hypothesis[key] = i.value; };
         l.append(el('span', '', label), i); hyp.append(l);
       }
-      const compField = el('label', 'rs-field'), compInput = el('input');
-      compInput.value = draft.components; compInput.placeholder = '方法里能单独去掉的部分，用逗号分开，例如：温度自适应, 经验回放';
-      compInput.oninput = () => { draft.components = compInput.value; };
-      compField.append(el('span', '', '关键组成部分（达标后逐个去掉，看各起多大作用）'), compInput);
-      hyp.append(compField);
-      card.append(hyp);
-      // Published methods to run on the same data once the thresholds pass (research-ablation.js); unticking one leaves it out.
-      if (rm.comparators?.length && draft.collection !== 'manual') {
-        draft.comparators ||= rm.comparators.map(c => c.name);
-        const box = el('div', 'rs-versus');
-        box.append(el('span', '', '达标后和这些已发表的方法同场比（同数据、同训练量、同种子）'));
-        for (const c of rm.comparators) {
-          const row = el('label', 'rs-check'), tick = el('input'); tick.type = 'checkbox'; tick.checked = draft.comparators.includes(c.name);
-          tick.addEventListener('change', () => { draft.comparators = tick.checked ? [...draft.comparators, c.name] : draft.comparators.filter(n => n !== c.name); });
-          row.append(tick, document.createTextNode(' ' + c.name + (c.why ? ' · ' + c.why : '')));
-          if (c.link) row.title = c.link;
-          box.append(row);
-        }
-        card.append(box);
-      }
+      hyp.open = false;
+      gate.append(hyp);
       const protocols = draft.collection === 'manual' ? [] : v.availableProtocols || [];
       const savedFields = draft.protocolFields ||= {};
       for (const plugin of protocols) {
@@ -290,168 +388,111 @@
           input.oninput = () => { values[field.key] = input.value; };
           row.append(el('span', '', field.label), input); opts.append(row);
         }
-        card.append(opts);
+        gate.append(opts);
       }
-      if (v.resume) {
-        const choice = el('label', 'rs-check'),
-          check = el('input');
-        check.type = 'checkbox';
-        check.checked = draft.reproduce === true;
-        check.onchange = () => (draft.reproduce = check.checked);
-        choice.append(check, document.createTextNode(' 这一次我要复现已有实验，使用我填写的训练命令'));
-        card.append(choice);
-        const paths = el('details', 'rs-cmds');
-        paths.append(el('summary', '', '训练机上的文件位置不同'));
-        draft.remoteResume ||= {};
-        for (const [key, name] of [
-          ['checkpoint', '训练机上的权重'],
-          ['config', '训练机上的配置'],
-        ]) {
-          const l = el('label', 'rs-field'),
-            i = el('input');
-          i.value = draft.remoteResume[key] || '';
-          i.placeholder = v.resume[key] || '';
-          i.oninput = () => (draft.remoteResume[key] = i.value);
-          l.append(el('span', '', name), i);
-          paths.append(l);
+
+      // 复现：换种子
+      if (!manual) {
+        const seedRow = el('label', 'rs-auto'), seedBox = el('input');
+        seedBox.type = 'checkbox'; seedBox.checked = seeds() >= 2;
+        seedBox.addEventListener('change', () => { draft.targetSeeds = seedBox.checked ? 3 : 1; draft.seedList = seedBox.checked ? '0, 1, 2' : ''; render(); });
+        seedRow.append(seedBox, document.createTextNode(' 凑满 ' + Math.max(3, seeds()) + ' 次取平均' + (machine()?.paid ? '，租的机器要另花钱，跑之前先问你' : '，训练时间会变长')));
+        seed.append(seedRow);
+        if (draft.targetSeeds >= 2) {
+          const label = el('label', 'rs-field'), input = el('input');
+          input.value = draft.seedList ?? (rm.replicationSeeds || [0, 1, 2]).join(', ');
+          draft.seedList = input.value;
+          input.oninput = () => { draft.seedList = input.value; };
+          label.append(el('span', '', '预先指定的训练种子'), input); seed.append(label);
         }
-        card.append(paths);
       }
-      if (rm.notes) card.append(el('p', 'rs-notes', (nameOf(rm.by) || 'AI') + '：' + rm.notes));
-      if (!v.confirmed) {
-        // (2026-12-02) the roadmap's one talk box: 「刹车距离改成 0.4」「去掉能耗那条」「加一台训练机」「导出进展页」 are done here
-        // at once (roadmapWords); anything else is background for the AI and the roadmap is drafted again with it.
-        const extra = el('details', 'rs-cmds');
-        extra.open = true;
-        extra.append(el('summary', '', '想改什么直接说'));
-        extra.append(supplyBox({
-          placeholder: '比如「刹车距离改成 0.4」「去掉能耗那条」「加一台训练机」；AI 看漏的脚本、数据位置、文献也写在这里，会重拟路线图',
-          submitLabel: '发送',
-          onSend: async payload => {
-            if (!payload.files.length && roadmapWords(payload.note)) { supplyDraft = { note: '', files: [] }; render(); return true; }
-            await act(() => api.researchRetry(request, { ...payload, regenRoadmap: true })); draft = null;
-          },
-        }));
-        card.append(extra);
+
+      // 同场比：已发表的方法、逐块去掉
+      // Published methods to run on the same data once the thresholds pass (research-ablation.js); unticking one leaves it out.
+      if (rm.comparators?.length && draft.collection !== 'manual') {
+        draft.comparators ||= rm.comparators.map(c => c.name);
+        const box = el('div', 'rs-versus');
+        box.append(el('span', '', '已发表的方法，用同样的数据、训练量和种子'));
+        for (const c of rm.comparators) {
+          const row = el('label', 'rs-check'), tick = el('input'); tick.type = 'checkbox'; tick.checked = draft.comparators.includes(c.name);
+          tick.addEventListener('change', () => { draft.comparators = tick.checked ? [...draft.comparators, c.name] : draft.comparators.filter(n => n !== c.name); });
+          row.append(tick, document.createTextNode(' ' + c.name + (c.why ? ' · ' + c.why : '')));
+          if (c.link) row.title = c.link;
+          box.append(row);
+        }
+        versus.append(box);
       }
-      // (2026-12-01) plain words for everyone; the metric's code name and the raw commands only in 专业模式 (or when a command is
-      // missing and somebody has to write it)
-      const pro = Boolean(rm.professional);
-      const table = el('div', 'rs-thresholds');
-      draft.thresholds.forEach((t, i) => {
-        const row = el('div', 'rs-th' + (pro ? '' : ' plain'));
-        const label = el('input', 'rs-th-label'); label.value = t.label; label.setAttribute('aria-label', '指标名称');
-        label.addEventListener('input', () => { t.label = label.value; });
-        const sel = el('select'); for (const o of ['<=', '>=']) { const x = el('option', '', o === '<=' ? '不超过' : '不低于'); x.value = o; x.selected = t.op === o; sel.append(x); }
-        sel.addEventListener('change', () => { t.op = sel.value; });
-        const target = el('input', 'rs-th-num'); target.value = String(t.target); target.inputMode = 'decimal'; target.setAttribute('aria-label', '门槛数字');
-        target.addEventListener('input', () => { t.target = target.value; });
-        const unit = el('span', 'rs-th-unit', t.unit || '');
-        row.append(label, ...(pro ? [el('code', 'rs-key-name', t.key)] : []), sel, target, unit, el('span'));   // 去掉一条: say it below
-        table.append(row);
-      });
-      card.querySelector('.rs-goal').after(table);   // right under the goal: what must be reached
-      // Questionnaires, wet labs and hand measurements: no commands or machine; each round waits for a batch of data entered below.
-      const manual = draft.collection === 'manual';
-      const sourceRow = el('label', 'rs-auto rs-collection');
-      const sourceBox = el('input'); sourceBox.type = 'checkbox'; sourceBox.checked = manual;
-      sourceBox.addEventListener('change', () => { draft.collection = sourceBox.checked ? 'manual' : null; render(); });
-      sourceRow.append(sourceBox, document.createTextNode(' 数据靠线下采集（问卷、湿实验、人工测量），每轮由我录入实测，不用训练机'));
-      card.append(sourceRow);
-      if (manual) {
-        const l = el('label', 'rs-field'), ta = el('textarea');
-        ta.rows = 3; ta.maxLength = 400; ta.value = draft.instrument; ta.placeholder = '每轮采什么、怎么采、一份样本是什么，例如：每位受试者填一份满意度问卷（1～5 分）';
-        ta.addEventListener('input', () => { draft.instrument = ta.value; });
-        l.append(el('span', '', '采集方式'), ta);
-        card.append(l);
-      }
-      const cmds = el('details', 'rs-cmds');
-      // Always there to look at (2026-12-11 实测: with both commands filled in, the roadmap showed neither); opened when one is missing.
-      const hasBoth = Boolean(String(draft.train || '').trim() && String(draft.eval || '').trim());
-      cmds.hidden = manual;
-      cmds.append(el('summary', '', hasBoth || pro ? '训练和评估命令（之后每轮照这两条原样跑，AI 改不了）' : '还缺训练或评估的命令，补上才能开跑'));
-      if (!hasBoth && !manual) cmds.open = true;
-      for (const [k, label] of [['train', '训练'], ['eval', '评估']]) {
-        const l = el('label', 'rs-field'); const ta = el('textarea', 'mono'); ta.rows = 2; ta.value = draft[k];
-        ta.addEventListener('input', () => { draft[k] = ta.value; });
-        l.append(el('span', '', label), ta); cmds.append(l);
-      }
-      card.append(cmds);
+      const compField = el('label', 'rs-field'), compInput = el('input');
+      compInput.value = draft.components; compInput.placeholder = '方法里能单独去掉的部分，用逗号分开，例如：温度自适应, 经验回放';
+      compInput.oninput = () => { draft.components = compInput.value; };
+      compField.append(el('span', '', '关键组成部分（达标后逐个去掉，看各起多大作用）'), compInput);
+      versus.append(compField);
+
+      // 训练机
       const machines = el('div', 'rs-machines');
-      if (!manual) card.append(el('div', 'rs-label', '在哪台电脑上训练'));
-      machines.hidden = manual;
       for (const m of v.machines) {
         const b = el('button', 'rs-machine' + (draft.machine === m.id ? ' on' : ''));
         b.type = 'button';
         b.append(el('b', '', m.name), el('span', 'muted', m.kind === 'local' ? (m.folder || '本机') : m.host + (m.paid ? ' · 租的' + (m.price !== null && m.price !== undefined ? ' · ¥' + m.price + '/小时' : '') : '')));
-        b.addEventListener('click', () => { draft.machine = m.id; render(); });
+        b.addEventListener('click', () => { draft.machine = m.id; draft.route.station = 'machine'; render(); });
         machines.append(b);
       }
-      if (!addingMachine) machines.append(el('span', 'note', '要加训练机，在上面说「加一台训练机」'));
-      card.append(machines);
-      if (addingMachine && !manual) card.append(machineForm());
-      const autoRow = el('label', 'rs-auto');
-      autoRow.hidden = manual;
-      const auto = el('input'); auto.type = 'number'; auto.min = '0'; auto.max = '10'; auto.value = String(draft.autoRounds);
-      auto.addEventListener('input', () => { draft.autoRounds = auto.value; });
-      autoRow.append(document.createTextNode('没达标时，在自己的训练机上按推荐方案自动连跑 '), auto, document.createTextNode(' 轮再停下问你（租的机器每轮都先问，或在开跑时批一次预算包）'));
-      card.append(autoRow);
-      if (rm.optimization && !manual) {
-        const o = rm.optimization;
-        const toggle = el('input'); toggle.type = 'checkbox'; toggle.checked = draft.optimization !== null; toggle.disabled = !draft.thresholds.length;
-        toggle.onchange = () => { draft.optimization = toggle.checked ? o : null; render(); };
-        const line = el('label', 'rs-auto');
-        line.append(toggle, document.createTextNode(' 在同样的训练量下比较 ' + o.rounds + ' 个方案（含基线），选 ' +
-          o.key + (o.direction === 'min' ? ' 最低' : ' 最高') + ' 的。每次 ' + o.budgetKey + ' = ' + o.budget +
-          (o.pilotBudget ? '，初筛减到 ' + o.pilotBudget : '') + '，先用同一种子初筛，再用独立种子确认。' + (draft.thresholds.length ? '取消勾选可改为达标即停。' : '')));
-        card.append(line);
-      }
-      const seedRow = el('label', 'rs-auto');
-      seedRow.hidden = manual;
-      const seedBox = el('input'); seedBox.type = 'checkbox'; seedBox.checked = Number(draft.targetSeeds) >= 3;
-      seedBox.addEventListener('change', () => { draft.targetSeeds = seedBox.checked ? 3 : 1; draft.seedList = seedBox.checked ? '0, 1, 2' : ''; render(); });
-      seedRow.append(seedBox, document.createTextNode(' 达标后自动换随机种子复现至 3 次（自动算均值，租机按预算授权）'));
-      card.append(seedRow);
-      if (seedBox.checked && !manual) {
-        const label = el('label', 'rs-field'), input = el('input');
-        input.value = draft.seedList ?? (rm.replicationSeeds || [0, 1, 2]).join(', ');
-        draft.seedList = input.value;
-        input.oninput = () => { draft.seedList = input.value; };
-        label.append(el('span', '', '预先指定的训练种子'), input); card.append(label);
-      }
-      const sendEthics = async input => {   // 「改用公开数据集」 draws the roadmap again: what was typed on this one goes with it
-        await act(() => api.researchEthics(request, input));
-        if (error) return;
-        if (input.how === 'public') { draft = null; render(); }
-      };
-      window.ResearchDesign?.compliance(card, draft, rm.compliance, rm.ethicsScreen, { asking: Boolean(v.ethics), reopen: () => sendEthics({ how: 'reopen' }) });
-      const go = el('button', 'primary', '路线图没问题，开跑');
+      if (!addingMachine) machines.append(button('加一台训练机', v.machines.length ? 'link' : 'secondary small', () => { addingMachine = true; draft.route.station = 'machine'; render(); }));
+      where.append(machines);
+      if (addingMachine && !manual) where.append(machineForm());
+
+      const missing = () => (v.ethics ? 'data' : manual ? null : !draft.machine ? 'machine' : !hasCommands() ? 'base' : null);
+      const versusCount = () => (draft.comparators || []).length, parts = () => String(draft.components || '').split(/[,，、]/).filter(x => x.trim()).length;
+      const held = rm.compliance?.ethics?.isFormalApproval && rm.compliance.ethics.approvalNumber;
+      const route = window.ResearchRoute.build({
+        claim: draft.hypothesis.claim ? '要证明：' + draft.hypothesis.claim : rm.goal || v.goal, state: draft.route,
+        goal: draft.hypothesis.claim && rm.goal && rm.goal !== v.goal ? rm.goal : '',
+        numbers: () => draft.thresholds.map(t => ({ sign: op(t.op), value: String(t.target), unit: t.unit || '', label: t.label })),
+        stops: () => [
+          { key: 'data', name: '数据', words: v.ethics ? (v.ethics.step === 'judging' ? 'AI 在判断' : '等你选') : manual ? '你来录入' : held ? '有伦理批件' : '不用批件', need: Boolean(v.ethics) },
+          { key: 'base', name: '基线', words: manual || hasCommands() ? '先跑一次' : '缺命令', need: !manual && !hasCommands() },
+          { key: 'loop', name: '改进', words: comparing() ? '比较 ' + rm.optimization.rounds + ' 个方案' : 'AI 换方案' },
+          { key: 'gate', name: '达标', words: !draft.thresholds.length ? '选最好的' : draft.thresholds.length === 1 ? '过这一条' : draft.thresholds.length + ' 条都过' },
+          ...(manual ? [] : [
+            { key: 'seed', name: '复现', words: seeds() >= 2 ? '凑满 ' + seeds() + ' 次' : '不复现', off: seeds() < 2 },
+            { key: 'versus', name: '同场比', words: versusCount() ? versusCount() + ' 个已发表方法' : parts() ? '逐块去掉' : '没有可比的', off: !versusCount() && !parts() }]),
+        ],
+        loop: () => (manual ? '没达标，再采一轮' : machine()?.paid ? '没达标，每轮先问你' : Number(draft.autoRounds) ? '没达标，最多连跑 ' + draft.autoRounds + ' 轮' : '没达标就问你'),
+        ground: () => (manual ? null : machine() ? { name: machine().name } : { name: v.machines.length ? '还没选训练机' : '还没有训练机', need: true }),
+        panels: { data, base, loop: again, gate, ...(manual ? {} : { seed, versus, machine: where }) },
+        pick: missing,
+      });
+
+      const go = el('button', 'primary');
       go.type = 'button';
-      go.disabled = (!manual && !draft.machine) || busy;
-      if (manual) go.textContent = '路线图没问题，开始录入实测';
+      // A grey button says why (3rd CartPole run: no training machine set, the button went grey without a word).
+      const settle = () => {
+        const lacks = missing();
+        go.disabled = busy || Boolean(lacks);
+        go.textContent = lacks === 'data' ? (v.ethics.step === 'judging' ? 'AI 在判断要不要批件' : '答完这一题就能开跑') : lacks === 'machine' ? (v.machines.length ? '选一台训练机就能开跑' : '加一台训练机就能开跑')
+          : lacks === 'base' ? '补上命令就能开跑' : manual ? '开始录入实测' : '开跑';
+      };
+      settle();
       go.addEventListener('click', () => act(() => api.researchConfirm(request, manual ? { ...window.ResearchDesign?.complianceValue(draft), collection: 'manual', instrument: draft.instrument,
         thresholds: draft.thresholds, professional: draft.professional, hypothesis: draft.hypothesis, components: String(draft.components || '').split(/[,，、]/) }
         : { ...window.ResearchDesign?.complianceValue(draft), ...(rm.collection ? { collection: null } : {}), ...(draft.comparators ? { comparators: draft.comparators } : {}), thresholds: draft.thresholds, train: draft.train, eval: draft.eval,
-        ...(draft.optimization === null ? { optimization: null } : {}), machine: draft.machine, autoRounds: Number(draft.autoRounds), targetSeeds: Number(draft.targetSeeds) || 1,
+        ...(draft.optimization === null ? { optimization: null } : {}), machine: draft.machine, autoRounds: Number(draft.autoRounds), ...(draft.targetSeeds || seeds() < 2 ? { targetSeeds: Number(draft.targetSeeds) || 1 } : {}),
         ...(draft.seedList ? { seeds: draft.seedList.split(/[,，]/).map(s => s.trim() ? Number(s) : null) } : {}), professional: draft.professional, reproduce:draft.reproduce===true, remoteResume:draft.remoteResume,
         hypothesis: draft.hypothesis, components: String(draft.components || '').split(/[,，、]/),
         ...(draft.protocolId ? { protocol: protocolInput(protocols.find(p => p.id === draft.protocolId), savedFields[draft.protocolId]) } : {}) })));
-      // Asked where 「开跑」 stands; a line at the top leads down to it.
-      if (v.ethics && window.ResearchDesign?.ethics) {
-        const asked = window.ResearchDesign.ethics(card, { view: v.ethics, draft, busy, send: sendEthics });
-        if (error) asked.append(el('p', 'error rs-ethics-error', error));
-        if (v.ethics.step !== 'judging') card.querySelector('.tag').after(button('开跑前有一个问题要你答 ↓', 'link rs-ethics-jump', () => asked.scrollIntoView({ behavior: 'smooth', block: 'center' })));
-        return card;
-      }
-      const bar = el('div', 'rs-actions'); bar.append(go);
-      // A grey button says why (3rd CartPole run: no training machine set, the button went grey without a word).
-      if (!manual && !draft.machine && !busy) {
-        const why = v.machines.length ? '先在上面选一台训练机，才能开跑' : '还没有训练机，加一台才能开跑';
-        go.title = why;
-        bar.append(el('span', 'note rs-why', why));
-        if (!v.machines.length && !addingMachine) bar.append(button('加一台训练机', 'link', () => { addingMachine = true; render(); }));
-      }
-      card.append(bar);
+      for (const kind of ['input', 'change']) route.node.addEventListener(kind, () => { route.paint(); settle(); });
+      const foot = el('div', 'rs-foot');
+      // (2026-12-02) the roadmap's one talk box: 「刹车距离改成 0.4」「去掉能耗那条」「加一台训练机」「导出进展页」 are done here
+      // at once (roadmapWords); anything else is background for the AI and the roadmap is drafted again with it.
+      if (!v.confirmed) foot.append(supplyBox({
+        compact: true, submitLabel: '发送', placeholder: '想改什么，说一句',
+        onSend: async payload => {
+          if (!payload.files.length && roadmapWords(payload.note)) { supplyDraft = { note: '', files: [] }; render(); return true; }
+          await act(() => api.researchRetry(request, { ...payload, regenRoadmap: true })); draft = null;
+        },
+      }));
+      foot.append(go);
+      card.append(el('div', 'tag', '实验路线图 · 等你确认'), route.node, foot);
       return card;
     }
 
@@ -883,9 +924,9 @@
       book.leaves([{ key: 'plan', name: '路线' }, ...(older.length ? [{ key: 'older', name: '前' + roundWord(older.length) + '轮' }] : []),
         ...own.map(x => ({ key: roundKey(x), name: x.n === 0 ? '基线' : '第' + roundWord(x.n) + '轮' })), { key: 'marks', name: '成绩' }]);
 
-      const plan = [leafHead(planning ? '实验路线图' : '路线', agreed ? { kind: 'nuo', fresh: signed } : null)];
+      const plan = planning ? [] : [leafHead('路线', agreed ? { kind: 'nuo', fresh: signed } : null)];
       const said = item ? item.text : v.goal;
-      if (said && said !== v.roadmap?.goal) { const echo = el('div', 'request-echo'); echo.append(el('div', 'text', said)); plan.push(echo); }
+      if (said && !planning && said !== v.roadmap?.goal) { const echo = el('div', 'request-echo'); echo.append(el('div', 'text', said)); plan.push(echo); }
       if (planning || (v.ask && !r)) plan.push(askCard());
       else if (agreed) plan.push(roadmapRead());
       const more = supplied();

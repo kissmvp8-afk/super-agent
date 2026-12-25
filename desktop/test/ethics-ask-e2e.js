@@ -1,5 +1,5 @@
 'use strict';
-// 数据从哪来、要不要伦理批件，在研究页「开跑」那个位置问 (research-design.js ethics): the real page and styles, the real questions (research-ethics.js), a made-up study.
+// 数据从哪来、要不要伦理批件，在研究页路线图「数据」那一站问 (research-design.js ethics): the real page and styles, the real questions (research-ethics.js), a made-up study.
 //   PW_CHROMIUM=/path/to/chromium node test/ethics-ask-e2e.js      SUPER_AGENT_E2E_SHOTS=<dir> also saves screenshots, light and dark
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -30,7 +30,7 @@ async function run(browser, scheme) {
   await page.goto('file://' + src('index.html').replace('index.html', 'sketch.html'));
   await page.setContent('<main id="research-page" class="research-page" style="display:block;height:820px;overflow:auto;padding:0 40px"></main>');
   for (const name of styles) await page.addStyleTag({ path: src(name) });
-  for (const name of ['motion', 'seal', 'fold-book', 'research-charts', 'round-card', 'result-figures', 'research-design', 'research']) await page.addScriptTag({ path: src(name + '.js') });
+  for (const name of ['motion', 'seal', 'fold-book', 'research-charts', 'round-card', 'result-figures', 'research-design', 'research-route', 'research']) await page.addScriptTag({ path: src(name + '.js') });
   const view = () => JSON.parse(JSON.stringify({ ...s, ethics: ethics.view(s, judging) }));
   await page.exposeFunction('look', view);
   await page.exposeFunction('answer', async input => {
@@ -45,15 +45,14 @@ async function run(browser, scheme) {
       researchEthics: async (_id, input) => { const r = await window.answer(input); if (r.fails) throw new Error(r.fails); return r; } } });
     return window.view.open({ id: 'r1', text: '识别疲劳驾驶' });
   });
-  const card = page.locator('.rs-ethics'), pick = text => card.locator('.rs-option', { hasText: text }), start = page.getByRole('button', { name: '路线图没问题，开跑' });
+  const card = page.locator('.rs-ethics'), pick = text => card.locator('.rs-option', { hasText: text }), start = page.getByRole('button', { name: '开跑', exact: true });
   const refresh = () => page.evaluate(() => window.view.refresh());
   const shot = async name => { if (!shots) return; await card.scrollIntoViewIfNeeded(); await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name + '-' + scheme + '.png') }); };
 
-  // asked where 「开跑」 would be; no form, no box to untick, nothing to type
+  // asked on its stop of the drawing (research-route.js), 「开跑」 waits; no form, no box to untick, nothing to type
   await pick('公开的 YawDD').waitFor();
   assert.equal(await start.count(), 0);
   assert.equal(await page.getByText('涉及高风险算法').count(), 0);
-  await page.locator('.rs-ethics-jump').click();
   await shot('1-数据从哪来');
   // every tick box is a small square beside its words (they were stretched into long bars)
   for (const b of await page.locator('.rs input[type=checkbox]').all()) if (await b.isVisible()) { const r = await b.boundingBox(); assert.ok(r.width < 24 && Math.abs(r.width - r.height) < 2, JSON.stringify(r)); }
@@ -74,6 +73,7 @@ async function run(browser, scheme) {
   if (shots) { await page.waitForTimeout(500); await page.screenshot({ path: path.join(shots, '3-定好了-' + scheme + '.png') }); }
 
   // asked again; an approval is typed by the person, and what is missing is said on the spot
+  await page.locator('.rr-stop[data-stop=data]').click();
   await page.locator('.rs-ethics-done button').click();
   s.roadmap.ethicsAsk.answer = { text: '我自己拍', at: 8 };
   s.roadmap.ethicsAsk.verdict = { needs: 'yes', flags: { involvesHuman: true }, why: '要拍真人开车', reason: '自己招募司机拍摄。', todo: '向学校伦理委员会提交申请' };

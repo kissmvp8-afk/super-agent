@@ -100,7 +100,6 @@
 .rs-approval { display: grid; gap: 8px; justify-items: start; }
 .rs-approval .rs-field { width: 100%; margin: 0; }
 .rs-approval[hidden] { display: none; }
-.rs-ethics-jump { justify-self: start; }
 @media (prefers-reduced-motion: no-preference) {
   .rs-ethics.is-new { animation: rs-ethics-in var(--motion-base) var(--ease-out) both; }
   .rs-ethics-q.is-judging { animation: rs-ethics-wait calc(var(--motion-slow) * 4) var(--ease) infinite alternate; }

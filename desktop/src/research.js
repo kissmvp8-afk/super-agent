@@ -494,6 +494,7 @@ function studyWords(state, study, machine, cap) {
 
 // ---- the next step, from the state alone ------------------------------------------------------------------------------------
 //   {kind: 'ai', step}  {kind: 'run'}  {kind: 'begin', n, plan, auto}  {kind: 'replicate'}  {kind: 'study'}  {kind: 'skip'}  {kind: 'finish'}  {kind: 'ask', ask}  {kind: 'done'}
+const DEFAULT_SEEDS = 3;
 function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = false, planOnly = false } = {}) {
   if (state.status === 'done') return { kind: 'done' };
   if (state.pivot?.status === 'judging' || state.pivot?.status === 'asked') return { kind: 'ask', ask: 'pivot' };
@@ -540,8 +541,10 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
         if (targetSeeds > 1 && independentSeedCount(r) < targetSeeds) {
           // a first run that did not say its seed counts for nothing, so it does not use up one of the replications either
           const unnamed = (r.expertTrials || []).filter(t => t.commit === r.trace?.commit && !Number.isSafeInteger(t.seed)).length;
-          if (r.seedIgnored || (r.seedReplications || 0) >= targetSeeds - 1 + unnamed) return { kind: 'ask', ask: 'stuck' };
-          return canAutoSpend ? { kind: 'replicate' } : { kind: 'ask', ask: 'paid' };
+          const tried = r.seedIgnored || (r.seedReplications || 0) >= targetSeeds - 1 + unnamed
+            || (state.roadmap.softSeeds && !independentSeedCount(r));   // 第一次就没报种子：再跑也只是重复，默认的复现不白花时间
+          if (tried && !state.roadmap.softSeeds) return { kind: 'ask', ask: 'stuck' };
+          if (!tried) return canAutoSpend ? { kind: 'replicate' } : { kind: 'ask', ask: 'paid' };
         }
         if (r.passed) return compare || { kind: 'finish' };
       }
@@ -1113,6 +1116,10 @@ class Research extends FloorRuns {
       if (!Number.isInteger(seeds) || seeds < 1 || seeds > 5) throw new ResearchError('自动复现种子数要在 1～5 之间');
       if (seeds > 1) rm.targetSeeds = seeds; else delete rm.targetSeeds;
     }
+    // 自己的机器上达标后默认换种子复现到 3 次（2026-12-25 用户定）；租的机器要用户自己开。默认开的不强求：脚本不认种子就照样往下走（nextAction）。
+    if (patch.targetSeeds !== undefined || patch.seeds !== undefined) delete rm.softSeeds;
+    else if (!manual && !state.confirmed && !state.rounds.length && !rm.optimization && !rm.replicationSeeds && rm.targetSeeds === undefined && this.ownMachine(patch.machine !== undefined ? patch.machine : state.machine))
+      Object.assign(rm, { targetSeeds: DEFAULT_SEEDS, softSeeds: true });
     if (rm.optimization && rm.replicationSeeds?.length === 1) throw new ResearchError('固定训练量比较至少需要两个独立种子');
     if (rm.replicationSeeds && rm.replicationSeeds.length !== (rm.targetSeeds || 1)) throw new ResearchError('种子数与指定清单不一致');
     if (patch.goal !== undefined) rm.goal = text(String(patch.goal), 300, '总目标');
@@ -1207,6 +1214,11 @@ class Research extends FloorRuns {
       this.manager?.grade?.(state.folder, state.request, 'research', { provider: submitted.by, model: submitted.model }, unchanged ? 'success' : 'unknown');
     }
     return state;
+  }
+
+  ownMachine(id) {
+    const m = id && this.machineStore.get(id);
+    return Boolean(m && !m.paid);
   }
 
   // The user picks the next round: an option of the last conclusion (index) or their own words.
@@ -2987,7 +2999,9 @@ class Research extends FloorRuns {
       optimization: r.comparison || r.ablationId ? state.roadmap.optimization : null,
       expectedBudget: state.roadmap.optimization && (r.comparison || r.ablationId) ? comparison.runBudget(state, r) : null,
     });
-    if (!contract.ok) {
+    // 软件自己加的复现遇到不认种子的脚本：不为这个改代码、不停下来，已达标的结果照用（nextAction 的 softSeeds）
+    const softSeed = !contract.ok && state.roadmap.softSeeds && r.seedReplications > 0 && !r.comparison && !r.ablationId && contract.issues.every(i => i.code === 'seed-mismatch');
+    if (!contract.ok && !softSeed) {
       r.contractIssues = contract.issues;
       r.lastContractIssues = contract.issues;
       const seedOnly = contract.issues.every(i => i.code === 'seed-mismatch');
