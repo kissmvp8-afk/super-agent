@@ -200,6 +200,7 @@
 .wb-hand-tip-row.wait .wb-hand-tip-kind, .wb-hand-tip-row.wait .wb-hand-tip-state { color: var(--wf-wait); }
 .wb-hand-tip-row.run .wb-hand-tip-state { color: var(--wf-doing); }
 .wb-hand-tip-text { font-size: var(--fs-s); line-height: 1.45; }
+.wb-hand-tip-answer { font-size: var(--fs-s); line-height: 1.45; padding-top: 4px; border-top: 1px solid var(--wf-sep); }
 .wb-hand-tip-why, .wb-hand-tip-more { font-size: var(--fs-2xs); color: var(--wf-2); line-height: 1.4; }
 @media (hover: hover) { .wb-hub:hover { scale: 1.05; } }
 .wb-hub:active { scale: .96; }
@@ -225,6 +226,8 @@
   .wb-hand-bead { animation: wb-hand-bead var(--hand-t, 6.4s) var(--ease-flow) calc(var(--d, 0) * .9s) infinite; }
   .wb-hand-end.to { opacity: 0; scale: 0; animation: wb-hand-land var(--hand-t, 6.4s) var(--ease-spring) calc(var(--d, 0) * .9s) infinite; }
   .wb-hand-end.from { opacity: 0; animation: wb-hand-from var(--hand-t, 6.4s) var(--ease) calc(var(--d, 0) * .9s) infinite; }
+  /* 互问答了：光点从答的那层走回问的那层 */
+  .wb .wb-map .wb-edge.hand.back, .wb-hand-bead.back, .wb-hand-end.back { animation-direction: reverse; }
   .wb-hand-tip { transition: opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
   .wb-map.is-web .wb-node { transition: transform var(--motion-base) var(--ease-spring), box-shadow var(--motion-base) var(--ease), background-color var(--motion-base) var(--ease),
     opacity var(--motion-slow) var(--ease), filter var(--motion-slow) var(--ease), scale var(--motion-slow) var(--ease-spring); }

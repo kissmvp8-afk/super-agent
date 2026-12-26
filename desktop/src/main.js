@@ -1505,6 +1505,7 @@ function registerActions() {
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),   // the project's cap on work at once
     swarmFor,   // /swarm N on a request: chapters / seeds side by side (paper-work.js, research-seed-batch.js)
     swarmRouter,
+    quickJob: quickFloorJob,   // who answers a question one floor asks another first (floor-ask.js)
     held: throttledProviders,
     coolingDown,
     feasibleJob,
@@ -2742,7 +2743,7 @@ function registerActions() {
       const brief = projectBrief(folder, items, false, true);
       const raw = new Map(building.floors.list(folder, items.map(i => i.id)).map(f => [f.id, f]));
       return { name: path.basename(folder) || folder, asked: decisionLog.list(folder),
-        floors: brief.floors.map(f => ({ ...f, tickets: raw.get(f.id)?.tickets || [], ...(raw.get(f.id)?.pendingReopen ? { pendingReopen: true } : {}) })) };
+        floors: brief.floors.map(f => ({ ...f, tickets: building.tickets.view(folder, f), asks: building.asks.view(folder, f), ...(raw.get(f.id)?.pendingReopen ? { pendingReopen: true } : {}) })) };
     },
     ownsRequest: async (folder, request) => Boolean(await callIn(folder, 'request.get', { request }).catch(() => null)),
     researchRoom: (folder, request) => {

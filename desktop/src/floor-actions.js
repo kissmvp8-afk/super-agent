@@ -23,6 +23,9 @@ const { Workspace } = require('./workspace');
 const obsidian = require('./obsidian');
 const { Documents, isDocument, surveySize } = require('./documents');
 const floorMail = require('./floor-mail');
+const floorAsk = require('./floor-ask');
+const { FloorAsks } = floorAsk;
+const { leadKind } = require('./floor-talk');
 const { topicPlan, topicManager } = require('./research-topic');
 const paper = require('./paper');
 const paperRepro = require('./paper-repro');
@@ -89,7 +92,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null, tokensOf = null }) {
+function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null, tokensOf = null, quickJob = null }) {
   const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -323,6 +326,29 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       else if(!research.get(item.id) && !documents.get(item.id))await startFloor(folder,floors.floor(folder,t.to),item);
     }});
   const orders=new (require('./floor-orders').FloorOrders)({floors,offices,changed});
+  // 层与层之间轻量互问（floor-ask.js）
+  const asks=new FloorAsks({floors,quick:()=>quickJob?.() || null,
+    lead:(f,exclude)=>{try{return offices.job(leadKind(f.template),exclude,'talk');}catch{return null;}},
+    changed:folder=>send('floors:changed',{folder}),
+    records:async(folder,f)=>{
+      const out=[];
+      const codeOf=async(s,r)=>{ if(!r.change?.commit || !r.baseCommit)return null;
+        try{return await Workspace.for(workRoot,s.request).diffText(r.baseCommit,r.change.commit);}catch{return null;} };   // the working copy is gone
+      for(const id of f.requests) {
+        const s=f.template==='research'?research.get(id):documents.get(id);
+        if(s?.folder!==folder) continue;
+        out.push(...(f.template==='research'?await floorAsk.researchRecords(s,codeOf):floorAsk.documentRecords(s,manager.papers(s))));
+      }
+      return out;
+    },
+    run:async(job,prompt,{folder,request,signal,light,name})=>{
+      const result=await runAI(job.provider,prompt,{folder,request,mode:'plan',model:job.model,signal,secret:secretOf(job.provider),purpose:path.basename(folder)+' · '+name,
+        ...(light?{level:'light'}:job.effort?{effort:job.effort}:{})});
+      return typeof result==='string'?result:result?.output || result?.tail || '';
+    }});
+  const asking=run=>asks.wrap(run,(folder,source,evidence)=>{if(evidence)askedFacts(folder,source,evidence);});
+  // only what the research floor said about its own experiments is a 实验设定 of the paper
+  const askedFacts=(folder,source,evidence)=>paper.addAsked(evidence,asks.mine(folder,source).filter(a=>a.status==='done' && floors.floor(folder,a.to)?.template==='research'));
   const manager = {
     orders,
     powerForRound:(m,s,signal)=>platform.start(m,signal),
@@ -504,7 +530,9 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     },
     suggest: (folder,id,candidate) => office.suggest(folder,id,candidate).catch(()=>{}),
     deliver: (folder, req, messages) => floorMail.deliver({ floors, folder, request: req, messages, reopen,
-      brief: (folder, f) => [f.goal, briefFor(folder, f)].filter(Boolean).join('\n'), delivered: publishedOn }),
+      brief: (folder, f) => [f.goal, briefFor(folder, f)].filter(Boolean).join('\n'), delivered: publishedOn,
+      ask: (source, target, text) => { if (!asks.targets(folder, source).some(f => f.id === target.id)) return false;
+        asks.ask(folder, source, { floor: target.id, text }).catch(() => {}); return true; } }),
   };
   async function syncDocument(s, { explicit = false } = {}) {
     const vault = vaultOf(s.folder);
@@ -1331,7 +1359,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const evidence=paper.evidence(floors,folder,floors.floorOf(folder,id).id,research,options);
       for(const t of tickets.all(folder).filter(t=>t.status==='done'))
         for(const p of t.papers||[])if(!evidence.sources.includes(p.link))evidence.sources.push(p.link);
-      return evidence;
+      return askedFacts(folder,id,evidence);
     },
     who: (author,template,step,size) => {
       const levels = costs.fastLevels(settings.dispatchMode);
@@ -1346,8 +1374,8 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const checkerModel=checker?providers.modelFor(checker,levels.review):null;
       return {...w,model,checker,checkerModel};
     },
-    runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id),
-      ...(stageRefs && options?.activity?.request && !options.stageRefs ? { stageRefs: dir => stageRefs(options.activity.request,dir,options) } : {}) }),
+    runAI: asking((id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id),
+      ...(stageRefs && options?.activity?.request && !options.stageRefs ? { stageRefs: dir => stageRefs(options.activity.request,dir,options) } : {}) })),
     // 深度研究 before a survey's first comparison (deep-research.js): kept beside the floor's state and in the reading room.
     deepResearch: (researchInDepth || memberExtensionFolder) ? async (s, signal, onStage) => {
       if (expertServices.offline?.()) return { by: null, offline: true, tried: [] };   // 离线模式: nothing goes out
@@ -2098,7 +2126,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     onExperience: (state, round) => recordLessons(state.folder, state.request, 'research', round?.title || state.goal, experienceMod.extractFromResearchRound(state, round)),
     dir: path.join(dataDir, 'research'),
     pollMs: Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) > 0 ? Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) : 20000,
-    runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
+    runAI: asking((id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) })),
     who: (author, step, size) => offices.roundJob(author, step, size),
     workspaceFor: request => Workspace.for(workRoot, request),
     discard: dir => Workspace.discard(dir),
@@ -2466,7 +2494,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     for (const i of building) {
       try { work[i.id] = (await backend().request('work.state', { folder, request: i.id }))?.messages || []; } catch { /* that request's notes stay out */ }
     }
-    return require('./backstage').collect({ floors: list, names, research: lines, docs, work });
+    return require('./backstage').collect({ floors: list, names, research: lines, docs, work, asks: asks.all(folder), aiName: id => { try { return providers.provider(id).name; } catch { return id; } } });
   }
   handle('floors:backstage', guard(async () => backstageOf(projectInfo()?.folder)));
   handle('floors:routine', guard(async (floor,action)=>{
@@ -3250,6 +3278,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     const more={...offices.view(f)};
     if(['survey','research','writing'].includes(f.template)) {
       more.tickets=tickets.view(folder,f);
+      more.asks=asks.view(folder,f);
       const order=f.orders?.[f.runnerOrder] || Object.values(f.orders||{}).findLast(o=>o.status==='waiting');
       const runner=tickets.runner(folder,f);
       if(order?.runner)more.runner={...order.runner,status:order.status==='working'?'working':'waiting',task:order.steps?.[0]?.action||order.problem||null};
@@ -3317,7 +3346,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
   const seriesOf = id => { const state = research.get(id); return state ? require('./research-report').mainSeries(state) : null; };
-  return { answerEthics, wakeProject, dropLane, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { answerEthics, wakeProject, dropLane, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, asks, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor, finalSummaries };

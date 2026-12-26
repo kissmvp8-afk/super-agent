@@ -37,7 +37,12 @@
   const HAND_LIVE = new Set(['asked', 'accepted', 'running']);
   const handoffs = f => (Array.isArray(f?.tickets) ? f.tickets : []).filter(t => t && t.from === f.id && t.to && t.to !== f.id && HAND_LIVE.has(t.status))
     .slice(-6).map(t => ({ id: String(t.id || ''), to: t.to, kind: t.kind || '', status: t.status, text: String(t.text || '').slice(0, 80), ...(t.why ? { why: String(t.why).slice(0, 80) } : {}),
-      ...(Number.isFinite(t.at) ? { at: t.at } : {}), ...(t.needsUser ? { needsUser: true } : {}) }));
+      ...(Number.isFinite(t.at) ? { at: t.at } : {}), ...(t.needsUser ? { needsUser: true } : {}) })).concat(asked(f));
+  // 层与层互问的一句（floor-ask.js）：问着的时候光点送过去，答了以后光点往回走，留十分钟
+  const ASKED_FOR = 10 * 60e3;
+  const asked = f => (Array.isArray(f?.asks) ? f.asks : []).filter(a => a && a.to && a.to !== f.id && (a.status === 'asking' || Date.now() - a.doneAt < ASKED_FOR))
+    .slice(-4).map(a => ({ id: String(a.id || ''), to: a.to, kind: 'ask', status: a.status === 'asking' ? 'running' : a.status, text: String(a.text || '').slice(0, 120),
+      ...(a.status !== 'asking' && a.answer ? { answer: String(a.answer).slice(0, 240) } : {}), ...(Number.isFinite(a.at) ? { at: a.at } : {}) }));
   // What the board's 步骤 card of a floor shows: only plain words and states (the board draws them as they are).
   function steps(f, swarmBadge = SWARM_WORDS) {
     const st = f && f.steps;
