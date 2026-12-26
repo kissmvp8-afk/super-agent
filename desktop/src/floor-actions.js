@@ -48,9 +48,9 @@ const EARLY_MS = 15000, LATE_WAIT = 60000, WEB_WAIT = 180000;
 function relayOrder(ids, level) {
   if (level !== 'light') return ids;
   const { modelFor } = require('./providers'), { tierOf, rateOf, billingOf, pickQuickJob } = require('./costs');
-  // Hydrogen is named first by the person, whatever the price table says (since 2026-12-14 Haiku's minute is the cheaper one)
-  const heir = pickQuickJob.HANDOFF.deepseek;
-  const at = id => ({ id, tier: tierOf(id, modelFor(id, 'light')), paid: billingOf(id) === 'metered' ? 1 : 0, heir: id === heir ? 0 : 1,
+  // When no source is given, prefer the catalog's substitutes within the same tier and billing class.
+  const substitutes = new Set(Object.values(pickQuickJob.HANDOFF));
+  const at = id => ({ id, tier: tierOf(id, modelFor(id, 'light')), paid: billingOf(id) === 'metered' ? 1 : 0, heir: substitutes.has(id) ? 0 : 1,
     rate: rateOf(id, modelFor(id, 'light')) });
   return ids.map(at).sort((a, b) => a.tier - b.tier || a.paid - b.paid || a.heir - b.heir || a.rate - b.rate).map(x => x.id);
 }

@@ -279,7 +279,7 @@ function feasibleJob(job, mode = 'write') {
 function rescueHelpers() {
   if (!settings) return [];
   const held = new Set(throttledProviders());
-  // taking over is always a step up: an AI with no stronger model than its usual one (DeepSeek, V4.1 Flash only) does not rescue
+  // taking over is always a step up: a provider without a stronger model does not rescue
   const list = providers.RANKING.write.filter(id => settings.available.includes(id) && usable(id) && !held.has(id) && providers.hasHardModel(id))
     .map(id => ({ provider: id, model: providers.modelFor(id, 'hard') })).filter(job=>feasibleJob(job));
   const ordered = costs.orderHelpers(list, { mode: settings.dispatchMode, ranking: providers.RANKING.write, scorecard:scorecard?.cells.available?null:scorecard, quotas: liveQuota.forRouting(quota.LIVE) });
@@ -908,7 +908,7 @@ function tellModelLimit(id, model) {
   const key = id + ' ' + model;
   if (modelLimitsTold.has(key)) return;
   modelLimitsTold.add(key);
-  send('ai:notice', providers.provider(id).name + ' 只用 ' + (providers.MODELS[id]?.options?.[0]?.[1] || providers.ALLOWED_MODELS[id][0]) + '：原定的「' + model + '」已改用它。');
+  send('ai:notice', providers.provider(id).name + ' 的「' + model + '」不在允许范围内，已改用「' + providers.ALLOWED_MODELS[id][0] + '」。');
 }
 
 // The models each program really offers (model-catalog.js): a preset the program does not list is swapped for the closest one it
@@ -1066,7 +1066,7 @@ async function runAIOnce(id, prompt, options = {}) {
     || null;
   const swFolder = options.folder || options.activity?.folder || null;
   const isSwarmReq = Boolean(rootReq && swarmFor(rootReq));
-  // Allowed models first (DeepSeek: V4.1 Flash only; an old Pro choice becomes Flash, said once), then this run's reasoning effort
+  // Catalog permissions first, then this run's reasoning effort
   // (asked for directly, or from the level of the work), then the closest model the program really offers.
   const allowed = providers.allowedModel(id, options.model ?? null);
   if (allowed.replaced) tellModelLimit(id, options.model);
@@ -1230,7 +1230,7 @@ function lightMode(id) {
   return planner.MODES.text[providers.canonical(id)] ? 'text' : 'plan';
 }
 // Who answers such a short judgment: obeys the dispatch dial, live quotas, and budget feasibility.
-// An AI resting after failing twice (coolingDown) is left out; when that is DeepSeek, its light work goes to Gemini Hydrogen first.
+// The catalog may name a preferred replacement for an unavailable provider.
 function quickJob(fallback = null, exclude = []) {
   const held = new Set([...throttledProviders(), ...exclude]);
   const all = agents().map(a => a.id);
@@ -1441,6 +1441,7 @@ function registerActions() {
   });
   diagnostics.register({
     log: diagnosticsLog,
+    getPython: () => backend?.python,
     handle,
     dialog,
     shell,

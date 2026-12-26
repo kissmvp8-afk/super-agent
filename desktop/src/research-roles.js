@@ -2,7 +2,7 @@
 
 const { RANKING, modelFor, hasHardModel, effortFor, canonical } = require('./providers');
 const fair = require('./fair-share');
-const { effectiveRate, tierOf } = require('./costs');
+const { effectiveRate, tierOf, pickQuickJob } = require('./costs');
 const { selectCritic } = require('./planning-review');
 
 // GPT's Astra as Codex knows it. Codex has no model called just "astra": an early version of the app asked for that and every
@@ -80,8 +80,9 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
     const to = fair.next(job.provider, fair.suited(coder ? 'write' : 'plan', pickFrom), { quotas, work });
     return to === job.provider ? assignment(job) : { ...assignment({ provider: to, model: modelOf(to) }, true), reason: '按剩余额度轮到它' };
   }
-  // When DeepSeek is connected but cannot take light work now, Gemini Hydrogen takes it first (2026-11-30, the user).
-  const heir = runner && connected.includes('deepseek') && !eligible.includes('deepseek') && eligible.includes('antigravity') ? 'antigravity' : null;
+  // Preferred handoffs still have to pass the availability and exclusion checks above.
+  const heir = runner && connected.filter(id => !eligible.includes(id))
+    .map(id => pickQuickJob.HANDOFF[id]).find(id => eligible.includes(id));
   if (heir) return assignment({ provider: heir, model: modelFor(heir, coder ? 'normal' : 'light') });
   const candidates = pickFrom.map((provider, idx) => {
     const actingModel = modelOf(provider);

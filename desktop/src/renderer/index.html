@@ -529,6 +529,10 @@
         <details><summary>按楼层设置</summary><div id="professional-floors"></div></details>
       </section>
       <section id="diagnostics-step" aria-label="问题排查与诊断">
+        <div id="mac-diagnostics" hidden>
+          <button type="button" id="diagnostics-check" class="link">检查 Mac 运行环境</button>
+          <ul id="diagnostics-results" class="muted" aria-live="polite"></ul>
+        </div>
         <div class="row"><button type="button" id="diagnostics-export" class="link">导出脱敏诊断包（.zip）</button></div>
         <p id="diagnostics-status" class="muted" aria-live="polite">只含运行环境与最近异常摘要，API Key、账号隐私与项目路径会自动隐藏。</p>
       </section>

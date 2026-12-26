@@ -46,18 +46,10 @@ const BILLING = Object.freeze({
 //   deepseek v4.1 flash $0.60 / 10.9 · v4 pro $1.77 / 18.0 (its off-peak price: on weekdays 01–04 and 06–10 UTC, 9–12 and 14–18 in
 //            Malaysia, DeepSeek charges double; the rate stays at the off-peak one so a choice does not change with the hour)
 //   glm      5.4 $5.08 / 14.1
-const PRICES = Object.freeze({
-  claude: { haiku: { tier: 1, rate: 0.86 }, sonnet: { tier: 2, rate: 2.07 }, opus: { tier: 3, rate: 2.71 }, null: { tier: 2, rate: 2.07 } },
-  codex: { 'gpt-6-luna': { tier: 1, rate: 0.16 }, 'gpt-6.2-sol': { tier: 2, rate: 0.55 }, 'gpt-6.3-astra': { tier: 3, rate: 3.29 }, null: { tier: 3, rate: 3.29 } },
-  antigravity: { 'gemini-4-hydrogen-low': { tier: 1, rate: 1.56 }, 'gemini-4-hydrogen-high': { tier: 1, rate: 1.56 }, 'gemini-4-neon-high': { tier: 2, rate: 2.08 }, 'gemini-4-neon-xhigh': { tier: 3, rate: 2.08 }, null: { tier: 2, rate: 2.08 } },
-  kimi: { null: { tier: 2, rate: 0.61 } },
-  grok: { null: { tier: 2, rate: 4.79 } },
-  deepseek: { 'deepseek/deepseek-flash': { tier: 1, rate: 0.37 }, 'deepseek/deepseek-v4-pro': { tier: 2, rate: 0.66 }, null: { tier: 2, rate: 0.66 } },
-  glm: { 'zhipuai/glm-5.3-flash': { tier: 1, rate: 0.24 }, 'zhipuai/glm-5.4': { tier: 2, rate: 2.41 }, null: { tier: 2, rate: 2.41 } },
-});
+const { prices: PRICES, models: MODELS, handoff: HANDOFF } = require('./catalog-loader').catalog;
 const UNKNOWN_PRICE = Object.freeze({ tier: 2, rate: 2.0 });
-// The strongest everyday model, Opus: "saved" compares with running everything on it, and a failed first pass is priced in its minutes.
-const TOP_RATE = PRICES.claude.opus.rate;
+// The Claude hard preset: "saved" compares with running everything on it, and a failed first pass is priced in its minutes.
+const TOP_RATE = PRICES.claude[MODELS.claude.hard].rate;
 
 function priceOf(provider, model) {
   const table = PRICES[provider];
@@ -367,10 +359,7 @@ function recommend(module, candidates, cells, mode, pinned = {}, { quotas = {}, 
 const TEXT_PROVIDERS = Object.freeze(['claude', 'codex', 'kimi']);
 const LIGHT_METERED = Object.freeze(['glm', 'deepseek']);
 const OTHER_SUBS = Object.freeze(['antigravity', 'grok']);
-// handoffFrom: the AI that was to answer and cannot (it failed, or is resting after failing twice). DeepSeek Flash's work goes to
-// Gemini Hydrogen first, on the Google plan's own quota (2026-11-30, the user); only when Hydrogen cannot take it does the usual order
-// below decide.
-const HANDOFF = Object.freeze({ deepseek: 'antigravity' });
+// Try the catalog's preferred substitute first, subject to the same quota and budget checks.
 function pickQuickJob(availableIds, { mode = DEFAULT_MODE, quotas = {}, modelFor = () => null, feasible = () => true, fallback = null, handoffFrom = null } = {}) {
   const usable = new Set(availableIds || []);
   const jobOf = id => {
@@ -405,10 +394,8 @@ function pickQuickJob(availableIds, { mode = DEFAULT_MODE, quotas = {}, modelFor
   return fallback;
 }
 // Same-provider escalation before burning all retries into an expensive cross-AI rescue: think harder first, then a stronger model
-// (2026-12-14, the user agreed: Anthropic's advice is "missed a step: more effort; wrong with the context in hand: a bigger model",
-// and trying low first then one level up kept the success rate for less money). Round 2 (省钱: only when stuck on the same
-// problem) runs the same model one thinking level up; round 3 switches to the hard model at its usual effort, or, when there is none
-// (DeepSeek, Gemini Neon), goes one more level up. Returns { model, effort }; effort null: unchanged.
+// Round 2 raises effort (in 省钱 only for a repeated problem). Round 3 switches to the hard preset if feasible,
+// otherwise it tries raising effort again. A null effort means unchanged.
 const STAGNANT_RE = /注意：上一轮排查后依然出现相同问题|相同体检报错已连续出现/;
 function escalateWrite({ provider, model, effort = null, round = 1, prompt = '' } = {}, { modelFor, raiseEffort = null, feasible = () => true, mode = DEFAULT_MODE } = {}) {
   const same = { model, effort: null };

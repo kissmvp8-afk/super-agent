@@ -14,6 +14,7 @@ const attachment = i => (i.video ? { name: String(i.name || ''), note: String(i.
 contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   state: () => ipcRenderer.invoke('app:state'),
   reportClientError: (kind, message, stack) => ipcRenderer.invoke('diagnostics:report', String(kind || ''), String(message || ''), String(stack || '')),
+  ...(process.platform === 'darwin' ? { checkEnvironment: () => ipcRenderer.invoke('diagnostics:environment') } : {}),
   diagnosticsStatus: () => ipcRenderer.invoke('diagnostics:status'),
   exportDiagnostics: () => ipcRenderer.invoke('diagnostics:export'),
   onDiagnosticsNotice: cb => ipcRenderer.on('diagnostics:notice', (_event, notice) => cb(notice)),

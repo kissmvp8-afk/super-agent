@@ -27,6 +27,14 @@
 | 「要我点头的事出现在聊天框上方」「为什么页面自己点不了允许」 | [chat-ask.js](../../../desktop/src/chat-ask.js) 的 `create` 返回 `askDialog`（与 Electron `dialog` 同形，主进程把它传给各 `*-actions.js` 和浏览器小窗）：`showMessageBox` 在页面装好卡片（`ask:ready`）后改成聊天框上方的卡片，`answer` 只认一次性 id、合法序号、出现满 `MIN_SHOWN_MS` 后紧跟真人输入（窗口 `input-event`）的回答；红线（`type: 'warning'`）手机上只能看。页面没准备好、`native: true` 或测试替换了 `dialog.showMessageBox` 时走原生对话框。页面一半在 `renderer/ask-card.js`，手机在 `mobile/app.js` 的 `drawAsks` 与 `phone.js` 的 `ask-answer`。测试 `desktop/test/chat-ask.test.js`、`desktop/test/ask-card-e2e.js`。 |
 | 「我在聊天里拍过的板还看得到吗」（白板项目中心的小菱形） | [decision-log.js](../../../desktop/src/decision-log.js) 的 `create`：[chat-ask.js](../../../desktop/src/chat-ask.js) 的 `onAnswer` 把真人答过的请你定夺按项目记下（问题、选项、选了哪个、推荐的是哪个，每个项目留最近 30 条），`floors:list` 的 `asked` 交给白板画成决定账本。窗口关掉而取消的卡不算决定。测试 `desktop/test/decision-log.test.js`。 |
 
+## 模型目录
+
+[目录加载器](../../../desktop/src/catalog-loader.js) 在主进程启动时读取[内置目录](../../../desktop/src/data/models-catalog.json)。可复制整份 JSON 到个人目录，将环境变量 `SUPER_AGENT_MODELS_CATALOG` 设为副本的绝对路径并重启。版本为 1，文件上限 256 KiB。任一字段校验失败会提示并整份回退，避免派活与预算读取不同的版本。命令、端点、订阅或按量计费方式仍由代码控制。
+
+- `models` 定义三档型号和菜单，`prices` 保存各型号的档位与估算元/分钟，`ranking` 给出各岗位的初始顺序。轻任务的优先替补由 `handoff` 指定，仍要通过可用性与预算检查。实际可用性另由 [ModelCatalog.choose](../../../desktop/src/model-catalog.js) 查询。
+- DeepSeek 的 `options` 是允许列表，默认只有 Flash。若要允许 Pro 并只给难任务使用，在 `models.deepseek.options` 追加 `["deepseek/deepseek-v4-pro", "V4 Pro"]`，再把 `hard` 设为 `deepseek/deepseek-v4-pro`。保留历史价格不会启用型号。失效的旧选择回退到 `normal`。CLI 和[整理笔记的直接请求](../../../desktop/src/cleaner.js) 都先检查允许列表。
+- 验证见 [catalog-loader.test.js](../../../desktop/test/catalog-loader.test.js)、[quota-value.test.js](../../../desktop/test/quota-value.test.js) 和 [model-catalog.test.js](../../../desktop/test/model-catalog.test.js)。
+
 ## 状态归属与排查
 
 [主进程](../../../desktop/src/main.js) 在 `app.getPath('userData')` 下组装各存储。追「为什么这次换模型」先看 `settings.json` 的岗位与固定选择，再看订阅窗口、`SwarmRouter` 在途负载与 `scorecard.json.cells` 的同格样本，最后查 `runAI` 实际传给 CLI 的型号及 `usage.json` 的运行记录。需要修难度判定时改事前标签或 `swarm-router.js`，需要修归因时改 `performance` 与 `Cells.observe`。两者的测试夹具应各自覆盖旧数据和未知结果。

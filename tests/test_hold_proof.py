@@ -20,7 +20,7 @@ import time
 import unittest
 from unittest import mock
 
-from run_control import HOLD, run_document, write_control
+from tests.run_control import HOLD, run_document, write_control
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tools'))
 import audit_planning_claims as audit
 
@@ -129,13 +129,13 @@ RAW_CONNECTIONS = Counter({
     ('runtimes/resource_review/resource_review_supervisor.py', 'readonly', 'connect_database'): 1,
     ('super_agent/asset_assessment.py', 'AssetAssessment.__init__', 'connect'): 1,   # its own assessments.sqlite (0600) in the quarantine
     ('super_agent/asset_quarantine.py', 'AssetQuarantine.__init__', 'connect'): 1,
-    ('super_agent/outline_plans.py', 'OutlineLedger.__init__', 'connect_database'): 1,   # the desktop app's own outlines.sqlite in its data folder
-    ('super_agent/local_work.py', 'WorkLedger.__init__', 'connect_database'): 1,   # the desktop app's own work.sqlite in its data folder
+    ('super_agent/outline_plans.py', 'OutlineLedger.__init__', 'connect'): 1,   # the desktop app's own outlines.sqlite in its data folder
+    ('super_agent/local_work.py', 'WorkLedger.__init__', 'connect'): 1,   # the desktop app's own work.sqlite in its data folder
     ('tools/backup_restore.py', '_copy_sqlite', 'connect'): 2,   # read-only source (mode=ro) and the private backup copy
     ('tools/backup_restore.py', 'verify', 'connect'): 1,   # read-only, immutable open of a backup copy
     ('super_agent/athena_planning_assembly.py', 'BoundChoiceForwarder.__call__', 'connect_database'): 1,
     ('super_agent/bootstrap.py', 'ProjectBootstrap._db', 'connect'): 1,
-    ('super_agent/command_inbox.py', 'CommandInbox.__init__', 'connect_database'): 1,
+    ('super_agent/command_inbox.py', 'CommandInbox.__init__', 'connect'): 1,
     ('super_agent/athena_planning_assembly.py', 'AnswerAuthorizer.__call__', 'connect_database'): 1,   # read only: finds the card of a click
     ('super_agent/planning_card_digest.py', 'read_only_connection', 'connect'): 1,   # mode=ro, used by the read-only card preview
     ('super_agent/confined_sqlite.py', 'connect', 'connect'): 2,
