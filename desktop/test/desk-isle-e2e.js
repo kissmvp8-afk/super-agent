@@ -34,6 +34,11 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
     env: { PATH: [bin, path.dirname(process.execPath), '/usr/local/bin', '/usr/bin', '/bin'].join(path.delimiter), HOME: home, SHELL: '/bin/sh', LANG: 'C.UTF-8',
       SUPER_AGENT_USER_DATA: data, SUPER_AGENT_OFFLINE: '1', NPM_CONFIG_OFFLINE: 'true', DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '' } });
   const errors = [], shots = process.env.SUPER_AGENT_DESK_SHOTS;
+  // an app that ends by itself says so, and the run never waits on it for good
+  let closing = false, last = '';
+  app.process().stderr.on('data', d => { last = (last + d).slice(-4000); });
+  app.process().once('exit', (code, signal) => { if (!closing) { console.error('the app ended by itself', { code, signal }, last); process.exit(1); } });
+  setTimeout(() => { console.error('desk-isle e2e: still not done after 4 minutes', last); app.process().kill('SIGKILL'); process.exit(1); }, 240000).unref();
   // the window goes behind another program and comes back, as the system would say it
   const main = event => app.evaluate(({ BrowserWindow }, event) => BrowserWindow.getAllWindows().find(w => /renderer\/index\.html$/.test(w.webContents.getURL())).emit(event), event);
   const deskState = () => app.evaluate(({ BrowserWindow, screen }) => {
@@ -134,7 +139,11 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
     assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'settings.json'), 'utf8')).deskIsle, false, 'and it stays off');
     assert.deepEqual(errors, []);
     console.log('desk-isle e2e ok');
+  } catch (error) {
+    console.error(error);   // said before closing, which can fail too
+    throw error;
   } finally {
+    closing = true;
     await app.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
