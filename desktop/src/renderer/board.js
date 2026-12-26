@@ -456,8 +456,10 @@
     for (const ch of text) w += /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 15.5 : 9;
     return Math.round(Math.min(260, Math.max(WEB.rootW, w)));
   }
+  const feed = () => (typeof window !== 'undefined' && window.BoardFeed) || require('./board-feed');
   function webLayout(floors, root = {}, opts = {}) {
-    const list = inFocus((floors || []).filter(f => f && f.id && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length), opts.focus).slice(0, MAX_MAP_FLOORS);
+    // 同时做着几件的一层：一件一颗，它的步骤收成一串珠，点开往外长（board-feed.js asSteps）
+    const list = inFocus((floors || []).map(f => (f?.lines?.length ? feed().asSteps(f) : f)).filter(f => f && f.id && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length), opts.focus).slice(0, MAX_MAP_FLOORS);
     if (!list.length) return null;
     // 多级蜂群（2026-12-18 用户：「蛛网能否实现多级蜂群显示」）: besides the steps, a floor's other swarms (swarmList, not the one on hand)
     // come in as lanes of their own, each group with its own knot ①②; a step split further (step.tree: 章 → 小节, 一轮 → 因素 → 方向)
@@ -476,7 +478,7 @@
     });
     const openKeys = opts.fold || {};
     const liveTree = list2 => (list2 || []).some(x => x && (x.state === 'doing' || x.state === 'wait' || x.state === 'stuck' || liveTree(x.children)));
-    const treeOpen = (key, kids) => (openKeys['tree:' + key] !== undefined ? Boolean(openKeys['tree:' + key]) : liveTree(kids));
+    const treeOpen = (key, kids) => (openKeys['tree:' + key] !== undefined ? Boolean(openKeys['tree:' + key]) : !/\|line:[^/]*$/.test(key) && liveTree(kids));
     const kidsOf = x => (Array.isArray(x?.tree) ? x.tree : Array.isArray(x?.children) ? x.children : []).filter(c => c && c.label).slice(0, 12);
     // how wide a step's slot is: 1, or as wide as its open tree needs
     const weightOf = (x, key, depth = 1) => {
@@ -600,12 +602,12 @@
       let d = tb - ta; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
       // along the floors' own orbit, the short way round; a second thread sits a little flatter so the two never lie on each other
       const k = 1 + 0.08 * (h % 4), sweep = d > 0 ? 1 : 0;
-      const ask = p.list.some(t => t.needsUser), run = p.list.some(t => t.status === 'running');
+      const ask = p.list.some(t => t.needsUser), run = p.list.some(t => t.status === 'running'), back = p.list.every(t => t.answer);
       edges.push({ d: 'M' + ax + ' ' + ay + ' A' + (r1 * WEB.rx * k).toFixed(1) + ' ' + (r1 * WEB.ry * k).toFixed(1) + ' 0 0 ' + sweep + ' ' + bx + ' ' + by,
-        state: ask ? 'wait' : run ? 'doing' : 'todo', hand: true, n: p.list.length, delay: h, ends: [ax, ay, bx, by], fl: p.from + ' ' + p.to,
+        state: ask ? 'wait' : run ? 'doing' : 'todo', hand: true, ...(back ? { back: true } : {}), n: p.list.length, delay: h, ends: [ax, ay, bx, by], fl: p.from + ' ' + p.to,
         from: p.from, to: 'f:' + p.to,
         // what the two floors are passing each other, for the card that comes up on hover
-        talk: { from: a.floor.name, to: b.floor.name, items: p.list.map(t => ({ text: t.text || '', kind: t.kind || '', status: t.status || '', ...(t.why ? { why: t.why } : {}), ...(t.needsUser ? { needsUser: true } : {}) })) } });
+        talk: { from: a.floor.name, to: b.floor.name, items: p.list.map(t => ({ text: t.text || '', kind: t.kind || '', status: t.status || '', ...(t.why ? { why: t.why } : {}), ...(t.answer ? { answer: t.answer } : {}), ...(t.needsUser ? { needsUser: true } : {}) })) } });
       h++;
     }
     const all = list.flatMap(f => f.steps.steps);
@@ -967,7 +969,7 @@
         path.setAttribute('d', curve(e));
         if (e.to) path.dataset.to = e.to;
         if (e.fl) path.dataset.fl = e.fl;
-        path.setAttribute('class', 'wb-edge ' + e.state + (e.thin ? ' thin' : '') + (e.trunk ? ' trunk' : '') + (e.swarm ? ' swarm' : '') + (e.live ? ' live' : '') + (e.sub ? ' sub' : '') + (e.best ? ' best' : '') + (e.rail ? ' rail' : '') + (e.hand ? ' hand' : '') + (e.zone ? ' zone z' + (e.depth || 0) : '') + (e.twig ? ' twig' : ''));
+        path.setAttribute('class', 'wb-edge ' + e.state + (e.thin ? ' thin' : '') + (e.trunk ? ' trunk' : '') + (e.swarm ? ' swarm' : '') + (e.live ? ' live' : '') + (e.sub ? ' sub' : '') + (e.best ? ' best' : '') + (e.rail ? ' rail' : '') + (e.back ? ' back' : '') + (e.hand ? ' hand' : '') + (e.zone ? ' zone z' + (e.depth || 0) : '') + (e.twig ? ' twig' : ''));
         let hit = null;
         if (e.hand) {   // 递单: a dotted route under it, a comet of light that draws itself on top and a bead carried along; its length counted as 1 so the CSS can draw it
           const track = path.cloneNode();
@@ -985,7 +987,7 @@
             for (const [o, a] of [[0, 0], [0.5, 0.7], [1, 1]]) { const st = document.createElementNS(NS, 'stop'); st.setAttribute('offset', String(o)); st.style.setProperty('--a', String(a)); g.append(st); }
             svg.append(g);
             path.style.stroke = 'url(#' + gid + ')';
-            const bead = el('span', 'wb-hand-bead ' + e.state);   // the message itself, carried from one floor to the other
+            const bead = el('span', 'wb-hand-bead ' + e.state + (e.back ? ' back' : ''));   // the message itself, carried from one floor to the other
             bead.style.offsetPath = "path('" + curve(e) + "')";
             bead.style.setProperty('--d', String(e.delay || 0));
             if (e.fl) bead.dataset.fl = e.fl;
@@ -997,7 +999,7 @@
             if (!Array.isArray(e.ends)) break;
             const c = document.createElementNS(NS, 'circle');
             c.setAttribute('cx', String(e.ends[end * 2])); c.setAttribute('cy', String(e.ends[end * 2 + 1])); c.setAttribute('r', end ? '4.5' : '3.5');
-            c.setAttribute('class', 'wb-hand-end ' + (end ? 'to ' : 'from ') + e.state);
+            c.setAttribute('class', 'wb-hand-end ' + (end ? 'to ' : 'from ') + e.state + (e.back ? ' back' : ''));
             c.style.setProperty('--d', String(e.delay || 0));
             svg.append(c);
           }
@@ -1069,8 +1071,8 @@
     }
     // 递单线悬停（2026-12-18 用户：「鼠标移上去要显示层与层之间在交流什么信息」）：一张玻璃小卡跟着鼠标，
     // 上面是 问的那层 → 办的那层，下面一单一行：什么单（数据 / 文献 / 实验 / 核对）、说了什么、为什么、办到哪了；这条线停下来亮着，别的线淡下去
-    const HAND_KIND = { data: '要数据', literature: '查文献', experiment: '跑实验', check: '核对' };
-    const HAND_STATE = { asked: '刚递过去', accepted: '接了', running: '在办' };
+    const HAND_KIND = { data: '要数据', literature: '查文献', experiment: '跑实验', check: '核对', ask: '问一句' };
+    const HAND_STATE = { asked: '刚递过去', accepted: '接了', running: '在办', done: '答了', none: '记录里没有', failed: '没答上' };
     let handTip = null;
     function handHover(hit, talk, line) {
       const show = ev => {
@@ -1082,9 +1084,10 @@
         for (const t of talk.items.slice(0, 4)) {
           const row = el('div', 'wb-hand-tip-row' + (t.needsUser ? ' wait' : t.status === 'running' ? ' run' : ''));
           const top = el('div', 'wb-hand-tip-top');
-          top.append(el('span', 'wb-hand-tip-kind', HAND_KIND[t.kind] || '递单'), el('span', 'wb-hand-tip-state', t.needsUser ? '等你点头' : HAND_STATE[t.status] || ''));
+          top.append(el('span', 'wb-hand-tip-kind', HAND_KIND[t.kind] || '递单'), el('span', 'wb-hand-tip-state', t.needsUser ? '等你点头' : (t.kind === 'ask' && t.status === 'running' ? '在翻记录' : HAND_STATE[t.status]) || ''));
           row.append(top, el('div', 'wb-hand-tip-text', t.text));
           if (t.why) row.append(el('div', 'wb-hand-tip-why', t.why));
+          if (t.answer) row.append(el('div', 'wb-hand-tip-answer', t.answer));
           handTip.append(row);
         }
         if (talk.items.length > 4) handTip.append(el('div', 'wb-hand-tip-more', '还有 ' + (talk.items.length - 4) + ' 单'));
@@ -1160,17 +1163,6 @@
       strip.append(bar);
       return strip;
     }
-    // 花费：几层加起来，同一家 AI 合成一段
-    function sumCost(list) {
-      const out = { runs: 0, tokens: 0, ms: 0, by: [] }, by = new Map();
-      for (const c of list) {
-        if (!c || !c.runs) continue;
-        out.runs += c.runs; out.tokens += c.tokens || 0; out.ms += c.ms || 0;
-        for (const b of c.by || []) { const x = by.get(b.ai) || { ai: b.ai, runs: 0, tokens: 0, ms: 0 }; x.runs += b.runs; x.tokens += b.tokens || 0; x.ms += b.ms || 0; by.set(b.ai, x); }
-      }
-      out.by = [...by.values()].sort((a, b) => (b.tokens - a.tokens) || (b.runs - a.runs)).slice(0, 6);
-      return out.runs ? out : null;
-    }
     // 决定账本：这一层你拍过的板，一个一颗小菱形，最早的在左。实心 = 照推荐，空心橙边 = 没照推荐，铅笔 = 你自己的主意；悬停看问了什么、你选了哪个
     function decisionDots(list) {
       const all = (Array.isArray(list) ? list : []).filter(d => d && Array.isArray(d.options));
@@ -1188,7 +1180,8 @@
       return row;
     }
     function mapNode(n) {
-      const b = el('button', 'wb-node k-' + n.kind + ' ' + n.state + (n.floor ? ' t-' + (n.floor.template || 'build') : '') + (opened === n.id ? ' is-open' : '') + (n.swarm ? ' is-swarm' : '') + (n.swarm && n.floor.steps.swarmLive ? ' live' : ''));
+      const b = el('button', 'wb-node k-' + n.kind + ' ' + n.state + (n.floor ? ' t-' + (n.floor.template || 'build') : '') + (opened === n.id ? ' is-open' : '') + (n.swarm ? ' is-swarm' : '') + (n.swarm && n.floor.steps.swarmLive ? ' live' : '') + (n.kind === 'leaf' && n.step.line ? ' is-line' : ''));
+      if (n.kind === 'leaf' && n.step.line) b.dataset.title = n.step.name;
       b.type = 'button';
       b.dataset.node = n.id;
       if (n.key) b.dataset.key = n.key;
@@ -1200,9 +1193,9 @@
       if (best) b.classList.add('is-best');
       if (n.room && n.kind !== 'root') window.BoardSection.room(b, n, { avatar, member: n.kind === 'leaf' ? memberOf(n.floor, n.step) : null, fold, beads: treeBeads });
       else if (n.kind === 'root') {
-        const all = (live.floors || []).flatMap(f => f.steps?.steps || []);
+        const all = (live.floors || []).flatMap(window.BoardFeed.allSteps);
         b.append(el('span', 'wb-node-name', (live.root && live.root.name) || '这个项目'), el('span', 'wb-node-sub', all.filter(s => s.state === 'done').length + ' / ' + all.length + ' 步做完'));
-        const spent = window.StepFlow?.costRing?.(sumCost((live.floors || []).map(f => f.steps?.cost)), { size: 'small' });   // 整个项目的花费
+        const spent = window.StepFlow?.costRing?.(window.BoardFeed.sumCost((live.floors || []).map(f => window.BoardFeed.asSteps(f).steps?.cost)), { size: 'small' });   // 整个项目的花费
         if (spent) b.append(spent);
         const asked = decisionDots(live.root && live.root.decisions);   // 聊天里答过的请你定夺（开工、合并、公开…）
         if (asked) b.append(asked);
@@ -1270,7 +1263,7 @@
         const isActive = LIVE.has(st.state), lv = isActive ? liveOf(st) : null;
         const liveStep = liveSubtitle(st), liveBasis = liveBasisOf(st);
         const whoText = st.run && window.StepFlow && !n.mini ? '' : (lv?.who || st.who);
-        const sub = [whoText, liveStep].filter(Boolean).join(' · ');
+        const sub = [whoText, liveStep || st.words].filter(Boolean).join(' · ');
         // who runs it, with which model and how hard it thinks (step-flow.js), instead of only the AI's name
         if (st.run && window.StepFlow && !n.mini) { const r = el('span', 'wb-node-run'); r.append(...window.StepFlow.stepBadges(st, 'web|' + (n.floor?.id || '') + '|' + (st.part || st.name), { small: true })); b.append(r); }
         if (sub) b.append(el('span', 'wb-node-sub', sub));
@@ -1300,8 +1293,8 @@
           b.append(tags);
         }
       }
-      b.setAttribute('aria-label', b.textContent + (n.kind === 'leaf' || n.kind === 'sub' ? '，' + STATE[n.state] : '') + (best && !b.querySelector('.wb-best') ? '，最好的一路' : '') + (n.kind === 'shell' ? '' : n.kind === 'pile' ? '，点开全部展开' : '，点开看详情'));
-      b.setAttribute('aria-expanded', String(opened === n.id));
+      b.setAttribute('aria-label', b.textContent + (n.kind === 'leaf' || n.kind === 'sub' ? '，' + STATE[n.state] : '') + (best && !b.querySelector('.wb-best') ? '，最好的一路' : '') + (n.kind === 'shell' ? '' : n.kind === 'pile' ? '，点开全部展开' : n.kind === 'line' ? '，' + (n.open ? '点一下收起' : '点开看每一步') : n.kind === 'lines' ? '' : '，点开看详情'));
+      b.setAttribute('aria-expanded', String(n.kind === 'line' ? n.open : opened === n.id));
       if (n.kind === 'shell') b.disabled = true;
       else if (n.kind !== 'more') {
         b.addEventListener('pointerdown', e => e.stopPropagation());   // a click on a node is not a pan of the board
@@ -1309,6 +1302,8 @@
           e.stopPropagation();
           const chev = e.target.closest('.wb-fold, .wb-tree-beads');
           if (chev) { setFold(chev.dataset.key, chev.getAttribute('aria-expanded') !== 'true'); return; }
+          if (n.kind === 'line') { setFold(n.foldKey, !n.open); return; }
+          if (n.kind === 'lines') { setFold(n.foldKey, !n.more.spread); return; }
           if (n.kind === 'track') { zoomAt(0.9, e.clientX, e.clientY); return; }
           if (n.kind === 'pile') { board = { ...board, pile: { ...(board.pile || {}), [n.of]: true } }; save(store, folder, board); render(); return; }
           toggle(n, b);
@@ -1375,6 +1370,7 @@
       // (2026-12-17 用户：「总图和蛛网图是不是重复了」「合吧」「展开的过程要自然，类似于苹果的灵动岛展开一样的流畅」) the web is the
       // overview; a floor grows its step tree out of its own pill, in place, and shrinks back into it
       if (n.kind === 'floor' && window.StepFlow) { close(); openFlow(n.floor.id, null, b); return; }
+      if (n.kind === 'leaf' && n.step.line && window.StepFlow) { close(); openFlow(n.floor.id, null, b, n.step.line); return; }
       if (n.kind === 'root' && window.StepFlow) { close(); return; }
       const target = n.kind === 'fact' ? n.leaf : n.id;   // a fact opens its step's 详情 (a row of a tree opens its own)
       if (opened === target) { close(); return; }
@@ -1387,11 +1383,12 @@
     }
     // 步骤树（2026-12-17）：over the 白板, its own sheet, grown out of the floor's pill like the Dynamic Island (morph below).
     // On top a segmented control, one segment per floor; under it the floor's flow (StepFlow.render) with the clicked step's 详情.
-    let flowOf = null, flowStep = null, flowSheet = null, flowSeg = null;
+    let flowLine = null, flowOf = null, flowStep = null, flowSheet = null, flowSeg = null;
     const flowFloors = () => (live.floors || []).filter(f => f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length)
       .map((f, i) => [f, i]).sort((a, b) => (a[0].level ?? a[1]) - (b[0].level ?? b[1]) || a[1] - b[1]).map(([f]) => f);   // in the order the work flows: 调研 → 研究 → 写作
-    function openFlow(id, step = null, from = null) {
+    function openFlow(id, step = null, from = null, line = null) {
       const was = flowOf, opening = !flowSheet;
+      if (id !== was || line) flowLine = line;
       flowOf = id; flowStep = step;
       paintFlow(opening ? 'open' : was === id ? false : 'switch', was);
       if (opening && flowSheet) morph(flowSheet, from || pillOf(id), true);
@@ -1463,7 +1460,8 @@
     }
     function paintFlow(mode = false, from = null) {
       const list = flowFloors();
-      const f = list.find(x => x.id === flowOf);
+      const whole = list.find(x => x.id === flowOf), line = whole?.lines?.length ? feed().lineOf(whole, flowLine) : null;
+      const f = line ? feed().lineFloor(whole, line) : whole;
       if (!f) { if (flowSheet) closeFlow(); return; }
       const sheet = flowSheet || el('div', 'sf-sheet');
       if (!flowSheet) {
@@ -1486,6 +1484,23 @@
       const seg = segmented(list);
       head.append(seg, back);
       const body = el('div', 'sf-sheet-body');
+      if (line) {   // 同时做着的几件：上面再分一排，点哪件看哪件的步骤树
+        flowLine = line.request;
+        const row = el('div', 'sf-lines');
+        row.setAttribute('role', 'tablist');
+        for (const l of whole.lines) {
+          const b = el('button', 'sf-line-i is-' + l.state + (l === line ? ' on' : '') + (l.best ? ' is-lead' : ''));
+          b.type = 'button';
+          b.setAttribute('role', 'tab');
+          b.setAttribute('aria-selected', String(l === line));
+          b.title = l.words;
+          b.append(el('i'), el('span', null, l.title), ...(l.score ? [el('b', null, window.LineCompare.worth(l.score))] : []));
+          b.addEventListener('click', () => { if (l.request === flowLine) return; const ids = whole.lines.map(x => x.request), right = ids.indexOf(l.request) > ids.indexOf(flowLine); flowLine = l.request; flowStep = null; paintFlow('line', right); });
+          row.append(b);
+        }
+        head.append(row);
+        head.classList.add('has-lines');
+      }
       {
         const swarms = window.FloorSteps?.swarmCard && Array.isArray(f.steps.swarmCards) ? f.steps.swarmCards : [];
         const cards = swarms.map((x, i) => window.FloorSteps.swarmCard(x.view, { request: x.request, onSet: onSwarm,
@@ -1512,6 +1527,7 @@
         const ids = list.map(x => x.id);
         body.classList.add(ids.indexOf(flowOf) > ids.indexOf(from) ? 'from-right' : 'from-left');
       }
+      if (mode === 'line') body.classList.add(from ? 'from-right' : 'from-left');
       sheet.replaceChildren(head, body);
       requestAnimationFrame(() => placeThumb(seg, mode === 'switch' ? from : null));
       flowSeg = seg;
@@ -1539,7 +1555,7 @@
       // a row of a step's tree reads like a step of its own: its name, who, where it stands, what it holds
       if (n.kind === 'sub') {
         const x = n.node;
-        n = { ...n, kind: 'leaf', sub: n, step: { name: x.label, state: n.state, who: x.who, progressLabel: x.detail, facts: Array.isArray(x.facts) ? x.facts : [], tree: x.children, best: x.best } };
+        n = { ...n, kind: 'leaf', sub: n, ...(n.step?.line ? { floor: feed().lineFloor((live.floors || []).find(f => f.id === n.floor.id) || n.floor, n.floor.lines.find(l => l.request === n.step.line)) } : {}), step: { name: x.label, state: n.state, who: x.who, progressLabel: x.detail, facts: Array.isArray(x.facts) ? x.facts : [], tree: x.children, best: x.best } };
       }
       const head = el('header', 'wb-detail-head');
       const x = el('button', 'wb-card-act');

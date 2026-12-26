@@ -69,7 +69,8 @@ const { IdeaInbox } = require('./idea-inbox');
 const doing = require('./doing');
 const ideaActions = require('./idea-actions');
 const guideExperts = require('./guide-experts');
-const { districtInquiry } = require('./floor-mail');
+const { districtInquiry, handover } = require('./floor-mail');
+const askAcross = require('./ask-across');
 const floorTalk = require('./floor-talk');
 // a floor's level (1F, 2F…) as floors.list numbers them; floors.floor() returns the stored floor, which has none
 const floorLevel = (folder, f) => { try { return building.floors.list(folder).find(x => x.id === f.id)?.level ?? null; } catch { return null; } };
@@ -940,6 +941,7 @@ function registerActions() {
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),   // the project's cap on work at once
     swarmFor,   // /swarm N on a request: chapters / seeds side by side (paper-work.js, research-seed-batch.js)
     swarmRouter,
+    quickJob: quickFloorJob,   // who answers a question one floor asks another first (floor-ask.js)
     held: throttledProviders,
     coolingDown,
     feasibleJob,
@@ -958,12 +960,21 @@ function registerActions() {
     pickMaterial:async (folder,bibtex)=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:bibtex?[{name:'Zotero BibTeX',extensions:['bib']}]:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
     stageRefs:(request,dir)=>attachments?attachments.stageInto(request,dir):'',
     attachRefs:(source,request)=>attachments?.attachFrom(source,request),
-    officesFor: (folder, items, detailed) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true, true,
-      detailed ? (f, raw, view, key, now, context) => ({
-        ...require('./collaboration').collaboration(f, raw, view, scorecard?.cells, key, now, context),
-        history: require('./board-history').withTraining(boardHistory?.forRoom(folder, raw.id) || [], raw.research, now),
-        historyUnavailable: boardHistory?.unavailable,
-      }) : null).floors,
+    officesFor: (folder, items, detailed) => {
+      const busySlots = detailed ? new Set((building?.research?.machineStore?.list?.() || [])
+        .flatMap(m => (m.slots || []).map(sl => sl.busy?.request).filter(Boolean))) : null;
+      return projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true, true,
+        detailed ? (f, raw, view, key, now, context) => {
+          const history = require('./board-history').withTraining(boardHistory?.forRoom(folder, raw.id) || [], raw.research, now);
+          const tickets = building?.tickets?.view(folder, f) || [];
+          const hasRunningSlot = f.template === 'research' && Boolean(busySlots?.has(raw.id));
+          return {
+            ...require('./collaboration').collaboration(f, raw, view, scorecard?.cells, key, now, { ...context, history, tickets, hasRunningSlot }),
+            history,
+            historyUnavailable: boardHistory?.unavailable,
+          };
+        } : null).floors;
+    },
     inventoryAssets: folder=>github?.link(folder)?.assets || [],
     inventoryGithub: async folder=>{
       if(process.env.SUPER_AGENT_OFFLINE==='1' || !github)return {};
@@ -1774,7 +1785,19 @@ function registerActions() {
         startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
         ...(sw ? { swarm: sw, ...(swarmStore.scope(item.id) ? { swarmScope: swarmStore.scope(item.id) } : {}) } : {}),   // sent with /swarm N (floor-steps.js / swarm-view.js)
         ...(Array.isArray(item.modules) && item.modules.length ? { modules: item.modules.slice(0, 200).map(m => ({ index: m.index, name: String(m.name || '').slice(0, 60), state: m.state,
-          ...Object.fromEntries(['log', 'log_before', 'beside', 'after', 'criteria', 'passed', 'wrote'].filter(k => m[k] !== undefined).map(k => [k, m[k]])) })) } : {}),   // 并行过程卡 (run-lanes.js)
+          ...Object.fromEntries(['log', 'log_before', 'beside', 'after', 'criteria', 'passed', 'wrote'].filter(k => m[k] !== undefined).map(k => [k, m[k]])),
+          ...(board ? {
+            ...(Array.isArray(m.files) ? { files: m.files.slice(0, 8) } : {}),
+            ...(Array.isArray(m.problems) ? { problems: m.problems.slice(0, 6).map(p => String(p || '').slice(0, 160)) } : {}),
+            ...(m.checked && typeof m.checked === 'object' ? { checked: { outcome: m.checked.outcome || null, summary: String(m.checked.summary || '').slice(0, 200) } } : {}),
+            ...(Number.isInteger(m.round) ? { round: m.round } : {}),
+            ...(m.writer ? { writer: String(m.writer).slice(0, 40) } : {}),
+            ...(m.reviewer ? { reviewer: String(m.reviewer).slice(0, 40) } : {}),
+            ...(m.write_run && typeof m.write_run === 'object' ? { write_run: m.write_run } : {}),
+            ...(m.check_run && typeof m.check_run === 'object' ? { check_run: m.check_run } : {}),
+            ...(Number.isFinite(m.took) ? { took: m.took } : {}),
+            ...(m.what ? { what: String(m.what).slice(0, 200) } : {}),
+          } : {}) })) } : {}),   // 并行过程卡 (run-lanes.js)
         ...(Array.isArray(item.decided) && item.decided.length ? { decided: item.decided.slice(0, 8) } : {}),   // 决定史: cards already answered (floor-steps.js decisionsOf)
         ...(swUsage ? { swarmUsage: swUsage } : {}),
         ...((sp => (sp ? { spentAI: sp } : {}))(aiSpentOf(item.id))),   // 花费: every AI run of this request (usage.js), drawn as a ring on its floor
@@ -1849,15 +1872,19 @@ function registerActions() {
     for (const item of district.items) counts.set(item.project,(counts.get(item.project) || 0) + 1);
     // 预计交付 (renderer/delivery-eta.js): a project that has not finished something of a kind yet borrows how long it took elsewhere
     const paceAll = deliveryEta.history(raw.map(p => p.brief.pace));
+    const askAs = askAcross.labels([...raw, ...settings.removed.map(r => ({ folder: r.folder, name: path.basename(r.folder) || r.folder }))]);   // what 「@」 calls each
     const projects = await Promise.all(raw.map(async p => {
       const cityId = projectId(p.folder);
       const eta = p.archived || p.brief.unavailable ? null : deliveryEta.estimate(p.brief.pace, paceAll);
-      return { cityId, folder:p.folder, name:p.name, current:p.current, archived:p.archived, items:await requestsIn(p.folder,p.items),
+      return { cityId, folder:p.folder, name:p.name, askAs:askAs.get(p.folder), current:p.current, archived:p.archived, items:await requestsIn(p.folder,p.items),
         brief:{...districtBrief(p.brief), waiting:counts.get(cityId) || 0, ...(eta ? { eta } : {})},
         error:p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null };
     }));
     // the home page's deck of cards (renderer/home-sky.js): what waits for you, each with options and the recommended one
-    return withDistrict ? { projects, removed: shelf.removed(), district: { ...district, cards: pendingCards.homeCards(district.items, raw, { direct: true }) } } : projects;
+    if (!withDistrict) return projects;
+    const cardsOf = items => pendingCards.homeCards(items, raw, { direct: true }), here = projects.find(p => p.current)?.cityId;
+    // here: the open project's own, for its 蜂群协作 board (collab-stream.js); the deck stops at the most pressing few of all projects
+    return { projects, removed: shelf.removed(), district: { ...district, cards: cardsOf(district.items), here: cardsOf(district.items.filter(i => i.project === here)) } };
   });
 
   // The person opened 待你处理 (or an entry of it): what they saw is marked, so notices leave and decisions show as seen.
@@ -2246,6 +2273,26 @@ function registerActions() {
     // An option pressed on the 总管's choice card arrives as its words (or its / command): the card keeps the tick, and a plain
     // pick reaches the 总管 with the question and what the option leads to (coordinator-choice.js, 2026-12-18 用户：选择题而不是填空题).
     const picked = !floor && typeof text === 'string' ? coordinatorChoice.pick(projectStore.get(project.folder).messages, text) : null;
+    // 「@官网 一月号哪天发」, or one of 「你问的是哪个项目？」 pressed (ask-across.js): that project is asked straight away, nobody has to work out which
+    const way = picked?.message.choice.options[picked.index];
+    const toProject = way?.project ? { ids: [way.project], exact: true, question: picked.message.choice.ask || across.at(project.folder, way.say)?.question || way.say } : across.at(project.folder, text);
+    if (toProject) {
+      if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
+      const attachmentKey = attachments.capture(images);
+      routing.add(project.folder);
+      try {
+        projectStore.skipRouteQuestions(project.folder);
+        const said = String(text).trim();
+        if (!toProject.question && !attachmentKey) {
+          projectStore.appendMessage(project.folder, { role: 'user', text: said });
+          const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'answer', text: '想问「' + toProject.name + '」什么？在 @ 后面接着写就行。' });
+          send('coordinator:changed', { folder: project.folder });
+          return { created: null, hub: await projectHubView(project.folder), reply, state: appState() };
+        }
+        return await acrossTurn(project, said, { ...toProject, question: toProject.question || '请看看这些附件，里面是什么内容？' }, { attachmentKey,
+          answered: () => { if (way?.project) projectStore.answerChoice(project.folder, picked.message.id, picked.index); } });   // only once it was asked: until then the card can be pressed again
+      } finally { routing.delete(project.folder); }
+    }
     if (picked) {
       projectStore.answerChoice(project.folder, picked.message.id, picked.index);
       if (!picked.message.choice.options[picked.index].say.startsWith('/')) text = coordinatorChoice.words(picked.message.choice, picked.index);
@@ -2331,6 +2378,55 @@ function registerActions() {
     changed: folder => { send('floors:changed', { folder }); send('coordinator:changed', { folder }); tellPhone('work', null); },
   });
   // 停着的活为什么停、缺什么，给总管和各层的 AI 看
+  // ---- 项目之间互相问 (ask-across.js) ----
+  // Everything here only reads the other project. What it costs is counted for the project the person asked from.
+  const across = askAcross.make({
+    projects: () => settings.projects, removed: () => settings.removed.map(r => r.folder), exists: directoryExists, idOf: projectId, say: words => doing.say(words),
+    profile: folder => { const p = projectStore.get(folder); return { goal: p.brief?.goal || '', recent: p.messages.filter(m => m.role === 'user').slice(-3).map(m => m.text) }; },
+    facts: async (folder, question) => {
+      const { requests, overview } = await projectOverview(folder);
+      if (!overview) return null;
+      let view = [];
+      try { view = projectBrief(folder, requests, false, false, false)?.floors || []; } catch { view = []; }
+      const kept = building.floors.data.projects[folder]?.floors || [];
+      const floors = await Promise.all(kept.map(async (f, i) => {
+        const deliveries = { ...f.deliveries };
+        for (const id of (f.requests || []).slice(-3)) if (!deliveries[id]) { const text = await building.published(folder, f.id, id); if (text) deliveries[id] = { text }; }
+        return { id: f.id, level: view.find(v => v.id === f.id)?.level || i + 1, name: f.name, goal: f.goal, handoff: f.handoff, package: f.package, deliveries };
+      }));
+      return { floors,
+        context: projectStore.buildRollingContext(folder, { query: question, overview, projectFiles: listProjectFilesShallow(folder), gotchas: memory.matchGotchas(folder, question, { limit: 4 }), floors: view }),
+        standing: '软件查到的实情：' + await stopWork.standing(folder), stopped: await stopReasons.text(folder).catch(() => '') };
+    },
+    account: async (folder, question) => {
+      const { requests } = await projectOverview(folder);
+      return require('./neighborhood').briefAnswer([{ id: projectId(folder), folder, name: path.basename(folder), brief: projectBrief(folder, requests) }], true, question).reply;
+    },
+    ask: async (folder, prompt, { current, attachmentKey, read }) => {
+      const opts = { tier: 'fast', preferFast: true, vision: Boolean(attachmentKey && attachments.hasImages(attachmentKey)) };
+      const job = coordinatorJobFor(folder, [], opts);
+      if (!job) return null;
+      const got = await replyWithRelay(job, failed => coordinatorJobFor(folder, [failed], opts), async j => {
+        const result = await runAI(j.provider, prompt, { folder: current, purpose: path.basename(current) + ' · 问「' + path.basename(folder) + '」的总管',
+          ...chatReferenceOptions(attachmentKey, j.provider), model: j.model, ...(j.effort ? { effort: j.effort } : {}), secret: secretOf(j.provider), timeout: CHAT_MS, silence: 60000 })
+          .catch(error => { coordinator.noteRefusal(j, error); throw error; });
+        return read(result.tail);
+      });
+      return got && { value: got.value, by: providers.provider(got.job.provider).name };
+    },
+  });
+  // The answer (or the question which project is meant) goes into this project's conversation. said: the person's words are already in it.
+  async function acrossTurn(project, text, ask, { said = false, attachmentKey = null, tuned = [], answered = () => {} } = {}) {
+    const got = await across.turn(project.folder, { attachmentKey, ...ask });
+    if (doing.signal()?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true });
+    if (!said) projectStore.appendMessage(project.folder, { role: 'user', text, attachmentKey });
+    const words = got.choice ? { text: got.text, body: got.body, choice: got.choice } : spoken('', { reply: got.text, known: got.text });
+    const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'answer', ...words, ...(got.across ? { across: got.across } : {}), ...(tuned.length ? { tuningApplied: tuned } : {}) });
+    answered();
+    calmNotify(project.folder, 'coordinator_reply', '项目总管回复了你', reply.text.slice(0, 90));
+    send('coordinator:changed', { folder: project.folder });
+    return { created: null, hub: await projectHubView(project.folder), reply, state: appState() };
+  }
   const stopReasons = require('./stop-reasons').make({
     requests: async folder => openForRouting(folder, await callIn(folder, 'request.list', { all: true })), live: stopWork.live, held: id => heldWork.has(id),
     floorOf: (folder, id) => { const at = floorFor(folder, id); return realFloor(folder, at) || { id: at, name: '', template: 'build' }; },
@@ -2729,16 +2825,16 @@ function registerActions() {
   const { launchSuggestions, spinOffIfOutside, supplyFloor, offerPrep, processTurn, intentFloors, assistantAct } = require('./core/engine').create({
     callIn, get building() { return building; }, intents, get settings() { return settings; },
     get projectStore() { return projectStore; }, send, projectHubView, appState, HANDS_OFF, tellPhone, swarmPlan,
-    openForRouting, swarmMark, get github() { return github; }, get budget() { return budget; }, doing, snooze,
-    snoozeTurn, pendingCards, pendingScopeOf, ideas, projectId, stopReasons, pendingTurn, pendingCardsOf,
-    coordinator, path, expertTastes, rememberFeedback, submitRequest, offerProfessional, districtInquiry, floorFor,
-    coordinatorJobFor, quickAnswer, floorTemplate, requestSplit, get attachments() { return attachments; },
-    get worker() { return worker; }, get habitStore() { return habitStore; }, projectOverview, agents, standInTold,
-    providers, coordRunning, projectBrief, teamRules, listProjectFilesShallow, get memory() { return memory; },
-    guideExperts, stopWork, replyWithRelay, runAI, chatReferenceOptions, secretOf, CHAT_MS, standInWords,
-    stopDecision, spoken, calmNotify, floorTalk, serverless, quickFloorJob, routineWork, floorLevel,
-    get prState() { return prState; }, realFloor, requestScope, requireBackend, swarmPending,
-    get swarmStore() { return swarmStore; }, noteQuotaStart, swarmSay
+    openForRouting, swarmMark, get github() { return github; }, get budget() { return budget; }, across, doing,
+    snooze, snoozeTurn, pendingCards, pendingScopeOf, ideas, projectId, stopReasons, pendingTurn, pendingCardsOf,
+    coordinator, path, expertTastes, rememberFeedback, submitRequest, offerProfessional, askAcross, quickAnswer,
+    coordinatorJobFor, acrossTurn, handover, districtInquiry, floorFor, floorTemplate, requestSplit,
+    get attachments() { return attachments; }, get worker() { return worker; },
+    get habitStore() { return habitStore; }, projectOverview, agents, standInTold, providers, coordRunning,
+    projectBrief, teamRules, listProjectFilesShallow, get memory() { return memory; }, guideExperts, stopWork,
+    replyWithRelay, runAI, chatReferenceOptions, secretOf, CHAT_MS, standInWords, stopDecision, spoken, calmNotify,
+    floorTalk, serverless, quickFloorJob, routineWork, floorLevel, get prState() { return prState; }, realFloor,
+    requestScope, requireBackend, swarmPending, get swarmStore() { return swarmStore; }, noteQuotaStart, swarmSay
   });
   handle('assistant:prep', async (messageId, pick) => {
     const project = projectInfo();

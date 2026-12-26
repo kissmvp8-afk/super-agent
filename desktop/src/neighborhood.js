@@ -9,6 +9,7 @@ const { clause, plain } = require('./text-cut');
 const { memberReportState, memberReportNeed, pivotNeeds, splitNeeds, projectId } = require('./attention');
 const { occupants, roomState } = require('./floor-office');
 const { waitingSection, spelled } = require('./paper-proof');
+const { floorLines, scoreOf } = require('./floor-lines');
 const { floorSteps } = require('./floor-steps');
 const { swarmView } = require('./swarm-view');
 const intents = require('./assistant-intents');
@@ -72,6 +73,9 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
         raw.push({ id, text: v.text, research: state, running: isRunning });
         const room = researchRoom(v, state, isRunning, mending(id), state ? ethicsOf(state) : null);
         const phase = phaseOf({ template: 'research', research: state });
+        const score = scoreOf(state);
+        if (score) room.score = score;   // 几个方向放在一起比（floor-lines.js、研究页的对照图）
+        if (f.roomMeta?.[id]?.direction) room.direction = f.roomMeta[id].direction;
         if (phase) room.phase = phase;   // 灵动岛推到手机的那几段 (live-phase.js, pushward.js)
         // a roadmap that fixed how many rounds to compare says how far along it is
         const planned = Number(state?.roadmap?.optimization?.rounds) || 0;
@@ -162,24 +166,30 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       if (v?.workerSteps?.length) r.workerSteps = v.workerSteps;
       if (v?.activity?.length) r.activity = v.activity;
     }
-    if (board) rooms.forEach((room, i) => {
-      room.collaboration = board(f, raw[i], byId.get(room.id), track, now, { maxParallel, machineOf, throttled, adjustments });
-    });
     const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw,
       maxParallel, machineOf, throttled, adjustments, troubleOf, ...(track ? { key: track + '\n' + f.id, now } : {}) });
     // 过程卡 (run-lanes.js): every request that has begun has one, whether done several ways at once or a step at a time. The page shows it
     // where an answer reports the request (:::steps, roles/answers.md). Of the finished ones only the last few: one folded line anyway.
+    const listedOf = i => (steps?.request === rooms[i].id ? steps : floorSteps({ template: f.template, rooms: [raw[i]], maxParallel, machineOf, troubleOf, ...(track ? { key: track + '\n' + f.id + '\n' + rooms[i].id, now } : {}) }));
+    // 同时做着几件：每一件都给白板（floor-lines.js），不只是在看的那一件
+    const lines = f.state === 'shell' || f.template === 'ops' ? [] : floorLines({ template: f.template, rooms, raw, stepsOf: listedOf, nameOf: id => f.roomMeta?.[id]?.direction || '' });
     const recent = new Set(rooms.filter(r => r.done).slice(-6).map(r => r.id));
     rooms.forEach((r, i) => {
       const own = raw[i], v = byId.get(r.id);
       if (!own || f.state === 'shell') return;
-      const listed = () => (steps?.request === r.id ? steps : floorSteps({ template: f.template, rooms: [own], maxParallel, machineOf, troubleOf, ...(track ? { key: track + '\n' + f.id + '\n' + r.id, now } : {}) }));
+      const listed = () => listedOf(i);
       const on = { running: Boolean(own.running), held: Boolean(heldOf(r.id)) }, d = own.document, s = own.research, planning = planningOf(r.id);
       const runs = r.done && !recent.has(r.id) ? runLanes.of(f.template, own, on) : runLanes.card(f.template, { ...own, need: r.need, done: r.done, retrying: r.retrying, fetching: r.fetching, summary: r.summary, planning, tokens: v?.spentAI?.tokens || 0,
         startedAt: d ? d.createdAt : s ? s.createdAt : v?.outlinedAt || planning?.startedAt || v?.startedAt,
         endedAt: d ? (r.done && d.doneAt) || d.updatedAt : s ? (r.done && s.doneAt) || s.updatedAt : v?.finishedAt || v?.at }, listed, on);
       if (runs.length) r.run = runs.at(-1);
     });
+    if (board) {
+      rooms.forEach((room, i) => {
+        const enrichedRaw = { ...raw[i], ...(room.run ? { run: room.run } : {}), ...(room.needs ? { needs: room.needs } : {}) };
+        room.collaboration = board(f, enrichedRaw, byId.get(room.id), track, now, { maxParallel, machineOf, throttled, adjustments, troubleOf });
+      });
+    }
     let floorSwarm = steps?.swarmView ? { ...steps.swarmView, request: steps.request } : null;
     if (!floorSwarm && f.state !== 'shell') {
       const swRoom = raw.find(r => r.swarm && r.running) || raw.find(r => r.swarm && !r.done) || raw.find(r => r.swarm);
@@ -204,7 +214,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
     }
     return { id: f.id, level: f.level, name: f.name, template: f.template, ready: f.ready, goal: f.goal, ...(f.virtual ? { virtual: true } : {}), handoff: (f.handoff || '').slice(0, 200),
       ...(officeExperts ? { experts: officeExperts(f.requests).slice(0, 12), ...(gate ? { gate } : {}) } : {}),
-      ...(f.pendingReopen ? { reopenTickets: [f.pendingReopen,...(f.reopenQueue || [])].map(t => ({ id:t.id, note:String(t.note).slice(0,160) })) } : {}), ...(steps ? { steps } : {}), ...(floorSwarm ? { swarm: floorSwarm } : {}), ...(f.chat?.length ? { chat: f.chat.slice(-20) } : {}), ...(f.synthesisPending ? { synthesisPending: f.synthesisPending } : {}), state, rooms };
+      ...(f.pendingReopen ? { reopenTickets: [f.pendingReopen,...(f.reopenQueue || [])].map(t => ({ id:t.id, note:String(t.note).slice(0,160) })) } : {}), ...(steps ? { steps } : {}), ...(lines.length ? { lines } : {}), ...(floorSwarm ? { swarm: floorSwarm } : {}), ...(f.chat?.length ? { chat: f.chat.slice(-20) } : {}), ...(f.synthesisPending ? { synthesisPending: f.synthesisPending } : {}), state, rooms };
   });
   const rooms = levels.flatMap(f => f.rooms);
   const waiting = rooms.filter(r => r.need).length;
@@ -219,7 +229,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
 // The skyline needs the floor count and all live decisions. Older rooms are loaded when that floor opens.
 function districtBrief(brief) {
   const { pace, ...rest } = brief;
-  return { ...rest, floors: rest.floors.map(({ chat, ...f }) => {
+  return { ...rest, floors: rest.floors.map(({ chat, lines, ...f }) => {
     const active = f.rooms.filter(room => room.need || room.running || room.retrying || room.fetching || room.paused);
     return { ...f, roomCount: f.rooms.length, rooms: (active.length ? active : f.rooms.slice(0, 1)) };
   }) };

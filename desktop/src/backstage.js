@@ -4,6 +4,7 @@
 //   · 研究层几条实验线之间互相发的信（floors 的 f.talk，按轮次分段）；
 //   · 研究层每一轮里另一家 AI 审改动、挑毛病提的意见（research 状态里 rounds[].review / critique）；
 //   · 写作层论文的审稿专家团：各个席位的意见和责任编辑的汇总（documents 的 paper.mockReview）；
+//   · 层与层之间互问的一句（floor-ask.js 的 project.asks），一问一答带原句，记在提问的那一层；
 //   · 开发层模块和模块之间的留言（work.state 的 messages，不含你自己发的）。
 // 每段：{ id, floor, kind, at, title, lines: [{ who, to, text, at, tone }] }，按时间排，最多留最近的 MAX 段。
 const MAX = 40;
@@ -82,9 +83,22 @@ function moduleNotes(floor, request, messages) {
   return out;
 }
 
+// one floor asked another something it had on record: the question, the answer, and the words it rests on
+function floorQuestions(asks, floors, aiName) {
+  const name = id => floors.find(f => f.id === id)?.name || '另一层';
+  return (asks || []).filter(a => a && a.text).slice(-20).map(a => {
+    const from = name(a.from), to = name(a.to), at = a.doneAt || a.at || 0, over = a.status !== 'asking';
+    return { id: 'ask:' + a.id, floor: a.from, kind: 'ask', at: a.at || 0, title: '问' + to + '：' + cut(a.text, 60),
+      state: { done: '答了', none: '记录里没有', failed: '没答上' }[a.status] || '在翻记录',
+      lines: [{ who: from, to, text: cut(a.text, 600), at: a.at || 0, tone: '问' },
+        ...(over ? [{ who: to + (a.by ? ' · ' + aiName(a.by) : ''), to: from, text: cut(a.answer, 1200), at, tone: { done: '答', none: '记录里没有' }[a.status] || '没答上' }] : []),
+        ...(a.quotes || []).slice(0, 4).map(q => ({ who: cut(q.label, 60), to: '', text: '「' + cut(q.quote, 300) + '」', at, tone: '原句' }))] };
+  });
+}
+
 // floors: the project's floors (store objects); names: request → short name; research/docs/work: request → its state
-function collect({ floors = [], names = {}, research = {}, docs = {}, work = {} }) {
-  const out = [];
+function collect({ floors = [], names = {}, research = {}, docs = {}, work = {}, asks = [], aiName = id => id }) {
+  const out = floorQuestions(asks, floors, aiName);
   for (const f of floors) {
     if (!f || !f.id) continue;
     if (f.template === 'research') {
@@ -97,4 +111,4 @@ function collect({ floors = [], names = {}, research = {}, docs = {}, work = {} 
   return out.filter(t => t.lines.length).sort((a, b) => a.at - b.at).slice(-MAX);
 }
 
-module.exports = { collect, researchTalk, researchChecks, reviewPanel, moduleNotes, MAX };
+module.exports = { collect, researchTalk, researchChecks, reviewPanel, moduleNotes, floorQuestions, MAX };

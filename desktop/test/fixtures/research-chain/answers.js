@@ -264,7 +264,8 @@ function identify(input) {
   // Material can mention an opening delimiter, or even quote a complete report.
   // Tasks which put material after their output instruction have a fixed header;
   // validate their complete protocol without letting the material choose a task.
-  const protocols = [...input.matchAll(/<<<([A-Z][A-Z0-9_]*)\b(?:(?!<<<)[\s\S])*?\1>>>/g)].map((m) => m[1]);
+  const protocols = [...input.matchAll(/<<<([A-Z][A-Z0-9_]*)\b(?:(?!<<<)[\s\S])*?\1>>>/g)].map((m) => m[1])
+    .filter((name) => name !== 'ASK_FLOOR');   // floor-ask.js: asking another floor is optional, never the task itself
   const headed = ANSWERS.find((answer) => answer.heads?.some((head) => input.trimStart().startsWith(head)));
   if (headed) return protocols.includes(headed.marker) ? headed : null;
   const marker = protocols.at(-1);

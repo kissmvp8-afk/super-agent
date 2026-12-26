@@ -43,11 +43,19 @@
     }
   }
 
-  function scrollChatScroll(instant = false) {
+  // 「新消息」线 (new-line.js): above the first thing said here since the person last looked; the room opens at it
+  // var: renderProjectHub may run before this line on start-up
+  var roomLine = window.NewLine.make({ scroller: ui.chatScroll,
+    showing: () => !services.atHome && hubTab === 'chat' && ui.projectHub.offsetParent !== null });
+  // atLine: the room itself moves on, so it stops at that line while the person has not moved; without it (they sent something, they
+  // pressed 回到底部) it goes all the way
+  function scrollChatScroll(instant = false, atLine = false) {
     const scroller = ui.chatScroll || $('chat-scroll') || ui.messages;
     if (!scroller) return;
-    if (instant || reducedMotion()) scroller.scrollTop = scroller.scrollHeight;
-    else scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+    if (!atLine) roomLine.release();
+    const top = atLine ? roomLine.rest() : scroller.scrollHeight;
+    if (instant || reducedMotion()) scroller.scrollTop = top;
+    else scroller.scrollTo({ top, behavior: 'smooth' });
     requestAnimationFrame(syncScrollBottom);
   }
 
@@ -304,8 +312,17 @@
     const said = written ? el('div', 'hub-msg-text') : threads && m.role !== 'user' ? threads.textNode(body, [...services.requestsById.values()], openById) : el('div', 'hub-msg-text', body);
     if (written) said.append(written);
     if (m.halt) { box.append(head, window.HaltLine.node(m.id, m.halt)); return box; }
+    // 「已问某项目」：在答案上面，点它就去那个项目（ask-across.js）
+    const asked = (Array.isArray(m.across) ? m.across : []).map(a => {
+      const at = services.projectsCache.find(p => p.cityId === a.project), tag = el('button', 'asked-across', '已问「' + a.name + '」的总管' + (a.floor ? ' · 看的是' + a.floor : ''));
+      tag.type = 'button';
+      tag.disabled = !at;
+      tag.title = at ? '打开「' + a.name + '」' : '这个项目不在列表里了';
+      tag.addEventListener('click', () => goTo(at.folder, null));
+      return tag;
+    });
     if (lead) { const card = el('div', 'rep-card'); card.append(el('div', 'rep-head', lead), said); box.append(head, card); }
-    else box.append(head, said);
+    else box.append(head, ...asked, said);
     // 你说的话右下角一个小勾：记进项目对话的都已经交到项目总管手里，是两个蓝勾（read-ticks.js）
     if (m.role === 'user' && window.ReadTicks) box.lastChild.append(window.ReadTicks.node(m.seen));
     const opened = threads && m.role === 'coordinator' ? openedThreads(m) : [];
@@ -597,6 +614,7 @@
       const oldStream = ui.projectHub.querySelector('.hub-stream');
       const before = window.TalkIn?.snap([ui.messages, oldStream]);   // where each bubble stood (talk-in.js)
       const scrollTop = ui.chatScroll.scrollTop, follow = nearChatBottom(ui.chatScroll);
+      if (!lastHubKey.startsWith(projectHub.folder + ':')) roomLine.open('room:' + projectHub.folder);
       const stream = el('div', 'hub-stream');
       const history = roomHistoryFor();
       if (history.loaded ? history.hasMore : projectHub.room?.hasMore) {
@@ -614,15 +632,21 @@
         // (2026-12-11, like the chat apps people use every day) the same speaker saying several things in a row is one group:
         // face and name on the first, the rest tuck under it; a new speaker, a card or a few minutes' pause starts a new group
         let last = null;
+        const shown = window.RoomFold ? window.RoomFold.fold(room, services.roomFoldMode) : room;
+        const newFrom = roomLine.plan(shown.map(e => (e.fold ? { at: e.fold.from, to: e.fold.to, quiet: !e.fold.said && !e.fold.handoffs }
+          : { at: e.coord ? e.at : window.TalkBreak.timeOf(e), mine: (e.coord || e.said)?.role === 'user', quiet: Boolean(e.backstage) })));
+        const lineAbove = (i, at) => {   // the 「新消息」 line, the time of a new conversation, or both in one
+          if (i !== newFrom && !at) return;
+          stream.append(i === newFrom ? roomLine.node('div', at) : window.TalkBreak.node(at));
+          last = null;
+        };
         // 主线瘦身（room-fold.js，2026-12-16 参考 t3code）：同一层连着说的过程话、递单、幕后折成一行，它最后那句留着
-        for (const e of window.RoomFold ? window.RoomFold.fold(room, services.roomFoldMode) : room) {
+        for (const [i, e] of shown.entries()) {
           if (e.fold) {
-            const at = opens({ at: e.fold.from });
-            if (at) stream.append(window.TalkBreak.node(at));
+            lineAbove(i, opens({ at: e.fold.from }));
             stream.append(roomFoldNode(e.fold)); last = null; continue;
           }
-          const at = opens(e.coord || { at: e.at });
-          if (at) { stream.append(window.TalkBreak.node(at)); last = null; }
+          lineAbove(i, opens(e.coord || { at: e.at }));
           const node = e.coord ? renderCoordinatorMessage(e.coord) : roomFloorNode(e);
           const who = e.coord ? (e.coord.role === 'user' ? 'user' : e.coord.role === 'coordinator' ? 'coord' : null)
             : e.said ? (e.said.role === 'user' ? 'user' : 'floor:' + e.floor.id) : null;
@@ -659,15 +683,18 @@
         const isFirst = !lastHubKey || !lastHubKey.startsWith(folder + ':');
         lastHubKey = hubKey;
         const sent = pend.some(n => !before?.has(n.dataset.id));
-        if (isFirst || follow || sent) scrollChatScroll(isFirst || Boolean(window.TalkIn));
+        if (sent && !isFirst) roomLine.release();
+        if (isFirst || follow || sent || roomLine.pinned()) scrollChatScroll(isFirst || Boolean(window.TalkIn), true);
         else ui.chatScroll.scrollTop = scrollTop;
-      } else ui.chatScroll.scrollTop = scrollTop;
+      } else ui.chatScroll.scrollTop = roomLine.pinned() ? roomLine.rest() : scrollTop;
+      roomLine.look();
       // Finish the redraw before the next paint; a delayed frame could scroll a different project or flash an unanimated bubble.
       window.TalkIn?.play(stream, before, 'hub:' + folder, [ui.messages], ui.chatScroll);
       const focusedDesignMessage = window.DesignWall?.focusTarget(services.designJump, folder, performance.now());
       if (focusedDesignMessage) {
         const target = stream.querySelector('[data-id="' + CSS.escape(focusedDesignMessage) + '"]');
         target?.classList.add('dw-highlight');
+        roomLine.release();
         target?.scrollIntoView({block: 'center'});
       }
       return;
@@ -773,7 +800,7 @@
     });
   }
 
-  return { openById, loadProjectHub, renderProjectHub, get projectHub() { return projectHub; },
+  return { openById, loadProjectHub, roomLine, renderProjectHub, get projectHub() { return projectHub; },
     set projectHub(value) { projectHub = value; }, get hubOpen() { return hubOpen; },
     set hubOpen(value) { hubOpen = value; }, get hubTab() { return hubTab; }, set hubTab(value) { hubTab = value; },
     get lastHubKey() { return lastHubKey; }, set lastHubKey(value) { lastHubKey = value; }, nearChatBottom,

@@ -681,6 +681,7 @@
         const node = ui.projectHub.querySelector('[data-id="' + CSS.escape(id) + '"]');
         if (!node) { showToast('这句已不在最近的对话里，图钉上的文字仍保留着。'); return; }
         designJump = {folder, id, until: performance.now() + window.Motion.ms('slow', 3)};
+        roomLine.release();
         node.scrollIntoView({block: 'center'});node.classList.remove('dw-highlight');void node.offsetWidth;node.classList.add('dw-highlight');
       }, open: ref => { if (state.project?.folder === folder) openDesign(ref); },
     };
@@ -771,6 +772,7 @@
       if (Number.isInteger(it.module)) jumpToModule(it.module);
       if (it.kind === 'project-card') {
         const card = [...ui.projectHub.querySelectorAll('.project-intake')].at(-1);
+        if (card) roomLine.release();
         card?.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'instant' : 'smooth' });
         if (card) window.Motion.animate(card, [{ scale: 1 }, { scale: 1.015 }, { scale: 1 }], { duration: 'slow', easing: 'out' });
       }
@@ -936,7 +938,10 @@
     return Math.max(0, last.offsetTop + last.offsetHeight + (parseFloat(getComputedStyle(list).paddingBottom) || 0) - list.clientHeight);
   }
   const atHomeEnd = () => homeEnd() - helperUi.thread.scrollTop < 140;
-  function followHome() { if (atHomeEnd()) helperUi.thread.scrollTop = homeEnd(); }
+  // 「新消息」线 (new-line.js): above the first thing said since the person last looked; the page opens at it
+  const homeLine = window.NewLine.make({ scroller: helperUi.thread, showing: () => (atHome || !state.project) && helperUi.thread.offsetParent !== null, end: homeEnd });
+  homeLine.open('home');
+  function followHome() { if (atHomeEnd()) helperUi.thread.scrollTop = homeLine.rest(); }
   const homeMet = new Set(talk.map(m => m.id));   // answers here before: drawn at once; one that just came whole is written out
   function homeAnswer(m) {
     const V = window.AnswerView, key = 'home:' + m.id, source = m.body || m.text;
@@ -1065,18 +1070,25 @@
     const queued = homeQueue ? homeQueue.waiting() : [];
     const before = window.TalkIn?.snap(helperUi.thread);
     const scrollTop = helperUi.thread.scrollTop;
-    const follow = atHomeEnd() || talk.some(m => m.role === 'me' && !before?.has(m.id)) || queued.some(e => !before?.has(e.id));
+    const mine = Boolean(helperUi.thread.childElementCount) && (talk.some(m => m.role === 'me' && !before?.has(m.id)) || queued.some(e => !before?.has(e.id)));
+    if (mine) homeLine.release();   // they said something: the page goes with their words
+    const follow = atHomeEnd() || mine;
     const on = talk.length > 0 || thinking || queued.length > 0;
     show(helperUi.clear, (atHome || !state.project) && talk.length > 0);
     show(helperUi.hints, !on);
     if ($('repo-take')) show($('repo-take'), !on);
     if (ui.home.classList.contains('talking') !== on) { ui.home.classList.toggle('talking', on); homeSky?.place(); }
     const opens = window.TalkBreak.walker();   // a thin wavy line with the time above each new conversation (talk-break.js)
-    window.AnswerView.swap(helperUi.thread, [...talk.flatMap(m => { const at = opens(m), li = talkTurn(m); return at ? [window.TalkBreak.node(at, 'li'), li] : [li]; }),
+    const newFrom = homeLine.plan(talk.map(m => ({ at: window.TalkBreak.timeOf(m), mine: m.role === 'me' })));
+    window.AnswerView.swap(helperUi.thread, [...talk.flatMap((m, i) => {
+      const at = opens(m), li = talkTurn(m);
+      return i === newFrom ? [homeLine.node('li', at), li] : at ? [window.TalkBreak.node(at, 'li'), li] : [li];
+    }),
       ...(thinking && homeDoing ? [homeDoingTurn()] : []), ...queued.map(queuedTurn)]);
     // One scroll and one animation; an incoming reply leaves someone reading older messages in place.
-    if (follow) helperUi.thread.scrollTo({ top: homeEnd(), behavior: window.TalkIn || reducedMotion() ? 'instant' : 'smooth' });
+    if (follow || homeLine.pinned()) helperUi.thread.scrollTo({ top: homeLine.rest(), behavior: window.TalkIn || reducedMotion() ? 'instant' : 'smooth' });
     else helperUi.thread.scrollTop = scrollTop;
+    homeLine.look();
     window.TalkIn?.play(helperUi.thread, before, 'home');
   }
   function talkTurn(m) {   // one thing said on the home page
@@ -1383,6 +1395,7 @@
     closeOver(); room.close();
     renderMain();
     renderHeader();
+    homeLine.open('home');
     drawTalk();
     renderRepoStrip();
     if (skyMissed) { const missed = skyMissed; skyMissed = null; homeSky.update(missed); }
@@ -1458,7 +1471,7 @@
     stageItems = seen.items; lastItems = seen.items; itemsFolder = folder;
     backstage.seq++;
     backstage.folder = folder; backstage.threads = seen.threads; backstage.open = new Set();
-    backstage.sig = JSON.stringify(seen.threads.map(t => [t.id, t.lines.length, t.at]));
+    backstage.sig = JSON.stringify(seen.threads.map(t => [t.id, t.lines.length, t.at, t.state]));
     renderMain();
     renderHeader();
     seenNow = true;
@@ -1697,7 +1710,7 @@
       district = result.district;
       removedProjects = result.removed || [];
       if (projectHubView.projectHub?.messages?.some(x => x.needs)) renderProjectHub();   // a card answered elsewhere folds
-      renderProjects(result.projects); ui.projectsError.textContent = ''; window.WorksPage.refresh();
+      renderProjects(result.projects); ui.projectsError.textContent = ''; window.WorksPage.refresh(); teamView?.refresh();
     }
     catch (error) { ui.projectsError.textContent = plainError(error); }
   }
@@ -1771,8 +1784,8 @@
     syncChatEmpty();
     // A new message is brought into view (gliding, unless the system asks for less motion); a redraw leaves the reader where
     // they were, even when they scrolled up to read an older one.
-    if (firstDraw) scrollChatScroll(true);
-    else if (arrived && follow) scrollChatScroll(Boolean(window.TalkIn));
+    if (firstDraw) scrollChatScroll(true, true);
+    else if (arrived && follow) scrollChatScroll(Boolean(window.TalkIn), true);
     else ui.chatScroll.scrollTop = scrollTop;
     window.TalkIn?.play(ui.messages, before, 'chat:' + (state.project?.folder || '') + ':' + (selectedFloor || ''), [hubStream()], ui.chatScroll);
   }
@@ -1822,6 +1835,7 @@
     renderProfessionalSettings();
     renderMentionChips();
     syncStage();
+    if (researchOpen) researchView?.peers();
     stageView?.refresh();
     window.AnswerView?.refresh();
   }
@@ -1953,17 +1967,38 @@
   }
   $('board-notes')?.addEventListener('click', () => setBoardLook('tower'));
   $('board-web')?.addEventListener('click', () => setBoardLook('web'));
+  // What waits for the person on one task of the 蜂群协作 board: the same cards as the home page and the island (pending-cards.js), answered the same way
+  function teamCards(floor, request) {
+    const city = projectsCache.find(p => p.folder === state.project?.folder)?.cityId;
+    if (!city) return [];
+    const mine = (district.here || []).filter(c => {
+      if (c.project !== city) return false;
+      const it = district.items.find(x => x.id === c.id);
+      return c.request ? c.request === request || it?.requests?.includes(request) : Boolean(it?.floor) && it.floor === floor;
+    });
+    const stopped = heldWorks().filter(x => x.request === request).map(x => ({ id: 'held:' + request, kind: 'held', request, project: city, question: '这件停着，要接着做吗？', where: x.name,
+      options: [{ label: '继续', consequence: '从停下的地方接着做。', act: { do: 'go-on' } }], recommended: 0, why: '' }));
+    return [...mine, ...stopped];
+  }
+  async function pickTeamCard(c, i, reason) {
+    const how = await decideHome(c, i, reason);
+    if (how === 'open') closeBoard();
+    return how;
+  }
   async function loadTeam() {
     const folder = state.project?.folder, seq = ++teamSeq;
     if (!folder || !showTeam) return;
     const host = $('board-collaboration');
     if (teamFolder !== folder) {
+      teamView?.stop();
       teamFolder = folder;
       teamView = null;
       host.replaceChildren(el('p', 'co-meta', '正在读取任务分工…'));
     }
     if (!teamView) teamView = window.Collaboration.mount(host, {
       nameOf, samples: api.modelSamples, open: id => { closeBoard(); void openById(id); },
+      cards: teamCards, onPick: pickTeamCard, notify: showToast,
+      onDrop: async (request, lane) => { await api.dropLane(request, lane); await loadTeam(); },
       rate: async (request, key, vote) => {
         try { await api.rateResearch(request, key, vote); }
         catch (error) { showToast(plainError(error)); }
@@ -2034,7 +2069,7 @@
   $('board-out')?.addEventListener('click', () => stageBoard?.zoomBy(1 / 1.2));
   $('board-zoom')?.addEventListener('click', () => stageBoard?.zoomTo(1));
   $('board-fit')?.addEventListener('click', () => stageBoard?.fit());
-  boardFull?.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); closeBoard(); } });
+  boardFull?.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); closeBoard(); } });
   // the side panel's 白板 (stage.js 'map' view): the one board, moved into the panel when that view is up
   let stageBoard = null, stageMapNode = null;
   function stageMapHost() {
@@ -2079,7 +2114,7 @@
     return { floors, live: window.BoardFeed.live(floors, { tone: floorNavTone, swarmBadge: sv => window.FloorSteps?.swarmBadge?.(sv) || '', token: f => window.Room?.floorToken?.(f) || '' }) };
   }
   function renderBoard() {
-    if ((!state.project || (showTeam && teamFolder !== state.project.folder)) && boardFull && !boardFull.hidden) { showTeam = false; teamSeq++; fabSet(false); boardFull.hidden = true; stageMapNode?.remove(); boardHome = null; }
+    if ((!state.project || (showTeam && teamFolder !== state.project.folder)) && boardFull && !boardFull.hidden) { showTeam = false; teamView?.stop(); teamSeq++; fabSet(false); boardFull.hidden = true; stageMapNode?.remove(); boardHome = null; }
     if (boardFab && !state.project) boardFab.hidden = true;
     if (!window.Board || !state.project) return;
     stageMapHost();
@@ -2257,7 +2292,7 @@
     try { threads = await api.backstage() || []; } catch { return; }
     if (seq !== backstage.seq || folder !== state.project?.folder) return;
     if (backstage.folder !== folder) backstage.open = new Set();
-    const sig = JSON.stringify(threads.map(t => [t.id, t.lines.length, t.at]));
+    const sig = JSON.stringify(threads.map(t => [t.id, t.lines.length, t.at, t.state]));
     const same = backstage.folder === folder && sig === backstage.sig;
     backstage.folder = folder; backstage.threads = threads; backstage.sig = sig;
     if (!same) { renderProjectHub(); teamSoon(); }
@@ -2271,8 +2306,8 @@
     line.type = 'button';
     line.setAttribute('aria-expanded', String(open));
     line.title = window.Room.floorLabel(f) + ' · ' + t.title;
-    const what = { lines: '聊了 ' + t.lines.length + ' 句', checks: '复核意见', panel: '审稿意见', modules: '互相留言 ' + t.lines.length + ' 条' }[t.kind] || t.lines.length + ' 条';
-    line.append(el('span', 'room-bs-tag', '幕后'), el('span', 'room-bs-floor t-' + (f.template || 'build'), f.level ? f.level + 'F' : f.name),
+    const what = { lines: '聊了 ' + t.lines.length + ' 句', checks: '复核意见', panel: '审稿意见', modules: '互相留言 ' + t.lines.length + ' 条', ask: t.state }[t.kind] || t.lines.length + ' 条';
+    line.append(el('span', 'room-bs-tag', t.kind === 'ask' ? '互问' : '幕后'), el('span', 'room-bs-floor t-' + (f.template || 'build'), f.level ? f.level + 'F' : f.name),
       el('span', 'room-bs-title', t.title), el('span', 'room-bs-count', what), el('span', 'room-bs-chev'));
     line.addEventListener('click', () => {
       const was = backstage.open.has(t.id);
@@ -2447,7 +2482,7 @@
     const act = async fn => { try { await fn(); await loadFloors(); } catch (error) { showToast(plainError(error)); } };
     return { isFolded: pin === undefined ? stale || (said > when && window.RunCard.folded(run, said)) : !pin,
       fold: yes => { runPinned.set(key, !yes); renderProjectHub(); window.AnswerView.refresh(); }, stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
-      ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true) };
+      ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true, true) };
   }
   // 你这句补进了哪一层的哪条任务（main.js landedAt）：点一下打开那条任务
   function landedChip(to) {
@@ -3165,12 +3200,18 @@
     }
     finally { if (isAct) docBusy = false; }
   }
+  // the directions of one research floor, for the switch on its page: what is being worked on as the board has it, and the finished ones
+  function researchPeers(request) {
+    const f = floorOf.get(request), rooms = (f?.rooms || []).filter(r => requestsById.has(r.id)), lines = new Map((f?.lines || []).map(l => [l.request, l]));
+    return rooms.map(r => ({ request: r.id, title: r.direction || lines.get(r.id)?.title || String(r.text || '').split(/[\n。！？；]/)[0].slice(0, 24) || '这个方向',
+      state: r.done ? 'done' : lines.get(r.id)?.state || (r.need ? 'wait' : r.running ? 'doing' : r.paused ? 'paused' : 'todo'), words: lines.get(r.id)?.words || r.words || '', ...(r.score ? { score: r.score } : {}) }));
+  }
   async function openResearch(item, floor) {
     ++outlineWorkView.openOutlineSeq;
     current = item;
     researchOpen = true;
     if (!researchView && window.ResearchView) {
-      researchView = window.ResearchView.mount($('research-page'), { api, nameOf, trouble: troubleCard, onBack: async () => {
+      researchView = window.ResearchView.mount($('research-page'), { api, nameOf, trouble: troubleCard, peersOf: researchPeers, onPeer: request => { const it = requestsById.get(request); if (it) openOutline(it); }, onBack: async () => {
         current = null; researchOpen = false; researchView.close(); renderMain(); await refresh();
       } });
     }
@@ -3227,8 +3268,8 @@
     set loadingProviderChoices(value) { loadingProviderChoices = value; }, api, get detected() { return detected; },
     set detected(value) { detected = value; }, $, showToast, plainError, nameOf, renderAttention, loadProjects,
     get district() { return district; }, set district(value) { district = value; }, neighborhood,
-    get projectsCache() { return projectsCache; }, get documentOpen() { return documentOpen; }, renderDocument,
-    get current() { return current; }, get loadOutline() { return loadOutline; },
+    get projectsCache() { return projectsCache; }, teamChanged, get documentOpen() { return documentOpen; },
+    renderDocument, get current() { return current; }, get loadOutline() { return loadOutline; },
     get outlineState() { return outlineState; }, get runPlanner() { return runPlanner; },
     get floorsData() { return floorsData; }, renderHeader, get atHome() { return atHome; },
     get floorsView() { return floorsView; }, renderFloors, renderNudge, get roleDraft() { return roleDraft; },
@@ -3547,6 +3588,7 @@
 
   if (api.onTroubles) api.onTroubles(message => {
     if (state) state.troubles = message.troubles;
+    teamChanged(message);
     if (!current || current.id !== message.request) return;
     if (researchOpen) researchView?.refresh();
     else if (!documentOpen) loadOutline();
@@ -3894,7 +3936,7 @@
   let answerFollow = true, answerTop = 0;
   function followAnswer(node) {
     const list = node.closest('.room-side-list') || (node.closest('.hub-stream') && (ui.chatScroll || $('chat-scroll')));
-    if (list && (list === ui.chatScroll ? answerFollow : list.scrollHeight - list.scrollTop - list.clientHeight < 160)) list.scrollTop = list.scrollHeight;
+    if (list && (list === ui.chatScroll ? answerFollow : list.scrollHeight - list.scrollTop - list.clientHeight < 160)) list.scrollTop = list === ui.chatScroll ? roomLine.rest() : list.scrollHeight;
   }
   ui.chatScroll?.addEventListener('scroll', () => {
     const s = ui.chatScroll, gap = s.scrollHeight - s.scrollTop - s.clientHeight;
@@ -3981,7 +4023,8 @@
   });
   // 打 @ 弹出整栋楼：项目总管和各层，带着各层现在的样子（room.js）
   const floorWord = f => window.BoardFeed.word(f, floorNavTone(f));
-  window.Room.picker(ui.input, { list: () => window.Room.targets(floorsData.floors, floorWord), anchor: ui.composer });
+  // 往下是别的项目：选一个就是去问那边的总管（ask-across.js）
+  window.Room.picker(ui.input, { list: () => [...window.Room.targets(floorsData.floors, floorWord), ...window.Room.projectTargets(projectsCache, state.project?.folder)], anchor: ui.composer });
   // 打 / 弹出命令块（2026-12-14，room.js slashPicker；命令表 slash-commands.js）：/swarm、/topic、/floor 留在框里等你接着写；
   // 换成一句话的命令（/team …）选了就发给总管；/board 直接打开白板
   // 命令后面逐级弹选项（/model 环节 → 模型、/stop 哪一层 …，slash-commands.js next）；选到带 send 的那一项就发
@@ -4200,17 +4243,18 @@
     get designIssue() { return designIssue; }, set designIssue(value) { designIssue = value; }, professionalOffer,
     el, undoX, plainError, get district() { return district; }, mendNow, folderOfCard, link, markSeen, openAttention,
     goOnWith, decideOnBoard, loadProjects, goTo, get outlineState() { return outlineState; }, runAutopilotPlan,
-    runPlanner, answerNode, designContext, button, get ghProject() { return ghProject; }, openGithub, showToast,
-    renderAutopilot, loadFloors, prepCard, landedChip, choiceCard, roomRecords, pinButton, renderComposerQueue,
-    pendingCoordinatorBubbles, get hubTabShown() { return hubTabShown; },
-    set hubTabShown(value) { hubTabShown = value; }, get roomFoldMode() { return roomFoldMode; },
-    set roomFoldMode(value) { roomFoldMode = value; }, get hubWordShown() { return hubWordShown; },
-    set hubWordShown(value) { hubWordShown = value; }, get hubViewOpen() { return hubViewOpen; },
-    set hubViewOpen(value) { hubViewOpen = value; }, roomHistoryFor, loadOlderRoom, roomFoldNode, roomFloorNode,
-    get roomSide() { return roomSide; }, renderRoomSide, get designJump() { return designJump; }, projectsSoon
+    runPlanner, answerNode, get projectsCache() { return projectsCache; }, designContext, button,
+    get ghProject() { return ghProject; }, openGithub, showToast, renderAutopilot, loadFloors, prepCard, landedChip,
+    choiceCard, roomRecords, pinButton, renderComposerQueue, pendingCoordinatorBubbles,
+    get hubTabShown() { return hubTabShown; }, set hubTabShown(value) { hubTabShown = value; },
+    get roomFoldMode() { return roomFoldMode; }, set roomFoldMode(value) { roomFoldMode = value; },
+    get hubWordShown() { return hubWordShown; }, set hubWordShown(value) { hubWordShown = value; },
+    get hubViewOpen() { return hubViewOpen; }, set hubViewOpen(value) { hubViewOpen = value; }, roomHistoryFor,
+    loadOlderRoom, roomFoldNode, roomFloorNode, get roomSide() { return roomSide; }, renderRoomSide,
+    get designJump() { return designJump; }, projectsSoon
   });
-  const { openById, loadProjectHub, renderProjectHub, nearChatBottom, syncChatEmpty, scrollChatScroll, takeHub, shortTitle,
-    actingOn } = projectHubView;
+  const { openById, loadProjectHub, roomLine, renderProjectHub, nearChatBottom, syncChatEmpty, scrollChatScroll, takeHub,
+    shortTitle, actingOn } = projectHubView;
   refresh().catch(error => { ui.error.textContent = plainError(error); });
   setInterval(() => { refreshRings(); }, 5 * 60 * 1000);   // the app reads again once its 5-minute copy is old
 })();

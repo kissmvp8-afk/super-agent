@@ -340,7 +340,7 @@ async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
         };
         chapterStep(c, { phase, ai: pid });
         engine.save(s);
-        return engine.runAI(pid,prompt+extra+again,{mode:'plan',model:usedModel,signal,stage:reviewing?'check':'draft',...(effectiveLevel?{level:effectiveLevel}:{}),...(usedEffort?{effort:usedEffort}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
+        return engine.runAI(pid,prompt+extra+again,{mode:'plan',asks:{evidence:p.evidence},model:usedModel,signal,stage:reviewing?'check':'draft',...(effectiveLevel?{level:effectiveLevel}:{}),...(usedEffort?{effort:usedEffort}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
         purpose:s.goal.slice(0,40)+' · '+c.title+(leaf?' · '+leaf.title:'')+' · '+(reviewing?'复核':'起草'),
         activity:{folder:s.folder,request:s.request,step:i+'-'+(reviewing?'review':'draft')+(leaf?'-'+leaf.key:''),name:c.title+(leaf?' · '+leaf.title:'')}})
         .then(r=>requireReport(r,'CHAPTER_JSON',pid));

@@ -33,7 +33,7 @@ async function run(browser, scheme) {
   await page.goto('file://' + src('sketch.html'));
   await page.setContent(sprite + '<main id="research-page" class="research-page" style="display:block;height:860px;overflow:auto;padding:0 40px"></main>');
   for (const name of styles) await page.addStyleTag({ path: src(name) });
-  for (const name of ['icons', 'motion', 'seal', 'fold-book', 'research-charts', 'round-card', 'result-figures', 'research-design', 'research-route', 'research']) await page.addScriptTag({ path: src(name + '.js') });
+  for (const name of ['icons', 'motion', 'seal', 'fold-book', 'research-charts', 'round-card', 'result-figures', 'research-design', 'research-route', 'line-compare', 'research-peers', 'research']) await page.addScriptTag({ path: src(name + '.js') });
   const view = () => JSON.parse(JSON.stringify({ ...s, ethics: ethics.view(s, judging) }));
   await page.exposeFunction('look', view);
   await page.exposeFunction('answer', async input => {

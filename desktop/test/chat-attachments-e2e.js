@@ -17,6 +17,8 @@ const DESKTOP = path.resolve(__dirname, '..');
   fs.symlinkSync(python,path.join(bin,'python3'));
   fs.writeFileSync(path.join(home,'.profile'), `export PATH='${bin}':"$PATH"\n`);
   const log = path.join(root,'read.jsonl'), fail = path.join(root,'fail'), hold = path.join(root,'hold');
+  // Only finished lines: a line carrying a file's bytes can be caught half written while the poll reads it.
+  const reading = () => fs.readFileSync(log,'utf8').split('\n').slice(0,-1).map(line=>JSON.parse(line));
   fs.writeFileSync(path.join(bin,'claude'), `#!${process.execPath}
 const fs = require('node:fs');
 if (!process.argv.includes('-p')) { console.log('9.9.9 (Claude Code, fake)'); process.exit(0); }
@@ -105,7 +107,7 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     await page.locator('#assistant-send').click(); // files alone are a question, never an implicit work request
     await expect(page.locator('#assistant-refs')).toBeHidden();
     await expect(page.locator('#assistant-thread')).toContainText('已读附件');
-    let reads=fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse);
+    let reads=reading();
     assert.deepEqual(reads.at(-1).files.map(f=>f.name),['ref-1.md','ref-2.png']);
     assert.equal(Buffer.from(reads.at(-1).files[0].bytes,'base64').toString(),'拖入的真实内容');
     assert.equal(reads.at(-1).files[1].bytes,png);
@@ -113,7 +115,9 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0);
     // A recording (2026-12-23): gone through here, kept as the moments that change, each with its time; the AI gets the pictures.
     await nativeDrop('#assistant-input',[path.join(__dirname,'fixtures','recording.mp4')]);
-    await expect(page.locator('#assistant-refs .ref-thumb.is-video')).toContainText('0:06 · 4 张画面');
+    // The first recording on a CI Mac took 6.1 s (2026-12-25), later ones 1.3–2.7 s: starting to decode is slow there. One that is stuck
+    // ends by itself with an error (video-frames.js), so this still fails then.
+    await expect(page.locator('#assistant-refs .ref-thumb.is-video')).toContainText('0:06 · 4 张画面',{timeout:60000});
     await page.screenshot({path:path.join(root,'recording.png')});
     await page.locator('#assistant-refs .ref-thumb.is-video img').click();
     await expect(page.locator('#shot-modal')).toBeVisible();
@@ -122,8 +126,8 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     await page.locator('#shot-modal').click({position:{x:5,y:5}});
     await page.locator('#assistant-send').click();
     await expect(page.locator('#assistant-refs')).toBeHidden();
-    await expect.poll(()=>fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse).at(-1).files.map(f=>f.name)).toEqual(['ref-1-01.jpg','ref-1-02.jpg','ref-1-03.jpg','ref-1-04.jpg']);
-    assert.match(fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse).at(-1).input,/录屏（recording\.mp4），长 0:06\.0/);
+    await expect.poll(()=>reading().at(-1)?.files.map(f=>f.name)).toEqual(['ref-1-01.jpg','ref-1-02.jpg','ref-1-03.jpg','ref-1-04.jpg']);
+    assert.match(reading().at(-1).input,/录屏（recording\.mp4），长 0:06\.0/);
     await expect(page.locator('#assistant-thread .assistant-turn.ai.thinking')).toHaveCount(0);
     await drop('#assistant-form',[{name:'坏的.mp4',text:'not a video'}]);
     await expect(page.locator('.isle-flash-text')).toContainText('放不出来');
@@ -199,10 +203,10 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     await page.locator('#input').fill('这份数据是什么？');
     await page.locator('#send').click();
     await expect(page.locator('#composer-refs')).toBeHidden();   // 插话: the box empties at once, the files travel with the sentence
-    await expect.poll(()=>fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse).at(-1).files[0]?.name).toBe('ref-1.csv');
+    await expect.poll(()=>reading().at(-1)?.files[0]?.name).toBe('ref-1.csv');
     await expect(page.locator('#send')).toBeDisabled();
     await expect(page.locator('.hub-msg.user.pending')).toHaveCount(0);
-    reads=fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse);
+    reads=reading();
     assert.equal(reads.at(-1).files[0].name,'ref-1.csv');
     assert.match(Buffer.from(reads.at(-1).files[0].bytes,'base64').toString(),/brake/);
     assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0);

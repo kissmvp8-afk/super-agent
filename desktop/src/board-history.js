@@ -18,7 +18,24 @@ const named = new Set(['筛选资料', '读资料', '精读核心论文', '安�
 // The run mode 'plan' only means read-only: it says nothing about the work, so it never becomes 规划 by itself.
 const modes = { write: kinds.write, review: '复核', search: kinds.search, text: kinds.text };
 const tools = /^(?:agent|task|web_?search|search|fetch|webfetch|read|grep|glob|bash|shell|exec|write|edit|multiedit|todowrite)$/i;
+const KNOWN_PROVIDERS = new Set(['claude', 'codex', 'antigravity', 'gemini', 'kimi', 'grok', 'deepseek', 'glm']);
 const expires = 60 * 86400000;
+
+// Enum/index-only track identifier for the multi-lane collaboration stream. Never carries user text, paths or secrets.
+function laneOf({ request, step, part, mode, provider, seat } = {}) {
+  const branch = /-r(\d+)c(\d+)$/.exec(request || '');
+  if (branch) return 'fork:r' + Number(branch[1]) + 'c' + Number(branch[2]);
+  const moduleNo = /^module:(\d+)/.exec(part || '');
+  if (moduleNo) return 'module:' + Number(moduleNo[1]);
+  const chapter = /^(\d+)-(review|draft|split)/.exec(step || '') || /^chapter:(\d+)/.exec(part || '');
+  if (chapter) return 'chapter:' + Number(chapter[1]);
+  if (Number.isInteger(seat)) return seat === -1 ? 'editor' : 'seat:' + seat;
+  if (mode === 'search' || step === 'search') {
+    const p = String(provider || '').toLowerCase();
+    if (KNOWN_PROVIDERS.has(p)) return 'search:' + p;
+  }
+  return 'main';
+}
 
 class History {
   constructor(file, now = Date.now) {
@@ -46,6 +63,7 @@ class History {
       : chapter ? '第 ' + (+chapter[1] + 1) + ' 章 · ' + ({ draft: '起草', review: '复核', split: '拆分' })[chapter[2]]
       : named.has(name) ? name : Object.hasOwn(kinds, step) ? kinds[step] : modes[mode] || '模型调用';
     const row = { key: key(folder, root), id: randomUUID(), queued: now, provider, model: model || null,
+      lane: laneOf({ request, step, part, mode, provider, seat }),
       name: [branch ? '第 ' + branch[1] + ' 轮 · 分支 ' + (+branch[2] + 1) : Number.isInteger(round) ? '第 ' + round + ' 轮' : '',
         label, Number.isInteger(seat) ? seat === -1 ? '责编' : '席位 ' + (seat + 1) : '',
         Number.isInteger(attempt) && attempt > 1 ? '第 ' + attempt + ' 次' : ''].filter(Boolean).join(' · '),
@@ -83,17 +101,18 @@ function withTraining(history, research, now = Date.now()) {
   for (const round of research.rounds || []) {
     const run = round.run;
     if (!Number.isFinite(run?.startedAt) || run.startedAt < now - expires) continue;
-    for (const it of run.batch || [run]) {
+    for (const [idx, it] of (run.batch || [run]).entries()) {
       const start = it.startedAt;
       const name = '第 ' + round.n + ' 轮 · ' + (Number.isInteger(it.seed) ? '种子 ' + it.seed : '训练');
+      const lane = 'seed:' + (Number.isInteger(it.seed) ? it.seed : idx);
       const finished = run.batch ? it.data || it.failed : it.endedAt;
       const status = run.stopped && !it.data && !it.failed ? 'cancelled'
         : finished ? it.failed || it.ok === false ? 'failed' : it.ok === true || it.data ? 'returned' : 'unknown'
         : research.status !== 'running' ? 'unknown' : start == null ? 'queued' : 'working';
       const end = status === 'cancelled' ? run.stopped : finished ? it.endedAt ?? (Number.isFinite(start) && Number.isFinite(it.elapsedMs) ? start + it.elapsedMs : null) : run.stopped;
-      runs.push({ name, machine: true, queued: run.startedAt, start, end, status, actions: [] });
+      runs.push({ name, lane, machine: true, queued: run.startedAt, start, end, status, actions: [] });
     }
   }
   return [...history, ...runs].sort((a, b) => a.queued - b.queued);
 }
-module.exports = { History, withTraining };
+module.exports = { History, withTraining, laneOf };

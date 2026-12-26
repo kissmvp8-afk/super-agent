@@ -56,6 +56,13 @@
     return list;
   }
 
+  // The other projects, under the floors (ask-across.js, 2026-12-26): picking one writes 「@官网 」, and what follows is asked of its 总管.
+  // Not on the chips above the box: those are who is in this room. `askAs` is what the computer calls it here (two of one name differ).
+  function projectTargets(projects, current) {
+    return (projects || []).filter(p => p && p.folder !== current && !p.archived && !p.brief?.folderMissing && (p.askAs || p.name))
+      .map(p => ({ id: 'project:' + p.cityId, token: '@' + (p.askAs || p.name), label: p.askAs || p.name, level: '问', project: true, note: '问这个项目' }));
+  }
+
   const el = (tag, cls, text) => {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -92,7 +99,7 @@
     };
     const draw = () => {
       box.replaceChildren(el('div', 'mention-head', '交给谁'), ...items.map((t, i) => {
-        const row = el('button', 'mention-item' + (i === at ? ' on' : '') + (t.template ? ' t-' + t.template : ' t-coord'));
+        const row = el('button', 'mention-item' + (i === at ? ' on' : '') + (t.template ? ' t-' + t.template : t.project ? ' t-project' : ' t-coord'));
         row.type = 'button';
         row.id = 'mention-' + i;
         row.setAttribute('role', 'option');
@@ -538,7 +545,7 @@
     return { close, update, isOpen: () => !box.hidden };
   }
 
-  const api = { parse, address, targets, floorLabel, floorToken, picker, slashPicker, card, avatar, chips, spark, sparkModel, growAgain };
+  const api = { parse, address, targets, projectTargets, floorLabel, floorToken, picker, slashPicker, card, avatar, chips, spark, sparkModel, growAgain };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Room = api;
 })();

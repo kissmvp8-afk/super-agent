@@ -4,8 +4,9 @@
   else root.HelpersDrawer = factory;
 })(globalThis, { mount: function mount(services) {
   const { chosen, show, ui, providerEdits, el, api, $, showToast, plainError, nameOf, renderAttention, loadProjects,
-    neighborhood, renderDocument, renderHeader, renderFloors, renderNudge, roleShares, remembered, pickedFloor,
-    remember, openFloorBoard, talkDraft, afterMotion, openSettings, goTo, closeOver, githubLoggedIn, mendAfter } = services;
+    neighborhood, teamChanged, renderDocument, renderHeader, renderFloors, renderNudge, roleShares, remembered,
+    pickedFloor, remember, openFloorBoard, talkDraft, afterMotion, openSettings, goTo, closeOver, githubLoggedIn,
+    mendAfter } = services;
 
   // ---- ① which AI services ---------------------------------------------------------------------------------------------------
   function renderChoices() {
@@ -640,6 +641,7 @@
   api.onPatrolChanged((_items,v) => {
     if (v.revised) loadProjects();
     else { services.district = {...services.district,patrolAt:v.at}; neighborhood.update(services.projectsCache,services.district); }
+    teamChanged();
   });
   api.onBudgetWarning(words => window.Isle.say($('isle'), { text: words, tone: 'coin', keep: true, onOpen: openCosts }));
   const budgetNeeds = v => JSON.stringify([v?.error,v?.reached,v?.pending]);
@@ -647,7 +649,7 @@
   api.onBudgetChanged(v => {
     const needs = budgetNeeds(v);
     services.state.budget = v; renderBudget(); riverChanged();
-    if (needs !== lastBudgetNotice) { lastBudgetNotice = needs; loadProjects(); }
+    if (needs !== lastBudgetNotice) { lastBudgetNotice = needs; loadProjects(); teamChanged(); }
   });
   function renderCleaning() {
     const v = services.state.cleaner;

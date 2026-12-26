@@ -110,6 +110,7 @@ function register(services) {
       return { created: res.created || null, reply: desktopAuto ? (replyText + '（此操作需在电脑端确认或打开面板）') : replyText,
         ...(!desktopAuto && res.reply?.body ? { body: answerParts.pinned(res.reply.body, id => { try { return services.building?.seriesOf(id) || null; } catch { return null; } }), guessed: res.reply.guessed } : {}),
         ...(!desktopAuto && res.reply?.choice?.options ? { ways: res.reply.choice.options.map(o => o.say) } : {}),
+        ...(res.reply?.across ? { across: res.reply.across } : {}),
         ...(landed?.name ? { floorName: (landed.level ? landed.level + ' 楼 · ' : '') + landed.name } : {}) };
     },
     briefFor: (folder, items, office) => folder ? projectBrief(folder, items, false, office) : null,
@@ -121,7 +122,7 @@ function register(services) {
       const brief = projectBrief(folder, items, false, true);
       const raw = new Map(services.building.floors.list(folder, items.map(i => i.id)).map(f => [f.id, f]));
       return { name: path.basename(folder) || folder, asked: decisionLog.list(folder),
-        floors: brief.floors.map(f => ({ ...f, tickets: raw.get(f.id)?.tickets || [], ...(raw.get(f.id)?.pendingReopen ? { pendingReopen: true } : {}) })) };
+        floors: brief.floors.map(f => ({ ...f, tickets: services.building.tickets.view(folder, f), asks: services.building.asks.view(folder, f), ...(raw.get(f.id)?.pendingReopen ? { pendingReopen: true } : {}) })) };
     },
     ownsRequest: async (folder, request) => Boolean(await callIn(folder, 'request.get', { request }).catch(() => null)),
     memberRound: (folder, request) => {
