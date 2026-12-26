@@ -89,17 +89,15 @@
 .helper > .pill { order: 0; }
 .helper-facts > summary { color: var(--muted); font-size: var(--fs-xs) !important; margin: 0 auto; }
 .helper-facts .fact { font-size: var(--fs-xs); color: var(--muted); line-height: 1.65; margin-top: 4px; }
-.helper > :is(.meters, .update-track, .key-row, .quota, .note) { width: 100%; text-align: left; }
+.helper > :is(.update-track, .key-row, .note) { width: 100%; text-align: left; }
 /* folded: a connected AI is only its ring and its name; what is wrong, or has to be done, always shows */
-.helper.ready:not(:has(.helper-facts[open])) > .meters { display: none; }
-.helper.ready:not(:has(.helper-facts[open])) .actions .secondary { display: none; }
+.helper.ready:has(.helper-facts:not([open])) .actions .secondary { display: none; }
 .helper:has(.helper-facts[open]) { grid-column: 1 / -1; grid-template-columns: 112px minmax(0, 1fr) auto; justify-items: start; align-items: start; gap: 12px 26px; padding: 20px 24px;
   text-align: left; background: var(--panel); box-shadow: var(--shadow-1), inset 0 0 0 1px var(--line); }
 .helper:has(.helper-facts[open]) > .helper-dial { grid-row: 1 / span 3; }
 .helper:has(.helper-facts[open]) .who { justify-items: start; }
 .helper:has(.helper-facts[open]) .helper-facts > summary { margin: 0; }
 .helper:has(.helper-facts[open]) .actions { grid-column: 2 / -1; justify-content: flex-start; }
-.helper:has(.helper-facts[open]) > .meters { grid-column: 2 / -1; }
 .helper:has(.helper-facts[open]) > .update-track { grid-column: 2 / -1; }
 .cr .terminal-box { margin-top: 8px; }
 

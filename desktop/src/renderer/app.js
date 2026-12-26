@@ -9,7 +9,7 @@
   const ui = {
     home: $('home'), homeHero: $('home-hero'), homeNudge: $('home-nudge'), chat: $('chat'), pageTitle: $('page-title'), navHome: $('nav-home'),
     handsWrap: $('hands-wrap'),
-    helpersButton: $('helpers-button'), settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), dots: $('helpers-dots'), helpers: $('helpers'), 
+    settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), dots: $('helpers-dots'), helpers: $('helpers'),
     connectHint: $('connect-hint'), connectNow: $('connect-now'), note: $('status-note'), messages: $('messages'), empty: $('empty'),
     composer: $('composer'), rings: $('quota-rings'), input: $('input'), send: $('send'), error: $('error'),
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
@@ -196,7 +196,7 @@
   let projectsCache = [];
   let projectsLoaded = false;
   let projectsSig = '';
-  let messagesSig = '';
+  let messagesSig = '', checklistFolder = null;
   let projectQuery = '';
   const SEARCH_FROM = 6;     // more projects than this: the projects panel shows its search box
   const retryDrafts = new Map();   // 'req|mod' -> { note, handoff }
@@ -398,7 +398,9 @@
       onOpen: () => { closeAttention(); goTo(x.folder, x.request); } })));
     if (isleAsk?.startsWith('held:') && isleAsk !== window.Isle.heldCard(halted)?.id) closeIsleAsk();
     window.Isle.working($('isle-working'), stopping);
-    window.Isle.projects($('isle-projects'), projectsCache.length ? isleProjects() : []);
+    const projects = projectsCache.length ? isleProjects() : [];
+    $('isle-project-list').hidden = !projects.length;
+    window.Isle.projects($('isle-projects'), projects);
     window.Isle.sync(root);
     tellDesk();
   }
@@ -462,6 +464,9 @@
     catch (error) { openIsleAsk(isleCard(id) || c, { error: plainError(error) }); }
   }
   function isleNews(it) {
+    // The hand holds at most seven cards. A newly dealt card starts at zero opacity.
+    const dealt = atHome && document.querySelector('.home:not(.talking) .hs-deck [data-card="' + CSS.escape(it.id) + '"]');
+    if (dealt && dealt.checkVisibility()) return;
     if (it.kind === 'choice' && !atHome && document.hasFocus() && it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId) return;   // the question itself just appeared in the conversation in front
     const c = isleCard(it.id), inView = atHome || it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId;
     if (c && !c.trouble && !inView && document.hasFocus() && !isleAsk && !window.ShareIsle?.isOpen() && ui.attentionPop.hidden) { openIsleAsk(c, { brief: true }); return; }
@@ -614,13 +619,10 @@
         // 白板导图 as the main area's first view (2026-12-15 用户：「白板应该放在最显眼的位置」): its own map-only board, fed like the full one
         // (while it is over the whole window it stays there: closing it puts it back into this body)
         drawMap: body => { const host = stageMapHost(); if (boardFull && !boardFull.hidden) boardHome = body; else if (host.parentNode !== body) body.replaceChildren(host); renderBoard(); },
-        // the 版本墙 entry rides in the main area's head; without the main area it is on the chat's top line (placeDesignEntry)
-        // (2026-12-17) only where there is a design or the project is about one: an empty 「设计稿」 on every project was noise; the first
-        // design still comes from a picture in the chat (存成设计稿)
-        headExtras: () => (stageOn && $('design-entry') && (designData.length || /设计|海报|标志|画册|界面/.test(state.project?.name || '')) ? [$('design-entry')] : []),
         onLayout: on => {
           if (on === stageOn) return;
           stageOn = on;
+          placeDesignEntry();
           document.querySelector('.shell > main').classList.toggle('staged', on);
           renderSides();
         },
@@ -634,12 +636,7 @@
   }
   // no main area (a window too narrow for it): 设计稿 opens from the chat's top line, only while there is a design to see
   function placeDesignEntry() {
-    const entry = $('design-entry') || syncStage.entry;
-    if (!entry) return;
-    syncStage.entry = entry;   // the main area may have dropped it with its old head
-    const bar = document.querySelector('#chat .project-bar');
-    if (!stageOn && entry.parentNode !== bar) bar.append(entry);
-    entry.hidden = !stageOn && !(state.project && designFolder === state.project.folder && designData.length);
+    $('design-entry').hidden = stageOn || !(state.project && designFolder === state.project.folder && designData.length);
   }
   stageRoom.addEventListener('change', () => syncStage());
   // the side panel's left edge drags it wider or narrower (2026-12-16 用户：侧栏要大一点); a double click goes back to the default
@@ -711,10 +708,13 @@
   const leftShown = () => (narrow.matches ? leftOver : leftOpen);
   function renderSides() {
     const left = leftShown();
+    const changed = ui.sideLeft.classList.contains('over') !== narrow.matches || ui.leftToggle.getAttribute('aria-expanded') !== String(left);
     glide(ui.sideLeft, left);
     ui.sideLeft.classList.toggle('over', narrow.matches);
+    ui.leftClose.hidden = !narrow.matches;
     ui.sideLeft.classList.toggle('slim', middling.matches && stageOn);
     ui.leftToggle.setAttribute('aria-expanded', String(left));
+    if (changed) $('isle-project-list').open = narrow.matches || !left;
     renderEmptyQuick();
   }
   const toggleLeft = () => {
@@ -867,6 +867,7 @@
     event.stopPropagation();
     if (!ui.attentionPop.hidden) { closeAttention(); return; }
     closeIsleAsk();
+    $('isle-project-list').open = narrow.matches || !leftShown();
     glide(ui.attentionPop, true);
     from.setAttribute('aria-expanded', 'true');
     renderAttention();
@@ -1732,6 +1733,11 @@
     const sig = JSON.stringify([items.map(i => [i.id, i.text, i.plain, i.outline, i.work, (floorOf.get(i.id) || {}).research ? floorOf.get(i.id).research[i.id] : null])]);
     if (sig === messagesSig) return;
     messagesSig = sig;
+    const checklist = $('request-list');
+    checklist.hidden = !items.length;
+    if (checklistFolder !== state.project?.folder) checklist.open = false;
+    checklistFolder = state.project?.folder;
+    checklist.querySelector('summary').textContent = '需求清单 · ' + items.length;
     const firstDraw = seenMessages.size === 0;
     let arrived = false;
     const hubStream = () => ui.projectHub?.querySelector('.hub-stream');
@@ -2104,6 +2110,7 @@
   // a step's request in the chat (the 白板 详情「在聊天里看」, what a click on the old step checklist did); not drawn there: its own view
   function showRequest(request) {
     if (stageMapNode && boardFull && !boardFull.hidden) closeBoard();
+    if (ui.messages.querySelector('[data-id="' + CSS.escape(request) + '"]')) $('request-list').open = true;
     if (!window.FloorSteps?.jump?.(request, stageMapNode || document.createElement('div'))) void openById(request);
   }
   // where the full-window 白板 opens from and pinned cards fly to: the round button, or the main area's 「铺满」
@@ -2474,14 +2481,18 @@
   // 过程卡（run-card.js）只在回答里：放不放由回答的 AI 判断（roles/answers.md）。做完以后你又说了别的，它自己折成一行；点开过的不再折
   const runPinned = new Map();   // key -> 你点开（true）还是折起（false）的
   // m: the answer it is drawn in (:::steps); none while that answer is still being written. One task has one card open: the newest report of it.
-  function runActions(run, key, f, m = null) {
-    const id = run.request, pin = runPinned.get(key), when = m ? window.TalkBreak.timeOf(m) : 0;
+  function runFold(run, key, m, id) {
+    const pin = runPinned.get(key), when = m ? window.TalkBreak.timeOf(m) : 0;
     const said = Math.max(0, ...[...roomRecords(), ...(projectHub?.messages || [])].filter(x => x.role === 'user').map(x => window.TalkBreak.timeOf(x) || 0));
     if (m && window.RunCard.told(id, m.id, when)) setTimeout(() => { if (state.project) renderProjectHub(); window.AnswerView.refresh(); });   // the one before folds
     const stale = Boolean(m) && window.RunCard.newest(id) !== m.id;
-    const act = async fn => { try { await fn(); await loadFloors(); } catch (error) { showToast(plainError(error)); } };
     return { isFolded: pin === undefined ? stale || (said > when && window.RunCard.folded(run, said)) : !pin,
-      fold: yes => { runPinned.set(key, !yes); renderProjectHub(); window.AnswerView.refresh(); }, stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
+      fold: yes => { runPinned.set(key, !yes); renderProjectHub(); window.AnswerView.refresh(); } };
+  }
+  function runActions(run, key, f, m = null) {
+    const id = run.request;
+    const act = async fn => { try { await fn(); await loadFloors(); } catch (error) { showToast(plainError(error)); } };
+    return { ...runFold(run, key, m, id), stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
       ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true, true) };
   }
   // 你这句补进了哪一层的哪条任务（main.js landedAt）：点一下打开那条任务
@@ -3452,7 +3463,7 @@
   async function loadQuota(id, force) {
     if (quotaLoading.has(id)) return;
     quotaLoading.add(id);
-    const place = () => ui.list.querySelector('li[data-id="' + id + '"] .meters');
+    const place = () => $('cost-providers').querySelector('[data-id="' + id + '"] .meters');
     if (force && place()) place().replaceWith(el('div', 'meters note', '正在读取剩余额度……'));
     let q;
     try { q = await api.liveQuota(id, force); } catch (error) { q = { status: 'error', message: plainError(error) }; }
@@ -3618,12 +3629,68 @@
     dial.addEventListener('click', () => { const d = dial.closest('.helper').querySelector('.helper-facts'); if (d) d.open = !d.open; });
     return dial;
   }
+  function renderProviderCosts(list) {
+    const rows = [];
+    for (const p of list) {
+      const row = el('div', 'cost-part');
+      row.dataset.id = p.id;
+      const actions = el('div', 'row');
+      const used = state.usage?.[p.id];
+      if (p.method === 'http') {
+        const week = used?.week;
+        if (week?.runs) {
+          const totals = ['最近 7 天 ' + week.runs + ' 次'];
+          if (week.counted) totals.push('已记录 ' + tokenWords(week.tokens));
+          if (week.tokenCost != null) totals.push('按量核算 ¥' + Number(week.tokenCost.toFixed(8)));
+          if (week.estimatedRuns) totals.push('另有 ' + week.estimatedRuns + ' 次按时长估算');
+          row.append(el('div', 'usage', totals.join(' · ')));
+        }
+      } else if (used) {
+        const top = Object.entries(used.models).sort((a, b) => b[1] - a[1]).map(([m, n]) => m + ' ' + n + ' 次').join('、');
+        row.append(el('div', 'usage', '软件用它：今天 ' + used.today.runs + ' 次 · 最近 7 天 ' + used.week.runs + ' 次（' +
+          used.week.minutes + ' 分钟' + (top ? '；' + top : '') + '）· 最近 30 天 ' + used.month.runs + ' 次' +
+          (used.week.counted ? ' · 最近 7 天记到 ' + used.week.counted + ' 次的 token：共 ' + tokenWords(used.week.tokens) : '')));
+      }
+      const s = statusOf(p);
+      // While the program is missing or being installed, a failed quota read (an expired sign-in) is not shown: it would contradict
+      // the "安装中" next to it, and signing in again needs the program anyway.
+      const quotaShown = s.installed !== false || (liveQuota.get(p.id) && liveQuota.get(p.id).status === 'ok');
+      if (p.ready && LIVE_QUOTA.has(p.id)) {
+        if (!liveQuota.has(p.id)) loadQuota(p.id, false);
+        if (quotaShown) {
+          row.append(liveQuota.has(p.id) ? quotaView(liveQuota.get(p.id)) : el('div', 'meters note', '正在读取剩余额度……'));
+          actions.append(button('刷新额度', 'secondary', () => loadQuota(p.id, true)));
+        }
+      } else if (p.ready && p.method !== 'http') {
+        actions.append(button('查看额度', 'secondary', async () => {
+          const shown = row.querySelector('.quota');
+          if (shown) { shown.remove(); return; }
+          const box = el('pre', 'quota', '正在读取……');
+          row.append(box);
+          try {
+            const q = await api.checkQuota(p.id);
+            if (q.inSession) { box.remove(); await openTerminal(p, 'connect'); ui.tip.textContent = q.inSession; show(ui.done, false); return; }
+            box.textContent = q.what + '：\n' + (q.text ? q.text.trim() || '（没有内容）' : q.error);
+          } catch (error) { box.textContent = plainError(error); }
+        }));
+      }
+      if (!row.childElementCount && !actions.childElementCount) continue;
+      actions.prepend(el('b', '', p.name));
+      row.prepend(actions);
+      rows.push(row);
+    }
+    const box = $('cost-providers');
+    box.hidden = !rows.length;
+    box.replaceChildren(...rows);
+  }
+
   function renderHelpers() {
     const list = chosen();
     show(ui.connectStep, list.length > 0);
     const npmFor = id => { const p = state.providers.find(x => x.id === id); return !p || p.needsNpm !== false; };
     show(ui.npmMissing, Boolean(detected) && !detected.npm && detected.providers.some(d => (!d.installed || d.outdated) && npmFor(d.id)));
     renderUpdateAll(list);
+    renderProviderCosts(list);
     ui.list.replaceChildren(...list.map(p => {
       const s = statusOf(p);
       const li = el('li', 'helper' + (p.ready ? ' ready' : ''));
@@ -3632,7 +3699,6 @@
       const d = detected && detected.providers.find(x => x.id === p.id);
       if (d && d.version) { li.dataset.version = d.version; li.title = p.name + ' ' + d.version; }
       const blocked = Boolean(detected) && !detected.npm && p.needsNpm !== false;
-      let meters = null;
       const who = el('div', 'who');
       if (p.method === 'http') {
         const actions = el('div', 'actions');
@@ -3642,14 +3708,6 @@
           renderAll();
         }));
         who.append(el('div', 'name', p.name), el('div', 'sub', state.directApi?.model || '无需安装程序'));
-        const week = state.usage?.[p.id]?.week;
-        if (week?.runs) {
-          const totals = ['最近 7 天 ' + week.runs + ' 次'];
-          if (week.counted) totals.push('已记录 ' + tokenWords(week.tokens));
-          if (week.tokenCost != null) totals.push('按量核算 ¥' + Number(week.tokenCost.toFixed(8)));
-          if (week.estimatedRuns) totals.push('另有 ' + week.estimatedRuns + ' 次按时长估算');
-          who.append(el('div', 'note', totals.join(' · ')));
-        }
         li.append(who, el('span', 'pill ' + s.cls, s.text), actions);
         return li;
       }
@@ -3677,18 +3735,11 @@
           if (d.path) facts.push('正在用的是 ' + d.path + '；如果更新后还是旧版本，可能电脑里还有别的旧版本');
         }
       }
-      const used = (state.usage || {})[p.id];
-      if (used) {
-        const top = Object.entries(used.models).sort((a, b) => b[1] - a[1]).map(([m, n]) => m + ' ' + n + ' 次').join('、');
-        facts.push(['usage', '软件用它：今天 ' + used.today.runs + ' 次 · 最近 7 天 ' + used.week.runs + ' 次（' +
-          used.week.minutes + ' 分钟' + (top ? '；' + top : '') + '）· 最近 30 天 ' + used.month.runs + ' 次' +
-          (used.week.counted ? ' · 最近 7 天记到 ' + used.week.counted + ' 次的 token：共 ' + tokenWords(used.week.tokens) : '')]);
-      }
       if (facts.length) {
         const more = el('details', 'more helper-facts');
         more.open = factsOpen.has(p.id);
         more.addEventListener('toggle', () => { if (more.open) factsOpen.add(p.id); else factsOpen.delete(p.id); });
-        more.append(el('summary', null, '详情'), ...facts.map(f => (Array.isArray(f) ? el('div', 'fact ' + f[0], f[1]) : el('div', 'fact', f))));
+        more.append(el('summary', null, '详情'), ...facts.map(f => el('div', 'fact', f)));
         who.append(more);
       }
       const actions = el('div', 'actions');
@@ -3729,31 +3780,8 @@
           actions.append(button('填写 Key', 'primary', () => showKeyRow(li, p), !state.keychain));
         }
       }
-      // While the program is missing or being installed, a failed quota read (an expired sign-in) is not shown: it would contradict
-      // the "安装中" next to it, and signing in again needs the program anyway.
-      const quotaShown = s.installed !== false || (liveQuota.get(p.id) && liveQuota.get(p.id).status === 'ok');
-      if (p.ready && LIVE_QUOTA.has(p.id)) {
-        if (!liveQuota.has(p.id)) loadQuota(p.id, false);
-        if (quotaShown) {
-          meters = liveQuota.get(p.id) ? quotaView(liveQuota.get(p.id)) : el('div', 'meters note', '正在读取剩余额度……');
-          actions.append(button('刷新额度', 'secondary', () => loadQuota(p.id, true)));
-        }
-      } else if (p.ready) {
-        actions.append(button('查看额度', 'secondary', async () => {
-          const shown = li.querySelector('.quota');
-          if (shown) { shown.remove(); return; }
-          const box = el('pre', 'quota', '正在读取……');
-          li.append(box);
-          try {
-            const q = await api.checkQuota(p.id);
-            if (q.inSession) { box.remove(); await openTerminal(p, 'connect'); ui.tip.textContent = q.inSession; show(ui.done, false); return; }
-            box.textContent = q.what + '：\n' + (q.text ? q.text.trim() || '（没有内容）' : q.error);
-          } catch (error) { box.textContent = plainError(error); }
-        }));
-      }
       li.append(who, el('span', 'pill ' + s.cls, s.text), actions);
       if (updating.has(p.id)) li.append(updateTrack(updating.get(p.id)));
-      if (meters) li.append(meters);
       if (s.installed && p.method === 'apikey' && !p.ready && !state.keychain) {
         li.append(el('div', 'note', '这台电脑没有可用的系统钥匙串，不能安全保存 Key。'));
       }
@@ -5373,7 +5401,6 @@
     renderAll();
   });
   ui.closeTerminal.addEventListener('click', closeTerminal);
-  ui.helpersButton.addEventListener('click', () => loadHelpers());
   ui.connectNow.addEventListener('click', openHelpers);
 
   // ---- 设置：一间控制室 (control-room.js): AI 助手, 派活和花钱, 授权, 手机, notes and the rest on one page over the main area -------
@@ -8338,7 +8365,9 @@
       picked: lead => saidAfter(m, floor).find(t => t.startsWith(lead))?.slice(lead.length) ?? null,
       pills: node => window.ThreadLinks?.pillsIn(node, [...requestsById.values()], openById),
       series: seriesOf,
-      floorSteps: ref => liveFloorSteps(ref, floor, m?.request || null), runCard: (run, key) => runActions(run, key, floorOf.get(run.request) || f || null, m) };
+      floorSteps: ref => liveFloorSteps(ref, floor, m?.request || null),
+      planCard: (run, key, request, level) => runFold(run, key, m, request || m.request || JSON.stringify(['plan', state.project?.folder, level || floor, run.title])),
+      runCard: (run, key) => runActions(run, key, floorOf.get(run.request) || f || null, m) };
   }
   const answersMet = new Set();   // answers already on the page: one that came whole a moment ago is written out, once
   // The words of one answer. The bubble it was being written in hands its view over, so nothing on it starts again.

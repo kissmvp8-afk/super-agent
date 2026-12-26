@@ -112,12 +112,16 @@
         panel.append(list);
       }
       panel.append(el('div', 'co-figure'));   // the figure is drawn once the panel stands (draw)
-      const section = text => panel.append(el('h3', '', text));
-      const facts = (name, value, warn = false) => {
+      // These entries are already in the live stream. Keep them for the other tabs.
+      const history = el('div', 'co-stream-covered');
+      panel.append(history);
+      const section = text => history.append(el('h3', '', text));
+      const facts = (name, value, warn = false, target = panel) => {
         const line = el('div', 'co-fact' + (warn ? ' co-warn' : ''));
         line.append(el('span', '', name), el('span', '', value));
-        panel.append(line);
+        target.append(line);
       };
+      const past = (name, value) => facts(name, value, false, history);
       // Each branch, its comments and its hand-over are on the 任务关系 figure above; only the gathering step is written out.
       const branches = dataBranches(data);
       if (branches.length) {
@@ -128,18 +132,18 @@
             review.status === 'unavailable' ? '本次审稿未完成' :
             editor.status === 'returned' ? '已汇总意见' : editor.status === 'working' ? '正在汇总意见' :
             review.status === 'completed' ? '由软件合并意见，无总分' : '等待审稿意见';
-          facts('责任编辑', [editor.previous && (nameOf(editor.previous) || editor.previous) + ' 未交回', editor.provider && who(editor), action].filter(Boolean).join(' → '));
+          past('责任编辑', [editor.previous && (nameOf(editor.previous) || editor.previous) + ' 未交回', editor.provider && who(editor), action].filter(Boolean).join(' → '));
         } else facts('交回调研层', '线索数按核验和去重前统计，不能当作已读论文数。');
       }
       if (calls.length && data.review?.status !== 'running') {
         section('正在执行 · ' + calls.length);
-        for (const a of calls) facts(a.task, who(a) + (a.startedAt ? ' · ' + new Date(a.startedAt).toLocaleTimeString('zh-CN') + ' 开始' : ''));
+        for (const a of calls) past(a.task, who(a) + (a.startedAt ? ' · ' + new Date(a.startedAt).toLocaleTimeString('zh-CN') + ' 开始' : ''));
       }
       if (data.order) {
         const o = data.order;
         const status = ({ ready: '待执行', working: '执行中', waiting: '暂停', done: '已交回' })[o.status];
         section('最近执行单 · ' + [o.planner, o.runner].filter(Boolean).map(id => nameOf(id) || id).join(' → ') + ' · ' + status);
-        for (const [i, step] of o.steps.entries()) facts('第 ' + (i + 1) + ' 步' + (step.done ? ' ✓' : ''), step.action + ' → ' + step.result);
+        for (const [i, step] of o.steps.entries()) past('第 ' + (i + 1) + ' 步' + (step.done ? ' ✓' : ''), step.action + ' → ' + step.result);
       }
       if (data.debate) {
         const { planner, critic, self, items } = data.debate;
@@ -149,22 +153,22 @@
           box.dataset.thread = 'review-' + x.point;
           box.append(el('summary', '', (x.stance === 'agree' ? '同意' : x.reply === 'adopt' ? '采纳修改' : '保留原案') + ' · ' + x.point),
             el('p', '', '点评 · ' + x.reason), el('p', '', '负责人 · ' + x.replyReason));
-          panel.append(box);
+          history.append(box);
         }
       }
       if (data.work?.length) {
         section('分工与产出');
-        for (const a of data.work) facts(a.label, [who(a), a.detail].filter(Boolean).join(' ｜ '));
+        for (const a of data.work) past(a.label, [who(a), a.detail].filter(Boolean).join(' ｜ '));
       } else if (!steps.some(s => s.output) && room.team?.some(a => !a.working)) {
-        section('已安排或参与过');
+        panel.append(el('h3', '', '已安排或参与过'));
         for (const a of room.team.filter(a => !a.working)) facts(a.job, who(a));
       }
       if (data.checks?.length) {
-        section('科研记录');
+        panel.append(el('h3', '', '科研记录'));
         for (const a of data.checks) facts(a.name, a.detail, a.warn);
       }
       if (data.ratings?.length) {
-        section('这次的成果好用吗？');
+        panel.append(el('h3', '', '这次的成果好用吗？'));
         panel.append(el('p', 'co-meta', '只记在本机，重复点选可撤回。' + (automatic ? '同类评价满 3 次后可影响下次派活。' : '在「设置 → 高级 → 规划由谁做」选择「按我的评价自动分配」后生效。')));
         for (const a of data.ratings) {
           const box = el('div', 'co-rating');
@@ -186,13 +190,16 @@
       }
       const byId = id => floors.find(x => x.id === id)?.name || '其他楼层';
       const messages = threads.filter(t => t.floor === f.id).reverse();
-      if (f.tickets?.length || messages.length || f.handoff || room.affects?.length) section('本层协作与交接');
+      const hasHandoff = messages.length || f.handoff || room.affects?.length;
+      if (f.tickets?.length || hasHandoff) panel.append(el('h3', hasHandoff ? '' : 'co-stream-covered', '本层协作与交接'));
       for (const link of room.affects || []) {
         const other = f.rooms.find(r => r.id === link.room);
         if (other) facts('影响 ' + (other.direction || other.text), link.why);
       }
+      const ticketList = el('div', 'co-stream-covered');
+      if (f.tickets?.length) panel.append(ticketList);
       for (const t of [...(f.tickets || [])].reverse()) {
-        facts(byId(t.from) + ' → ' + byId(t.to), (t.needsUser ? '等你处理' : tickets[t.status] || '待核对') + ' · ' + t.text, t.needsUser);
+        facts(byId(t.from) + ' → ' + byId(t.to), (t.needsUser ? '等你处理' : tickets[t.status] || '待核对') + ' · ' + t.text, t.needsUser, ticketList);
       }
       if (f.handoff) facts('交接摘要', f.handoff);
       for (const t of messages) {

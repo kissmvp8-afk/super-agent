@@ -1027,6 +1027,7 @@
         body.replaceChildren();
         body.classList.toggle('sw-enter', fresh && !calm());
         state.figure = state.tab === 'stream' ? stream(body, item) : state.tab === 'map' ? map(body, item, state, who) : null;
+        parent.parentElement.classList.toggle('co-stream-active', state.tab === 'stream' && Boolean(state.figure));
         if (state.tab === 'replay') replay(body, item, state, who);
         if (state.tab === 'claims') claims(body, item, state, draw, open, floors);
         if (state.tab === 'models') models(body, state, draw, who, samples);

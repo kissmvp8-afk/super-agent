@@ -115,7 +115,10 @@
         <ul id="attention-list" class="attention-list"></ul>
         <div id="isle-paused" class="isle-working" hidden></div>
         <div id="isle-working" class="isle-working" hidden></div>
-        <div id="isle-projects" class="isle-projects" hidden></div>
+        <details id="isle-project-list" hidden>
+          <summary class="isle-sec">全部项目</summary>
+          <div id="isle-projects" class="isle-projects" hidden></div>
+        </details>
       </div>
       <div id="isle-ask" class="attention-pop isle-ask" hidden role="dialog" aria-label="等你定"></div>
       <div id="isle-share" class="attention-pop isle-ask isle-share" hidden role="dialog" aria-label="分享到愚公"></div>
@@ -131,7 +134,7 @@
   <aside id="side-left" class="side side-left" aria-label="首页和项目">
     <div class="side-head">
       <button id="nav-home" class="nav-item on" type="button" aria-current="page"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-6 8 6v8H4z"/></svg>首页</button>
-      <button id="left-close" class="icon-btn" title="收起左栏" aria-label="收起左栏"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-left"/></svg></button>
+      <button id="left-close" hidden class="icon-btn" title="收起左栏" aria-label="收起左栏"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-left"/></svg></button>
     </div>
     <div class="side-label">
       <span>项目</span>
@@ -199,14 +202,17 @@
           <div id="status-note" class="note"></div>
           <div id="repo-strip" class="repo-strip" hidden></div>
           <div id="team-card" class="team-card" hidden aria-label="你的团队"></div>
-          <!-- in a window without the side panel; with it, the button rides in the panel's head (app.js headExtras) -->
+          <!-- 窄屏从聊天打开设计稿，主区已有版本墙。 -->
           <button id="design-entry" class="wb-entry" type="button" aria-haspopup="dialog" hidden>设计稿</button>
         </div>
         <div id="professional-offer-chat" class="habit-card" hidden></div>
         <div id="habit-chat" class="habit-card" hidden role="status"></div>
         <div id="project-overview" class="project-overview" hidden aria-label="项目总览"></div>
         <div id="floor-note" class="fl-note" hidden></div>
-        <ol id="messages" class="messages" aria-live="polite"></ol>
+        <details id="request-list" class="more" hidden>
+          <summary>需求清单</summary>
+          <ol id="messages" class="messages" aria-live="polite"></ol>
+        </details>
         <section id="project-hub" class="project-hub" hidden aria-label="项目总管"></section>
         <!-- forms and offers about the floors (floors.js): 研究课题、接手进度、一键接力、例行任务 -->
         <section id="floors-slot" class="floors-slot" hidden aria-label="楼层要办的事"></section>
@@ -410,6 +416,7 @@
       <h3>花销<small>按官方价折成钱，订阅里的不是真扣</small></h3>
       <!-- 额度和花费的河流图 (quota-river.js, numbers from quota-map.js) -->
       <div id="quota-river" class="quota-river"></div>
+      <div id="cost-providers" class="cost-part" hidden></div>
       <div class="cost-more">
       <div class="cost-part">
       <div id="spend-gauge" class="spend-gauge" hidden></div>
