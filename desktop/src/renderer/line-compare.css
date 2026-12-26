@@ -1,0 +1,87 @@
+/* 同一层几件同时做的事（2026-12-26，需求单 453）：剖面里一件一排、步骤树顶上的那一排、研究页顶上的切换和对照图。画法在 line-compare.js、board-section.js、research-peers.js。 */
+.lc-spark { width: 84px; height: 28px; flex: none; }
+.lc-spark path { fill: none; stroke: var(--gold); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.lc-spark circle { fill: var(--gold); }
+
+/* ---- 剖面：一排 ---- */
+.tw-openrow { fill: color-mix(in srgb, var(--gold) 5%, transparent); stroke: color-mix(in srgb, var(--gold) 34%, transparent); stroke-width: 1; }
+.wb-map.is-tower .wb-node.r-line { display: grid; grid-template-columns: 14px minmax(96px, 220px) auto minmax(0, 1fr) auto; align-items: center; column-gap: 14px; padding: 0 16px 0 12px; border-radius: 4px; text-align: left; cursor: pointer;
+  background: color-mix(in srgb, var(--panel) 80%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 26%, var(--line)); }
+.wb-map.is-tower .r-line .wb-node-name { font-size: calc(var(--fs-m) * 1.12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-map.is-tower .r-line.is-doing { background: linear-gradient(90deg, color-mix(in srgb, var(--lamp) 34%, var(--panel)), var(--panel)); }
+.wb-map.is-tower .r-line:is(.is-wait, .is-stuck) { background: linear-gradient(90deg, color-mix(in srgb, var(--ask) 18%, var(--panel)), var(--panel)); box-shadow: inset 0 0 0 1.5px var(--ask); }
+.wb-map.is-tower .r-line:is(.is-paused, .is-rest, .is-todo) { color: var(--muted); }
+.tw-dots { display: inline-flex; align-items: center; }
+.tw-dots i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--muted) 50%, transparent); }
+.tw-dots i + i { margin-left: 13px; position: relative; }
+.tw-dots i + i::before { content: ''; position: absolute; right: calc(100% + 3px); top: 50%; width: 7px; height: 1px; background: color-mix(in srgb, var(--muted) 40%, transparent); }
+.tw-dots .done { background: var(--done-line); border-color: var(--done-line); }
+.tw-dots .doing { background: var(--gold); border-color: var(--gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 26%, transparent); }
+.tw-dots :is(.wait, .stuck) { background: var(--ask); border-color: var(--ask); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ask) 24%, transparent); }
+.tw-now { min-width: 0; font-size: var(--fs-s); color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tw-line-end { display: inline-flex; align-items: center; gap: 14px; }
+.tw-score { min-width: 64px; font: 400 var(--fs-l) var(--font-serif); text-align: right; font-variant-numeric: tabular-nums; }
+.is-lead .tw-score { color: var(--gold); }
+.r-line:not(.is-lead) .lc-spark :is(path, circle) { opacity: .6; }
+.tw-line-end .is-live { color: var(--gold); }
+.tw-chev { width: 7px; height: 7px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; rotate: -45deg; }
+.r-line[aria-expanded=true] .tw-chev { rotate: 45deg; }
+.wb-map.is-tower .wb-node.r-lines { cursor: pointer; text-align: center; color: var(--muted); }
+.wb-map.is-tower .r-lines .wb-node-name { font-size: var(--fs-s); }
+.wb[data-zoom="far"] .wb-map.is-tower .r-line :is(.tw-now, .tw-dots, .lc-spark) { opacity: 0; }
+
+/* ---- 步骤树顶上：看哪一件 ---- */
+.sf-sheet-head.has-lines { flex-wrap: wrap; row-gap: 10px; }
+.sf-lines, .rp-tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.sf-lines { flex-basis: 100%; }
+.sf-line-i { display: inline-flex; align-items: center; gap: 8px; max-width: 280px; padding: 6px 14px; border: 1px solid var(--line); border-radius: var(--r-pill); background: transparent; color: var(--ink-soft); font: inherit; font-size: var(--fs-s); cursor: pointer; }
+.sf-line-i span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sf-line-i b { font: 400 var(--fs-m) var(--font-serif); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sf-line-i.is-lead b { color: var(--gold); }
+.sf-line-i i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: color-mix(in srgb, var(--muted) 45%, transparent); }
+.sf-line-i.is-doing i { background: var(--gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 26%, transparent); }
+.sf-line-i:is(.is-wait, .is-stuck) i { background: var(--ask, var(--accent)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ask, var(--accent)) 24%, transparent); }
+.sf-line-i.is-done i { background: var(--done-line); }
+.sf-line-i.on { background: var(--panel); border-color: var(--gold); color: var(--text); box-shadow: var(--shadow-1); }
+.sf-line-i:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+@media (hover: hover) { .sf-line-i:not(.on):hover { border-color: var(--gold); color: var(--text); } .wb-map.is-tower .wb-node.r-line:hover { box-shadow: inset 0 0 0 1.5px var(--gold), var(--shadow-1); } .wb-map.is-tower .wb-node.r-lines:hover { color: var(--text); } }
+.sf-line-i:active { scale: .97; }
+
+/* 蛛网缩小时只剩圆点，几个方向的名字还得认得出 */
+.wb[data-zoom="far"] .wb-map.is-web .wb-node.is-line::after { content: attr(data-title); position: absolute; left: 50%; top: calc(50% + 12px * var(--inv, 1)); translate: -50% 0; max-width: 200%; color: var(--text); font: 400 calc(var(--fs-s) * var(--inv, 1)) var(--font-serif); white-space: nowrap; }
+.sf-sheet-head.has-lines .sf-back { top: 14px; translate: 0; }
+
+/* ---- 研究页：切换和对照图 ---- */
+.rp { display: grid; justify-items: center; gap: 4px; padding: 10px 0 4px; }
+.rp-fold { padding: 4px 12px; border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.rp-fold:hover { color: var(--text); }
+.rp-chart { display: grid; grid-template-rows: 1fr; width: 100%; max-width: 980px; }
+.rp-chart > div { min-height: 0; overflow: hidden; }
+.rp-chart.is-shut { grid-template-rows: 0fr; visibility: hidden; }
+.lc-chart { display: block; width: 100%; height: auto; }
+.lc-chart text { font: 400 var(--fs-m) var(--font-serif); fill: var(--c, var(--text)); }
+.lc-chart .lc-goal { stroke: var(--gold); stroke-width: 1; stroke-dasharray: 5 5; }
+.lc-chart .lc-goal-t { font: 400 var(--fs-s) var(--font-sans); fill: var(--muted); }
+.lc-line { --c: var(--gold); cursor: pointer; outline: none; }
+.lc-line.c1 { --c: var(--accent); } .lc-line.c2 { --c: var(--ok); } .lc-line.c3 { --c: #8a6480; } .lc-line.c4 { --c: var(--text); } .lc-line.c5 { --c: var(--muted); }
+/* 夜里主色也是金色，和第一条分不开：换成朱红和浅紫；「等你」的灯也是 */
+@media (prefers-color-scheme: dark) { .rp { --ask: #d4523c; } .lc-line.c1 { --c: #d9705a; } .lc-line.c3 { --c: #c39ab4; } }
+.lc-line .lc-path { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.lc-line .lc-hit { fill: none; stroke: transparent; stroke-width: 18; pointer-events: stroke; }
+.lc-line circle { fill: var(--c); }
+.lc-line .lc-lead { stroke: var(--c); stroke-width: 1; opacity: .35; }
+.lc-line.is-on .lc-path { stroke-width: 3.4; }
+.lc-line:focus-visible text { text-decoration: underline; }
+@media (hover: hover) { .lc-chart:has(.lc-line:hover) .lc-line:not(:hover) { opacity: .35; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .tw-chev { transition: rotate var(--motion-base) var(--ease-spring); }
+  .sf-line-i { transition: background-color var(--motion-base) var(--ease), border-color var(--motion-base) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  .rp-chart { transition: grid-template-rows var(--motion-slow) var(--ease-out), visibility var(--motion-slow); }
+  .lc-line { transition: opacity var(--motion-base) var(--ease); }
+  .lc-line .lc-path { transition: stroke-width var(--motion-base) var(--ease); }
+  .is-drawing .lc-path { stroke-dasharray: 1 1; animation: lc-draw calc(var(--motion-slow) * 1.6) var(--ease-out) both; }
+  .is-drawing .lc-line > :is(circle, text, .lc-lead) { animation: tw-lit var(--motion-slow) var(--ease-out) var(--motion-slow) both; }
+  .tw-dots .doing { animation: tw-glow calc(var(--motion-tide) * 1.4) var(--ease-flow) infinite; }
+  @keyframes lc-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+}
