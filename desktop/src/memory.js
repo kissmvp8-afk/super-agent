@@ -127,8 +127,8 @@ class Memory {
       if (scopedTastes && (['look', 'colour'].includes(i.kind) || (i.kind === 'answer' && /风格|配色|颜色|排版|口味/.test(i.text)))) continue;
       prefLines.push(label[i.kind] + '：' + i.text);
     }
-    // Guarantee project-specific brief (up to 5) and verified gotchas (up to 4) are never crowded out by global preferences.
-    const keepExtras = extras.slice(0, 5);
+    // Guarantee project-specific brief and decisions (up to 7) and verified gotchas (up to 4) are never crowded out by global preferences.
+    const keepExtras = extras.slice(0, 7);
     const keepGotchas = gotchaLines.slice(0, 4);
     const prefBudget = Math.max(0, MAX - keepExtras.length - keepGotchas.length);
     return [...keepExtras, ...prefLines.slice(0, prefBudget), ...keepGotchas].slice(0, MAX);
@@ -137,7 +137,7 @@ class Memory {
   // Learn: [{kind, text}] from a source ('request', 'answer', 'project'). One colour and one platform at a time; tech and looks add up.
   learn(found, source) {
     let changed = false;
-    const before = this.items;
+    const before = this.items.slice();
     for (const f of found || []) {
       const text = clean(f.text, 120);
       if (!text || !['colour', 'look', 'platform', 'tech', 'answer'].includes(f.kind)) continue;

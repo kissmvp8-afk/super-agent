@@ -13,6 +13,7 @@ const path = require('node:path');
 const tuning = require('./request-tuning');
 const deliveryEta = require('./renderer/delivery-eta');
 const slashCmds = require('./slash-commands');
+const { excerpt } = require('./project-memory');
 
 const short = (text, n = 24) => { const s = String(text || '').split(/\r?\n/)[0].trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
 const DOC = new Set(['writing', 'survey']);
@@ -803,21 +804,27 @@ function make(deps) {
   async function remember(project, slash, ctx) {
     const folder = project.folder, text = String(slash.text || '').trim();
     if (!text) return answer(folder, ctx.raw, '记什么？在 /remember 后面写上，比如「/remember 注释一律用中文」。', {}, ctx.floor);
-    projectStore.saveMemory(folder, { addDecision: text });
-    return answer(folder, ctx.raw, '记下了：' + short(text, 60) + '。以后规划和干活都按这个来，在项目记忆里点 × 随时忘掉。', {}, ctx.floor);
+    projectStore.saveMemory(folder, { addDecision: text, source: 'chat' });
+    return answer(folder, ctx.raw, '记下了：' + short(text, 60) + '。可以在 Memory 的项目记忆里置顶、修改或忘掉。', {}, ctx.floor);
   }
 
   async function memoryCmd(project, slash, ctx) {
     const folder = project.folder;
     const { sub, rest } = splitSub(slash.text);
-    // 项目的决定是 MEMORY.md 里「- 」开头的行（project-store.js saveMemory 的 addDecision），团队规矩是 habits.js 的 rules
-    const decisionsOf = () => String(projectStore.get(folder)?.memory?.index || '').split('\n')
-      .filter(l => /^- \S/.test(l)).map(l => l.slice(2));
+    const entries = () => projectStore.memoryView(folder, { forPrompt: true }).entries;
+    const describe = r => (r.pinned ? '〔置顶〕' : r.archived ? '〔归档〕' : '') + excerpt(r.text, rest.toLowerCase(), 180);
+    const matches = () => entries().filter(r => r.text.toLowerCase().includes(rest.toLowerCase()));
+    if (sub === 'search') {
+      if (!rest) return answer(folder, ctx.raw, '在 /memory search 后面写要找的关键词。', {}, ctx.floor);
+      const hits = matches();
+      return answer(folder, ctx.raw, hits.length ? '找到 ' + hits.length + ' 条项目记忆。\n' + hits.slice(0, 8).map(describe).join('\n')
+        : '本项目的记忆和归档里没有匹配的条目。', {}, ctx.floor);
+    }
     if (!sub || sub === 'list') {
-      const decisions = decisionsOf();
+      const decisions = entries().filter(r => !r.archived).sort((a, b) => b.pinned - a.pinned).map(describe);
       const rules = habitStore?.rules || [];
       const parts = [];
-      if (decisions.length) parts.push('项目决策：\n' + decisions.slice(-8).map((d, i) => (i + 1) + '. ' + d).join('\n'));
+      if (decisions.length) parts.push('项目决策：\n' + decisions.slice(0, 8).map((d, i) => (i + 1) + '. ' + d).join('\n'));
       if (rules.length) parts.push('团队规矩：\n' + rules.slice(-6).map((r, i) => (i + 1) + '. ' + (r.text || r)).join('\n'));
       return answer(folder, ctx.raw, parts.length ? parts.join('\n\n') : '目前还没有记下的项目决策或团队规矩。用「/memory add <内容>」或「/memory rule <规矩>」添加。', {}, ctx.floor);
     }
@@ -830,12 +837,12 @@ function make(deps) {
     }
     if (sub === 'forget') {
       if (!rest) return answer(folder, ctx.raw, '在 /memory forget 后面写要忘掉的关键词。', {}, ctx.floor);
-      const hit = decisionsOf().find(d => d.toLowerCase().includes(rest.toLowerCase()));
+      const hits = matches();
+      const hit = hits.find(r => r.text === rest) || (hits.length === 1 ? hits[0] : null);
+      if (!hit && hits.length) return answer(folder, ctx.raw, '匹配了 ' + hits.length + ' 条，未删除。请写完整内容，或在 Memory 中逐条选择。', {}, ctx.floor);
       if (!hit) return answer(folder, ctx.raw, '项目记忆里没找到包含「' + rest + '」的条目。', {}, ctx.floor);
-      const index = String(projectStore.get(folder).memory.index || '').split('\n');
-      index.splice(index.indexOf('- ' + hit), 1);
-      projectStore.saveMemory(folder, { index: index.join('\n') });
-      return answer(folder, ctx.raw, '已忘掉项目决策：「' + short(hit, 50) + '」。', {}, ctx.floor);
+      projectStore.saveMemory(folder, { action: 'forget', id: hit.id });
+      return answer(folder, ctx.raw, '已忘掉项目决策：「' + short(hit.text, 50) + '」。', {}, ctx.floor);
     }
     return remember(project, slash, ctx);
   }

@@ -125,11 +125,11 @@ function planter({ building, backend, folderFor, home, settings, log, notify, pu
         }
         if (typeof projectStore.saveMemory === 'function') {
           for (const src of (c.sources || []).slice(0, 6)) {
-            projectStore.saveMemory(folder, { addDecision: '立项参考资料：' + src });
+            projectStore.saveMemory(folder, { source: 'idea', addDecision: '立项参考资料：' + src });
           }
           for (const corr of (c.corrections || []).slice(0, 4)) {
             if (typeof corr === 'string' && corr.trim()) {
-              projectStore.saveMemory(folder, { addDecision: '用户立项纠正（避免重复误解）：' + corr.trim() });
+              projectStore.saveMemory(folder, { source: 'idea', addDecision: '用户立项纠正（避免重复误解）：' + corr.trim() });
             }
           }
         }

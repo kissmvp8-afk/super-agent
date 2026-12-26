@@ -28,6 +28,8 @@
 
 **项目总管托底。** 新项目卡 `establish:true` 首次整理也比对其他项目。AI 的 `route` 经同一 reducer 生成 `redirect`，两端 [project-card.js](../../../desktop/src/renderer/project-card.js) 显示理由及“转到旧项目 / 继续新建”。`ideas:card` / 手机 `ideas` 的 `transfer / stay` 按卡片版本确认；转交由 `idea-actions.transfer` 调用 `IdeaInbox.receive` 复制原话、事实、来源和附件句柄，再经 [floor-mail.js](../../../desktop/src/floor-mail.js) 的 `transferIdea` 在既有楼层邮件账本双向留据，完成才归档源项目卡。稳定编号可重试；已有任务的项目不走空项目归档。项目 `archived` 展示值从已转出的项目卡推导，不删除文件、不另建存储。`stay` 保留决定，旧项目接收卡 `establish:false` 不再反向建议转回。只有项目卡确认才交规划，手机沿用原 `allowStart` 门禁。编程错误和无效关系字段直接报错，只有 AI 不可用会保留待重试卡。
 
+**项目记忆。** [ProjectStore](../../../desktop/src/project-store.js) 的 `buildRollingContext` 按本轮问题读取置顶、相关与最近记录。`keepOffer` 只在确认时写入总管的建议。项目记忆与原聊天分开保存，编辑范围和测试见[记忆模块](../knowledge/agent.md)。
+
 **数据归属。** 项目的简报、对话、补充和暂缓日期由 `ProjectStore` 存在桌面私有目录的 `projects-coord.json`。灵感卡和项目卡共用 `ideas.json`；项目卡 `scope` 是项目 id、`origin` 指原灵感，稳定 id 防止重试重复建卡。消息只存 `projectCard` id，`projectMessages` 只在最新一条消息附上实时卡片，不复制业务状态。`IdeaInbox.sync` 分别同步到 Obsidian 的 `Super Agent/灵感箱/` 和 `Super Agent/项目卡/`，只改标记内。项目卡不计入首页灵感数。公告栏是各项目状态的只读汇总，处理动作必须写回对应需求、楼层或预算账本。
 
 **项目卡在首页。** 等用户补充、确认或选去向的项目卡由 `IdeaInbox.waiting` 列出，经 `districtInputs().projectCards` 进 `districtView`（`kind: 'project-card'`），所以首页的牌、楼顶铃铛、待你处理和手机都有；卡片只把人带到项目里的那张项目卡，确认仍在项目卡上点。`cardPushCheck` 不再在项目对话里重复发。建好后，首页上面那句「去点确认」由 `answer-parts.js` 的 `settled` 去掉。

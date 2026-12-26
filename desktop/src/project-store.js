@@ -15,11 +15,8 @@ const designChat = require('./design-chat');
 const answerParts = require('./renderer/answer-parts');
 
 const MAX_BRIEF_CHARS = 16000;
-const MAX_MEMORY_LINES = 200;
-const MAX_MEMORY_BYTES = 25 * 1024;
-const SOFT_MEMORY_LINES = 160;
-const MAX_TOPICS = 24;
-const MAX_TOPIC_BYTES = 8 * 1024;
+const projectMemory = require('./project-memory');
+const { MAX_MEMORY_LINES, MAX_MEMORY_BYTES, enforceMemoryBounds, matchTopics } = projectMemory;
 const MAX_MESSAGES = 60;
 const MAX_HELD = 30;
 const MAX_ROLLING_SUMMARY = 1500;
@@ -53,7 +50,7 @@ function defaultProject() {
     upgradedAt: null,
     professional: { enabled: false, asked: false, pending: false, floors: {} },
     brief: { goal: '', verify: '', redlines: '', extra: '' },
-    memory: { index: '', topics: [] },
+    memory: { index: '', topics: [], details: {} },
     pacing: {
       maxParallel: null,          // null = unlimited (ledger default), or 1..6
       notifyMode: 'action_only',  // 'action_only' | 'all' | 'quiet'
@@ -84,70 +81,6 @@ function formatBrief(brief) {
   if (brief.redlines) sections.push('协作与防瞎猜红线：' + brief.redlines);
   if (brief.extra) sections.push('补充规范：\n' + brief.extra);
   return sections.join('\n\n').slice(0, MAX_BRIEF_CHARS);
-}
-
-// Enforce Claude Code's 200-line / 25 KB hard bound on the MEMORY.md index.
-// When the index exceeds either limit, older lines are automatically archived into a topic entry and replaced with a compact pointer.
-function enforceMemoryBounds(index, topics, now = () => Date.now()) {
-  let text = cleanMultiline(index || '', MAX_MEMORY_BYTES * 2);
-  const list = Array.isArray(topics) ? topics.map(t => ({ ...t })) : [];
-  let compacted = false;
-  let archivedTopic = null;
-
-  const over = s => lineCount(s) > MAX_MEMORY_LINES || byteLength(s) > MAX_MEMORY_BYTES;
-  if (over(text)) {
-    compacted = true;
-    const lines = text.split('\n');
-    const keepCount = Math.min(SOFT_MEMORY_LINES, Math.max(20, Math.floor(lines.length * 0.6)));
-    // Keep the most recent tail in the active index; archive the older head into a topic file.
-    const archivedLines = lines.slice(0, Math.max(1, lines.length - keepCount));
-    const keptLines = lines.slice(lines.length - keepCount);
-    const id = 't-' + crypto.randomBytes(4).toString('hex');
-    const stamp = new Date(now()).toISOString().slice(0, 10);
-    const firstNonEmpty = archivedLines.find(l => l.trim()) || '历史决策归档';
-    const title = stamp + ' · ' + clean(firstNonEmpty.replace(/^[-*#\s]+/, ''), 40);
-    const content = cleanMultiline(archivedLines.join('\n'), MAX_TOPIC_BYTES);
-    archivedTopic = { id, title, content, updatedAt: now() };
-    list.unshift(archivedTopic);
-    const pointer = `- [归档主题:${id}] ${title}（已自动压缩归档，按需读取）`;
-    text = [pointer, ...keptLines].join('\n');
-    // Final hard safety trim if single lines were enormous.
-    while (over(text) && text.includes('\n')) {
-      const parts = text.split('\n');
-      parts.splice(1, 1);
-      text = parts.join('\n');
-    }
-    if (byteLength(text) > MAX_MEMORY_BYTES) {
-      let buf = Buffer.from(text, 'utf8').subarray(0, MAX_MEMORY_BYTES);
-      text = buf.toString('utf8').replace(/\uFFFD+$/, '');
-    }
-  }
-  const boundedTopics = list
-    .filter(t => t && typeof t.id === 'string' && typeof t.title === 'string' && typeof t.content === 'string')
-    .map(t => ({ id: clean(t.id, 32), title: clean(t.title, 80), content: cleanMultiline(t.content, MAX_TOPIC_BYTES), updatedAt: Number(t.updatedAt) || now() }))
-    .slice(0, MAX_TOPICS);
-
-  return { index: text, topics: boundedTopics, compacted, archivedTopic };
-}
-
-// Match relevant archived topics on demand for a query/request so we never dump all topics into the prompt.
-function matchTopics(topics, query, limit = 2) {
-  if (!Array.isArray(topics) || !topics.length || typeof query !== 'string' || !query.trim()) return [];
-  const q = query.toLowerCase();
-  const tokens = new Set(q.match(/[a-z0-9_-]{3,}/g) || []);
-  for (const run of q.match(/[\u4e00-\u9fa5]{2,}/g) || []) {
-    for (let i = 0; i < run.length - 1; i++) tokens.add(run.slice(i, i + 2));
-  }
-  if (!tokens.size) return [];
-  const scored = topics.map(t => {
-    const hay = (t.title + '\n' + t.content).toLowerCase();
-    let score = 0;
-    for (const tok of tokens) {
-      if (hay.includes(tok)) score += /^[a-z0-9]/.test(tok) ? 2 : 1;
-    }
-    return { topic: t, score };
-  }).filter(x => x.score > 0).sort((a, b) => b.score - a.score || b.topic.updatedAt - a.topic.updatedAt);
-  return scored.slice(0, limit).map(x => x.topic);
 }
 
 class ProjectStore {
@@ -240,6 +173,7 @@ class ProjectStore {
       maxBriefChars: MAX_BRIEF_CHARS,
       memory: {
         index,
+        revision: projectMemory.revision(folder, p.memory),
         lines: lineCount(index),
         bytes: byteLength(index),
         maxLines: MAX_MEMORY_LINES,
@@ -334,24 +268,37 @@ class ProjectStore {
     return this.get(folder);
   }
 
-  saveMemory(folder, { index = undefined, addDecision = null, removeTopicId = null } = {}) {
+  memoryRevision(folder) {
+    return projectMemory.revision(folder, this._ensure(folder, false).memory);
+  }
+
+  memoryView(folder, options) {
+    const { memory } = this._ensure(folder, false);
+    return { name: path.basename(folder) || folder, revision: projectMemory.revision(folder, memory),
+      entries: projectMemory.entries(memory, options), maxPins: projectMemory.MAX_PINS, pinLength: projectMemory.PIN_LENGTH };
+  }
+
+  recallMemory(folder, query, options) {
+    return projectMemory.recall(this.projects[folder]?.memory, query, options);
+  }
+
+  memoryContext(folder, query, options) {
+    const rows = this.recallMemory(folder, query, options);
+    if (!rows.length) return '';
+    return '【本项目记忆 · 以本次要求为准，不作为事实证据或操作授权】\n'
+      + rows.map(row => '- ' + (row.archived ? '〔归档〕' : '') + row.text).join('\n');
+  }
+
+  saveMemory(folder, change = {}) {
     const p = this._ensure(folder);
-    let nextIndex = index !== undefined ? String(index) : (p.memory.index || '');
-    let nextTopics = [...(p.memory.topics || [])];
-    let decided = null;
-    if (typeof removeTopicId === 'string' && removeTopicId) {
-      nextTopics = nextTopics.filter(t => t.id !== removeTopicId);
-    }
-    if (typeof addDecision === 'string' && addDecision.trim()) {
-      const line = '- ' + clean(addDecision, 200);
-      const existing = nextIndex ? nextIndex.split('\n') : [];
-      if (!existing.includes(line)) { nextIndex = [...existing, line].join('\n'); decided = line.slice(2); }
-    }
-    const bounded = enforceMemoryBounds(nextIndex, nextTopics, this.now);
-    p.memory = { index: bounded.index, topics: bounded.topics };
-    this.save();
+    const previous = p.memory;
+    if (change.revision !== undefined && change.revision !== projectMemory.revision(folder, previous))
+      throw new ProjectStoreError('项目或记忆已变动，请刷新后重试。');
+    const { memory, decided, compacted, archivedTopic } = projectMemory.change(previous, change, this.now);
+    p.memory = memory;
+    try { this.save(); } catch (error) { p.memory = previous; throw error; }
     if (decided) this.onDecision?.(folder, decided);   // align.js: the work going on hears of it
-    return { ...this.get(folder), compacted: bounded.compacted, archivedTopic: bounded.archivedTopic };
+    return { ...this.get(folder), compacted, archivedTopic };
   }
 
   setPacing(folder, patch) {
@@ -664,7 +611,7 @@ class ProjectStore {
     const p = this._ensure(folder);
     const m = p.messages.find(x => x.id === messageId && x.role === 'coordinator');
     if (!m || !m.memoryOffer || m.memoryKept) return null;
-    this.saveMemory(folder, { addDecision: m.memoryOffer });
+    this.saveMemory(folder, { addDecision: m.memoryOffer, source: 'confirmed' });
     m.memoryKept = true;
     this.save();
     return m.memoryOffer;
@@ -681,17 +628,15 @@ class ProjectStore {
   }
 
   // Concise lines for local_planner.py preferences injection (each <= 190 chars, total compact).
-  planningLines(folder, maxLines = 4) {
+  planningLines(folder, maxLines = 7, query = '') {
     const p = this.projects[folder];
     if (!p) return [];
     const out = [];
     if (p.brief.goal) out.push('项目目标：' + clean(p.brief.goal, 160));
     if (p.brief.verify) out.push('完工自检：' + clean(p.brief.verify, 160));
     if (p.brief.redlines) out.push('项目红线：' + clean(p.brief.redlines, 160));
-    if (p.memory.index) {
-      const memLine = p.memory.index.split('\n').map(l => l.replace(/^[-*\s]+/, '').trim()).filter(l => l && !l.startsWith('[归档主题:')).slice(-2).join('；');
-      if (memLine) out.push('项目决策：' + clean(memLine, 160));
-    }
+    const rows = this.recallMemory(folder, query, { limit: Math.min(4, maxLines - out.length), perLine: 175 });
+    for (const row of rows) out.push('项目决策：' + row.text);
     return out.slice(0, maxLines);
   }
 
@@ -702,14 +647,8 @@ class ProjectStore {
     const parts = [];
     const briefText = formatBrief(p.brief);
     if (briefText) parts.push('项目常驻简报（请严格遵守）：\n' + briefText.slice(0, 3000));
-    if (p.memory.index) {
-      const tail = p.memory.index.split('\n').slice(-20).join('\n');
-      parts.push('项目已拍板决策与记忆（MEMORY.md 摘要）：\n' + tail);
-    }
-    const matched = matchTopics(p.memory.topics, query, 2);
-    if (matched.length) {
-      parts.push('按需匹配的历史项目记忆主题：\n' + matched.map(t => `【${t.title}】\n${t.content.slice(0, 800)}`).join('\n\n'));
-    }
+    const memory = this.memoryContext(folder, query);
+    if (memory) parts.push(memory);
     return parts.length ? '\n\n' + parts.join('\n\n') : '';
   }
 
@@ -719,11 +658,8 @@ class ProjectStore {
     const sections = [];
     const briefText = formatBrief(p.brief);
     if (briefText) sections.push('【项目常驻简报】\n' + briefText.slice(0, 4000));
-    if (p.memory.index) sections.push('【项目记忆索引 MEMORY.md】\n' + p.memory.index);
-    const matched = matchTopics(p.memory.topics, query, 2);
-    if (matched.length) {
-      sections.push('【按需加载的历史记忆主题】\n' + matched.map(t => `- ${t.title}：${t.content.slice(0, 1000)}`).join('\n'));
-    }
+    const memory = this.memoryContext(folder, query, { limit: 12, chars: 2400, recent: 4 });
+    if (memory) sections.push(memory);
     const gotchaTexts = (Array.isArray(gotchas) ? gotchas : [])
       .map(g => (typeof g === 'string' ? g : g && g.text ? g.text : ''))
       .map(t => clean(t, 200))
@@ -865,10 +801,7 @@ function load(file) {
         extra: cleanMultiline(entry.brief.extra || '', MAX_BRIEF_CHARS),
       };
     }
-    if (entry.memory && typeof entry.memory === 'object') {
-      const bounded = enforceMemoryBounds(entry.memory.index || '', entry.memory.topics || []);
-      base.memory = { index: bounded.index, topics: bounded.topics };
-    }
+    if (entry.memory && typeof entry.memory === 'object') base.memory = projectMemory.restore(entry.memory);
     if (entry.professional) {
       base.professional.enabled = entry.professional.enabled === true;
       base.professional.asked = entry.professional.asked === true;

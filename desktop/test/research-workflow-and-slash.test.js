@@ -297,7 +297,8 @@ test('Fine-grained research slash actions: /exp, /paper, /rebuttal, /export, /su
   const messages = [], rules = [], pacing = [], docActions = [], depths = [];
   // the stores as they really are: project memory is { index, topics } with decisions as 「- 」 lines (project-store.js),
   // team rules are habits.js rules, the survey depth is settings.setSurveyDepth
-  const memory = { index: '# 项目记忆\n- 注释一律用中文', topics: [] };
+  const store = new (require('../src/project-store').ProjectStore)(path.join(dir, 'projects.json'));
+  store.saveMemory(dir, { index: '# 项目记忆\n- 注释一律用中文' });
   const researchState = {
     folder: dir, request: 'r1', goal: '刹车优化', status: 'done', ask: { kind: 'choose' },
     roadmap: { collection: 'auto', thresholds: [{ key: 'brake', op: '<=', target: 0.5 }] },
@@ -324,11 +325,9 @@ test('Fine-grained research slash actions: /exp, /paper, /rebuttal, /export, /su
   const runner = slashActions.make({
     projectStore: {
       appendMessage: (_f, m) => { const x = { id: 'm' + messages.length, ...m }; messages.push(x); return x; },
-      saveMemory: (_f, p) => {
-        if (p.index !== undefined) memory.index = p.index;
-        if (p.addDecision) memory.index += '\n- ' + p.addDecision;
-      },
-      get: () => ({ memory, pacing: { notifyMode: 'action_only', reportStyle: 'brief' } }),
+      saveMemory: store.saveMemory.bind(store),
+      memoryView: store.memoryView.bind(store),
+      get: store.get.bind(store),
       setPacing: (_f, p) => pacing.push(p),
       setProfessional: () => {},
     },
@@ -394,9 +393,13 @@ test('Fine-grained research slash actions: /exp, /paper, /rebuttal, /export, /su
   assert.match(last(), /注释一律用中文/);
   assert.match(last(), /结果表一律三位小数/);
   assert.match(last(), /结论必须标明出处/);
+  await exec('/memory search 三位');
+  assert.match(last(), /结果表一律三位小数/);
+  await exec('/memory forget 一律');
+  assert.match(last(), /匹配了 2 条，未删除/);
   await exec('/memory forget 注释');
-  assert.doesNotMatch(memory.index, /注释一律用中文/);
-  assert.match(memory.index, /结果表一律三位小数/);
+  assert.doesNotMatch(store.get(dir).memory.index, /注释一律用中文/);
+  assert.match(store.get(dir).memory.index, /结果表一律三位小数/);
 
   // /survey depth goes to settings; /export and /paper format run the floor's own document actions (the buttons' code)
   await exec('/survey depth deep');

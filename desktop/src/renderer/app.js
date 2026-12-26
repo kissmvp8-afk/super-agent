@@ -9167,7 +9167,7 @@
         hubError = '';
         hubNote = '';
         try {
-          const res = await api.saveProjectMemory({ index: memIn.value });
+          const res = await api.saveProjectMemory({ index: memIn.value, revision: mem.revision });
           projectHub = res;
           hubNote = res.compacted ? '写满了，旧的已经自动收起来。' : '存好了。';
           renderProjectHub();
@@ -9189,7 +9189,7 @@
         el('div', 'hub-suggest-actions'),
       );
       box.querySelectorAll('.hub-suggest-actions')[0].append(briefSave);
-      box.querySelectorAll('.hub-suggest-actions')[1].append(memSave);
+      box.querySelectorAll('.hub-suggest-actions')[1].append(memSave, link('查找与管理记忆', () => window.MemoryPage.open('project')));
 
       if (mem.topics && mem.topics.length) {
         const topicsBox = el('div', 'hub-topics');
@@ -9197,7 +9197,7 @@
         for (const t of mem.topics) {
           const row = el('div', 'hub-topic-row');
           row.append(el('span', null, t.title), link('删除', async () => {
-            try { projectHub = await api.saveProjectMemory({ removeTopicId: t.id }); renderProjectHub(); }
+            try { projectHub = await api.saveProjectMemory({ removeTopicId: t.id, revision: mem.revision }); renderProjectHub(); }
             catch (error) { hubError = plainError(error); renderProjectHub(); }
           }));
           topicsBox.append(row);
