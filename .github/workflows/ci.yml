@@ -114,14 +114,6 @@ jobs:
       - name: Asking another project from inside a project (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/ask-across-e2e.js
-        env:
-          SUPER_AGENT_E2E_SHOTS: ${{ runner.temp }}/ask-across-shots
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
-        if: runner.os == 'Linux' && always()
-        with:
-          name: ask-across-shots
-          path: ${{ runner.temp }}/ask-across-shots
-          retention-days: 3
 
       - name: The run card, lanes to answer (Linux)
         if: runner.os == 'Linux'

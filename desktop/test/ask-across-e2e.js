@@ -99,6 +99,10 @@ let input = ''; process.stdin.on('data', d => { input += d; }).on('end', () => {
     await expect(last.locator('.asked-across')).toHaveText(/已问「简报」的总管 · 看的是1 楼 调研层/);
     assert.deepEqual(kinds(at), ['coordinator', 'answer'], 'two runs: one that heard it, one that answered');
     assert.equal(runs().at(-1).said, '一月号哪天发出？');
+    // the line stands between who speaks and what is said, starts where the words start, and stays inside the conversation
+    const [head, line, words, room] = await Promise.all([last.locator('.hub-msg-head'), last.locator('.asked-across'), last.locator('.hub-msg-text'), hub].map(l => l.boundingBox()));
+    assert.ok(head.y + head.height <= line.y + 1 && line.y + line.height <= words.y + 1, JSON.stringify({ head, line, words }));
+    assert.ok(Math.abs(line.x - words.x) < 4 && line.x + line.width <= room.x + room.width && line.height < 34, JSON.stringify({ line, words, room }));
     await shoot('1-asked');
 
     // 2. picked with @: the list has the other projects under the floors, and no run is spent on working out which
