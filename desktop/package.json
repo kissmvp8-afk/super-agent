@@ -1,6 +1,6 @@
 {
   "name": "super-agent-desktop",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "private": true,
   "description": "Super Agent 桌面软件：用大白话提需求，规划、开发、验收都在软件里完成。",
   "main": "src/main.js",
@@ -15,7 +15,7 @@
     "e2e": "node test/e2e.js",
     "tailnet": "node build/build-tailnet.js",
     "dist:win": "node build/fetch-runtimes.js && node build/build-tailnet.js && electron-builder --win --publish never",
-    "dist:mac": "node build/build-tailnet.js && electron-builder --mac --publish never",
+    "dist:mac": "./build/build-mac.sh --package-only",
     "icons": "node build/build-icons.js"
   },
   "dependencies": {
@@ -79,7 +79,6 @@
         "filter": [
           "__init__.py",
           "command_inbox.py",
-          "confined_sqlite.py",
           "local_backend.py",
           "local_channel.py",
           "local_planner.py",
@@ -132,8 +131,8 @@
       "artifactName": "SuperAgent-${version}-mac-${arch}.${ext}",
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
-      "identity": null,
-      "hardenedRuntime": false
+      "type": "distribution",
+      "hardenedRuntime": true
     }
   }
 }

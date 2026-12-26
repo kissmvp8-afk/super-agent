@@ -14,6 +14,8 @@
 | 桌面已经发版，应用为什么找不到更新 | [app-update.js](../../../desktop/src/app-update.js) 的 `AppUpdater.check` 查询本仓库（公开的 `super-agent`）的 Releases（2.0 起；之前是 `super-agent-releases`），`pickAssetForPlatform` 匹配平台，`downloadInstaller` 校验 SHA-256。[release-desktop.yml](../../../.github/workflows/release-desktop.yml) 根据发布分支在运行工作流的仓库创建预发布并上传附件。排查时逐项核对仓库、标签、平台文件名和校验文件。更新某一家 AI 的 CLI 则走 [updates.js](../../../desktop/src/updates.js) 的 `updateQueue`。 |
 | 打历史服务端发布候选包、查包来自哪个提交 | [build_release.py](../../../tools/build_release.py) 的 `build / verify / smoke` 从指定提交生成服务端归档并离线验证。[release_provenance.py](../../../tools/release_provenance.py) 的 `compare` 按文件摘要追溯提交。桌面安装包走上面的 Electron 打包链。 |
 
+[签名配置与验收](../../desktop-installer.md#签名与公证) 由发布工作流按平台注入凭据。Windows 在安装前验证 Authenticode。Mac 由 [build-mac.sh](../../../desktop/build/build-mac.sh) 选择构建模式，使用 [entitlements.mac.plist](../../../desktop/build/entitlements.mac.plist)，签名和公证检查都在压缩前完成。用 [build-signing.test.js](../../../desktop/test/build-signing.test.js) 验证分支与失败处理，正式证书需要在对应系统上验证。
+
 从仓库根目录运行；四个窗口脚本的完整运行条件见 [CI 工作流](../../../.github/workflows/ci.yml)，有本地 Chromium 时手机测试可设置 `PW_CHROMIUM`。
 
 ```sh
@@ -24,4 +26,4 @@ python3 -m unittest tests.test_run_ci_tests tests.test_build_release tests.test_
 
 共享 Linux 工作机可在 `desktop/` 用 `env -u CODEX_HOME TMPDIR="$(mktemp -d)" npm test` 执行全量回归。规划取消测试只检查本次新增的残留目录。macOS 打包脚本可先用 `sh -n desktop/build/build-mac.sh` 核对语法，实际打包在 Mac 上执行。[规划清理测试](../../../desktop/test/planner.test.js) · [Mac 打包脚本](../../../desktop/build/build-mac.sh)
 
-**桌面后台资源**　[desktop/package.json](../../../desktop/package.json) 的 `extraResources` 只带入本地后台依赖和模板。修改 Python 引用时跑 [test_desktop_resources.py](../../../tests/test_desktop_resources.py) 核对从 `super_agent.local_backend` 可达的模块，包括函数内的导入。
+**桌面后台资源**　[desktop/package.json](../../../desktop/package.json) 的 `extraResources` 只带入本地后台依赖和模板。[大纲](../../../super_agent/outline_plans.py)、[工作账本](../../../super_agent/local_work.py) 和[命令收件箱](../../../super_agent/command_inbox.py) 使用标准库 SQLite。[演练专用的 VFS](../../../super_agent/confined_sqlite.py) 留在仓库。修改连接入口时核对 [HOLD 清单](../../../tests/test_hold_proof.py) 的 `RAW_CONNECTIONS`。修改 Python 引用时跑 [test_desktop_resources.py](../../../tests/test_desktop_resources.py) 核对从 `super_agent.local_backend` 可达的模块，包括函数内的导入。

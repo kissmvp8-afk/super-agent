@@ -18,6 +18,7 @@
 | 规划时 AI 自己查整个库（模块、公共角色、公共经验，2026-12-19） | [library-shelf.js](../../../desktop/src/library-shelf.js) 把整个库写进规划临时文件夹的 `library/`，提示词附名称清单；后端 `super_agent/local_planner.py` 的 `check_against` 只核对编号。公共角色是 `suggested_roles`，用户点「采用」才进团队；模块的 `lessons` 开工后由 `worker.js` 的 `lessonsFor` 附进写代码和检查。说明见 [规划设计](../../desktop-planning-design.md)。 |
 | 运行时每一步先查库（2026-12-22） | `library-shelf.js` 的 `forRun` 定哪些步骤要查、`runWords` 是给 AI 的话；[library-texts.js](../../../desktop/src/library-texts.js) 的 `LibraryTexts` 在后台把模块和经验全文存到本机（`sync/ready`），`stageRun` 放进这一步的文件夹；统一在 `main.js` 的 `runAI` 接上。 |
 | 服务器上谁能查什么知识 | [knowledge/README.md](../../../knowledge/README.md) 对照六类记录的 schema、状态与后端存储。[knowledge.py](../../../super_agent/knowledge.py) 的 `Scope/AccessContext/KnowledgeStore` 约束租户与授权范围。这一目录存放格式说明和合成样例，真实记录在服务器存储中。 |
+| 愚公官方首发包 | [generate-official-pack.mjs](../../../module-library/scripts/generate-official-pack.mjs) 的 `officialPack / generate` 生成 5 个工程角色、5 个[零依赖模块](../../../module-library/scripts/official-modules.mjs)和 6 篇经验，复用 [build-index.mjs](../../../module-library/build-index.mjs) 校验并重建索引。桌面端用 `PublicCatalog` 离线验收。 |
 | 公共分享缺项、拒绝反馈、AI 帮忙补齐 | [public-submission.js](../../../desktop/src/public-submission.js) 定义模块 / 角色 / 经验共用的三项协议（与模板 `submission.cjs` 逐字一致）；[public-shares.js](../../../desktop/src/public-shares.js) 的 `prepare/upload/refresh/retry` 自动写说明、保存已公开回执、读取固定检查反馈，缺说明时自动补齐在原 PR 重提（`follow`，最多两次），补不了才告诉用户。单件分享 `module:share`、`roles:share` 与 IPC `shares:list/retry`、`library:public/lesson` 在 [role-actions.js](../../../desktop/src/role-actions.js)，入口在「你的团队 → 公共库」。 |
 | 想分享的笔记被提示含隐私 | [redaction.js](../../../desktop/src/redaction.js) 的 `privateFile / scrubText / leftovers` 共用私密文件识别、文本脱敏和残留检查。要修改公共包的内容，再追到 `share.js` 的预览和确认。 |
 
@@ -32,6 +33,7 @@ node --test desktop/test/project-memory.test.js desktop/test/memory-page.test.js
 node desktop/test/project-memory-e2e.js
 node --test desktop/test/research-experts-seeds.test.js desktop/test/contextual-experts.test.js desktop/test/expert-office.test.js desktop/test/habits.test.js
 node --test desktop/test/public-shares.test.js desktop/test/share-offers.test.js
+node module-library/scripts/generate-official-pack.mjs && node module-library/build-index.mjs --check
 node --test module-library/test/*.test.mjs
 node --test desktop/test/experience.test.js desktop/test/district-maintenance.test.js desktop/test/library.test.js
 python3 -m unittest tests.test_knowledge tests.test_knowledge_layout

@@ -111,6 +111,10 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/stop-e2e.js
 
+      - name: Asking another project from inside a project (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/ask-across-e2e.js
+
       - name: The run card, lanes to answer (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -163,6 +167,8 @@ jobs:
           npx playwright install --with-deps chromium
           xvfb-run -a node test/phone-e2e.js
           node test/run-card-phone-e2e.js
+          node test/lines-e2e.js
+          xvfb-run -a node test/new-line-e2e.js
           node test/isle-go-on-e2e.js
           node test/isle-decide-e2e.js
           node test/ethics-ask-e2e.js

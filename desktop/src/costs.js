@@ -26,7 +26,7 @@ const DEFAULT_MODE = 'balanced';
 
 const BILLING = Object.freeze({
   claude: 'subscription', codex: 'subscription', antigravity: 'subscription', kimi: 'subscription', grok: 'subscription',
-  deepseek: 'metered', glm: 'metered',
+  deepseek: 'metered', glm: 'metered', 'openai-compat': 'metered',
 });
 
 // tier: 1 cheap, 2 middle, 3 strong. rate: about how many yuan one minute of an agent run costs at the official API prices.
@@ -46,18 +46,10 @@ const BILLING = Object.freeze({
 //   deepseek v4.1 flash $0.60 / 10.9 · v4 pro $1.77 / 18.0 (its off-peak price: on weekdays 01–04 and 06–10 UTC, 9–12 and 14–18 in
 //            Malaysia, DeepSeek charges double; the rate stays at the off-peak one so a choice does not change with the hour)
 //   glm      5.4 $5.08 / 14.1
-const PRICES = Object.freeze({
-  claude: { haiku: { tier: 1, rate: 0.86 }, sonnet: { tier: 2, rate: 2.07 }, opus: { tier: 3, rate: 2.71 }, null: { tier: 2, rate: 2.07 } },
-  codex: { 'gpt-6-luna': { tier: 1, rate: 0.16 }, 'gpt-6.2-sol': { tier: 2, rate: 0.55 }, 'gpt-6.3-astra': { tier: 3, rate: 3.29 }, null: { tier: 3, rate: 3.29 } },
-  antigravity: { 'gemini-4-hydrogen-low': { tier: 1, rate: 1.56 }, 'gemini-4-hydrogen-high': { tier: 1, rate: 1.56 }, 'gemini-4-neon-high': { tier: 2, rate: 2.08 }, 'gemini-4-neon-xhigh': { tier: 3, rate: 2.08 }, null: { tier: 2, rate: 2.08 } },
-  kimi: { null: { tier: 2, rate: 0.61 } },
-  grok: { null: { tier: 2, rate: 4.79 } },
-  deepseek: { 'deepseek/deepseek-flash': { tier: 1, rate: 0.37 }, 'deepseek/deepseek-v4-pro': { tier: 2, rate: 0.66 }, null: { tier: 2, rate: 0.66 } },
-  glm: { 'zhipuai/glm-5.3-flash': { tier: 1, rate: 0.24 }, 'zhipuai/glm-5.4': { tier: 2, rate: 2.41 }, null: { tier: 2, rate: 2.41 } },
-});
+const { prices: PRICES, models: MODELS, handoff: HANDOFF } = require('./catalog-loader').catalog;
 const UNKNOWN_PRICE = Object.freeze({ tier: 2, rate: 2.0 });
-// The strongest everyday model, Opus: "saved" compares with running everything on it, and a failed first pass is priced in its minutes.
-const TOP_RATE = PRICES.claude.opus.rate;
+// The Claude hard preset: "saved" compares with running everything on it, and a failed first pass is priced in its minutes.
+const TOP_RATE = PRICES.claude[MODELS.claude.hard].rate;
 
 function priceOf(provider, model) {
   const table = PRICES[provider];
@@ -65,6 +57,15 @@ function priceOf(provider, model) {
   return table[model === undefined || model === null ? 'null' : model] || table.null || UNKNOWN_PRICE;
 }
 const tierOf = (provider, model) => priceOf(provider, model).tier;
+// Per million tokens in yuan. The normalized input includes reads and cache creation.
+function tokenCost(tokens, prices) {
+  if (!tokens || tokens.partial || !prices) return null;
+  const { input, output, cached = 0, cacheWrite = 0 } = tokens;
+  if (![input, output, cached, cacheWrite].every(n => Number.isSafeInteger(n) && n >= 0) || cached + cacheWrite > input) return null;
+  const total = (input - cached - cacheWrite) * prices.input + output * prices.output +
+    cached * (prices.cached ?? prices.input) + cacheWrite * (prices.cacheWrite ?? prices.input);
+  return Number.isFinite(total) && total >= 0 ? total / 1e6 : null;
+}
 const rateOf = (provider, model) => priceOf(provider, model).rate;
 const billingOf = provider => BILLING[provider] || 'subscription';
 
@@ -173,6 +174,7 @@ function sampleOf(request, m, now = Date.now()) {
 
 const { Cells } = require('./score-cells');
 const { standing, surer } = require('./track-record');
+const { byNameOnly } = require('./providers');
 
 class Scorecard {
   constructor(file, { now = () => Date.now() } = {}) {
@@ -244,6 +246,8 @@ function quotaUrgency(q) {
 // ---- ordering AIs -------------------------------------------------------------------------------------------------------------
 // The prior: how high the public ranking puts this AI for writing (providers.RANKING.write), 0 (last) .. 1 (first).
 function prior(provider, ranking) {
+  // A user-supplied model has no public quality score. Keep the scale for ranked models stable.
+  if (ranking.at(-1) === 'openai-compat') ranking = ranking.slice(0, -1);
   const at = ranking.indexOf(provider);
   return at < 0 ? 0 : 1 - at / Math.max(1, ranking.length - 1);
 }
@@ -328,7 +332,7 @@ function recommend(module, candidates, cells, mode, pinned = {}, { quotas = {}, 
     if (pinned[role] || (module.fixed_dispatch?.includes(role) ?? module.roles?.[role])) continue;
     const original = jobs[role];
     const opposite = jobs[role === 'write' ? 'review' : 'write'].provider;
-    let eligible = candidates.filter(j => j.provider !== opposite &&
+    let eligible = candidates.filter(j => j.provider !== opposite && (!byNameOnly(j.provider) || j.provider === original.provider) &&
       (role !== 'write' || j.provider === original.provider || !extraProviders.has(j.provider)));
     if (role === 'write' && tiers) {
       const level = eligible.filter(j => tiers[j.provider] && (j.model ?? null) === (tiers[j.provider][task.difficulty] ?? null));
@@ -367,10 +371,7 @@ function recommend(module, candidates, cells, mode, pinned = {}, { quotas = {}, 
 const TEXT_PROVIDERS = Object.freeze(['claude', 'codex', 'kimi']);
 const LIGHT_METERED = Object.freeze(['glm', 'deepseek']);
 const OTHER_SUBS = Object.freeze(['antigravity', 'grok']);
-// handoffFrom: the AI that was to answer and cannot (it failed, or is resting after failing twice). DeepSeek Flash's work goes to
-// Gemini Hydrogen first, on the Google plan's own quota (2026-11-30, the user); only when Hydrogen cannot take it does the usual order
-// below decide.
-const HANDOFF = Object.freeze({ deepseek: 'antigravity' });
+// Try the catalog's preferred substitute first, subject to the same quota and budget checks.
 function pickQuickJob(availableIds, { mode = DEFAULT_MODE, quotas = {}, modelFor = () => null, feasible = () => true, fallback = null, handoffFrom = null } = {}) {
   const usable = new Set(availableIds || []);
   const jobOf = id => {
@@ -405,10 +406,8 @@ function pickQuickJob(availableIds, { mode = DEFAULT_MODE, quotas = {}, modelFor
   return fallback;
 }
 // Same-provider escalation before burning all retries into an expensive cross-AI rescue: think harder first, then a stronger model
-// (2026-12-14, the user agreed: Anthropic's advice is "missed a step: more effort; wrong with the context in hand: a bigger model",
-// and trying low first then one level up kept the success rate for less money). Round 2 (省钱: only when stuck on the same
-// problem) runs the same model one thinking level up; round 3 switches to the hard model at its usual effort, or, when there is none
-// (DeepSeek, Gemini Neon), goes one more level up. Returns { model, effort }; effort null: unchanged.
+// Round 2 raises effort (in 省钱 only for a repeated problem). Round 3 switches to the hard preset if feasible,
+// otherwise it tries raising effort again. A null effort means unchanged.
 const STAGNANT_RE = /注意：上一轮排查后依然出现相同问题|相同体检报错已连续出现/;
 function escalateWrite({ provider, model, effort = null, round = 1, prompt = '' } = {}, { modelFor, raiseEffort = null, feasible = () => true, mode = DEFAULT_MODE } = {}) {
   const same = { model, effort: null };
@@ -437,6 +436,7 @@ function fastLevels(mode = DEFAULT_MODE) {
 
 // What the planning AI is told about an AI's cost (appended to its strengths): how it is paid for and, for a subscription, what is left.
 function costNote(provider, q) {
+  if (provider === 'openai-compat') return '按量计费，按服务商返回的 Token 和已填单价核算。只放在用户点名要它的位置，别的模块分给其他 AI。';
   if (billingOf(provider) === 'metered') return '费用：按量付费，便宜，适合多干杂活。';
   if (!q) return '费用：订阅制（额度用完要等重置）。';
   const back = q.hours === null ? '' : q.hours < 1 ? '，不到 1 小时后重置' : q.hours < 48 ? '，约 ' + Math.round(q.hours) + ' 小时后重置'
@@ -479,7 +479,7 @@ function weeklyBill(runs, scorecard, { now = Date.now(), names = {} } = {}) {
   const subs = {};
   for (const r of week) {
     const min = (Number(r.ms) || 0) / 60000;
-    const cost = min * rateOf(r.provider, r.model);
+    const cost = r.tokenCost ?? min * rateOf(r.provider, r.model);
     equivalent += cost;
     baseline += min * TOP_RATE;
     if (billingOf(r.provider) === 'metered') {
@@ -508,6 +508,6 @@ function weeklyBill(runs, scorecard, { now = Date.now(), names = {} } = {}) {
 }
 
 pickQuickJob.HANDOFF = HANDOFF;
-module.exports = { MODES, MODE_WORDS, DEFAULT_MODE, BILLING, PRICES, KINDS, KIND_NAME, TOP_RATE, MIN_SAMPLES, priceOf, tierOf, rateOf, billingOf, effectiveRate,
+module.exports = { tokenCost, MODES, MODE_WORDS, DEFAULT_MODE, BILLING, PRICES, KINDS, KIND_NAME, TOP_RATE, MIN_SAMPLES, priceOf, tierOf, rateOf, billingOf, effectiveRate,
   useQuotaUsage, quotaBurn, QUOTA_PRIOR, BURN_REF,
   expectedCost, helperOrders, recommend, pickQuickJob, escalateWrite, escalateWriteModel, classify, sampleOf, Scorecard, quotaOf, quotaUrgency, quality, orderHelpers, fastLevels, costNote, policy, weeklyBill };

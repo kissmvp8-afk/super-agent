@@ -227,7 +227,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .doing { align-self: stretch; }
 /* the time above a new conversation: just the words, centred and quiet (no wavy line on the phone) */
 .stream .talk-break { justify-content: center; margin: 6px 0 -4px; font-size: 12px; letter-spacing: 0; }
-.stream .talk-break::before, .stream .talk-break::after { display: none; }
+.stream .talk-break:not(.talk-new)::before, .stream .talk-break:not(.talk-new)::after { display: none; }   /* 「新消息」 keeps its wave */
 .doing-from { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .doing-draft { overflow-wrap: anywhere; font-size: 16px; line-height: 1.6; margin-bottom: 10px; }
 /* an answer that draws (answer-view.js, the same as on the computer): its pictures are for a finger */
@@ -347,6 +347,25 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .tw-swarm.is-live { color: var(--text); }
 .tw-hand.is-wait { color: var(--wait); }
 .tw-hand-i { width: 12px; height: 12px; }
+
+/* 同一层同时做着的几件：一件一行（2026-12-26） */
+.tw { --gold: var(--accent); --done-line: var(--leaf); --ask: var(--wait); }
+.tw-lines { width: 100%; display: grid; justify-items: start; }
+.tw-line { position: relative; width: 100%; min-height: 40px; display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; align-content: center; align-items: baseline; column-gap: 7px; text-align: left; transition: scale var(--motion-base) var(--ease-spring); }
+.tw-line:active { scale: .97; }
+.tw-line i { width: 7px; height: 7px; border-radius: 50%; background: var(--bud); align-self: center; }
+.tw-line.is-doing i { background: var(--accent); }
+.tw-line:is(.is-wait, .is-stuck) i { background: var(--danger); }
+.tw-line.is-wait i { background: var(--wait); }
+.tw-line-n, .tw-line-w { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tw-line-n { font-size: 14px; color: var(--text); }
+.tw-line b { font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink-soft); }
+.tw-line.is-lead b { color: var(--accent); }
+.tw-line-w { grid-column: 2 / -1; font-size: 12px; color: var(--muted); }
+.tw-more { min-height: 28px; padding-left: 14px; font-size: 12px; color: var(--muted); }
+.tw-sheet .sf-sheet-head.has-lines { flex-wrap: wrap; }
+.tw-sheet .sf-lines { flex: 1 0 calc(100% + 42px); margin-right: -42px; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; padding: 2px; }
+.tw-sheet .sf-line-i { flex: none; min-height: 36px; max-width: 220px; }
 
 /* the step tree over it, in the same ink */
 .tw .wb-node-run, .tw-sheet, .tw-sheet :is(.sf, .wb-detail-run) { --sf-bg: var(--bg); --sf-card: var(--panel); --sf-label: var(--text); --sf-2: var(--muted); --sf-3: var(--off); --sf-fill: var(--fill); --sf-fill-2: var(--fill-2); --sf-sep: var(--sep);

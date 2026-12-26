@@ -320,6 +320,7 @@
 
   // ---- header and main ------------------------------------------------------------------------------------------------------
   function renderHeader() {
+    show($('direct-start'), !chosen().some(p => p.ready));
     renderAutopilot();
     renderHabits();
     renderMemory();
@@ -680,6 +681,7 @@
         const node = ui.projectHub.querySelector('[data-id="' + CSS.escape(id) + '"]');
         if (!node) { showToast('这句已不在最近的对话里，图钉上的文字仍保留着。'); return; }
         designJump = {folder, id, until: performance.now() + window.Motion.ms('slow', 3)};
+        roomLine.release();
         node.scrollIntoView({block: 'center'});node.classList.remove('dw-highlight');void node.offsetWidth;node.classList.add('dw-highlight');
       }, open: ref => { if (state.project?.folder === folder) openDesign(ref); },
     };
@@ -770,6 +772,7 @@
       if (Number.isInteger(it.module)) jumpToModule(it.module);
       if (it.kind === 'project-card') {
         const card = [...ui.projectHub.querySelectorAll('.project-intake')].at(-1);
+        if (card) roomLine.release();
         card?.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'instant' : 'smooth' });
         if (card) window.Motion.animate(card, [{ scale: 1 }, { scale: 1.015 }, { scale: 1 }], { duration: 'slow', easing: 'out' });
       }
@@ -935,7 +938,10 @@
     return Math.max(0, last.offsetTop + last.offsetHeight + (parseFloat(getComputedStyle(list).paddingBottom) || 0) - list.clientHeight);
   }
   const atHomeEnd = () => homeEnd() - helperUi.thread.scrollTop < 140;
-  function followHome() { if (atHomeEnd()) helperUi.thread.scrollTop = homeEnd(); }
+  // 「新消息」线 (new-line.js): above the first thing said since the person last looked; the page opens at it
+  const homeLine = window.NewLine.make({ scroller: helperUi.thread, showing: () => (atHome || !state.project) && helperUi.thread.offsetParent !== null, end: homeEnd });
+  homeLine.open('home');
+  function followHome() { if (atHomeEnd()) helperUi.thread.scrollTop = homeLine.rest(); }
   const homeMet = new Set(talk.map(m => m.id));   // answers here before: drawn at once; one that just came whole is written out
   function homeAnswer(m) {
     const V = window.AnswerView, key = 'home:' + m.id, source = m.body || m.text;
@@ -1064,18 +1070,25 @@
     const queued = homeQueue ? homeQueue.waiting() : [];
     const before = window.TalkIn?.snap(helperUi.thread);
     const scrollTop = helperUi.thread.scrollTop;
-    const follow = atHomeEnd() || talk.some(m => m.role === 'me' && !before?.has(m.id)) || queued.some(e => !before?.has(e.id));
+    const mine = Boolean(helperUi.thread.childElementCount) && (talk.some(m => m.role === 'me' && !before?.has(m.id)) || queued.some(e => !before?.has(e.id)));
+    if (mine) homeLine.release();   // they said something: the page goes with their words
+    const follow = atHomeEnd() || mine;
     const on = talk.length > 0 || thinking || queued.length > 0;
     show(helperUi.clear, (atHome || !state.project) && talk.length > 0);
     show(helperUi.hints, !on);
     if ($('repo-take')) show($('repo-take'), !on);
     if (ui.home.classList.contains('talking') !== on) { ui.home.classList.toggle('talking', on); homeSky?.place(); }
     const opens = window.TalkBreak.walker();   // a thin wavy line with the time above each new conversation (talk-break.js)
-    window.AnswerView.swap(helperUi.thread, [...talk.flatMap(m => { const at = opens(m), li = talkTurn(m); return at ? [window.TalkBreak.node(at, 'li'), li] : [li]; }),
+    const newFrom = homeLine.plan(talk.map(m => ({ at: window.TalkBreak.timeOf(m), mine: m.role === 'me' })));
+    window.AnswerView.swap(helperUi.thread, [...talk.flatMap((m, i) => {
+      const at = opens(m), li = talkTurn(m);
+      return i === newFrom ? [homeLine.node('li', at), li] : at ? [window.TalkBreak.node(at, 'li'), li] : [li];
+    }),
       ...(thinking && homeDoing ? [homeDoingTurn()] : []), ...queued.map(queuedTurn)]);
     // One scroll and one animation; an incoming reply leaves someone reading older messages in place.
-    if (follow) helperUi.thread.scrollTo({ top: homeEnd(), behavior: window.TalkIn || reducedMotion() ? 'instant' : 'smooth' });
+    if (follow || homeLine.pinned()) helperUi.thread.scrollTo({ top: homeLine.rest(), behavior: window.TalkIn || reducedMotion() ? 'instant' : 'smooth' });
     else helperUi.thread.scrollTop = scrollTop;
+    homeLine.look();
     window.TalkIn?.play(helperUi.thread, before, 'home');
   }
   function talkTurn(m) {   // one thing said on the home page
@@ -1382,6 +1395,7 @@
     closeOver(); room.close();
     renderMain();
     renderHeader();
+    homeLine.open('home');
     drawTalk();
     renderRepoStrip();
     if (skyMissed) { const missed = skyMissed; skyMissed = null; homeSky.update(missed); }
@@ -1457,7 +1471,7 @@
     stageItems = seen.items; lastItems = seen.items; itemsFolder = folder;
     backstage.seq++;
     backstage.folder = folder; backstage.threads = seen.threads; backstage.open = new Set();
-    backstage.sig = JSON.stringify(seen.threads.map(t => [t.id, t.lines.length, t.at]));
+    backstage.sig = JSON.stringify(seen.threads.map(t => [t.id, t.lines.length, t.at, t.state]));
     renderMain();
     renderHeader();
     seenNow = true;
@@ -1770,8 +1784,8 @@
     syncChatEmpty();
     // A new message is brought into view (gliding, unless the system asks for less motion); a redraw leaves the reader where
     // they were, even when they scrolled up to read an older one.
-    if (firstDraw) scrollChatScroll(true);
-    else if (arrived && follow) scrollChatScroll(Boolean(window.TalkIn));
+    if (firstDraw) scrollChatScroll(true, true);
+    else if (arrived && follow) scrollChatScroll(Boolean(window.TalkIn), true);
     else ui.chatScroll.scrollTop = scrollTop;
     window.TalkIn?.play(ui.messages, before, 'chat:' + (state.project?.folder || '') + ':' + (selectedFloor || ''), [hubStream()], ui.chatScroll);
   }
@@ -1821,6 +1835,7 @@
     renderProfessionalSettings();
     renderMentionChips();
     syncStage();
+    if (researchOpen) researchView?.peers();
     stageView?.refresh();
     window.AnswerView?.refresh();
   }
@@ -2277,7 +2292,7 @@
     try { threads = await api.backstage() || []; } catch { return; }
     if (seq !== backstage.seq || folder !== state.project?.folder) return;
     if (backstage.folder !== folder) backstage.open = new Set();
-    const sig = JSON.stringify(threads.map(t => [t.id, t.lines.length, t.at]));
+    const sig = JSON.stringify(threads.map(t => [t.id, t.lines.length, t.at, t.state]));
     const same = backstage.folder === folder && sig === backstage.sig;
     backstage.folder = folder; backstage.threads = threads; backstage.sig = sig;
     if (!same) { renderProjectHub(); teamSoon(); }
@@ -2291,8 +2306,8 @@
     line.type = 'button';
     line.setAttribute('aria-expanded', String(open));
     line.title = window.Room.floorLabel(f) + ' · ' + t.title;
-    const what = { lines: '聊了 ' + t.lines.length + ' 句', checks: '复核意见', panel: '审稿意见', modules: '互相留言 ' + t.lines.length + ' 条' }[t.kind] || t.lines.length + ' 条';
-    line.append(el('span', 'room-bs-tag', '幕后'), el('span', 'room-bs-floor t-' + (f.template || 'build'), f.level ? f.level + 'F' : f.name),
+    const what = { lines: '聊了 ' + t.lines.length + ' 句', checks: '复核意见', panel: '审稿意见', modules: '互相留言 ' + t.lines.length + ' 条', ask: t.state }[t.kind] || t.lines.length + ' 条';
+    line.append(el('span', 'room-bs-tag', t.kind === 'ask' ? '互问' : '幕后'), el('span', 'room-bs-floor t-' + (f.template || 'build'), f.level ? f.level + 'F' : f.name),
       el('span', 'room-bs-title', t.title), el('span', 'room-bs-count', what), el('span', 'room-bs-chev'));
     line.addEventListener('click', () => {
       const was = backstage.open.has(t.id);
@@ -2467,7 +2482,7 @@
     const act = async fn => { try { await fn(); await loadFloors(); } catch (error) { showToast(plainError(error)); } };
     return { isFolded: pin === undefined ? stale || (said > when && window.RunCard.folded(run, said)) : !pin,
       fold: yes => { runPinned.set(key, !yes); renderProjectHub(); window.AnswerView.refresh(); }, stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
-      ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true) };
+      ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true, true) };
   }
   // 你这句补进了哪一层的哪条任务（main.js landedAt）：点一下打开那条任务
   function landedChip(to) {
@@ -2909,7 +2924,21 @@
         shell.append(setup);
       }
 
-      if (d.exportedZip) showToast('已打包 Overleaf 压缩包：' + d.exportedZip);
+      if (d.template === 'survey') {
+        const actions = el('div', 'doc-actions');
+        actions.append(button('导入 Zotero 书目 (.bib)', 'secondary', async () => {
+          try {
+            const result = await api.importFloorMaterial({ bibtex: true });
+            if (!result.canceled) showToast('已保存到资料室，识别 ' + result.count + ' 条文献。下次检索时读取。');
+          } catch (error) { showToast(plainError(error)); }
+        }));
+        if (d.field?.snapshotFile) actions.append(docAct('导出检索书目 (.bib)', 'secondary', 'export-bibtex'));
+        shell.append(actions);
+      }
+      if (d.exportedDocx) showToast('已导出 Word 文稿 ' + d.exportedDocx);
+      if (d.exportedOverleaf) showToast('已生成 Overleaf 兼容包 ' + d.exportedOverleaf);
+      if (d.exportedBibtex) showToast('已导出 Zotero 书目 ' + d.exportedBibtex);
+      if (d.exportedZip) showToast('已打包投稿文件 ' + d.exportedZip);
       if (d.exportedReproZip) showToast('已导出可复现归档包 ' + d.exportedReproZip);
       if (d.paper) {
         if (d.reportingOptions) shell.append(window.PaperReporting.reporting(d,docAct));
@@ -3033,7 +3062,10 @@
           if (bundle.pdf) bActs.append(docAct(revising ? '预览上一版 PDF' : '预览 PDF', 'primary', 'pdf'));
           bActs.append(docAct(revising ? '打开上一版论文文件' : '打开论文文件', 'secondary', 'files'));
           if (!revising) {
-            bActs.append(docAct('导出 Overleaf 压缩包', 'secondary', 'export-zip'));
+            bActs.append(docAct('导出 Word (.docx)', 'secondary', 'export-docx'));
+            if (bundle.files?.includes('main.tex')) bActs.append(docAct('导出 Overleaf 兼容包', 'secondary', 'export-overleaf'));
+            if (bundle.files?.includes('main.bbl')) bActs.append(docAct('导出引用书目 (.bib)', 'secondary', 'export-bibtex'));
+            bActs.append(docAct('导出投稿 ZIP', 'secondary', 'export-zip'));
             bActs.append(docAct(d.paper.anonymous ? '导出匿名可复现包' : '导出可复现归档包', 'secondary', 'export-repro-zip'));
             if (bundle.reason) bActs.append(docAct('重新生成 PDF', 'link', 'retry-pdf'));
           }
@@ -3168,12 +3200,18 @@
     }
     finally { if (isAct) docBusy = false; }
   }
+  // the directions of one research floor, for the switch on its page: what is being worked on as the board has it, and the finished ones
+  function researchPeers(request) {
+    const f = floorOf.get(request), rooms = (f?.rooms || []).filter(r => requestsById.has(r.id)), lines = new Map((f?.lines || []).map(l => [l.request, l]));
+    return rooms.map(r => ({ request: r.id, title: r.direction || lines.get(r.id)?.title || String(r.text || '').split(/[\n。！？；]/)[0].slice(0, 24) || '这个方向',
+      state: r.done ? 'done' : lines.get(r.id)?.state || (r.need ? 'wait' : r.running ? 'doing' : r.paused ? 'paused' : 'todo'), words: lines.get(r.id)?.words || r.words || '', ...(r.score ? { score: r.score } : {}) }));
+  }
   async function openResearch(item, floor) {
     ++openOutlineSeq;
     current = item;
     researchOpen = true;
     if (!researchView && window.ResearchView) {
-      researchView = window.ResearchView.mount($('research-page'), { api, nameOf, trouble: troubleCard, onBack: async () => {
+      researchView = window.ResearchView.mount($('research-page'), { api, nameOf, trouble: troubleCard, peersOf: researchPeers, onPeer: request => { const it = requestsById.get(request); if (it) openOutline(it); }, onBack: async () => {
         current = null; researchOpen = false; researchView.close(); renderMain(); await refresh();
       } });
     }
@@ -3279,7 +3317,69 @@
   }
 
   // ---- ② connect -------------------------------------------------------------------------------------------------------------
+  const directPanel = $('direct-api');
+  const directProtocol = $('direct-protocol');
+  const directKey = $('direct-key');
+  const directPrices = ['input', 'output', 'cached', 'cacheWrite'];
+  function directHints() {
+    const [url, model] = {
+      chat: ['https://api.openai.com/v1', 'gpt-4.1-mini'],
+      responses: ['https://api.openai.com/v1', 'gpt-4.1-mini'],
+      anthropic: ['https://api.anthropic.com/v1', 'claude-sonnet-4-6'],
+      gemini: ['https://generativelanguage.googleapis.com/v1beta', 'gemini-2.5-flash'],
+    }[directProtocol.value];
+    $('direct-url').placeholder = url;
+    $('direct-model').placeholder = model;
+  }
+  directProtocol.addEventListener('change', () => {
+    directKey.value = $('direct-url').value = $('direct-model').value = '';
+    for (const key of directPrices) $('direct-' + key).value = '';
+    directHints();
+  });
+  directPanel.addEventListener('toggle', () => {
+    directKey.value = '';
+    if (!directPanel.open) return;
+    const saved = state.directApi;
+    directProtocol.value = saved?.protocol || 'responses';
+    $('direct-url').value = saved?.baseUrl || '';
+    $('direct-model').value = saved?.model || '';
+    for (const key of directPrices) $('direct-' + key).value = saved?.prices?.[key] ?? '';
+    directHints();
+    $('direct-message').textContent = state.keychain ? '' : '系统钥匙串不可用，无法安全保存 Key。';
+    $('direct-form').querySelector('button').disabled = !state.keychain;
+  });
+  function configureDirect() {
+    directPanel.open = true;
+    directPanel.scrollIntoView({ block: 'nearest' });
+    directProtocol.focus();
+  }
+  $('direct-start').addEventListener('click', () => { openHelpers(); configureDirect(); });
+  $('direct-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const submit = event.currentTarget.querySelector('button');
+    const config = { protocol: directProtocol.value, baseUrl: $('direct-url').value.trim(), model: $('direct-model').value.trim() };
+    const prices = {};
+    for (const key of directPrices) {
+      const field = $('direct-' + key);
+      if (field.value !== '') prices[key] = field.valueAsNumber;
+    }
+    if (Object.keys(prices).length) config.prices = prices;
+    submit.disabled = true;
+    try {
+      const saving = api.saveKey('openai-compat', directKey.value, config);
+      directKey.value = '';
+      state = await saving;
+      directPanel.open = false;
+      providerEdits.delete('openai-compat');
+      if (!providerEdits.size) editing = false;
+      renderAll();
+      showToast('已启用 API 直连，首次调用时验证 Key');
+    } catch (error) { $('direct-message').textContent = plainError(error); }
+    finally { directKey.value = ''; submit.disabled = !state.keychain; }
+  });
+
   function statusOf(p) {
+    if (p.method === 'http') return { installed: true, text: p.ready ? '已配置' : '待填写 Key', cls: p.ready ? 'ok' : 'wait' };
     const d = detected && detected.providers.find(x => x.id === p.id);
     if (!d) return { text: '检查中…', cls: 'off' };
     const u = updating.get(p.id);
@@ -3534,6 +3634,25 @@
       const blocked = Boolean(detected) && !detected.npm && p.needsNpm !== false;
       let meters = null;
       const who = el('div', 'who');
+      if (p.method === 'http') {
+        const actions = el('div', 'actions');
+        actions.append(button(p.ready ? '修改配置' : '配置', p.ready ? 'secondary' : 'primary', configureDirect));
+        if (p.ready) actions.append(button('删除 Key', 'secondary', async () => {
+          state = await api.removeKey(p.id);
+          renderAll();
+        }));
+        who.append(el('div', 'name', p.name), el('div', 'sub', state.directApi?.model || '无需安装程序'));
+        const week = state.usage?.[p.id]?.week;
+        if (week?.runs) {
+          const totals = ['最近 7 天 ' + week.runs + ' 次'];
+          if (week.counted) totals.push('已记录 ' + tokenWords(week.tokens));
+          if (week.tokenCost != null) totals.push('按量核算 ¥' + Number(week.tokenCost.toFixed(8)));
+          if (week.estimatedRuns) totals.push('另有 ' + week.estimatedRuns + ' 次按时长估算');
+          who.append(el('div', 'note', totals.join(' · ')));
+        }
+        li.append(who, el('span', 'pill ' + s.cls, s.text), actions);
+        return li;
+      }
       who.append(el('div', 'name', p.name), el('div', 'sub', p.method === 'apikey' ? 'API Key · 用 OpenCode 打开' : '账号登录'));
       // One line in colour, only when there is something to do (a newer version, an old copy to remove); everything else
       // (the installed version, why this program, which copy is in use) folds into 「详情」.
@@ -5271,6 +5390,8 @@
       room.whenSeen('phone', loadPhone);   // a code to scan is good for 5 minutes: it is made when it comes into view
     },
     async onClose() {
+      directPanel.open = false;
+      directKey.value = '';
       helpersOpenSeq++;
       stopPhone();
       await Promise.all([closeTerminal(), afterMotion(ui.settings, 220)]);
@@ -8174,7 +8295,7 @@
   let answerFollow = true, answerTop = 0;
   function followAnswer(node) {
     const list = node.closest('.room-side-list') || (node.closest('.hub-stream') && (ui.chatScroll || $('chat-scroll')));
-    if (list && (list === ui.chatScroll ? answerFollow : list.scrollHeight - list.scrollTop - list.clientHeight < 160)) list.scrollTop = list.scrollHeight;
+    if (list && (list === ui.chatScroll ? answerFollow : list.scrollHeight - list.scrollTop - list.clientHeight < 160)) list.scrollTop = list === ui.chatScroll ? roomLine.rest() : list.scrollHeight;
   }
   ui.chatScroll?.addEventListener('scroll', () => {
     const s = ui.chatScroll, gap = s.scrollHeight - s.scrollTop - s.clientHeight;
@@ -8261,7 +8382,8 @@
   });
   // 打 @ 弹出整栋楼：项目总管和各层，带着各层现在的样子（room.js）
   const floorWord = f => window.BoardFeed.word(f, floorNavTone(f));
-  window.Room.picker(ui.input, { list: () => window.Room.targets(floorsData.floors, floorWord), anchor: ui.composer });
+  // 往下是别的项目：选一个就是去问那边的总管（ask-across.js）
+  window.Room.picker(ui.input, { list: () => [...window.Room.targets(floorsData.floors, floorWord), ...window.Room.projectTargets(projectsCache, state.project?.folder)], anchor: ui.composer });
   // 打 / 弹出命令块（2026-12-14，room.js slashPicker；命令表 slash-commands.js）：/swarm、/topic、/floor 留在框里等你接着写；
   // 换成一句话的命令（/team …）选了就发给总管；/board 直接打开白板
   // 命令后面逐级弹选项（/model 环节 → 模型、/stop 哪一层 …，slash-commands.js next）；选到带 send 的那一项就发
@@ -8503,11 +8625,19 @@
     }
   }
 
-  function scrollChatScroll(instant = false) {
+  // 「新消息」线 (new-line.js): above the first thing said here since the person last looked; the room opens at it
+  // var: renderProjectHub may run before this line on start-up
+  var roomLine = window.NewLine.make({ scroller: ui.chatScroll,
+    showing: () => !atHome && hubTab === 'chat' && ui.projectHub.offsetParent !== null });
+  // atLine: the room itself moves on, so it stops at that line while the person has not moved; without it (they sent something, they
+  // pressed 回到底部) it goes all the way
+  function scrollChatScroll(instant = false, atLine = false) {
     const scroller = ui.chatScroll || $('chat-scroll') || ui.messages;
     if (!scroller) return;
-    if (instant || reducedMotion()) scroller.scrollTop = scroller.scrollHeight;
-    else scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+    if (!atLine) roomLine.release();
+    const top = atLine ? roomLine.rest() : scroller.scrollHeight;
+    if (instant || reducedMotion()) scroller.scrollTop = top;
+    else scroller.scrollTo({ top, behavior: 'smooth' });
     requestAnimationFrame(syncScrollBottom);
   }
 
@@ -8763,8 +8893,17 @@
     const said = written ? el('div', 'hub-msg-text') : threads && m.role !== 'user' ? threads.textNode(body, [...requestsById.values()], openById) : el('div', 'hub-msg-text', body);
     if (written) said.append(written);
     if (m.halt) { box.append(head, window.HaltLine.node(m.id, m.halt)); return box; }
+    // 「已问某项目」：在答案上面，点它就去那个项目（ask-across.js）
+    const asked = (Array.isArray(m.across) ? m.across : []).map(a => {
+      const at = projectsCache.find(p => p.cityId === a.project), tag = el('button', 'asked-across', '已问「' + a.name + '」的总管' + (a.floor ? ' · 看的是' + a.floor : ''));
+      tag.type = 'button';
+      tag.disabled = !at;
+      tag.title = at ? '打开「' + a.name + '」' : '这个项目不在列表里了';
+      tag.addEventListener('click', () => goTo(at.folder, null));
+      return tag;
+    });
     if (lead) { const card = el('div', 'rep-card'); card.append(el('div', 'rep-head', lead), said); box.append(head, card); }
-    else box.append(head, said);
+    else box.append(head, ...asked, said);
     // 你说的话右下角一个小勾：记进项目对话的都已经交到项目总管手里，是两个蓝勾（read-ticks.js）
     if (m.role === 'user' && window.ReadTicks) box.lastChild.append(window.ReadTicks.node(m.seen));
     const opened = threads && m.role === 'coordinator' ? openedThreads(m) : [];
@@ -9052,6 +9191,7 @@
       const oldStream = ui.projectHub.querySelector('.hub-stream');
       const before = window.TalkIn?.snap([ui.messages, oldStream]);   // where each bubble stood (talk-in.js)
       const scrollTop = ui.chatScroll.scrollTop, follow = nearChatBottom(ui.chatScroll);
+      if (!lastHubKey.startsWith(projectHub.folder + ':')) roomLine.open('room:' + projectHub.folder);
       const stream = el('div', 'hub-stream');
       const history = roomHistoryFor();
       if (history.loaded ? history.hasMore : projectHub.room?.hasMore) {
@@ -9069,15 +9209,21 @@
         // (2026-12-11, like the chat apps people use every day) the same speaker saying several things in a row is one group:
         // face and name on the first, the rest tuck under it; a new speaker, a card or a few minutes' pause starts a new group
         let last = null;
+        const shown = window.RoomFold ? window.RoomFold.fold(room, roomFoldMode) : room;
+        const newFrom = roomLine.plan(shown.map(e => (e.fold ? { at: e.fold.from, to: e.fold.to, quiet: !e.fold.said && !e.fold.handoffs }
+          : { at: e.coord ? e.at : window.TalkBreak.timeOf(e), mine: (e.coord || e.said)?.role === 'user', quiet: Boolean(e.backstage) })));
+        const lineAbove = (i, at) => {   // the 「新消息」 line, the time of a new conversation, or both in one
+          if (i !== newFrom && !at) return;
+          stream.append(i === newFrom ? roomLine.node('div', at) : window.TalkBreak.node(at));
+          last = null;
+        };
         // 主线瘦身（room-fold.js，2026-12-16 参考 t3code）：同一层连着说的过程话、递单、幕后折成一行，它最后那句留着
-        for (const e of window.RoomFold ? window.RoomFold.fold(room, roomFoldMode) : room) {
+        for (const [i, e] of shown.entries()) {
           if (e.fold) {
-            const at = opens({ at: e.fold.from });
-            if (at) stream.append(window.TalkBreak.node(at));
+            lineAbove(i, opens({ at: e.fold.from }));
             stream.append(roomFoldNode(e.fold)); last = null; continue;
           }
-          const at = opens(e.coord || { at: e.at });
-          if (at) { stream.append(window.TalkBreak.node(at)); last = null; }
+          lineAbove(i, opens(e.coord || { at: e.at }));
           const node = e.coord ? renderCoordinatorMessage(e.coord) : roomFloorNode(e);
           const who = e.coord ? (e.coord.role === 'user' ? 'user' : e.coord.role === 'coordinator' ? 'coord' : null)
             : e.said ? (e.said.role === 'user' ? 'user' : 'floor:' + e.floor.id) : null;
@@ -9114,15 +9260,18 @@
         const isFirst = !lastHubKey || !lastHubKey.startsWith(folder + ':');
         lastHubKey = hubKey;
         const sent = pend.some(n => !before?.has(n.dataset.id));
-        if (isFirst || follow || sent) scrollChatScroll(isFirst || Boolean(window.TalkIn));
+        if (sent && !isFirst) roomLine.release();
+        if (isFirst || follow || sent || roomLine.pinned()) scrollChatScroll(isFirst || Boolean(window.TalkIn), true);
         else ui.chatScroll.scrollTop = scrollTop;
-      } else ui.chatScroll.scrollTop = scrollTop;
+      } else ui.chatScroll.scrollTop = roomLine.pinned() ? roomLine.rest() : scrollTop;
+      roomLine.look();
       // Finish the redraw before the next paint; a delayed frame could scroll a different project or flash an unanimated bubble.
       window.TalkIn?.play(stream, before, 'hub:' + folder, [ui.messages], ui.chatScroll);
       const focusedDesignMessage = window.DesignWall?.focusTarget(designJump, folder, performance.now());
       if (focusedDesignMessage) {
         const target = stream.querySelector('[data-id="' + CSS.escape(focusedDesignMessage) + '"]');
         target?.classList.add('dw-highlight');
+        roomLine.release();
         target?.scrollIntoView({block: 'center'});
       }
       return;

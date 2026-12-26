@@ -6,7 +6,7 @@
 //   · 调研与文献：/survey (new/frame/cite/depth/gemini)、/research
 //   · 立项与实验：/exp (seed/retry/ablation/mock-review/power/record/direction/joint/pivot/end)、/rerun、/machine
 //   · 写作与审稿：/paper (revise/format/blind/review/checklist/disclosure/evidence)、/rebuttal
-//   · 导出与同步：/export (brief/pdf/zip/repro/prisma/prereg/obsidian)、/report
+//   · 导出与同步：/export (brief/pdf/docx/bibtex/overleaf/zip/repro/prisma/prereg/obsidian)、/report
 //   · 状态与协作：/status (概览 + pending/tickets/cost/quota/backstage)、/memory /remember、/mode、/help
 const fs = require('node:fs');
 const path = require('node:path');
@@ -645,14 +645,15 @@ function make(deps) {
   async function exportCmd(project, slash, ctx) {
     const folder = project.folder;
     const { sub } = splitSub(slash.action === 'report' ? 'brief' : slash.text);
-    const kind = sub || 'brief';
+    const kind = sub === 'bib' ? 'bibtex' : sub || 'brief';
     const floors = await floorsOf(folder);
     const requests = await all(folder);
     // 进展页、PDF、投稿 ZIP、可复现包：和办公室里的按钮同一个动作（floor-actions.js documentAction），文件存在软件自己的目录里并打开
-    const ACTION = { brief: 'export-brief', pdf: 'pdf', zip: 'export-zip', repro: 'export-repro-zip' };
-    if (ACTION[kind]) {
+    const ACTION = { brief: 'export-brief', pdf: 'pdf', docx: 'export-docx', bibtex: 'export-bibtex', overleaf: 'export-overleaf', zip: 'export-zip', repro: 'export-repro-zip' };
+    if (Object.hasOwn(ACTION, kind)) {
       const paperPick = kind === 'brief' ? null : pickPaper(floors, requests, folder, ctx.floor);
       let req = paperPick?.req || null;
+      if (kind === 'bibtex' && !req) req = pickSurvey(floors, requests, folder, ctx.floor).req;
       if (kind === 'brief') {
         // the floor the sentence went to, else writing → research → survey: its newest request that has a record to export
         const target = ['writing', 'research', 'survey'].map(t => findFloor(floors, ctx.floor, t)).find(Boolean);
@@ -660,11 +661,11 @@ function make(deps) {
         req = ids.length ? { id: ids[0] } : null;
       }
       if (!req) return answer(folder, ctx.raw, kind === 'brief' ? '这里还没有调研、研究或写作的记录可以做进展页。' : '还没有可导出的论文文稿。', {}, ctx.floor);
-      if (kind !== 'brief' && !paperPick.doc?.paper?.bundle) return answer(folder, ctx.raw, '论文还没有生成成品，等全部章节复核通过后再导出。', {}, ctx.floor);
+      if (paperPick?.req && !paperPick.doc?.paper?.bundle) return answer(folder, ctx.raw, '论文还没有生成成品，等全部章节复核通过后再导出。', {}, ctx.floor);
       try {
         const out = await docAction(project, req.id, ACTION[kind]);
-        const name = out?.brief?.name || out?.exportedZip || out?.exportedReproZip || '';
-        return answer(folder, ctx.raw, { brief: '研究进展页做好了', pdf: '论文 PDF 打开了', zip: '投稿 ZIP 打包好了', repro: '可复现包打包好了' }[kind]
+        const name = out?.brief?.name || out?.exportedDocx || out?.exportedBibtex || out?.exportedOverleaf || out?.exportedZip || out?.exportedReproZip || '';
+        return answer(folder, ctx.raw, { brief: '研究进展页做好了', pdf: '论文 PDF 打开了', docx: '已导出 Word 文稿', bibtex: '已导出 Zotero 书目', overleaf: '已生成 Overleaf 兼容包', zip: '投稿 ZIP 打包好了', repro: '可复现包打包好了' }[kind]
           + (name ? '：' + name : '') + '。', name ? { exported: name } : {}, ctx.floor);
       } catch (e) {
         return answer(folder, ctx.raw, '导出失败：' + (e?.message || e), {}, ctx.floor);
@@ -699,7 +700,7 @@ function make(deps) {
       if (!targetId) return answer(folder, ctx.raw, '当前还没有已定稿的调研或论文报告可同步。', {}, ctx.floor);
       return answer(folder, ctx.raw, '已关联笔记库，请在写作/调研办公室点击「同步到笔记库」确认项目外写入。', {}, ctx.floor);
     }
-    return answer(folder, ctx.raw, '导出命令支持：/export brief | pdf | zip | repro | prisma | prereg | obsidian。', {}, ctx.floor);
+    return answer(folder, ctx.raw, '导出命令支持：/export brief | pdf | docx | bibtex | overleaf | zip | repro | prisma | prereg | obsidian。', {}, ctx.floor);
   }
 
   // ---- /status (fixes research/survey/writing pending count + 5 drill-down views) --------------------------------------------------

@@ -48,7 +48,7 @@ const PAGE_FILES = new Map([
   '../renderer/motion.js',   // the shared motion times and curves for scripts (Web Animations), read from the page's tokens
   '../attachment-types.js', '../renderer/video-frames.js', '../renderer/chat-attachments.js',   // 照片、文件、录屏（2026-12-23）：和电脑同一份；录屏在手机上截好画面再传
   '../renderer/chat-surface.css',   // shared, static conversation backdrop; theme/accessibility settings come from each page
-  '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
+  '../renderer/talk-break.js', '../renderer/talk-break.css', '../renderer/new-line.js',   // the wavy line with the time between conversations
   '../renderer/trouble-figure.js', '../renderer/trouble-figure.css',   // 出错的「断线」图
   '../renderer/report-blocks.js', '../renderer/report-blocks.css', '../renderer/quota-river.js', '../renderer/quota-river.css',   // 图文汇报：小区总管的数字画成图（district-blocks.js 算的）
   '../renderer/work-steps.js', '../renderer/work-steps.css',   // 总管的工作步骤：做完一步打勾留一行，答完收成「用了 N 步」
@@ -56,6 +56,7 @@ const PAGE_FILES = new Map([
   '../renderer/answer-parts.js', '../renderer/answer-blocks.js', '../renderer/answer-view.js', '../renderer/answer-view.css', '../renderer/sketch.html',   // 边写边长的回答
   '../renderer/isle-figure.js',   // 灵动岛的小图（2026-12-22 用户「电脑上灵动岛有的，手机上也要有」）：曲线、模块格子、章条、进度环，和电脑同一份画法
   'works.js', '../renderer/work-face.js', '../renderer/work-face.css',   // 作品：做完的东西，点开就能用
+  '../renderer/line-compare.js', '../renderer/line-compare.css', '../renderer/board-feed.js',   // 同一层同时做着的几件（2026-12-26）：和电脑同一份
   'tree.js',   // 白板：一个项目一棵树（2026-12-22，代替蛛网；手机不再取 board.js）
   '../renderer/ai-face.js', '../renderer/ai-face.css',   // 各家 AI 的头像
   '../renderer/result-figures.js', '../renderer/result-figures.css', 'lab.js',   // 一层实验的曲线和图（2026-12-23）：和电脑研究页同一份画法
@@ -600,7 +601,7 @@ async function handTo(a, p, text, auto) {
   const said = String(res.reply || '').slice(0, 1000);
   const body = typeof res.body === 'string' ? res.body : null;
   return { reply: told ? told + '。它说：' + said : said, ...(body ? { body: told ? told + '。它说：\n' + body : body,
-    guessed: (res.guessed || []).map(n => (told ? n + 1 : n)) } : {}), ...(res.ways ? { ways: res.ways } : {}), from: p.name, choices: [], forwarded: { project: p.id, name: p.name, ...(auto ? { auto: true } : {}) },
+    guessed: (res.guessed || []).map(n => (told ? n + 1 : n)) } : {}), ...(res.ways ? { ways: res.ways } : {}), ...(res.across ? { across: res.across } : {}), from: p.name, choices: [], forwarded: { project: p.id, name: p.name, ...(auto ? { auto: true } : {}) },
     links: [{ project: p.id, folder: p.folder, request: null, name: p.name, words: '打开这个项目', text: '' }] };
 }
 

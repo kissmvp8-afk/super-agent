@@ -1,9 +1,8 @@
-# 桌面软件的 Windows 安装包
+# 桌面软件安装包
 
-状态（2026-11-23）：已实现，由 GitHub Actions 打包并在 Windows 上实际安装、启动检查（`.github/workflows/ci.yml` 的
-`desktop-installer`）。macOS 安装包还没做（GitHub 上的 macOS 机器目前用不了，没法打包和验证）。
+发布工作流为 Windows 生成安装程序，为 macOS 生成应用压缩包。
 
-## 用户拿到的
+## Windows
 
 一个 `SuperAgent-Setup-<版本>.exe`。双击安装，**不需要管理员权限**，可以选安装位置，装在当前用户下，会建桌面和开始菜单快捷方式。
 装好就能用：不需要先装 Python、Node.js 或 Git。
@@ -38,18 +37,24 @@ CI 的 `desktop-installer`：打包 → 静默安装（`/S /D=…`）→ 用 Pla
 从 PATH 里拿掉）→ 确认用的是自带的 Python 3.12、Node 24、npm、Git 和 Git Bash，提需求能经后台记下，“安装”所需的 npm 可用
 （`desktop/test/installed.js`）。安装包作为 CI 产物保留 14 天。
 
-## 还没做
+## 签名与公证
 
-* 代码签名：没有签名证书，Windows 第一次打开时可能提示“未知发布者”，需要点“仍要运行”。
-* 软件内更新：桌面端已能检查新版本并做 SHA-256 校验下载（Mac 上会自动解压出 .app），但仍需用户手动安装或替换（不会静默替换）。
-* macOS 正式签名与公证：CI 与发布流水线已有 macOS 打包任务和 `desktop/build/entitlements.mac.plist`，等提供苹果开发者证书后再启用。
+在 GitHub Actions 的 Secrets 设置凭据。各平台均可在完全不配置凭据时生成未签名的包。凭据只配置一部分，或签名、验签、公证失败时，对应平台的发布步骤会停止。
+
+| 平台 | 配置 | 构建与检查 |
+| --- | --- | --- |
+| Windows | `WIN_CSC_LINK` 和 `WIN_CSC_KEY_PASSWORD` | 提供 Base64 编码的 PFX 和口令。electron-builder 强制签名，安装前用 `Get-AuthenticodeSignature` 检查安装程序。 |
+| Mac 签名 | `MAC_CSC_LINK` 和 `MAC_CSC_KEY_PASSWORD` | 提供 Base64 编码的 Developer ID Application 证书及私钥（P12）和口令。构建脚本启用强化运行时，并在打包后执行 `codesign --verify --deep --strict`。本地构建时用环境变量 `CSC_LINK` 和 `CSC_KEY_PASSWORD`。 |
+| Mac 公证 | 在签名配置上增加 `APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD` 和 `APPLE_TEAM_ID` | electron-builder 提交公证并装订票据。脚本运行 `xcrun stapler validate` 和 `spctl --assess`，通过后才压缩和计算 SHA-256。 |
+
+不要把证书、口令或应用专用密码提交到仓库。只有签名凭据时，Mac 构建不提交公证。未签名的 Windows 包可能出现“未知发布者”提示，Mac 上未公证的应用可能被系统拦截。
 
 ## Mac
 
-先在自己的 Mac 上打包（GitHub 的 Mac 机器目前用不了）：
+在自己的 Mac 上打包：
 
     xcode-select --install          # 已经装过会提示，跳过
-    brew install node@24 python@3.12 git
+    brew install node@24 python@3.12 git go
     git clone https://github.com/kissmvp8-afk/super-agent.git
     cd super-agent/desktop
     ./build/build-mac.sh            # 装依赖、跑测试、打包，得到 dist/SuperAgent-<版本>-mac-<arm64 或 x64>.zip 和 .zip.sha256
@@ -63,8 +68,7 @@ Mac 版发的是 `.zip`（里面是 `Super Agent.app`，用 `ditto` 压的），
 
 * **不带运行环境**：Mac 版用电脑自己的 Python 3.10+（Homebrew 装的会自动找到，从“访达”打开软件时也能找到）和 Git（Xcode
   命令行工具自带）；AI 助手的程序按你终端里的设置去找。还没有像 Windows 版那样把 Python、Node、Git 打进安装包。
-* **没有签名**：没有苹果开发者证书，第一次打开会被系统拦下。打开方法：在“应用程序”里右键点 Super Agent → 打开 → 打开；
-  或者到“系统设置 → 隐私与安全性”里点“仍要打开”。
+* 从「设置 → 高级 → 检查 Mac 运行环境」可检查 Python、SQLite、Git、Node.js 和 npm。安装或更新这些程序后重启应用，再次检查。
 * 只打当前这台 Mac 的芯片版本（Apple 芯片是 arm64，Intel 是 x64）。
 
 ## 发布

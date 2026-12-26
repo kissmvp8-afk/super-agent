@@ -44,6 +44,21 @@ def wrapped(value, start=local_planner.OUTLINE_START, end=local_planner.OUTLINE_
 
 
 class ValidationTests(unittest.TestCase):
+    def test_direct_api_can_join_all_seven_programs_and_only_use_its_offered_model(self):
+        agents = copy.deepcopy(AGENTS)
+        for provider in ('antigravity', 'kimi', 'grok', 'deepseek', 'glm'):
+            agents.append({'id': provider, 'name': provider, 'strengths': '', 'models': [{'model': None, 'label': '默认'}]})
+        direct = {'provider': 'openai-compat', 'model': 'example/demo'}
+        agents.append({'id': direct['provider'], 'name': 'API 直连', 'strengths': '',
+                       'models': [{'model': direct['model'], 'label': 'Demo'}]})
+        offered, candidates = local_planner.context(agents, [])
+        outline = validate(dispatched(GOOD, [{'write': direct, 'review': SONNET_CODEX['review']}, SONNET_CODEX]))
+        local_planner.check_against(outline, offered, candidates)
+        outline['modules'][0]['dispatch']['write']['model'] = 'other'
+        with self.assertRaises(OutlineError):
+            local_planner.check_against(outline, offered, candidates)
+
+
     def test_browser_trial_is_frozen_and_only_declares_user_actions(self):
         outline = copy.deepcopy(GOOD)
         criterion = outline['modules'][0]['criteria'][0]

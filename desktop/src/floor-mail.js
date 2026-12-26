@@ -57,7 +57,7 @@ function tell(floors, folder, request, text) {
   return true;
 }
 
-async function deliver({ floors, folder, request, messages, reopen, brief, delivered = async () => null }) {
+async function deliver({ floors, folder, request, messages, reopen, brief, delivered = async () => null, ask = null }) {
   const from = floors.floorOf(folder, request);
   for (const m of messages) {
     if (m.kind === 'answer' && m.floor === '小区总管') {
@@ -134,6 +134,7 @@ async function deliver({ floors, folder, request, messages, reopen, brief, deliv
       leave(floors, from, key, '「' + target.name + '」' + (result.needsApproval ? '的补充已交给用户确认。' : '已收到补充需求。'));
       continue;
     }
+    if (ask?.(request, target, m.text)) continue;   // 调研、研究、写作三层之间由 AI 翻完整记录来答（floor-ask.js）
     const tokens = tokenize(m.text);
     const room = floors.room(folder, null).find(f => f.floor === target.id);
     const lines = [room?.text, room?.package && JSON.stringify(room.package), brief(folder, target)].filter(Boolean)
@@ -153,9 +154,17 @@ async function deliver({ floors, folder, request, messages, reopen, brief, deliv
       : '资料室暂无此答案，已转给「' + target.name + '」：' + m.text);
   }
 }
+// Is this about handing over what another project made? 'said': in so many words. 'maybe': words a question about it uses as well
+// (「乙楼的数据给客户用了吗」); inside a project main.js leaves those to the 总管, who can ask over there (ask-across.js). null: no.
+function handover(text) {
+  if (/借用|引用|牵线|转交|补充.{0,30}(?:成果|数据|实验|对照|资料)/.test(text)) return 'said';
+  return /(?:成果|结论|数据|结果|资料).*(?:给|用)|(?:想用|需要|想看|要用).*(?:成果|结论|数据|结果|资料)/.test(text) ? 'maybe' : null;
+}
 // The district supervisor is the only sender across buildings. Published handoffs are the only material consulted.
-function districtInquiry(floors, projects, text, current = null, reopen = null) {
-  if (!/借用|引用|牵线|转交|补充.{0,30}(?:成果|数据|实验|对照|资料)|(?:成果|结论|数据|结果|资料).*(?:给|用)|(?:想用|需要|想看|要用).*(?:成果|结论|数据|结果|资料)/.test(text)) return null;
+// missed({ source, recipient }): nothing published fits. The line is left there as ever, and what this gives (the other 总管's answer now) goes with the reply.
+function districtInquiry(floors, projects, text, current = null, reopen = null, missed = null) {
+  if (!handover(text)) return null;
+  const orAsk = said => (missed ? Promise.resolve(missed({ source, recipient })).then(now => (now ? said + '\n' + now : said)) : said);
   const named = projects.filter(p => p.name && text.includes(p.name)).sort((a,b) => text.indexOf(a.name)-text.indexOf(b.name));
   if (new Set(named.map(p=>p.name)).size !== named.length) return '这两栋楼有重名，请先打开要接收成果的项目再说。';
   if (named.length > 2) return '这次是哪栋楼要用哪栋楼的成果？';
@@ -173,7 +182,7 @@ function districtInquiry(floors, projects, text, current = null, reopen = null) 
   const dest = dst.floors.find(f => f.state === 'active') || dst.floors.at(-1) || dst;
   const key = createHash('sha256').update(JSON.stringify([source.folder,recipient.folder,text])).digest('hex');
   const prior = dest.mail?.find(m => m.key === 'answer:' + key) || dest.mail?.find(m => m.key === key);
-  if (prior) return prior.text;
+  if (prior) return prior.missed && prior.key === key ? orAsk(prior.text) : prior.text;
   const tokens = tokenize(text.replace(source.name,'').replace(recipient.name,''));
   const rooms = floors.room(source.folder,null);
   const candidates = rooms.map(r => ({r,score:overlapScore(tokens,r.name + ' ' + r.text)})).sort((a,b)=>b.score-a.score);
@@ -195,8 +204,8 @@ function districtInquiry(floors, projects, text, current = null, reopen = null) 
       {district:true,recipient:recipient.folder,recipientFloor:dest.id || null});
     answer = '小区总管已替「' + recipient.name + '」给「' + source.name + '」留下一句话，有成果时再接着用。';
   }
-  leave(floors,dest,key,answer,{district:true});
-  return answer;
+  leave(floors,dest,key,answer,{district:true,...(hit ? {} : {missed:true})});
+  return hit ? answer : orAsk(answer);
 }
 // A confirmed project-card transfer uses the same district mail ledger as floor handoffs.
 // The card remains the authority for its full originals, facts and private attachment reference.
@@ -208,4 +217,4 @@ function transferIdea(floors, from, to, card, received) {
   leave(floors, target, key, words, detail);
   leave(floors, source, key, words, detail);
 }
-module.exports = { tell, splitReport, instructions, deliver, districtInquiry, transferIdea };
+module.exports = { tell, splitReport, instructions, deliver, handover, districtInquiry, transferIdea };

@@ -1,7 +1,7 @@
 'use strict';
 
 // The first confirmed threshold is the primary metric. Improvement and distance are fractions of its target.
-const { expected } = require('./research-protocol');
+const registry = require('./protocol-registry');
 const defaults = { rounds: 3, improvement: 0.02, far: 1 };
 function settings(input = {}) {
   const out = { ...defaults, ...input };
@@ -28,12 +28,14 @@ function comparable(r, protocol) {
 function covered(r, protocol) {
   const batch = r.coverage;
   if (!batch || batch.protocol !== protocol.id) return false;
-  const planned = protocol.type === 'groups' ? protocol.groups?.length : protocol.checkpoints?.length * 20;
+  // Older records may only have a protocol ID. They cannot prove complete coverage.
+  const cases = registry.get(protocol.type)?.expected?.(protocol) || [];
+  const planned = cases.length;
   if (!(planned > 0 && batch.planned === planned && batch.rows?.length === planned &&
       batch.counts?.passed + batch.counts?.below === planned)) return false;
   const key = row => JSON.stringify([row.checkpoint, row.initial, row.mode]);
   const measuredKeys = new Set(batch.rows.filter(row => row.chosen && ['passed', 'below'].includes(row.status)).map(key));
-  return expected(protocol).every(row => measuredKeys.has(key(row)));
+  return cases.every(row => measuredKeys.has(key(row)));
 }
 const distance = (t, value) => Math.max(0, t.op === '<=' ? value - t.target : t.target - value);
 function winner(rounds, thresholds, protocol, state, cohort) {

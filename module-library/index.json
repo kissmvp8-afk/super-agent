@@ -1,6 +1,327 @@
 {
  "format": 1,
- "modules": [],
- "roles": [],
- "lessons": []
+ "modules": [
+  {
+   "id": "m-4ed60a8288047849",
+   "name": "合并同键并发请求",
+   "summary": "相同键共享正在执行的 Promise，结算后清除。键须包含影响读取结果的全部上下文。",
+   "tags": [
+    "异步",
+    "去重",
+    "JavaScript"
+   ],
+   "path": "modules/m-4ed60a8288047849.json",
+   "sha256": "5f2377e3e19571dd0ea1e6c213b3ebeedd9fa068ca5e5ee8800c8e0dc4bfd38f",
+   "submission": {
+    "type": "module",
+    "problem": "相同键共享正在执行的 Promise，结算后清除。键须包含影响读取结果的全部上下文。",
+    "reproduction": "在模块目录运行 README 示例。同时读取同一键只调用一次加载函数。不同键独立，失败后可重试，成功结果不缓存。"
+   }
+  },
+  {
+   "id": "m-54456fd8b469c026",
+   "name": "内存列表分页",
+   "summary": "按从 1 开始的页码提取数组切片，同时返回总页数与下一页标记。",
+   "tags": [
+    "分页",
+    "列表",
+    "JavaScript"
+   ],
+   "path": "modules/m-54456fd8b469c026.json",
+   "sha256": "86a21e8eaf3f70eda188dcf2e84e00e661d2e4137ff3583085abcd45ff7827be",
+   "submission": {
+    "type": "module",
+    "problem": "按从 1 开始的页码提取数组切片，同时返回总页数与下一页标记。",
+    "reproduction": "在模块目录运行 README 示例。尾页只含剩余元素，越界页为空。页码和页长拒绝零、负数和小数。"
+   }
+  },
+  {
+   "id": "m-acfe55fdb5675fb1",
+   "name": "按 ID 合并增量列表",
+   "summary": "按 id 整条替换记录并保留首次出现顺序，返回新数组。字符串和整数键分别匹配，记录对象仍与输入共享。",
+   "tags": [
+    "增量",
+    "去重",
+    "JavaScript"
+   ],
+   "path": "modules/m-acfe55fdb5675fb1.json",
+   "sha256": "89dc9248d20157dab43900460375e96b20ec5cdee38d54a23b11c051312d781c",
+   "submission": {
+    "type": "module",
+    "problem": "按 id 整条替换记录并保留首次出现顺序，返回新数组。字符串和整数键分别匹配，记录对象仍与输入共享。",
+    "reproduction": "在模块目录运行 README 示例。重复 id 采用最后一条记录，新增 id 追加到末尾。缺失 id 时抛错，原数组不变。"
+   }
+  },
+  {
+   "id": "m-c01dc55c15df3de9",
+   "name": "CSV 文本导出",
+   "summary": "将二维标量数组转为 CSV，按需引用双引号、逗号与换行。仅做文本编码，表格软件打开前需另行处理不可信公式。",
+   "tags": [
+    "CSV",
+    "导出",
+    "JavaScript"
+   ],
+   "path": "modules/m-c01dc55c15df3de9.json",
+   "sha256": "8dde64937a2bd896055c04d7700921b86830073afb19cd5721a14bc2ab025915",
+   "submission": {
+    "type": "module",
+    "problem": "将二维标量数组转为 CSV，按需引用双引号、逗号与换行。仅做文本编码，表格软件打开前需另行处理不可信公式。",
+    "reproduction": "在模块目录运行 README 示例。含逗号的字段整体加引号，内部双引号翻倍。行间使用 CRLF，空值留空，保留 0 和 false。"
+   }
+  },
+  {
+   "id": "m-df88b81947bfb8b7",
+   "name": "限并发批处理",
+   "summary": "限制同时运行的异步任务数，按输入顺序返回结果。首个失败会停止派发新任务，已启动的任务继续运行。",
+   "tags": [
+    "并发",
+    "批处理",
+    "JavaScript"
+   ],
+   "path": "modules/m-df88b81947bfb8b7.json",
+   "sha256": "78ca932e89fddf89603ca02158ff16f5f7cf6e8f5a68bd26776e67e95cdb97b2",
+   "submission": {
+    "type": "module",
+    "problem": "限制同时运行的异步任务数，按输入顺序返回结果。首个失败会停止派发新任务，已启动的任务继续运行。",
+    "reproduction": "在模块目录运行 README 示例。并发数不超过指定正整数。完成顺序不同仍返回原顺序，空输入返回空数组。"
+   }
+  }
+ ],
+ "roles": [
+  {
+   "id": "r-13b8371260b4a89b",
+   "name": "性能回归分析师",
+   "summary": "固定工作负载，定位延迟、吞吐量或内存退化的来源。",
+   "description": "固定工作负载，定位延迟、吞吐量或内存退化的来源。",
+   "tags": [],
+   "templates": [],
+   "steps": [
+    "plan",
+    "review"
+   ],
+   "path": "roles/r-13b8371260b4a89b.json",
+   "sha256": "0426fdb5a3285acb9b79d4be3e89e1925c21d2de9957b3a4238edffae1298a30",
+   "submission": {
+    "type": "role",
+    "problem": "固定工作负载，定位延迟、吞吐量或内存退化的来源。",
+    "reproduction": "对同一批输入交替运行两个版本，核对分析是否分开报告冷启动与预热后的延迟。"
+   }
+  },
+  {
+   "id": "r-5f1a837396f139d1",
+   "name": "边界测试工程师",
+   "summary": "把输入边界、故障恢复和并发竞争转成可重复的回归测试。",
+   "description": "把输入边界、故障恢复和并发竞争转成可重复的回归测试。",
+   "tags": [],
+   "templates": [],
+   "steps": [
+    "write",
+    "review"
+   ],
+   "path": "roles/r-5f1a837396f139d1.json",
+   "sha256": "addf60aee894fc5ddd7607eb7a6efbe50a220f2e1f9af7dab27023bfe825163b",
+   "submission": {
+    "type": "role",
+    "problem": "把输入边界、故障恢复和并发竞争转成可重复的回归测试。",
+    "reproduction": "让两个写请求逆序完成，确认测试能发现旧响应覆盖新状态，并检查修复后断言。"
+   }
+  },
+  {
+   "id": "r-7c72a78448d01f85",
+   "name": "数据库迁移工程师",
+   "summary": "为有存量数据的表设计可分批验证的迁移与回退流程。",
+   "description": "为有存量数据的表设计可分批验证的迁移与回退流程。",
+   "tags": [],
+   "templates": [],
+   "steps": [
+    "plan",
+    "write",
+    "review"
+   ],
+   "path": "roles/r-7c72a78448d01f85.json",
+   "sha256": "8e4977739da2fd446d3198b3c250f76d92f009c2dbc8461a00473fe9bfab5e26",
+   "submission": {
+    "type": "role",
+    "problem": "为有存量数据的表设计可分批验证的迁移与回退流程。",
+    "reproduction": "给已有空值的表增加非空列，在测试库中断回填再重跑，检查行数、空值数及旧版读写。"
+   }
+  },
+  {
+   "id": "r-9c33f40f62286235",
+   "name": "无障碍交互审查员",
+   "summary": "检查键盘操作、焦点恢复、控件名称和动态状态播报。",
+   "description": "检查键盘操作、焦点恢复、控件名称和动态状态播报。",
+   "tags": [],
+   "templates": [],
+   "steps": [
+    "review"
+   ],
+   "path": "roles/r-9c33f40f62286235.json",
+   "sha256": "995a9321129c51648a13dfd845c18729a6c4c71f39ddacc0c204e993bbd13fed",
+   "submission": {
+    "type": "role",
+    "problem": "检查键盘操作、焦点恢复、控件名称和动态状态播报。",
+    "reproduction": "只用键盘打开对话框、提交空表单、关闭弹窗，核对错误可定位且焦点回到触发按钮。"
+   }
+  },
+  {
+   "id": "r-c982e0952291a007",
+   "name": "接口契约设计师",
+   "summary": "梳理请求、响应、错误语义与旧客户端兼容性。",
+   "description": "梳理请求、响应、错误语义与旧客户端兼容性。",
+   "tags": [],
+   "templates": [],
+   "steps": [
+    "plan",
+    "review"
+   ],
+   "path": "roles/r-c982e0952291a007.json",
+   "sha256": "b0eaec8afb46a207e4b76653e83a1cc5a098f13e0b36bae38aa86e393e06c4e5",
+   "submission": {
+    "type": "role",
+    "problem": "梳理请求、响应、错误语义与旧客户端兼容性。",
+    "reproduction": "把一个可选字段改成必填，让角色审查变更，确认它指出受影响的旧调用方和兼容方案。"
+   }
+  }
+ ],
+ "lessons": [
+  {
+   "id": "227579866a97e6585435",
+   "name": "搜索结果乱序时忽略过期响应",
+   "summary": "连续输入两个关键词，旧查询最后返回并覆盖当前列表。",
+   "when": "连续输入两个关键词，旧查询最后返回并覆盖当前列表。",
+   "tags": [
+    "前端",
+    "异步",
+    "竞态"
+   ],
+   "path": "lessons/227579866a97e6585435.md",
+   "sha256": "e79ce190c05a5361556b5766be4db1ddad1172c342ded455f430e4fa08c0621d",
+   "submission": {
+    "type": "lesson",
+    "problem": "连续输入两个关键词，旧查询最后返回并覆盖当前列表。",
+    "reproduction": "用可控请求先返回第二次结果，再让第一次成功或失败，核对列表、错误提示和加载状态都保持最新。",
+    "tags": [
+     "前端",
+     "异步",
+     "竞态"
+    ]
+   }
+  },
+  {
+   "id": "623d73c2275e67be8eca",
+   "name": "原子替换前完整写入临时文件",
+   "summary": "进程在更新本地配置时意外退出，下一次启动读到半截 JSON。",
+   "when": "进程在更新本地配置时意外退出，下一次启动读到半截 JSON。",
+   "tags": [
+    "文件系统",
+    "持久化",
+    "崩溃恢复"
+   ],
+   "path": "lessons/623d73c2275e67be8eca.md",
+   "sha256": "6caff37bcf245adf116f7d0d2b44455388162de17e1d2f217b171e8421fc7656",
+   "submission": {
+    "type": "lesson",
+    "problem": "进程在更新本地配置时意外退出，下一次启动读到半截 JSON。",
+    "reproduction": "在写到一半和替换前分别中断，确认旧配置仍可解析。成功替换后重启读取完整新值并核对权限。",
+    "tags": [
+     "文件系统",
+     "持久化",
+     "崩溃恢复"
+    ]
+   }
+  },
+  {
+   "id": "9a70a5e16f8d073a25e1",
+   "name": "分页排序相同时补上唯一键",
+   "summary": "多条记录共享创建时间，翻页后出现重复行或漏行。",
+   "when": "多条记录共享创建时间，翻页后出现重复行或漏行。",
+   "tags": [
+    "SQL",
+    "分页",
+    "排序"
+   ],
+   "path": "lessons/9a70a5e16f8d073a25e1.md",
+   "sha256": "e621af0df332d1b937e00ae1894f505a366890830448b25b277b9178bb7c4350",
+   "submission": {
+    "type": "lesson",
+    "problem": "多条记录共享创建时间，翻页后出现重复行或漏行。",
+    "reproduction": "插入五条同一时间的记录，每页两条遍历静态数据，核对得到五个唯一 id 且顺序稳定。",
+    "tags": [
+     "SQL",
+     "分页",
+     "排序"
+    ]
+   }
+  },
+  {
+   "id": "de831e52f1b71530e36b",
+   "name": "模型评估先按实体划分数据",
+   "summary": "同一受试者、设备或原图衍生出多条样本，验证分数异常高。",
+   "when": "同一受试者、设备或原图衍生出多条样本，验证分数异常高。",
+   "tags": [
+    "机器学习",
+    "数据泄漏",
+    "评估"
+   ],
+   "path": "lessons/de831e52f1b71530e36b.md",
+   "sha256": "ed1b96edc30b377e69bddbf3a69dfa5492460dd90f92b857ffd003e548d69d51",
+   "submission": {
+    "type": "lesson",
+    "problem": "同一受试者、设备或原图衍生出多条样本，验证分数异常高。",
+    "reproduction": "检查三个集合的实体编号两两无交集，加入同源副本应触发检查失败。修改测试集数值后训练集标准化参数应保持不变。",
+    "tags": [
+     "机器学习",
+     "数据泄漏",
+     "评估"
+    ]
+   }
+  },
+  {
+   "id": "ea8b97d7a0bc3c5ad3d0",
+   "name": "跨时区报表按本地日界切分",
+   "summary": "按用户所在地汇总每天事件，夏令时切换日出现重算或漏算。",
+   "when": "按用户所在地汇总每天事件，夏令时切换日出现重算或漏算。",
+   "tags": [
+    "时区",
+    "日期",
+    "报表"
+   ],
+   "path": "lessons/ea8b97d7a0bc3c5ad3d0.md",
+   "sha256": "f1e6cb92e552e91151de6f86a323624cf73e13749a34e5b0f2ae6c41f90cf929",
+   "submission": {
+    "type": "lesson",
+    "problem": "按用户所在地汇总每天事件，夏令时切换日出现重算或漏算。",
+    "reproduction": "用纽约 2025 年 3 月 9 日和 11 月 2 日验证区间分别为 23 和 25 小时，次日零点事件只出现一次。",
+    "tags": [
+     "时区",
+     "日期",
+     "报表"
+    ]
+   }
+  },
+  {
+   "id": "f70dfb05b2fd00f33c81",
+   "name": "超时重试前先确认写入是否生效",
+   "summary": "创建订单时服务端已提交事务，客户端却在收到响应前超时。",
+   "when": "创建订单时服务端已提交事务，客户端却在收到响应前超时。",
+   "tags": [
+    "网络",
+    "幂等",
+    "重试"
+   ],
+   "path": "lessons/f70dfb05b2fd00f33c81.md",
+   "sha256": "d42689c9883582d883431b709010ed9d4c92e17cc4c4aff0b885a1e85da48490",
+   "submission": {
+    "type": "lesson",
+    "problem": "创建订单时服务端已提交事务，客户端却在收到响应前超时。",
+    "reproduction": "模拟提交成功后断开连接，并发重放两次，核对只有一笔扣款，响应指向同一订单。",
+    "tags": [
+     "网络",
+     "幂等",
+     "重试"
+    ]
+   }
+  }
+ ]
 }

@@ -108,6 +108,24 @@ function seedFactMap(options = {}) {
   }
   return map;
 }
+// What the research floor answered about its own set-up (floor-ask.js), its quote checked against the record: cited like any other
+// 实验设定. Each fact keeps the F number it gets here, also when the evidence is put together again.
+function addAsked(data, asks) {
+  data.factMap ??= {};
+  for (const a of asks) for (const f of a.facts || []) {
+    const info = { type: 'setting', request: 'ask', key: f.label + ' ' + f.name + ' ' + f.value, unit: f.unit, scope: '实验设定', origin: 'machine' };
+    const key = factKey(info, ''), text = f.label + '的实验设定：' + f.name + '为 ' + f.value + f.unit;
+    let fid = data.factMap[key];
+    if (!fid) fid = 'F' + (1 + Math.max(0, ...Object.keys(data.facts).concat(Object.values(data.factMap)).map(x => Number(x.slice(1)) || 0)));
+    data.factMap[key] = fid;
+    data.facts[fid] = text;
+    (data.prose ??= {})[fid] = f.name + '为 ' + f.value + (f.unit ? ' ' + f.unit : '');
+    if (data.values) data.values[fid] = f.value + (f.unit ? ' ' + f.unit : '');
+    (data.factInfo ??= {})[fid] = info;
+    f.fact = fid;
+  }
+  return data;
+}
 function evidence(floors, folder, id, research, options = {}) {
   const sources = [],
     experiments = [],
@@ -1198,4 +1216,4 @@ function preflightManuscript(s, files = null) {
   return { ok: warnings.length === 0, format, wordCount, estimatedPages, ...(bodyPages ? { bodyPages } : {}), pageLimit, warnings, checklist,cars,highlights,authorship,reporting };
 }
 
-module.exports = { figurePlan, figureAudit, panelCaption, factValue, factShown, factAppendix, ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };
+module.exports = { addAsked, tex, figurePlan, figureAudit, panelCaption, factValue, factShown, factAppendix, ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };

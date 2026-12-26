@@ -729,7 +729,7 @@ class Documents extends FloorRuns {
           const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
             run:(pid,again='')=>{
               usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
-              return this.runAI(pid,prompt+extra+again,{mode:'plan',...(survey?{web:true}:{}),model:usedModel,signal,stage:s.step==='review'?'check':'draft',...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
+              return this.runAI(pid,prompt+extra+again,{mode:'plan',asks:{},...(survey?{web:true}:{}),model:usedModel,signal,stage:s.step==='review'?'check':'draft',...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
               activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:path.basename(s.folder)+' · '+s.goal.slice(0,32)+' · '+stepName})
               .then(r=>requireReport(r,'DOCUMENT_JSON',pid));
             },

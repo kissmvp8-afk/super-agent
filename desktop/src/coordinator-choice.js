@@ -23,8 +23,13 @@ function commandSay(value) {
   return hit && hit.command.kind !== 'panel' ? text : null;
 }
 
+// 「你问的是哪个项目？」(ask-across.js): the option stands for a project and `say` is 「@那个项目 问的话」. Only the app itself makes these, so
+// they are kept from a stored message (`own`), never from what an AI wrote.
+const projectOption = (o, own) => own && typeof o.project === 'string' && /^[\w-]{1,80}$/.test(o.project) && /^@\S/.test(String(o.say || ''))
+  ? { say: cut(o.say, 160), project: o.project } : null;
+
 // What the AI wrote, kept only when it is a real question with 2–4 different options: { question, options, recommended, why } or null.
-function clean(raw) {
+function clean(raw, { own = false } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const question = cut(raw.question, 120);
   if (!question) return null;
@@ -34,12 +39,13 @@ function clean(raw) {
     const label = cut(o && o.label, 24);
     if (!label || seen.has(label)) continue;
     seen.add(label);
-    options.push({ label, consequence: cut(o.consequence, 140), say: commandSay(o.say) || defaultSay(label) });
+    options.push({ label, consequence: cut(o.consequence, 140), ...(projectOption(o, own) || { say: commandSay(o.say) || defaultSay(label) }) });
     if (options.length >= MAX_OPTIONS) break;
   }
   if (options.length < 2) return null;
   const recommended = Number.isInteger(raw.recommended) && raw.recommended >= 0 && raw.recommended < options.length ? raw.recommended : null;
-  return { question, options, recommended, why: cut(raw.why, 200) };
+  return { question, options, recommended, why: cut(raw.why, 200),
+    ...(own && typeof raw.ask === 'string' && raw.ask.trim() && options.every(o => o.project) ? { ask: raw.ask.slice(0, 2000) } : {}) };
 }
 
 // The card and option these words answer: the newest unanswered choice among the last messages whose option says exactly this.

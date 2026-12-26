@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "models": {
+    "claude": {
+      "light": "haiku",
+      "normal": "sonnet",
+      "hard": "opus",
+      "options": [
+        ["sonnet", "Sonnet（省额度）"],
+        ["opus", "Opus（质量高）"]
+      ]
+    },
+    "codex": {
+      "light": "gpt-6-luna",
+      "normal": "gpt-6.2-sol",
+      "hard": "gpt-6.3-astra",
+      "options": [
+        ["gpt-6.2-sol", "GPT-6.2 Sol（省额度）"],
+        ["gpt-6.3-astra", "GPT-6.3 Astra（质量高）"]
+      ]
+    },
+    "deepseek": {
+      "light": "deepseek/deepseek-flash",
+      "normal": "deepseek/deepseek-flash",
+      "hard": "deepseek/deepseek-flash",
+      "options": [
+        ["deepseek/deepseek-flash", "V4.1 Flash（便宜）"]
+      ]
+    },
+    "antigravity": {
+      "light": "gemini-4-hydrogen-low",
+      "normal": "gemini-4-neon-high",
+      "hard": "gemini-4-neon-high",
+      "options": [
+        ["gemini-4-neon-high", "Gemini 4 Neon High"],
+        ["gemini-4-neon-xhigh", "Gemini 4 Neon Extra（最慢最贵）"]
+      ]
+    },
+    "glm": {
+      "light": "zhipuai/glm-5.3-flash",
+      "normal": "zhipuai/glm-5.3-flash",
+      "hard": "zhipuai/glm-5.4",
+      "options": [
+        ["zhipuai/glm-5.3-flash", "GLM-5.3 Flash（便宜）"],
+        ["zhipuai/glm-5.4", "GLM-5.4（质量高）"]
+      ]
+    }
+  },
+  "prices": {
+    "openai-compat": { "null": { "tier": 2, "rate": 2 } },
+    "claude": {
+      "haiku": { "tier": 1, "rate": 0.86 },
+      "sonnet": { "tier": 2, "rate": 2.07 },
+      "opus": { "tier": 3, "rate": 2.71 },
+      "null": { "tier": 2, "rate": 2.07 }
+    },
+    "codex": {
+      "gpt-6-luna": { "tier": 1, "rate": 0.16 },
+      "gpt-6.2-sol": { "tier": 2, "rate": 0.55 },
+      "gpt-6.3-astra": { "tier": 3, "rate": 3.29 },
+      "null": { "tier": 3, "rate": 3.29 }
+    },
+    "antigravity": {
+      "gemini-4-hydrogen-low": { "tier": 1, "rate": 1.56 },
+      "gemini-4-hydrogen-high": { "tier": 1, "rate": 1.56 },
+      "gemini-4-neon-high": { "tier": 2, "rate": 2.08 },
+      "gemini-4-neon-xhigh": { "tier": 3, "rate": 2.08 },
+      "null": { "tier": 2, "rate": 2.08 }
+    },
+    "kimi": {
+      "null": { "tier": 2, "rate": 0.61 }
+    },
+    "grok": {
+      "null": { "tier": 2, "rate": 4.79 }
+    },
+    "deepseek": {
+      "deepseek/deepseek-flash": { "tier": 1, "rate": 0.37 },
+      "deepseek/deepseek-v4-pro": { "tier": 2, "rate": 0.66 },
+      "null": { "tier": 2, "rate": 0.66 }
+    },
+    "glm": {
+      "zhipuai/glm-5.3-flash": { "tier": 1, "rate": 0.24 },
+      "zhipuai/glm-5.4": { "tier": 2, "rate": 2.41 },
+      "null": { "tier": 2, "rate": 2.41 }
+    }
+  },
+  "handoff": { "deepseek": "antigravity" },
+  "ranking": {
+    "plan": ["antigravity", "claude", "codex", "deepseek", "glm", "kimi", "grok", "openai-compat"],
+    "write": ["claude", "codex", "antigravity", "deepseek", "glm", "grok", "kimi", "openai-compat"],
+    "review": ["codex", "claude", "deepseek", "antigravity", "glm", "grok", "kimi", "openai-compat"],
+    "ui": ["antigravity", "claude", "codex", "kimi", "grok", "deepseek", "glm", "openai-compat"]
+  }
+}
