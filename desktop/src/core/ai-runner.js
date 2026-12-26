@@ -30,8 +30,8 @@ function create(services) {
   // The AIs work is handed to now; connectedAgents() is every connected one (what the page lists, what the person may pick by name).
   // An AI nearly out of quota is left out only while two others can really work now: one resting after two failures in a row
   // (coolingDown) does not count as spare (2026-12-01 review: Codex resting and Gemini at 5% left the writing review with Codex alone).
-  function agents() {
-    return workPool(connectedAgents(), { nearlyOut, coolingDown }).agents;
+  function agents(named = []) {
+    return workPool(providers.standing(connectedAgents(), { named }), { nearlyOut, coolingDown }).agents;
   }
   function connectedAgents() {
     const connected = providers.PROVIDERS.filter(p => services.settings.available.includes(p.id) && usable(p.id));
@@ -78,7 +78,7 @@ function create(services) {
   // A role as it can be followed now: {role, gaps: [{step, provider}]}, every step whose AI is not connected handed to the app instead.
   function rolesWithTeam(roles) {
     if (!roles.length) return [];
-    const have = new Set(agents().map(a => a.id));
+    const have = new Set(agents(roles.flatMap(r => r.steps.map(s => customRoles.roleAi(r, s)?.provider))).map(a => a.id));
     return roles.map(r => {
       const gaps = [], parts = {};
       for (const step of r.steps) {
@@ -622,7 +622,7 @@ function create(services) {
   // the planner's ordinary one. Only tier 'deep' (corrections, trade-offs, pictures) reaches a strong model.
   function coordinatorJobFor(folder, exclude = [], { tier = 'fast', preferFast = true, vision = false } = {}) {
     const p = folder && services.projectStore ? services.projectStore.get(folder) : null;
-    const all = agents().filter(a => !exclude.includes(a.id));
+    const all = agents([p?.coordinatorModel?.provider]).filter(a => !exclude.includes(a.id));
     const resting = all.map(a => a.id).filter(coolingDown);
     const preference = p?.coordinatorModel && !exclude.includes(p.coordinatorModel.provider) && !resting.includes(p.coordinatorModel.provider) ? p.coordinatorModel : null;
     return coordinator.pickCoordinatorJob(all, preference, services.settings.roles.plan, { held: [...throttledProviders(), ...resting], tier, preferFast, vision });

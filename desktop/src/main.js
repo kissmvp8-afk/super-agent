@@ -20,6 +20,7 @@ const expertTastes = require('./expert-tastes');
 const { attachReports, nextDiff } = require('./professional-report');
 const providers = require('./providers');
 const { configOf, keySlot } = require('./transports/http-transport');
+const pinnedOn = (...jobs) => jobs.filter(r => settings.pinnedRoles[r]).map(r => settings.roles[r]);
 const { adoptLoginEnv, addUsualFolders, resolveProgram } = require('./shell-env');
 const progress = require('./progress');
 const updates = require('./updates');
@@ -281,9 +282,10 @@ function feasibleJob(job, mode = 'write') {
 function rescueHelpers() {
   if (!settings) return [];
   const held = new Set(throttledProviders());
+  const own = new Set(providers.standing(connectedAgents()).map(a => a.id));   // API 直连 is never turned to unasked
   // taking over is always a step up: a provider without a stronger model does not rescue
   const list = providers.RANKING.write.filter(id => settings.available.includes(id) && usable(id) && !held.has(id) && providers.hasHardModel(id))
-    .map(id => ({ provider: id, model: providers.modelFor(id, 'hard') })).filter(job=>feasibleJob(job));
+    .map(id => ({ provider: id, model: providers.modelFor(id, 'hard') })).filter(job=>feasibleJob(job) && own.has(job.provider));
   const ordered = costs.orderHelpers(list, { mode: settings.dispatchMode, ranking: providers.RANKING.write, scorecard:scorecard?.cells.available?null:scorecard, quotas: liveQuota.forRouting(quota.LIVE) });
   if (ordered.length) dispatchShadow('rescue', ordered[0], ordered.map(j => ({ ...j, mode: 'write' })), { task: { role: 'rescue' } });
   return ordered;
@@ -892,7 +894,7 @@ function registerActions() {
     type: 'question', message, detail, buttons: ['确认', '取消'], defaultId: 1, cancelId: 1, noLink: true,
   })).response === 0;
   // research and survey offices skip an AI with nothing left, and one nearly out while two others can do the work (agents() above)
-  const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || workPool(connectedAgents(), { nearlyOut, coolingDown }).healthy < 2)
+  const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || workPool(providers.standing(connectedAgents()), { nearlyOut, coolingDown }).healthy < 2)
     && (!coolingDown(id) || agents().every(a => a.id === id || coolingDown(a.id)));
   // 例行任务按时开工 (routine-work.js, docs/desktop-routine-work.md): the 例行授权 is only ever given in this native dialog.
   const routineWork = {
@@ -3044,7 +3046,7 @@ async function missingModule({ request, folder, proposal }) {
     const want = modelChoices.steer(role, sort, ...rest);
     return want && leftHabit(role, sort, want.provider) ? null : want;
   } };
-  const { kind, ...dispatch } = outlineGaps.assign(module, { agents: agents(), level, tiers: writerTiers(), modelFor: providers.modelFor,
+  const { kind, ...dispatch } = outlineGaps.assign(module, { agents: agents(pinnedOn('write', 'review')), level, tiers: writerTiers(), modelFor: providers.modelFor,
     feasible: job => feasibleJob(job), ranking: providers.RANKING, roles: pinned, cells: scorecard?.cells, mode: settings.dispatchMode,
     quotas: liveQuota.forRouting(quota.LIVE), choices: habitsKept, fallback: by?.dispatch || planned[0].dispatch });
   // the AI the person turned the whole stage to on the outline page goes on with this one too (outline-dials.js follow)
@@ -3783,7 +3785,7 @@ app.whenReady().then(async () => {
     pickJob: ({ step, active = null, exclude = [] }) => {
       if (!step || step.role || step.fixed_dispatch || step.fixedDispatch || step.pinned) return null;
       if (step.action !== 'write' && step.action !== 'review') return null;
-      const available = agents().map(a => a.id);
+      const available = agents([step.provider]).map(a => a.id);
       if (!available.length) return null;
       const role = step.action === 'review' ? 'review' : 'write';
       const level = providers.levelForTask(role, step.level);

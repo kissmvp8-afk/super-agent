@@ -129,6 +129,7 @@ function resolveModel(word) {
     return { provider: 'glm', model: 'zhipuai/glm-5.4', label: 'GLM-5.4' };
   }
   if (/^kimi/.test(w)) return { provider: 'kimi', model: null, label: 'Kimi' };
+  if (/^(?:api|direct|openai-compat)$/.test(w)) return { provider: 'openai-compat', model: null, label: 'API 直连' };
   if (/^grok/.test(w)) return { provider: 'grok', model: null, label: 'Grok' };
   return null;
 }

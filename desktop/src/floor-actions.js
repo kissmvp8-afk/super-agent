@@ -136,7 +136,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   // Research and survey: astra (or whoever leads) decides, Gemini critiques (2026-11-27); another AI only when Gemini is not there or
   // cannot take work now. Never the author itself while another one is connected.
   const researchCritic = author => {
-    const have = (agents() || []).map(a => a?.id ?? a).filter(pid => typeof pid === 'string' && reviewAvailable(pid));
+    const have = (agents(settings.critics || []) || []).map(a => a?.id ?? a).filter(pid => typeof pid === 'string' && reviewAvailable(pid));
     const usual = require('./planning-review').selectCritic(author, { preferred: settings.critics, available: have, fallback: critic })?.critic || null;
     return usual && !settings.critics?.length ? shared(usual, 'review', have.filter(id => id !== author)) : usual;
   };
@@ -148,9 +148,9 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   const who = () => {
     // the writer of a writing floor: the planning AI, unless it cannot work now (out of quota, failed twice in a row); then the first
     // one that can (reviewAvailable), the same rule research and survey floors already follow
-    const have = agents().map(a => a.id);
-    const fit = have.filter(id => reviewAvailable(id));
     const plan = settings.roles.plan;
+    const have = agents(settings.pinnedRoles?.plan ? [plan] : []).map(a => a.id);
+    const fit = have.filter(id => reviewAvailable(id));
     const usual = plan && fit.includes(plan) ? plan : fit[0] || (plan && have.includes(plan) ? plan : have[0]) || null;
     const maker = usual && fit.includes(usual) && !settings.pinnedRoles?.plan ? shared(usual, 'plan', fit) : usual;
     return { maker, checker: maker ? critic(maker) : null };

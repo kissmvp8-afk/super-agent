@@ -63,8 +63,9 @@ node --test desktop/test/track-record.test.js desktop/test/outline-dials.test.js
 
 [主进程](../../../desktop/src/main.js) 从已保存的配置取协议、地址、模型和单价。凭据由系统钥匙串保护，按协议和基础地址隔离。外部地址只接受 HTTPS，本机回环可用 HTTP。请求禁止重定向，不带浏览器 Cookie。一个配置占用一个 `openai-compat` 岗位候选。旧版 v1 模型目录会补齐该候选及估算价。[规划器](../../../super_agent/local_planner.py) 的 `context` 最多接收八家助手，`check_against` 校验型号是否在本次候选里，见[大纲测试](../../../tests/test_outline_plans.py)。
 
-- [planner.run](../../../desktop/src/planner.js) 在解析命令行程序前分流。[http-transport.js](../../../desktop/src/transports/http-transport.js) 处理 Anthropic Messages、OpenAI Responses、OpenAI Chat Completions、Gemini 的原生消息和工具格式，[sse.js](../../../desktop/src/transports/sse.js) 逐帧解码。限流和上游故障交给 [provider-relay.js](../../../desktop/src/provider-relay.js) 分类。
-- [http-agent-loop.js](../../../desktop/src/transports/http-agent-loop.js) 对规划和纯文本关闭工具，复核只提供列目录和读文件，写入模式增加新建和唯一匹配替换。只允许工作副本内 64 KiB 以内的文本，拒绝隐藏路径、链接和检测到的凭据。最多 8 轮、24 次工具调用，收到最终答复后才写入。没有终端、联网搜索、看图或浏览器能力。
+- 只有用户点名才用它：设置里的岗位、大纲里指给模块、自定义角色、「/model api」。[providers.standing](../../../desktop/src/providers.js) 把它从软件自己挑人的名单里去掉（选岗位、快答、补位、救场、擂台），[direct-use.js](../../../desktop/src/direct-use.js) 决定一次大纲要不要让规划 AI 看到它，并把没点名的模块还给其他 AI，[costs.recommend](../../../desktop/src/costs.js) 不会把活改派给它。只接了这一家时由它做全部。检查见 [direct-use.test.js](../../../desktop/test/direct-use.test.js)。
+- [planner.run](../../../desktop/src/planner.js) 在解析命令行程序前分流。[http-transport.js](../../../desktop/src/transports/http-transport.js) 处理 Anthropic Messages、OpenAI Responses、OpenAI Chat Completions、Gemini 的原生消息和工具格式，[sse.js](../../../desktop/src/transports/sse.js) 逐帧解码。限流、余额不足、请求过大、回复被截断和上游故障交给 [provider-relay.js](../../../desktop/src/provider-relay.js) 分类，由下一家接手。
+- [http-agent-loop.js](../../../desktop/src/transports/http-agent-loop.js) 对规划和纯文本关闭工具，复核只提供列目录和读文件，写入模式增加新建和唯一匹配替换。只允许工作副本内 64 KiB 以内的文本，拒绝隐藏路径、链接和检测到的凭据。路径不对、匹配不唯一、文件已存在这类调用不会执行，原因作为工具结果还给模型重试；没提供的工具和变动过的工作副本仍会中止整次运行。最多 8 轮、24 次工具调用，收到最终答复后才写入。没有终端、联网搜索、看图或浏览器能力。
 - 价格单位为人民币元 / 百万 Token。每轮只取最终用量快照，跨轮累加。输入含缓存读写，未另填缓存价的部分按输入价计费。[预算](../../../desktop/src/budget.js) 在调用前按单轮请求字节数估算输入，再加输出限额并按最多轮数预留。返回后用 [tokenCost](../../../desktop/src/costs.js) 结算并在 [usage.json](../../../desktop/src/usage.js) 记录该次费用，后续改价不影响已核算记录。缺少单价或用量不完整时按时长估算。预留和本地核算无法保证与服务商最终账单一致。
 
 从仓库根目录运行 `node --test desktop/test/http-transport.test.js`，检查[四协议、工具边界和预算回归](../../../desktop/test/http-transport.test.js)。

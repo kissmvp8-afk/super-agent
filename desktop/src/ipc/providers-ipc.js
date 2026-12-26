@@ -11,7 +11,8 @@ function register(services) {
     services.settings.setAvailable(ids);
     const recommended = recommendNow();   // a job with nobody yet gets the recommendation; a choice stays
     for (const r of providers.ROLES) {
-      if (!services.settings.roles[r.id] && recommended[r.id] && recommended[r.id].provider) {
+      const standIn = !services.settings.pinnedRoles[r.id] && services.settings.roles[r.id] && providers.byNameOnly(services.settings.roles[r.id]);
+      if ((!services.settings.roles[r.id] || standIn) && recommended[r.id] && recommended[r.id].provider) {
         services.settings.setRole(r.id, recommended[r.id].provider, { pinned: false });
       }
     }

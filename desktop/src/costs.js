@@ -174,6 +174,7 @@ function sampleOf(request, m, now = Date.now()) {
 
 const { Cells } = require('./score-cells');
 const { standing, surer } = require('./track-record');
+const { byNameOnly } = require('./providers');
 
 class Scorecard {
   constructor(file, { now = () => Date.now() } = {}) {
@@ -331,7 +332,7 @@ function recommend(module, candidates, cells, mode, pinned = {}, { quotas = {}, 
     if (pinned[role] || (module.fixed_dispatch?.includes(role) ?? module.roles?.[role])) continue;
     const original = jobs[role];
     const opposite = jobs[role === 'write' ? 'review' : 'write'].provider;
-    let eligible = candidates.filter(j => j.provider !== opposite &&
+    let eligible = candidates.filter(j => j.provider !== opposite && (!byNameOnly(j.provider) || j.provider === original.provider) &&
       (role !== 'write' || j.provider === original.provider || !extraProviders.has(j.provider)));
     if (role === 'write' && tiers) {
       const level = eligible.filter(j => tiers[j.provider] && (j.model ?? null) === (tiers[j.provider][task.difficulty] ?? null));
@@ -435,7 +436,7 @@ function fastLevels(mode = DEFAULT_MODE) {
 
 // What the planning AI is told about an AI's cost (appended to its strengths): how it is paid for and, for a subscription, what is left.
 function costNote(provider, q) {
-  if (provider === 'openai-compat') return '按量计费，按服务商返回的 Token 和已填单价核算。';
+  if (provider === 'openai-compat') return '按量计费，按服务商返回的 Token 和已填单价核算。只放在用户点名要它的位置，别的模块分给其他 AI。';
   if (billingOf(provider) === 'metered') return '费用：按量付费，便宜，适合多干杂活。';
   if (!q) return '费用：订阅制（额度用完要等重置）。';
   const back = q.hours === null ? '' : q.hours < 1 ? '，不到 1 小时后重置' : q.hours < 48 ? '，约 ' + Math.round(q.hours) + ' 小时后重置'

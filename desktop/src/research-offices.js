@@ -354,14 +354,14 @@ class ResearchOffices {
     }
   }
   panel(job, folder) {
-    const connected = () => this.agents().filter((a) => a.id !== job.substitution?.expected);
+    const connected = (named) => this.agents(named).filter((a) => a.id !== job.substitution?.expected);
     const pick = this.seat(job, connected);
     if (pick.selfReview) this.single?.(folder);
     return {
       ...pick,
       substitution: job.substitution,
       replacement: (failed) => {
-        const agents = () => connected().filter((a) => a.id !== failed);
+        const agents = (named) => connected(named).filter((a) => a.id !== failed);
         const other = this.seat(job, agents);
         if (other.selfReview) this.single?.(folder);
         return other;

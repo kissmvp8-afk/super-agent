@@ -42,7 +42,10 @@ function codexModel(model, options = {}) {
 // lead or the planner runs on the same AI's cheaper model (2026-12-24, the user: 简单的任务用便宜的，难的才用 Astra); a research model the person
 // picked themselves stays.
 function selectJob(kind, { settings, agents, available = () => true, cells, quotas = {}, exclude = [], task = null, size = null, work = null }) {
-  const connected = agents().map((a) => a.id);
+  // whom the person put on this seat, or on the one that stands in for it
+  const own = kind === 'runner' || kind === 'execution' || kind === 'coder' ? [settings.roles.runner?.provider]
+    : [researchChosen(settings) && settings.roles.research?.provider, settings.pinnedRoles?.plan && settings.roles.plan];
+  const connected = agents(own).map((a) => a.id);
   const eligible = RANKING.plan.filter((id) => connected.includes(id) && available(id) && !exclude.includes(id));
   if (!eligible.length) throw new Error('请先连接一位有额度的 AI');
   const research = settings.roles.research || DEFAULT_RESEARCH;
@@ -144,7 +147,7 @@ function researchChosen(settings) {
 }
 
 function seats(job, { settings, agents, available = () => true, critic, quotas = {}, work = null }) {
-  const eligible = agents()
+  const eligible = agents(settings.critics || [])
     .map((a) => a.id)
     .filter(available);
   const selected = selectCritic(job.provider, {

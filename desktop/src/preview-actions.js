@@ -103,11 +103,11 @@ function register({
     if (typeof request !== 'string' || !Number.isInteger(moduleIdx)) throw new Error('refused');
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
-    const list = agents();
-    if (list.length < 2) throw new Error('双 AI 比选需要至少连上两家不同的 AI，请先在「AI 助手」里多连一家');
     const state = await backendCall('work.state', { request });
     if (!state || !state.modules[moduleIdx]) throw new Error('找不到这个模块');
     const mod = state.modules[moduleIdx];
+    const list = agents([mod.dispatch.write.provider]);
+    if (list.length < 2) throw new Error('双 AI 比选需要至少连上两家不同的 AI，请先在「AI 助手」里多连一家');
     if (worker.busy(request)) throw new Error('这条需求正在运行中，请先点「停下」再发起双 AI 比选');
     const raceKey = request + ':' + moduleIdx;
     if (arenaControllers.has(raceKey)) throw new Error('这个模块正在比选中，请稍等');

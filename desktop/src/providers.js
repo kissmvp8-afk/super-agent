@@ -241,9 +241,20 @@ function role(id) {
 // A provider whose program was looked for and not found on this computer (missing) is passed over while one that is there fits; it is
 // recommended only when none of the user's others fits (2.0 release check: Neon tops planning, but an Antigravity not installed yet
 // must not become the planner by default).
+// API 直连 is paid by the token with the person's own key, so it works only where the person put it by name (2026-12-26, the user): a pinned
+// job, a role, a module, /model. Nothing the app decides by itself (the outline, a rescue, a quick answer, a stand-in) may turn to it
+// while a subscription or CLI is there; when it is the only AI, it does everything.
+const byNameOnly = id => PROVIDERS.some(p => p.id === id && p.method === 'http');
+// list: ids, or agents { id }. named: the ids the person chose for the seat being filled. away: ids that do not count as being there.
+function standing(list, { named = [], away = null } = {}) {
+  const idOf = a => (typeof a === 'string' ? a : a.id);
+  if (!list.some(a => !byNameOnly(idOf(a)) && !away?.has(idOf(a)))) return list;
+  return list.filter(a => !byNameOnly(idOf(a)) || named.includes(idOf(a)));
+}
+
 function recommend(available, { missing = [] } = {}) {
-  const have = PROVIDERS.map(p => p.id).filter(id => available.includes(id));
   const absent = new Set(missing);
+  const have = standing(PROVIDERS.map(p => p.id).filter(id => available.includes(id)), { away: absent });
   const pick = (ranking, ok) => ranking.find(id => have.includes(id) && !absent.has(id) && ok(id))
     || ranking.find(id => have.includes(id) && ok(id)) || null;
   const write = pick(RANKING.write, () => true);
@@ -566,5 +577,5 @@ function launch(id, kind, { secret = null, env = process.env, platform = process
   return { ...shellFor(commandOf(id), { platform, env }), env: childEnv(id, secret, env) };
 }
 
-module.exports = { PROVIDERS, ROLES, RANKING, REASONS, OPENCODE, MODELS, LEVELS, ALLOWED_MODELS, allowedModel, modelAllowed, hasHardModel, EFFORTS, effortFor, workEffort, effortForTask, levelForTask, taskTypeOf, raiseEffort, WORK_EFFORT, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
+module.exports = { PROVIDERS, ROLES, RANKING, REASONS, OPENCODE, MODELS, LEVELS, ALLOWED_MODELS, allowedModel, modelAllowed, hasHardModel, EFFORTS, effortFor, workEffort, effortForTask, levelForTask, taskTypeOf, raiseEffort, WORK_EFFORT, modelFor, strengths, provider, role, recommend, byNameOnly, standing, detect, detectNpm, launch, childEnv, shellFor, commandOf,
   installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, backupsOf, npmInstallOf, updateLine, reinstallLine, brokenOf, removeLine, parseScutil, proxyEnv, systemProxyEnv };

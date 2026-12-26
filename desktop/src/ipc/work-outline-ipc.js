@@ -1,5 +1,7 @@
 'use strict';
 function register(services) {
+  const directUse = require('../direct-use');
+  const pinnedOn = (...jobs) => jobs.filter(r => services.settings.pinnedRoles[r]).map(r => services.settings.roles[r]);
   const { handle, projectInfo, requireBackend, planning, expertTastes, send, appState, tuningOf, coordinator, agents,
     listProjectFilesShallow, attachmentsMod, tellPhone, planningReview, connectedAgents, writerTiers, workEffortFor,
     providers, withRoleCopies, planningProgress, critic, agentsShown, reviewRunner, runAI, secretOf, planningRole,
@@ -48,7 +50,7 @@ function register(services) {
     if (!lane || lane === 'plan' || tuningOf(item.id)?.planOnly) return 'plan';
     const small = lane === 'fast' ? coordinator.fastAllowed(text) : coordinator.smallChange(text);
     if (!small || (item.place && item.place.template !== 'build') || modeFor(folder, item.id)) return 'plan';
-    const list = agents();
+    const list = agents(pinnedOn('write', 'review'));
     if (list.length < 2 || coordinator.namedEmployee(text, list) || !listProjectFilesShallow(folder, 5).length) return 'plan';
     return 'fast';
   }
@@ -218,6 +220,7 @@ function register(services) {
     const id = kind === 'critique' ? (who || critic(planId)) : planId;
     const key = kind === 'critique' ? request + '\u0000' + id : request;
     if (planning.has(key)) throw new Error(providers.provider(id).name + ' 正在挑毛病，请稍等');
+    let named = null;
     const lists = { agents: agents(), candidates: [], roles: offeredRoles(), rules: teamRules() };
     const project = folder ? { folder } : projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
@@ -241,6 +244,10 @@ function register(services) {
       }
       const item = await callIn(project.folder, 'request.get', { request });
       const floor = services.building.floors.floorOf(project.folder, request);
+      const before = kind === 'draft' ? null : (await callIn(project.folder, 'outline.state', { request })).latest?.outline;
+      named = directUse.of({ agents: connectedAgents(), words: [item.text, kind === 'revise' ? userWords : ''], pinned: services.settings.pinnedRoles, jobs: services.settings.roles,
+        roles: lists.roles, before });
+      if (named) lists.agents = agents(named.ids);
       await services.building.manager.prepareTaste(project.folder, item, floor);
       if (kind === 'revise' && typeof userWords === 'string' && userWords) await services.building.manager.prepareTaste(project.folder, item, floor, userWords, true);
       let shelf = null;
@@ -289,7 +296,8 @@ function register(services) {
           const { modules } = await callIn(project.folder, 'outline.review_input', {
             request, output, score_for: kind, professional: lists.professional, roles: lists.roles, tiers, difficulty_limits: lists.difficulty_limits,
           });
-          const choices = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
+          const all = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
+          const choices = providers.standing(all.map(job => ({ ...job, id: job.provider }))).map(({ id: _, ...job }) => job);
           const quotas = liveQuota.forRouting(quota.LIVE);
           lists.scores = modules.map(m => costs.recommend(m, choices, services.scorecard?.cells, services.settings.dispatchMode,
             specified || (kind === 'revise' && !m.fixed_dispatch) ? {write:true,review:true} : services.settings.pinnedRoles, { quotas, tiers }));
@@ -311,12 +319,13 @@ function register(services) {
               sc[role] = role === 'write' && tiers[want.provider]?.[sc.difficulty] !== undefined ? { ...want, model: tiers[want.provider][sc.difficulty] } : want;
             }
           });
+          named?.keep(modules, lists.scores, { agents: lists.agents, tiers });
           // 按剩余额度轮流分: what no record, habit or choice speaks for goes to whoever is freer
           const even = !specified && kind === 'draft' ? fairShare.modules(modules, lists.scores, { choices, tiers, quotas, work: workload() || {},
             available: lists.agents.filter(a => !coolingDown(a.id)).map(a => a.id),
             free: (i, role) => !services.settings.pinnedRoles[role] && !kept.has(i + role) && !lists.scores[i].moves?.[role]
               && !(modules[i].fixed_dispatch?.includes(role) ?? modules[i].roles?.[role]) }) : [];
-          modules.forEach((m, i) => outlineDials.follow(lists.scores[i], m, tuningOf(request), choices));   // the AI turned to for the whole stage
+          modules.forEach((m, i) => outlineDials.follow(lists.scores[i], m, tuningOf(request), all));   // the AI turned to for the whole stage
           // only what is still where the records put it: the person's own choice for the stage goes first, and is not asked about
           const still = (sc, role, job) => sc[role]?.provider === job.provider && (sc[role].model ?? null) === (job.model ?? null);
           moves = lists.scores.flatMap((sc, i) => Object.entries(sc.moves || {}).filter(([role, move]) => still(sc, role, move.to))
@@ -391,7 +400,7 @@ function register(services) {
   handle('outline:fast', async request => {
     if (typeof request !== 'string') throw new Error('refused');
     const item = await backendCall('request.get', { request });
-    const list = agents();
+    const list = agents(pinnedOn('write', 'review'));
     // A saved fast lane or the manual shortcut must respect complex work and the user's named team too.
     if (modeFor(projectInfo().folder, request) || !coordinator.fastAllowed(item.text, list)) {
       await runOutline(request, 'draft');
