@@ -20,8 +20,11 @@ CHECKS = ('auto', 'screenshot', 'person')   # 自动检查 / 截图给你看 / �
 CHECK_WORDS = {'auto': '自动检查', 'screenshot': '截图给你看', 'person': '需要你亲自试'}
 LEVELS = ('normal', 'hard')   # an older field, kept so older outlines still read; the planning AI now picks each module's model directly
 LEVEL_WORDS = {'normal': '普通', 'hard': '难'}
-LIMITS = {'goal': 300, 'name': 60, 'what': 500, 'criterion': 300, 'question': 300, 'option': 80, 'answer': 300, 'notes': 1000,
-          'tech': 2000, 'technical': 4000, 'why': 200}
+# Room, not a target (2026-12-25, the user: 能让 AI 自己完成的尽量不要限制): how long an entry is, is the planning AI's judgement. These only
+# stop a runaway answer; a name is a label on the page and stays short.
+LIMITS = {'goal': 3000, 'name': 60, 'what': 8000, 'criterion': 3000, 'question': 2000, 'option': 400, 'answer': 4000, 'notes': 10000,
+          'tech': 20000, 'technical': 30000, 'why': 1000}
+PART_WHAT = 2000
 # Who does a module (the dispatch, written into the outline by the planning AI and editable by the user): a provider and a model.
 PROVIDERS = ('claude', 'codex', 'antigravity', 'kimi', 'grok', 'deepseek', 'glm', 'gemini')   # gemini: older outlines (now Antigravity)
 MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}\Z')   # a model name: no spaces or shell characters (Windows cmd.exe safe)
@@ -33,7 +36,7 @@ MAX_LESSONS = 3              # public lessons (Yu-Gong) the planning AI picked f
 MAX_SUGGESTED_ROLES = 3      # public roles the planning AI suggests; the user clicks 采用 before one joins the team (2026-12-19)
 LESSON_ID = re.compile(r'[0-9a-f]{20}\Z')
 SUGGEST_STEPS = ('write', 'review', 'act', 'check')   # planning is already under way: not a step to suggest a role for
-MAX_PARTS = 12
+MAX_PARTS = 40
 ROLE_ID = re.compile(r'r-[0-9a-f]{16}\Z')   # a role the user wrote (desktop/src/roles.js): its own requirements for planning, writing or checking
 # The three fixed jobs, and the two kinds of extra job a role can be (an imported team may have more members than the three):
 #   act    works on the module after the writer and before the checker (it may change the module's files, like the writer);
@@ -46,7 +49,7 @@ MAX_EXTRA = 3   # extra jobs per module
 MAX_RULES, RULE_TEXT = 20, 200   # the team's rules: what the user asked for again and again, followed in every step (desktop/src/habits.js)
 MAX_ROLES = 10
 ROLE_PROMPT = 4000   # planned parts of a module: what it will consist of (components, interfaces, functions), for the development details
-MAX_MODULES, MAX_CRITERIA, MAX_QUESTIONS, MAX_SUGGESTIONS = 20, 10, 10, 10
+MAX_MODULES, MAX_CRITERIA, MAX_QUESTIONS, MAX_SUGGESTIONS = 20, 40, 10, 10
 # Words that make a criterion impossible to check on their own; the page asks for a rewrite (a hint, not a refusal).
 VAGUE = ('好用', '美观', '漂亮', '流畅', '完善', '友好', '高效', '体验好', '易用', '优雅')
 
@@ -299,7 +302,7 @@ def _parts(value):
     for item in value:
         if type(item) is not dict or set(item) != {'name', 'what'}:
             raise OutlineError('模块的组成部分写得不对')
-        clean.append({'name': _text(item['name'], 80, '组成部分的名称'), 'what': _text(item['what'], 200, '组成部分的说明')})
+        clean.append({'name': _text(item['name'], 80, '组成部分的名称'), 'what': _text(item['what'], PART_WHAT, '组成部分的说明')})
     return clean
 
 
@@ -438,7 +441,7 @@ def _score(value):
 # API route, a data format, a file), in technical words for the AIs. Frozen with the outline; during the work only the owner may
 # change one, and the work ledger then tells every user of it. A contract that names a module no longer in the outline (the user
 # removed or renamed it) loses that user, or is dropped with its owner, rather than making the outline invalid.
-MAX_CONTRACTS, CONTRACT_NAME, CONTRACT_TEXT = 20, 60, 800
+MAX_CONTRACTS, CONTRACT_NAME, CONTRACT_TEXT = 40, 60, 12000
 
 
 def contracts(value, folders=()):
@@ -691,7 +694,7 @@ def tidy(outline):
             if 'lessons' in m:
                 m['lessons'] = usable(m['lessons'], entry(_lessons, ('id', 'name', 'why'), named), MAX_LESSONS, 'id')
             if 'parts' in m:
-                m['parts'] = usable(m['parts'], entry(_parts, ('name', 'what'), {'name': 80, 'what': 200}), MAX_PARTS)
+                m['parts'] = usable(m['parts'], entry(_parts, ('name', 'what'), {'name': 80, 'what': PART_WHAT}), MAX_PARTS)
             if 'dispatch' in m:
                 m['dispatch'] = assigned(m['dispatch'])
             if 'after' in m:
@@ -719,8 +722,8 @@ def validate_suggestions(value):
     for item in value['suggestions']:
         if type(item) is not dict or set(item) != {'about', 'problem', 'suggestion'}:
             raise OutlineError('挑毛病的结果格式不对')
-        clean.append({'about': _text(item['about'], 80, '涉及的部分'), 'problem': _text(item['problem'], 300, '问题'),
-                      'suggestion': _text(item['suggestion'], 300, '建议')})
+        clean.append({'about': _text(item['about'], 80, '涉及的部分'), 'problem': _text(item['problem'], LIMITS['what'], '问题'),
+                      'suggestion': _text(item['suggestion'], LIMITS['what'], '建议')})
     return {'suggestions': clean}
 
 

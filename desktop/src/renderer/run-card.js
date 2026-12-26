@@ -5,10 +5,9 @@
 //
 //   RunCard.show(key, run, ctx) -> 卡片元素。同一个 key 一直是同一个元素，只补上新长出来的部分；第一次见到时已经在跑或做完的，直接画好不放动画
 //   RunCard.slot(key)           重画聊天室时占个位置；RunCard.place(host, old, put) 由 AnswerView.swap 调，把卡片原样挪过去
-//   RunCard.at(key, run, said)  它在聊天里排在什么时间（规则见 standsAt）；做完或停下就是那一刻
 //   RunCard.folded(run, saidAt, pinned) 做完以后你又说了别的：折成一行；点开过的（pinned）不再自动折。run.past：后面接着的一张已经在讲它了，也折
 //   RunCard.told(request, id, at) / newest(request)   哪条回答刚汇报过这件事：同一件事只有最新那张开着
-//   RunCard.plan(title, rows)   一份安排 → run（没有账可查的 :::steps）；rows：[{ name, state, tag?, note? }]
+//   RunCard.plan(title, rows, idle?)   一份安排 → run（没有账可查的 :::steps），一步都没动时右上角写 idle；rows：[{ name, state, tag?, note? }]
 //
 // run（run-lanes.js 给，电脑和手机同一份）：{ title, sub, question, state: 'plan'|'run'|'write'|'done'|'stopped'|'failed', words?, startedAt, endedAt?,
 //   unit, sources, tokens?, canStop?, full?, lanes: [{ id, title, ai?, state: 'busy'|'ask'|'wait'|'done'|'dropped'|'failed', startedAt?, endedAt?, end?, canDrop?,
@@ -57,34 +56,17 @@
   const open = state => ['busy', 'wait', 'ask'].includes(state);   // not over: what is under it stays in sight
   const told = new Map();   // request -> { id, at }
   const tell = (request, id, at) => { const was = told.get(request), first = !was || (was.id !== id && at > was.at); if (first) told.set(request, { id, at }); return first; };
-  function plan(title, rows) {
+  function plan(title, rows, idle = '') {
     const through = rows.filter(r => r.state === 'done').length, all = rows.length && through === rows.length;
-    return { plain: true, serial: true, icon: 'list', title: title || '安排', question: title || '安排', state: all ? 'done' : 'run', words: through + ' / ' + rows.length,
+    return { plain: true, serial: true, icon: 'list', title: title || '安排', question: title || '安排', state: all ? 'done' : 'run', words: idle && rows.every(r => r.state === 'wait') ? idle : through + ' / ' + rows.length,
       lanes: rows.map((r, i) => ({ id: 'p' + i, title: r.name, state: r.state, ...(r.tag ? { tag: r.tag } : {}), steps: r.note ? [{ id: 'n', icon: 'more', text: r.note, state: 'done' }] : [] })) };
-  }
-  // 在跑的卡片排在聊天的哪里（2026-12-24：以前一直排在最后，新回复落在它上面，像没人理）。没人说话时它在最后；你开口，或有人主动来找你说话，
-  // 从那一句起都排在它下面，它留在原地。said：[{ at, asked?, who: 'me' | 'reply' | 'note' }]，
-  // at 是记下来的时间（你的话和回答一起记），asked 是你真正说的时间；note 是过程话，不会把它留在上面；
-  // since：这一程从什么时候算起（停下又接着做，从接着做算起）。开工前你说的话，开工后才回的第一句仍算开工前的，排在它上面
-  function standsAt(run, said, since = run.startedAt) {
-    const list = said.filter(m => m.at > 0).sort((a, b) => a.at - b.at || (a.seq || 0) - (b.seq || 0)), before = list.filter(m => m.at <= since && m.who !== 'note');
-    let owed = before.at(-1)?.who === 'me', end = since;
-    for (const m of list) {
-      if (m.at > since && m.who !== 'note') {
-        const mine = m.who === 'me', early = mine && m.asked <= since;   // said before it began, written down after
-        if (!early && (mine || !owed)) return Math.min(Math.max(since, end + .5), m.at - .25);
-        owed = early;
-      }
-      end = Math.max(end, m.at);
-    }
-    return end + 1;
   }
   // what is in sight of a lane's steps, and how many are not
   function visible(lane) {
     const steps = Array.isArray(lane.steps) ? lane.steps : [], hide = Math.max(0, steps.length - SHOWN);
     return { earlier: hide + (Number(lane.earlier) || 0), steps: steps.slice(hide) };
   }
-  if (typeof document === 'undefined') return { secs, short, chipOf, oneLine, folded, visible, over, standsAt, told: tell, newest: r => told.get(r)?.id ?? null, plan, ICON };
+  if (typeof document === 'undefined') return { secs, short, chipOf, oneLine, folded, visible, over, told: tell, newest: r => told.get(r)?.id ?? null, plan, ICON };
 
   // ---- 画
   const live = new Map();
@@ -99,9 +81,19 @@
   const LATER = () => pic('<svg viewBox="0 0 16 16" class="rn-spin rn-later-ring" aria-hidden="true"><circle cx="8" cy="8" r="6"/></svg>');
   const mark = { wait: LATER, busy: SPIN, done: TICK, dropped: REST, failed: () => icon('alert'), ask: () => icon('ask') };
 
+  // 对话里可以同时有好几张在跑的卡（2026-12-25）：滚出视线的和折起来的不动、不走表、来了新进展先记着，快滚到它时一次补上
+  const cardOf = new WeakMap();
+  const eye = typeof IntersectionObserver === 'function' ? new IntersectionObserver(seen => { for (const e of seen) cardOf.get(e.target)?.look(e.isIntersecting); }, { rootMargin: '240px', scrollMargin: '240px' }) : null;
+  // every card is in the same room: whether that is at its end is read once for all that change together, before the first of them does
+  let atEnd = null, following = null;
+  function roomAtEnd(ctx) {
+    if (atEnd === null) { atEnd = Boolean(ctx.near?.()); setTimeout(() => { atEnd = null; }); }
+    return atEnd;
+  }
+
   class Card {
     constructor() {
-      this.el = el('section', 'rn-card');
+      this.el = el('section', 'rn-card'); this.away = false; cardOf.set(this.el, this); requestAnimationFrame(() => eye?.observe(this.el));   // by then it is on the page
       this.lanes = new Map(); this.quiet = true;
       const line = this.line = el('button', 'rn-one'); line.type = 'button';
       line.append(this.slotOf('rn-ic', TICK()), this.lineText = el('span', 'rn-one-text'), icon('go'));
@@ -174,10 +166,15 @@
     }
     update(run, ctx) {
       this.ctx = ctx || this.ctx || {}; this.run = run;
+      if (this.lost && this.el.isConnected) { this.lost = false; eye?.unobserve(this.el); eye?.observe(this.el); }
       const stamp = JSON.stringify([run, Boolean(this.ctx.isFolded)]);
       if (stamp === this.stamp) return;
+      const fold = Boolean(this.ctx.isFolded), same = this.el.dataset.state === run.state && this.el.classList.contains('is-folded') === fold;
+      if (same && (this.away || fold)) { this.late = true; if (fold) this.lineText.textContent = oneLine(run); return; }
       this.stamp = stamp;
-      if (this.ctx.near?.()) this.follow();
+      if (this.away || this.late) this.quiet = true;   // nobody saw what came in between: it is simply there
+      this.late = false;
+      if (!this.away && roomAtEnd(this.ctx)) this.follow();
       this.el.dataset.state = run.state; this.el.setAttribute('aria-label', run.title + '：' + run.question);
       this.el.classList.toggle('is-plan', Boolean(run.plain));
       this.title.textContent = run.title; this.sub.textContent = run.sub || ''; this.sub.hidden = !run.sub; this.question.textContent = run.question;
@@ -189,15 +186,29 @@
       this.act.hidden = !over(run) && run.canStop === false; this.more.hidden = !(run.full && run.state === 'done');
       this.nums[1].firstChild.textContent = run.unit || '来源'; this.nums[1].hidden = !Number.isFinite(run.sources); this.nums[2].hidden = !run.tokens;
       this.lineText.textContent = oneLine(run);
-      const fold = Boolean(this.ctx.isFolded); this.el.classList.toggle('is-folded', fold); this.body.inert = fold; this.line.inert = !fold;
-      this.clock();
+      this.el.classList.toggle('is-folded', fold); this.body.inert = fold; this.line.inert = !fold;
+      this.rest();
       this.quiet = false;
     }
+    look(inSight) {
+      if (!this.el.isConnected) { this.lost = true; return; }   // looked at again once it is back on the page
+      if (this.away === !inSight) return;
+      this.away = !inSight;
+      if (inSight && this.late) this.update(this.run); else this.rest();
+    }
+    // the browser leaves a card out of sight alone, once what was opening or folding has ended: it keeps exactly the height it has then
+    nap() {
+      clearTimeout(this.napping); this.sleep(0);
+      if (this.away) this.napping = setTimeout(() => { if (this.away && this.el.isConnected) this.sleep(this.el.offsetHeight); }, 1600);
+    }
+    sleep(height) { this.el.classList.toggle('is-away', Boolean(height)); this.el.style.containIntrinsicBlockSize = height ? height - 2 + 'px' : ''; }
+    rest() { this.el.classList.toggle('is-still', this.away || Boolean(this.ctx.isFolded)); this.nap(); this.clock(); }
     // the room was at its end: it stays there while the new rows open, unless you scroll meanwhile
     follow() {
-      const end = performance.now() + (window.Motion?.ms('slow', 1.6) || 0), here = this.following = {};
-      const off = () => { this.following = null; };
-      const step = now => { if (this.following !== here) return; this.ctx.follow?.(); if (now < end) requestAnimationFrame(step); else window.removeEventListener('wheel', off); };
+      const end = performance.now() + (window.Motion?.ms('slow', 1.6) || 0);
+      if (following) { following.end = end; following.go = () => this.ctx.follow?.(); return; }
+      const here = following = { end, go: () => this.ctx.follow?.() }, off = () => { if (following === here) following = null; };
+      const step = now => { if (following !== here) return; here.go(); if (now < here.end) requestAnimationFrame(step); else { off(); window.removeEventListener('wheel', off); } };
       window.addEventListener('wheel', off, { once: true, passive: true });
       requestAnimationFrame(step);
     }
@@ -317,7 +328,7 @@
       for (const v of this.lanes.values()) { const l = v.data; put(v.time, l.tag || (l.took ? secs(l.took) : '') || (l.startedAt ? secs((l.endedAt || (over(run) ? run.endedAt || l.startedAt : now)) - l.startedAt) : '')); }
     }
     clock() {
-      this.numbers(); const ticking = !over(this.run);
+      this.numbers(); const ticking = !over(this.run) && !this.away && !this.ctx.isFolded;
       if (ticking && !this.timer) this.timer = setInterval(() => { if (!this.el.isConnected) { clearInterval(this.timer); this.timer = null; return; } this.numbers(); }, 1000);
       if (!ticking && this.timer) { clearInterval(this.timer); this.timer = null; }
     }
@@ -340,12 +351,5 @@
     }
     if (live.size > 40) for (const [k, c] of live) if (!c.el.isConnected) { clearInterval(c.timer); live.delete(k); }
   }
-  // when the room should count it from: a card seen standing still and going on again starts over at the end of the talk
-  const seen = new Map();   // key -> { over, since }
-  function at(key, run, said) {
-    const was = seen.get(key), now = over(run), since = was?.over && !now ? Date.now() : was?.since || run.from || run.startedAt;
-    seen.set(key, { over: now, since });
-    return now ? run.endedAt : standsAt(run, said, since);
-  }
-  return { show, slot, place, at, secs, short, chipOf, oneLine, folded, visible, over, standsAt, told: tell, newest: r => told.get(r)?.id ?? null, plan };
+  return { show, slot, place, secs, short, chipOf, oneLine, folded, visible, over, told: tell, newest: r => told.get(r)?.id ?? null, plan };
 });

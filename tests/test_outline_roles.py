@@ -390,18 +390,27 @@ class GrownRoleTests(unittest.TestCase):
         self.assertEqual(designer['id'], local_planner.role_id(designer))   # the same id the app gives the same content
         self.assertEqual(parsed['modules'][0]['roles'], {'write': designer['id'], 'review': AUDIT['id'], 'extra': [made['安全员']['id']]})
         self.assertEqual(parsed['modules'][0]['dispatch']['extra'], {made['安全员']['id']: CODEX})
-        for bad in ([{'key': 'n1', 'name': '前端设计师', 'summary': 's', 'step': 'write', 'prompt': 'p'}],   # the name of a user's role
-                    [{'key': 'n1', 'name': 'A', 'summary': 's', 'step': 'plan', 'prompt': 'p'}],
-                    [{'key': 'n1', 'name': 'A', 'summary': 's', 'step': 'write', 'prompt': 'p', 'ai': CODEX}],
-                    [{'key': 'n%d' % i, 'name': 'A%d' % i, 'summary': 's', 'step': 'write', 'prompt': 'p'} for i in range(4)]):
+
+    def test_a_badly_made_role_is_left_out_by_itself_and_the_outline_stays(self):
+        good = {'key': 'n1', 'name': 'A', 'summary': 's', 'step': 'write', 'prompt': 'p'}
+
+        def first(items, write='new:n1'):
             value = dispatched(GOOD)
-            value['new_roles'] = bad
-            with self.assertRaises(OutlineError):
-                local_planner.parse_outline(wrapped(value), local_planner.offered_roles([FRONT]))
-        unknown = dispatched(GOOD)
-        unknown['modules'][0]['roles'] = {'write': 'new:n9', 'review': None}
+            value['new_roles'] = items
+            value['modules'][0]['roles'] = {'write': write, 'review': None}
+            value['modules'][0]['dispatch']['write'] = FRONT['ai'] or value['modules'][0]['dispatch']['write']
+            return local_planner.parse_outline(wrapped(value), local_planner.offered_roles([FRONT]))
+        same = first([{**good, 'name': FRONT['name']}])   # the name of a user's role: that role is meant, never a copy of it
+        self.assertEqual(same['modules'][0]['roles']['write'], FRONT['id'])
+        for bad in ({**good, 'step': 'plan'}, {**good, 'prompt': ''}, {'key': 'n1'}, 7):
+            self.assertNotIn('roles', first([bad])['modules'][0])
+        self.assertNotIn('roles', first([], 'new:n9')['modules'][0])
+        long = first([{**good, 'name': '名' * 90, 'summary': '说' * 900, 'prompt': '要' * 5000}])
+        self.assertTrue(long['modules'][0]['roles']['write'])
+        many = first([{**good, 'key': 'n%d' % i, 'name': 'A%d' % i} for i in range(1, 9)])
+        self.assertTrue(many['modules'][0]['roles']['write'])
         with self.assertRaisesRegex(OutlineError, 'AI 分配的角色不对'):
-            local_planner.parse_outline(wrapped(unknown))
+            first([], 'r-' + 'f' * 16)   # an id that is no role at all is still refused
 
     def test_the_planner_is_told_it_may_make_roles(self):
         prompt = local_planner.draft_prompt('做一个记账小工具', tempfile.mkdtemp(), self.agents, self.candidates)
@@ -483,8 +492,7 @@ class SplitRoleTests(unittest.TestCase):
         self.assertEqual(made['id'], local_planner.role_id(made))
         bad = copy.deepcopy(answer)
         bad['new_roles'][0]['parts'].append({'step': 'write', 'task': '又一次', 'ai': None})
-        with self.assertRaises(OutlineError):
-            local_planner.parse_outline(wrapped(bad))
+        self.assertNotIn('roles', local_planner.parse_outline(wrapped(bad))['modules'][0])
 
 
 class ScaleTests(unittest.TestCase):

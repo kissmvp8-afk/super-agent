@@ -113,11 +113,13 @@ async function main() {
           available: ['codex'],
         };
         const brief = { floors: [], total: 0, done: 0, working: 0, waiting: 0 };
+        // asked how things stand: the answer carries the card of each task (none of them comes up by itself while it runs)
+        const body = '请核对卡片。\n' + floors.map(f => ':::steps ' + f.name + ' floor=' + f.id + ' request=' + f.requests[0] + '\n:::').join('\n');
         const hub = {
           folder: project.folder,
           name: project.name,
-          messages: [{ id: 'm', at: 1, role: 'coordinator', text: '请核对卡片。', projectCard: card }],
-          room: { entries: [{ id: 'm', at: 1, seq: 1, role: 'coordinator', to: null, text: '请核对卡片。', projectCard: card }] },
+          messages: [{ id: 'm', at: 1, role: 'coordinator', text: '请核对卡片。', body, projectCard: card }],
+          room: { entries: [{ id: 'm', at: 1, seq: 1, role: 'coordinator', to: null, text: '请核对卡片。', body, projectCard: card }] },
           brief: {},
           overview: null,
           pacing: {},

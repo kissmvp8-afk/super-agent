@@ -65,11 +65,11 @@ function decisions(text, findings, owners) {
   const match = text.match(/<<<SIGNALS_JSON\s*([\s\S]*?)\s*SIGNALS_JSON>>>/);
   if (!match) throw Error('新资料没有交回影响判断');
   const rows = JSON.parse(match[1]);
-  if (!Array.isArray(rows) || rows.length !== findings.length || new Set(rows.map(r => r.n)).size !== findings.length)
-    throw Error('每项新资料需要记录一次影响判断');
+  if (!Array.isArray(rows)) throw Error('每项新资料需要记录一次影响判断');
   return findings.map((f, i) => {
-    const r = rows.find(r => r.n === i + 1);
-    if (!r || !ACTIONS.includes(r.action)) throw Error('新资料的处理行动不对');
+    const r = rows.find(r => r?.n === i + 1);
+    if (!r) throw Error('第 ' + (i + 1) + ' 项新资料没有影响判断');
+    if (!ACTIONS.includes(r.action)) throw Error('新资料的处理行动不对');
     const active = ACTIVE.includes(r.action);
     if (active && !owners.includes(r.owner)) throw Error('需要跟进的新资料必须交给本项目现有的办公室');
     return { id: digest([identity(f), version(f)]), source: identity(f), title: f.title, link: f.link,

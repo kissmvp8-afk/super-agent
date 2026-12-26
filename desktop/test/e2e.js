@@ -960,7 +960,14 @@ read answer
     assert.match(shared, /gh argv: \[api\] \[-X\] \[POST\] \[repos\/kissmvp8-afk\/Yu-Gong\/pulls\] \[--input\] /);
     assert.ok(!shared.match(/gh argv:.*(hunter2|记一笔账)/), 'nothing the user or the AI wrote is on a command line');
     await fold('done');
-    await page.getByRole('button', { name: '放进我的项目文件夹' }).click();
+    await page.getByRole('button', { name: '放进我的项目文件夹' }).waitFor();
+    // the same as a tap on 「放进项目」 in the capsule (card-actions.js), after a real one here
+    await page.keyboard.press('Shift');
+    const put = await page.evaluate(async () => {
+      const { projects, district } = await window.superAgent.listProjects(true), card = district.cards.find(c => c.kind === 'finished');
+      return [card.options[card.recommended].label, await window.superAgent.cardAct({ project: card.project, request: card.request, act: card.options[card.recommended].act }), projects.length > 0];
+    });
+    assert.deepEqual(put, ['放进项目', { how: 'done', words: '放进「记账小工具」了，5 个文件' }, true]);
     await page.locator('[data-fold="done"] .leaf-stamp .seal').waitFor();
     await page.getByText(/全部完成，已经放进你的项目文件夹（5 个文件）/).waitFor();
     // The summary for someone who does not read code: what each module does, how many files, and how to try it (the writing AI's words).
@@ -1343,6 +1350,7 @@ read answer
       'surveyFramingOptions', 'surveyFramingUpdate', 'surveyExportPrisma', 'surveyVerifySource',
       'activateFloor', 'addAttachments', 'addFloors', 'addServer', 'checkServer', 'listServers', 'onServersChanged', 'removeServer', 'revokeServer', 'stopServerJob', 'adoptRole', 'answerBudget', 'answerDecision', 'answerRecommended', 'appUpdateStatus', 'backstage',
       'applyWork', 'approveOutline', 'askAnswer', 'askReady', 'arenaAdopt', 'arenaStart', 'askAssistant', 'assistantAct', 'assistantPrep', 'attentionSeen',
+      'cardAct',
       'authorizeModelDrive', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkAppUpdate', 'checkMachine', 'checkQuota', 'chooseProject',
       'chooseProviders', 'cleaning', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'diagnosticsStatus',
       'designAdd', 'designAttachments', 'designChoose', 'designImage', 'designList', 'designPin',
@@ -1359,7 +1367,7 @@ read answer
       'openReleasePage', 'openTerminal', 'outlineState', 'papers', 'paperLeft', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote',
       'phoneRemoteOpen', 'memoryForget', 'memoryPage', 'memoryUndo', 'works', 'workShot', 'workOpen', 'workClose', 'workSay', 'workFolder', 'workPdf', 'workSave', 'workShare', 'workTakeBack', 'workCopy', 'onWorkState', 'modelLeaderboard', 'modelSamples', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'publicRoles',
       'rateResearch', 'readStory', 'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeProject', 'removeRole', 'renameFloor',
-      'reopenFloor', 'reportClientError', 'reportDiff', 'researchAblationStart', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchJoint', 'researchRecord',
+      'reopenFloor', 'reportClientError', 'reportDiff', 'researchAblationStart', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchEthics', 'researchJoint', 'researchRecord',
       'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',
       'resolveFloorReopen', 'restoreProject', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'roomPage', 'routeChoice', 'routine',
       'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'saveStory', 'sendCoordinator',
@@ -1411,7 +1419,8 @@ read answer
       // (2026-12-11) one line per option; the recommended one says 「推荐」 and why, or the card says it is yours to judge
       assert.equal(await c.locator('.decision-option.recommended .decision-badge', { hasText: '推荐' }).count() + await c.getByText('我不替你推荐').count(), 1);
     }
-    await needsMsg.scrollIntoViewIfNeeded();
+    // Only for the picture: the hub may redraw while the bubble still unfolds, so scroll in one step instead of waiting for the same element to settle.
+    await needsMsg.evaluate(el => el.scrollIntoView({ block: 'nearest' }));
     await shot('9b-needs-cards.png');
     assert.equal((await page.evaluate(() => window.superAgent.listRequests())).length, requestsBefore, 'no request was made of either');
     assert.equal(await page.locator('#project-overview').isVisible(), false, 'what waits on you is only in 待你处理');
@@ -1444,14 +1453,17 @@ read answer
     assert.equal(new Set(hub.messages.find(m => m.id === setupMessage).suggestions.map(s => s.requestId)).size, 2);
     // the app asks gh who is signed in on its own schedule; that is no model call (it landed in between on CI, 2026-12-22)
     const modelCalls = () => fs.readFileSync(plannerLog, 'utf8').split('\n').filter(l => !l.startsWith('gh argv:')).join('\n');
-    const beforeStatus = modelCalls();
+    // how it goes is answered by the AI: it decides what to say and whether to show the card (2026-12-25)
+    const beforeAsking = modelCalls();
     const statusReply = await page.evaluate(() => window.superAgent.sendCoordinator('请问目前项目的进度怎么样？'));
     assert.equal(statusReply.reply.kind, 'answer');
+    assert.notEqual(modelCalls(), beforeAsking, 'the AI answers how it goes');
+    const beforeStatus = modelCalls();
     // An explicitly unrelated new request needs no classification call.
     const statusFeature = '另外采集附近气温';
     const featureReply = await page.evaluate(text => window.superAgent.sendCoordinator(text), statusFeature);
     assert.ok(featureReply.created, 'a plain new request is written down');
-    assert.equal(modelCalls(), beforeStatus, 'neither the status question nor the new request calls a model');
+    assert.equal(modelCalls(), beforeStatus, 'the new request calls no model');
     assert.equal((await page.evaluate(() => window.superAgent.listRequests())).filter(r => r.text === statusFeature).length, 1);
     // The offline model has no route verdict. The same message id powers both clients' buttons.
     const ask = await page.evaluate(() => window.superAgent.sendCoordinator('附近温度也用颜色区分'));

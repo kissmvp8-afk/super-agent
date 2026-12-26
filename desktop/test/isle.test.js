@@ -64,10 +64,10 @@ test('the desktop capsule is on until the person turns it off, and that is remem
 });
 
 const PAGE = pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'desk-isle.html')).href;
-function setup() {
+function setup(asks = null) {
   const app = new Map(), page = new Map(), sent = [], made = [];
   class Win extends EventEmitter {
-    constructor(options) { super(); this.options = options; this.shown = false; this.gone = false; this.bounds = null; this.told = []; this.webContents = { send: (c, v) => this.told.push([c, v]) }; made.push(this); }
+    constructor(options) { super(); this.options = options; this.shown = false; this.gone = false; this.bounds = null; this.told = []; this.webContents = Object.assign(new EventEmitter(), { send: (c, v) => this.told.push([c, v]) }); made.push(this); }
     setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {} setIgnoreMouseEvents() {} loadFile() {}
     setBounds(b) { this.bounds = b; } showInactive() { this.shown = true; } hide() { this.shown = false; } isVisible() { return this.shown; }
     isDestroyed() { return this.gone; } destroy() { this.gone = true; this.emit('closed'); }
@@ -75,11 +75,11 @@ function setup() {
   }
   const main = new Win({}); made.length = 0;
   const settings = { deskIsle: true, setDeskIsle(v) { this.deskIsle = v; } };
-  const desk = deskIsle.register({ handle: (c, fn) => app.set(c, fn), send: (c, m) => sent.push([c, m]), getWindow: () => main, settings,
+  const desk = deskIsle.register({ handle: (c, fn) => app.set(c, fn), send: (c, m) => sent.push([c, m]), getWindow: () => main, settings, asks,
     electron: { BrowserWindow: Win, ipcMain: { handle: (c, fn) => page.set(c, fn) }, screen: { getDisplayMatching: () => ({ workArea: { x: 100, y: 25, width: 1000, height: 800 } }) } } });
   desk.watch(main);
   const from = (c, ...args) => page.get(c)({ sender: made[0].webContents, senderFrame: { url: PAGE } }, ...args);
-  return { app, page, sent, made, main, settings, from };
+  return { app, page, sent, made, main, settings, from, desk };
 }
 const view = { items: [{ id: 'a', project: 'A', floorName: '开发层', level: 1, live: { kind: 'cells', done: 1, total: 2, doing: 1 } }], waits: 0, card: null };
 
@@ -156,11 +156,34 @@ test('a tap on it is carried out by the app\'s own page; nobody else may ask', a
   assert.equal((await lost).how, 'error');
 });
 
+test('「请你定夺」 stands on the desktop by itself and one real tap there answers it, without the app or its page', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const inputs = [], answers = [], list = [{ id: 'f'.repeat(24), message: '删掉旧版本？', detail: '3 份', buttons: ['删除', '先不'], cancelId: 1, defaultId: 1, level: 'red' }];
+  const s = setup({ list: () => list, input: where => inputs.push(where), answer: (...a) => { answers.push(a); list.length = 0; } });
+  assert.equal(s.desk.showing(), false);
+  s.main.emit('blur'); t.mock.timers.tick(1000);
+  assert.equal(s.desk.showing(), true);
+  s.from('desk-isle:ready');
+  assert.equal(s.made[0].shown, true, 'nothing else going on: the question alone brings it out');
+  const [card] = s.made[0].told.at(-1)[1].asks;
+  assert.deepEqual([card.question, card.detail, card.red], ['删掉旧版本？', '3 份', true]);
+  s.made[0].webContents.emit('input-event', {}, { type: 'mouseMove' });
+  assert.deepEqual(inputs, []);
+  s.made[0].webContents.emit('input-event', {}, { type: 'mouseDown' });
+  assert.deepEqual(inputs, ['desk']);
+  await assert.rejects(s.from('desk-isle:act', 'pick', card.id, 7), /refused/);
+  assert.equal((await s.from('desk-isle:act', 'pick', card.id, 0)).how, 'done');
+  assert.deepEqual(answers, [['f'.repeat(24), 0, 'desk', null]]);
+  assert.equal(s.sent.length, 0, 'the page is not asked');
+  assert.equal((await s.from('desk-isle:act', 'pick', card.id, 0)).how, 'error');
+  assert.equal(s.main.front, undefined);
+});
+
 test('only what the capsule draws goes over to the desktop page', () => {
   const v = deskIsle.clean({ items: [{ id: 'a', folder: '/secret', live: { kind: 'cells' } }, { id: 'b', live: { kind: 'html' } }], waits: 'x', card: { id: 'k', question: 'q', options: [{ label: 'l', consequence: 'c', act: { do: 'answer' } }] } });
   assert.equal(v.items.length, 1);
   assert.equal('folder' in v.items[0], false);
-  assert.deepEqual(v.card.options, [{ label: 'l', consequence: 'c' }]);
+  assert.deepEqual(v.card.options, [{ label: 'l', consequence: 'c', reasons: [] }]);
   assert.equal(v.waits, 0);
 });
 

@@ -108,12 +108,13 @@ console.log('<<<IDEA_JSON\\n'+JSON.stringify(reply)+'\\nIDEA_JSON>>>');
     await page.waitForTimeout(1500);
     await page.screenshot({path:path.join(shots,'home-pile.png')});
     await pile.locator('.pl-open').click();
-    await expect(page.locator('.dk-sheet .dk-pick')).toHaveCount(1);
+    await expect(page.locator('.dk-sheet .dk-label')).toHaveText(['确认，开始规划', '先看项目卡']);   // one tap settles it, or the project opens
     await page.waitForTimeout(1500);
     await page.screenshot({path:path.join(shots,'home-pile-open.png')});
     await page.keyboard.press('Escape');
     await expect(page.locator('.dk-sheet')).toHaveCount(0);
-    await pile.locator('.dk-play').click();
+    await pile.locator('.pl-open').click();
+    await page.locator('.dk-sheet .dk-pick', { hasText: '先看项目卡' }).click();
     await expect(project.locator('.project-intake')).toBeVisible();
     fs.writeFileSync(route,'1');
     const oldProject=await page.evaluate(async()=>(await window.superAgent.state()).project);

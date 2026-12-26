@@ -38,7 +38,12 @@
 
 **立项前审查**　[research-compliance.js](../../../desktop/src/research-compliance.js) 的 `validateCompliance` 核对人体、动物、敏感个人数据和高风险算法四项声明。有风险时，`Research.confirm` 要求正式审批机构、批件号及方案版本，未完成的声明会保留以供补录。复用许可证提醒和功效估算存入研究状态。研究页可计算两组均值、两组比例、相关性的样本量与最小可检测效应；分配比按第二组除以第一组，脱落率按组上调人数。复杂设计需用专用统计软件复核。
 
-**关卡自动把关**　不靠人记得去点。路线图 prompt 附 `ETHICS_PROMPT`，作者 AI 逐项判断四项伦理标记并写依据；`screenEthics` 再按课题原文里的受试者、问卷、小鼠、病历等词独立判断，两者任一为真就勾上（`Research._prefillGates`，依据存 `roadmap.ethicsScreen`）。涉及任一项时卡片写明理由，没有正式批件号不能开跑；人取消 AI 勾选的项须写理由（`ethicsOverride`，记在 `ethicsScreen.override`）。作者给出效应量时自动估样本量（`suggestedPower`，`source:'ai'`），明说不适用则记为跳过。路线图卡片发给人之前，驱动循环先请作者以外的 AI 按 `roadmap.venue`（默认第一套评分卡）自动预审一次（`_autoMockReview`，每个方案身份只跑一次；没有另一家 AI 或答复不合格记为 `unavailable`，不挡流程），风险标题写进卡片。首次确认路线图时、尚无结果前自动冻结预注册稿（`designAudit.preregistration.auto`）。
+**开跑前那一页**（2026-12-25）　[renderer/research-route.js](../../../desktop/src/renderer/research-route.js) 把路线画成图：数据 → 基线 → 改进 ⇄ 达标 → 复现 → 同场比，下面一条是训练机。[renderer/research.js](../../../desktop/src/renderer/research.js) 的 `roadmapCard` 决定每一站放哪些设置，新设置加进它那一站，别再往页面上堆。`missing` 说还缺哪一站，那一站亮着，「开跑」等它。
+自己的机器达标后默认换种子凑满 3 次（`confirm` 里的 `softSeeds`），脚本不认种子就照常往下走；租的机器不自动加。测试 `roadmap-route-e2e.js`、`research-default-seeds.test.js`。
+
+**数据来源和伦理批件由软件问**（2026-12-25）　[research-ethics.js](../../../desktop/src/research-ethics.js)。有伦理标记，或拟路线图的 AI 看不出数据来源（回 `ethics.ask`）时，开跑前先问数据从哪来；`Research.answerEthics` 再请一次 AI，按回答给出要不要批件、为什么、写进记录的理由和下一步，用户点一下定：不用批件（理由自动记进 `ethicsScreen.override`）、已有批件（三项只能由用户填）、先停着、改用公开数据集（重拟路线图）。AI 没答成时不下结论，把用户的话当理由。状态在 `roadmap.ethicsAsk`，定下来的另存 `state.ethicsDecided`，重拟后只有冒出新的伦理标记才再问。没定以前 `confirm` 不放行。问在研究页「开跑」的位置、首页和灵动岛；手机上暂不能答。测试 `test/research-ethics.test.js`、`test/ethics-ask-e2e.js`。
+
+**关卡自动把关**　不靠人记得去点。路线图 prompt 附 `ETHICS_PROMPT`，作者 AI 逐项判断四项伦理标记并写依据；`screenEthics` 再按课题原文里的受试者、问卷、小鼠、病历等词独立判断，两者任一为真就勾上（`Research._prefillGates`，依据存 `roadmap.ethicsScreen`）。涉及任一项时按上一段先问用户。作者给出效应量时自动估样本量（`suggestedPower`，`source:'ai'`），明说不适用则记为跳过。路线图卡片发给人之前，驱动循环先请作者以外的 AI 按 `roadmap.venue`（默认第一套评分卡）自动预审一次（`_autoMockReview`，每个方案身份只跑一次；没有另一家 AI 或答复不合格记为 `unavailable`，不挡流程），风险标题写进卡片。首次确认路线图时、尚无结果前自动冻结预注册稿（`designAudit.preregistration.auto`）。
 
 **预审与预注册**　[research-mock-review.js](../../../desktop/src/research-mock-review.js) 从[七套评分卡](../../../desktop/src/data/review-rubrics.json)生成预审要求并校验答复。`research:mock-review` 由路线图作者以外的 AI 执行，结果与方案身份保存在 `mockReviews`。`research:design-update` 可记录预审、功效或预注册的跳过理由；`research:power-calc` 保存参数与结果。`research:export-prereg` 基于 [research-method.freeze](../../../desktop/src/research-method.js) 生成 OSF / Registered Report Stage 1 的 JSON 和 Markdown，可导出匿名视图；落盘、文本清洗与勾选项配对在 [research-design-export.js](../../../desktop/src/research-design-export.js)。正式注册需向目标平台提交，本地导出保留冻结时间和当时是否已有结果。应用的调研与研究界面见 [research-design.js](../../../desktop/src/renderer/research-design.js)。
 
@@ -65,3 +70,5 @@ node --test desktop/test/scientific-engine.test.js desktop/test/training-storage
 **蜂群回放与复核**　[board-history.test.js](../../../desktop/test/board-history.test.js) 验证分支归属、重启状态、证据和模型体验的去重与过期。回放保留工作台能观测到的调用和工具类别，不以调用结束推断审核通过。
 
 **按难度做和查**（2026-12-23，用户选定）　[research.js](../../../desktop/src/research.js) 的 `changeSize`：改算法、网络、奖励或返工时由强模型一口气做完，只调参数时由便宜模型直接做，都不再先写执行单（[floor-orders.js](../../../desktop/src/floor-orders.js) 的 `direct`，改了哪些文件由 `changedFiles` 对比得出）；中间的仍走执行单。`_settingsOnly`：自己的机器上只改了配置文件里 1～5 个参数，开跑前由软件核对，改动记在 `round.checkLater`，跑完的独立检查一并核对。付费机器、消融、同场比较、专业模式、返工和碰到评估文件的照旧先审。
+
+* 等补查资料的研究层（2026-12-25）：`research-evidence.js` 的 `lookingUp(state)` 是唯一判断（正在等资料、没在等用户）；步骤清单、过程卡、首页简报、总管说原因都用它，这时那一步算「在做」，不算「还没开始」。测试 `test/halt-notes.test.js`。

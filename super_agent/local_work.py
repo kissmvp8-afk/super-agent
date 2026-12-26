@@ -85,10 +85,11 @@ MAX_EXPORTS = 40      # what the app read from a module's real code after a writ
 BOARD_DIR = '.super-agent-board'   # in a writing step's work copy: board.md (the project's notice board), inbox.md (live messages)
 MAX_RESCUES = 2       # rounds another AI gets, with a different approach, after MAX_ROUNDS failed checks (出错先自救)
 MAX_FAILOVERS = 1     # automatic cross-AI failovers per module after MAX_FAILURES consecutive provider/program failures
-MAX_TWEAK = 500       # one sentence of what to change after delivery
+MAX_TWEAK = 4000      # what to change after delivery: whatever the person has to say about it
 MAX_TWEAKS = 50       # tweaks remembered per request
 MAX_FINALS = 2        # 成品检查: times a fresh AI looks at the whole finished product (each time its findings go back to be fixed)
-MAX_WEAK = 3          # what is still weak or could not be checked: lines per report, and shown to the user at delivery
+MAX_WEAK = 10         # what is still weak or could not be checked: lines per report, and shown to the user at delivery
+REPORT_TEXT = 8000    # any one entry of an AI's report: room, not a target. The next AI works from it, so half a sentence helps nobody
 MAX_NEW_MODULES = 2   # modules the outline forgot that one report may propose
 FINAL_SENDER = -2     # work_proposals.from_idx: the look at the whole product proposed it, no module did
 USER_SENDER = -1      # from_idx in work_messages when the user leaves a steering note for a module (or all unfinished modules)
@@ -191,7 +192,7 @@ def _usable(items, read):
 
 
 def _lines(value, limit, what):
-    return _usable(value, lambda item: _text(item, limit, what))[:10]
+    return _usable(value, lambda item: _text(item, limit, what))
 
 
 def dispatch_table(outline):
@@ -322,7 +323,7 @@ def _agreements_section(agreements, idx, outline):
 
 
 AGREEMENT_HINT = ('\n如果你必须改一条「你提供的」接口约定（只能改你提供的），在 JSON 里加上 "contract_changes": [{"name": "约定名称", '
-                  '"text": "改后的完整约定（不超过 800 字）", "why": "为什么要改（不超过 200 字）"}]，软件会把新约定通知所有用到它的模块；'
+                  '"text": "改后的完整约定", "why": "为什么要改"}]，软件会把新约定通知所有用到它的模块；'
                   '能不改就不改。觉得别人提供的约定有问题，就用 messages 告诉提供它的模块。')
 
 
@@ -396,11 +397,11 @@ def _review_messages_section(messages):
 
 
 MESSAGES_HINT = ('\n如果你改了别的模块要用到的东西（比如接口、数据格式、公共代码），或者需要别的模块配合改一下，可以在 JSON 里加上 '
-                 '"messages": [{"to": "那个模块的 folder", "text": "要告诉它的话（不超过 300 字）"}]，软件会转交给它：它正在干活就马上'
+                 '"messages": [{"to": "那个模块的 folder", "text": "要告诉它的话"}]，软件会转交给它：它正在干活就马上'
                  '放进它的收件箱，否则下次开工时读到。要回复收到的某条消息，写 {"reply_to": 消息编号, "text": "..."}（不用写 to，会回给发消息的一方）。'
                  '最多 %d 条，只写对方真正需要知道的；没有就不写。' % MAX_MESSAGES)
 CHECK_MESSAGES_HINT = ('\n如果发现的问题要别的模块配合改（比如它提供的接口和约定不一致），可以在 JSON 里加上 "messages": [{"to": "那个模块的 '
-                       'folder", "text": "要它改什么（不超过 300 字）"}]，软件会转交给它；最多 %d 条，没有就不写。这个模块自己的问题仍然写进 problems。'
+                       'folder", "text": "要它改什么"}]，软件会转交给它；最多 %d 条，没有就不写。这个模块自己的问题仍然写进 problems。'
                        % MAX_MESSAGES)
 
 
@@ -485,14 +486,14 @@ def write_prompt(request_text, outline, idx, problems, done=None, inbox=(), resc
                  + '\n3. 不要提交 git，不要读写当前文件夹以外的地方，不要删除和这个模块无关的文件。\n'   # the safety rule: always the app's own
                  + step_templates.words('build', 'write', 'report'))
     parts.append('做完后，只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
-        RESULT_START, '{"summary": "做了什么（不超过 500 字）", "how_to_try": "用户怎么亲自试（不超过 500 字）", '
+        RESULT_START, '{"summary": "做了什么", "how_to_try": "用户怎么亲自试", '
         '"parts": [{"name": "组成部分的专业名称", "what": "一句话说明", "file": "相对路径", "start": 1, "end": 30}], '
         '"weak": ["还弱的地方，或没能核实的事"]}', RESULT_END)
         + '\nparts 列出这个模块实际由哪些部分组成（组件、接口、函数等，最多 20 项），每项写它在哪个文件的第几行到第几行。'
         + '\nweak 如实写交付时用户该知道的薄弱处和没能核实的事（比如「没有真实账号，付款没试过」），用大白话，最多 %d 条，每条不超过 100 字；'
           '没有就写空列表，不要写客套话。' % MAX_WEAK
         + '\n如果必须用到一个还没完成的模块的代码才能做完，先把能做的做完，再在 JSON 里加上 "waiting_for": [{"folder": "那个模块的 folder", '
-        '"why": "要用它的什么（不超过 200 字）"}]；软件会在它完成后让你接着做。能自己做完就不要写 waiting_for。'
+        '"why": "要用它的什么"}]；软件会在它完成后让你接着做。能自己做完就不要写 waiting_for。'
         + (MESSAGES_HINT if any(m['folder'] for n, m in enumerate(outline['modules']) if n != idx) else '')
         + (AGREEMENT_HINT if any(c['owner'] == outline['modules'][idx]['folder'] for c in agreements) else '')
         + (WRITE_NEW_MODULES_HINT if extend and not tweak else '')
@@ -526,7 +527,7 @@ def act_prompt(request_text, outline, idx, chosen, summaries, done=None, contrac
 2. 不要提交 git，不要读写当前文件夹以外的地方。
 3. 用大白话汇报，用户不是程序员。''')
     parts.append('做完后，只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
-        RESULT_START, '{"summary": "做了什么（不超过 500 字）", "how_to_try": "用户怎么看到你做的东西（不超过 500 字）"}', RESULT_END))
+        RESULT_START, '{"summary": "做了什么", "how_to_try": "用户怎么看到你做的东西"}', RESULT_END))
     return '\n\n'.join(parts)
 
 
@@ -549,7 +550,7 @@ def parse_check(output):
     value = WORK_REPLY.read(output, CHECK_START, CHECK_END)
     if type(value) is not dict or value.get('verdict') not in ('ok', 'changes'):
         raise WorkError('检查结果的格式不对')
-    problems = _lines(value.get('problems'), 300, '问题')
+    problems = _lines(value.get('problems'), REPORT_TEXT, '问题')
     if value['verdict'] == 'changes' and not problems:
         raise WorkError('检查员要求修改，但没有写要改什么')
     return {'verdict': value['verdict'], 'problems': problems, 'messages': _messages_out(value.get('messages'))}
@@ -613,7 +614,7 @@ def _part(item):
     start, end = item['start'], item['end']
     if type(start) is not int or type(end) is not int or not 1 <= start <= end <= 1000000:
         raise WorkError('AI 汇报的组成部分里行号不对')
-    return {'name': _text(item['name'], 80, '组成部分的名称'), 'what': _text(item['what'], 200, '组成部分的说明'), 'file': path,
+    return {'name': _text(item['name'], 80, '组成部分的名称'), 'what': _text(item['what'], REPORT_TEXT, '组成部分的说明'), 'file': path,
             'start': start, 'end': end}
 
 
@@ -627,8 +628,8 @@ def parse_result(output):
     question = clip(question, 200) if type(question) is str else None
     handled = value.get('handled')
     tried = value.get('how_to_try')
-    return {'summary': _text(value.get('summary'), 1000, '说明'),
-            'how_to_try': clip(tried, 1000) if isinstance(tried, str) and tried.strip() else '（写代码的 AI 没有写试用方法）',
+    return {'summary': _text(value.get('summary'), REPORT_TEXT, '说明'),
+            'how_to_try': clip(tried, REPORT_TEXT) if isinstance(tried, str) and tried.strip() else '（写代码的 AI 没有写试用方法）',
             'question': re.sub(r'\s+', ' ', question) if question else None,
             'weak': _weak(value.get('weak')), 'new_modules': _new_modules(value.get('new_modules')),
             'parts': _usable(value.get('parts'), _part)[:20], 'waiting_for': _usable(value.get('waiting_for'), _wait)[:5],
@@ -641,15 +642,15 @@ def _wait(item):
     if type(item) is not dict or type(item.get('folder')) is not str or not FOLDER.match(item['folder']):
         raise WorkError('AI 说要等的模块写得不对')
     why = item.get('why')
-    return {'folder': item['folder'], 'why': clip(why, 200) if isinstance(why, str) and why.strip() else '没有写原因'}
+    return {'folder': item['folder'], 'why': clip(why, REPORT_TEXT) if isinstance(why, str) and why.strip() else '没有写原因'}
 
 
 def _contract_change(item):
     if type(item) is not dict:
         raise WorkError('AI 改的接口约定写得不对')
-    why = item.get('why')   # other modules build on the text, so it gets more room than the plan's own agreements before it is cut
-    return {'name': _text(item.get('name'), 60, '约定名称'), 'text': _text(item.get('text'), CONTRACT_TEXT * 3, '约定'),
-            'why': clip(why, 200) if isinstance(why, str) and why.strip() else None}
+    why = item.get('why')
+    return {'name': _text(item.get('name'), 60, '约定名称'), 'text': _text(item.get('text'), CONTRACT_TEXT, '约定'),
+            'why': clip(why, REPORT_TEXT) if isinstance(why, str) and why.strip() else None}
 
 
 def _new_modules(value):
@@ -661,7 +662,7 @@ def _new_modules(value):
         if type(item) is not dict or type(item.get('criteria')) is not list:
             continue
         criteria = [clip(c.get('text') if isinstance(c, dict) else c, LIMITS['criterion']) for c in item['criteria'][:MAX_CRITERIA]]
-        why, after = clip(item.get('why'), 200), item.get('after')
+        why, after = clip(item.get('why'), REPORT_TEXT), item.get('after')
         module = {'folder': item.get('folder'), 'name': clip(item.get('name'), LIMITS['name']), 'what': clip(item.get('what'), LIMITS['what']),
                   'tech': clip(item.get('tech'), LIMITS['tech']), 'criteria': [{'text': c, 'check': 'auto'} for c in criteria if c]}
         try:
@@ -682,7 +683,7 @@ def _weak(value):
     """What an AI says is still weak or unchecked, as short clean lines. A side note: a badly written one is dropped, never an error."""
     out = []
     for item in value if type(value) is list else []:
-        text = re.sub(r'[\x00-\x20\x7f]+', ' ', item).strip()[:160] if isinstance(item, str) else ''
+        text = re.sub(r'[\x00-\x20\x7f]+', ' ', item).strip()[:REPORT_TEXT] if isinstance(item, str) else ''
         if text and not NOTHING_WEAK.match(text) and text not in out:
             out.append(text)
     return out[:MAX_WEAK]
@@ -706,7 +707,7 @@ def final_prompt(request_text, outline, reports, earlier=(), extend=False):
         lines.append('%d. %s%s：%s' % (n, module['name'], '（modules/%s/）' % module['folder'] if module['folder'] else '', module['what']))
         lines += ['   - 验收标准：' + c['text'] for c in module['criteria']]
         if said:
-            lines.append('   - 写它的 AI 说：' + re.sub(r'\s+', ' ', said)[:400])
+            lines.append('   - 写它的 AI 说：' + re.sub(r'\s+', ' ', said))
         lines += ['   - 它说还弱或没核实：' + w for w in weak]
     parts.append('全部模块（每个都已经单独检查过）：\n' + '\n'.join(lines))
     if earlier:
@@ -734,12 +735,12 @@ def parse_final(output, count):
     def problem(item):
         if type(item) is not dict or type(item.get('module')) is not int or not 1 <= item['module'] <= count:
             raise WorkError('成品检查没有写清是哪个模块的问题')
-        return {'module': item['module'] - 1, 'text': _text(item.get('text'), 500, '问题')}
+        return {'module': item['module'] - 1, 'text': _text(item.get('text'), REPORT_TEXT, '问题')}
     problems = _usable(value.get('problems'), problem) if value['verdict'] == 'changes' else []
     missing = _new_modules(value.get('new_modules'))
     if value['verdict'] == 'changes' and not problems and not missing:
         raise WorkError('成品检查要求修改，但没有写要改什么')
-    return {'problems': problems[:5], 'weak': _weak(value.get('weak')), 'new_modules': missing}
+    return {'problems': problems, 'weak': _weak(value.get('weak')), 'new_modules': missing}
 
 
 def _messages_out(messages):
@@ -753,7 +754,7 @@ def _messages_out(messages):
             raise WorkError('AI 给别的模块的消息写得不对')
         if to is None and reply is None or to is not None and (type(to) is not str or not FOLDER.match(to)):
             raise WorkError('AI 给别的模块的消息写得不对')
-        return {'to': to, 'text': _text(m.get('text'), 300, '消息'), 'reply_to': reply}
+        return {'to': to, 'text': _text(m.get('text'), REPORT_TEXT, '消息'), 'reply_to': reply}
     return _usable(messages, read)[:MAX_MESSAGES]
 
 
@@ -770,8 +771,8 @@ def parse_review(output, criteria_count, outline=None, idx=0):
         value.pop('report', None)
     if type(value) is not dict or value.get('verdict') not in ('ok', 'changes'):
         raise WorkError('检查结果的格式不对')
-    problems = _lines(value.get('problems'), 300, '问题')
-    suggestions = _lines(value.get('suggestions'), 300, '建议')
+    problems = _lines(value.get('problems'), REPORT_TEXT, '问题')
+    suggestions = _lines(value.get('suggestions'), REPORT_TEXT, '建议')
     seen = {}
     for item in value['criteria'] if type(value.get('criteria')) is list else []:
         if type(item) is not dict or type(item.get('index')) is not int or not 1 <= item['index'] <= criteria_count:
@@ -779,11 +780,11 @@ def parse_review(output, criteria_count, outline=None, idx=0):
         result = 'fail' if item.get('result') in PARTLY else item.get('result')
         if item['index'] in seen or result not in ('pass', 'fail'):
             raise WorkError('检查员没有逐条判断验收标准')
-        seen[item['index']] = {'result': result, 'evidence': _text(item.get('evidence'), 500, '证据')}
+        seen[item['index']] = {'result': result, 'evidence': _text(item.get('evidence'), REPORT_TEXT, '证据')}
     if len(seen) != criteria_count:   # every criterion needs its own judgement and evidence: never filled in for the checker
         raise WorkError('检查员没有逐条判断验收标准')
     if value['verdict'] == 'changes' and not problems:
-        problems = ['验收标准 %d 没有满足：%s' % (n, clip(seen[n]['evidence'], 260)) for n in sorted(seen) if seen[n]['result'] == 'fail'][:10]
+        problems = ['验收标准 %d 没有满足：%s' % (n, seen[n]['evidence']) for n in sorted(seen) if seen[n]['result'] == 'fail']
         if not problems:
             raise WorkError('检查员要求修改，但没有写要改什么')
     if extra_problems:
@@ -1578,7 +1579,7 @@ class WorkLedger:
                 if parsed['waiting_for']:   # the writer did what it could and needs a module that is not done yet
                     names = {**coming, **{m['folder']: m['name'] for m in outline['modules'] if m['folder']}}
                     wants = '；'.join('「%s」（%s）' % (names[w['folder']], w['why']) for w in parsed['waiting_for'])
-                    self._close_step(request_id, step_no, 'ok', ('先做到这里，要等 %s 完成后接着做。\n' % wants + parsed['summary'])[:2000], commit, now)
+                    self._close_step(request_id, step_no, 'ok', ('先做到这里，要等 %s 完成后接着做。\n' % wants + parsed['summary']), commit, now)
                     self.db.execute('UPDATE work_steps SET parts=?, files=? WHERE request_id=? AND step_no=?',
                                     (json.dumps(parsed['parts'], ensure_ascii=False), json.dumps(files or [], ensure_ascii=False), request_id, step_no))
                     waits = sorted(set(json.loads(module['waits'])) | {w['folder'] for w in parsed['waiting_for']})
@@ -1610,10 +1611,10 @@ class WorkLedger:
                 name = outline_role(outline, begun['role_id'])['name']
                 if parsed['verdict'] == 'changes':
                     problems = ['「%s」：%s' % (name, p) for p in parsed['problems']]
-                    self._close_step(request_id, step_no, 'changes', '\n'.join(problems)[:2000], None, now)
+                    self._close_step(request_id, step_no, 'changes', '\n'.join(problems), None, now)
                     self._send_back(request_id, module, problems, now)
                     return self._step_result(request_id, step_no)
-                self._close_step(request_id, step_no, 'ok', '「%s」：%s' % (name, '\n'.join(parsed['problems'])[:1900] or '没有发现问题'), None, now)
+                self._close_step(request_id, step_no, 'ok', '「%s」：%s' % (name, '\n'.join(parsed['problems']) or '没有发现问题'), None, now)
                 if module['phase'] < len(checks):
                     self._module(request_id, begun['idx'], now, failures=0, phase=module['phase'] + 1)
                 else:
@@ -1633,13 +1634,13 @@ class WorkLedger:
                                        for key, label, text in professional.constraints(outline) if key not in satisfied)
             problems = parsed['problems'] + failed_auto
             if parsed['verdict'] == 'changes' or failed_auto:
-                self._close_step(request_id, step_no, 'changes', '\n'.join(problems)[:2000], None, now)
+                self._close_step(request_id, step_no, 'changes', '\n'.join(problems), None, now)
                 self._send_back(request_id, module, problems, now)
                 return self._step_result(request_id, step_no)
             ok_notes = '\n'.join(parsed['problems']) or (
                 ('没有发现阻断问题；建议：' + '；'.join(parsed['suggestions'])) if parsed.get('suggestions') else '没有发现问题'
             )
-            self._close_step(request_id, step_no, 'ok', ok_notes[:2000], None, now)
+            self._close_step(request_id, step_no, 'ok', ok_notes, None, now)
             if parsed.get('report'):
                 self._module(request_id, begun['idx'], now, professional_report=json.dumps(parsed['report'], ensure_ascii=False))
             self.db.execute('DELETE FROM work_checks WHERE request_id=? AND idx=?', (request_id, begun['idx']))
@@ -1823,14 +1824,14 @@ class WorkLedger:
                 continue
             if agreement['owner'] != own:
                 self._deliver(request_id, outline, begun, [{'to': agreement['owner'], 'reply_to': None, 'text': (
-                    '建议改接口约定「%s」：%s' % (change['name'], change['why'] or change['text']))[:300]}], now, role='contract')
+                    '建议改接口约定「%s」：%s' % (change['name'], change['why'] or change['text']))}], now, role='contract')
                 continue
             version = agreement['version'] + 1
             self.db.execute('INSERT INTO work_contracts (request_id, name, version, text, why, changed_by, changed_step, changed_at) '
                             'VALUES (?,?,?,?,?,?,?,?)', (request_id, change['name'], version, change['text'], change['why'], begun['idx'],
                                                         begun['step_no'], now))
             note = ('接口约定「%s」改成了第 %d 版%s。新约定：%s' % (change['name'], version, '（%s）' % change['why'] if change['why'] else '',
-                                                        change['text']))[:300]
+                                                        change['text']))
             self._deliver(request_id, outline, begun, [{'to': u, 'reply_to': None, 'text': note} for u in agreement['users'] if u in by_folder],
                           now, role='contract')
 
@@ -2283,6 +2284,22 @@ class WorkLedger:
         files.update(dict.fromkeys(p['file'] for p in parts))
         return steps, parts, list(files), json.loads(latest_exports) if latest_exports is not None else []
 
+    def report_problem(self, request_id, step_no, output):
+        """What is wrong with a checker's report (None: it can be read), without recording anything: the app has the same AI put that
+        one thing right before the check counts as failed."""
+        begun = self.db.execute('SELECT * FROM work_steps WHERE request_id=? AND step_no=?', (request_id, step_no)).fetchone()
+        if begun is None or begun['outcome'] is not None or begun['kind'] != 'review':
+            return None
+        _, outline = self._plan(request_id)
+        try:
+            if begun['role_id'] is None:
+                parse_review(output, len(outline['modules'][begun['idx']]['criteria']), outline, begun['idx'])
+            else:
+                parse_check(output)
+        except WorkError as error:
+            return str(error)
+        return None
+
     def _step_result(self, request_id, step_no):
         row = self.db.execute('SELECT * FROM work_steps WHERE request_id=? AND step_no=?', (request_id, step_no)).fetchone()
         return {'step': row['step_no'], 'outcome': row['outcome'], 'summary': row['summary']}
@@ -2545,7 +2562,7 @@ class WorkLedger:
         now = time.time() if now is None else now
         if type(idx) is not int or not isinstance(text, str) or not text.strip() or len(text) > MAX_TWEAK \
                 or any(ord(c) < 32 and c not in '\n\t' for c in text):
-            raise WorkError('请用一句话说说要改哪里（最多 %d 字）' % MAX_TWEAK)
+            raise WorkError('请说说要改哪里（最多 %d 字）' % MAX_TWEAK)
         text = text.strip()
         if feedback_key is not None and (not isinstance(feedback_key, str) or not re.fullmatch(r'[0-9a-f]{64}', feedback_key)):
             raise WorkError('GitHub 反馈编号无效')

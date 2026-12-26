@@ -115,6 +115,7 @@ function collectForbid(s, machine) {
     ...(Array.isArray(s?.evidenceReview?.questions) ? s.evidenceReview.questions : []),
   ].filter(v => typeof v === 'string' && v.trim().length >= 3);
 }
+const { lookingUp } = require('./research-evidence');
 
 function checks(s, d) {
   const items = [];
@@ -2074,7 +2075,7 @@ function collaboration(f, raw, view, cells, key, now, context = {}) {
   const meeting = s?.roadmap?.review;
   const debate = meeting?.items?.length ? { planner: meeting.planner, critic: meeting.critic, self: meeting.selfReview,
     items: meeting.items.map(x => ({ point: x.point, stance: x.stance, reply: x.reply, reason: x.reason, replyReason: x.replyReason })) } : null;
-  const waiting = s?.status === 'waiting' && !s.ask && s.evidenceReview ? '等待文献回单，收到后核对证据'
+  const waiting = lookingUp(s) ? '等待文献回单，收到后核对证据'
     : s?.ask?.kind === 'transfer' ? '等待补单交付，再继续实验'
     : d?.waitingForTicket ? '等待其他楼层回单' : '';
   const claims = claimLinks(d?.paper);

@@ -24,6 +24,7 @@ const { mcpArgs } = require('./browser-bridge');
 const serverBridge = require('./server-bridge');
 const { resolveProgram } = require('./shell-env');
 const { CLAUDE_EFFORT } = require('./model-info');
+const { webAccess } = require('./web-access');
 
 class PlannerError extends Error {}
 
@@ -102,12 +103,16 @@ const TEXT = Object.freeze({
 });
 // The 调研层's AI web search (ai-web-search.js): read-only like plan mode, in a new empty folder, with each program's own web search
 // turned on. Claude may use WebSearch only (Anthropic's search backend), not WebFetch, which would fetch pages from this computer;
-// Codex's hosted web_search is set to live; Antigravity and Kimi search on their own in their plan/print modes.
+// Codex's hosted web_search is set to live; Antigravity and Kimi search on their own in their plan/print modes, Grok in its plan mode;
+// OpenCode (DeepSeek, GLM) gets its search switched on by runOnce (web-access.js).
 const SEARCH = Object.freeze({
-  claude: { args: ['-p', ...CLAUDE_STREAM, '--permission-mode', 'plan', '--allowedTools', 'WebSearch'], input: 'stdin' },
-  codex: { args: ['exec', '--skip-git-repo-check', '-s', 'read-only', '-c', 'web_search="live"', '-'], input: 'stdin' },
+  claude: { args: ['-p', ...CLAUDE_STREAM, '--permission-mode', 'plan', '--allowedTools', ...webAccess('claude', { fetch: false }).allow], input: 'stdin' },
+  codex: { args: ['exec', '--skip-git-repo-check', '-s', 'read-only', ...webAccess('codex').front, '-'], input: 'stdin' },
   antigravity: HEADLESS.antigravity,
   kimi: HEADLESS.kimi,
+  grok: { args: [...HEADLESS.grok.args, ...webAccess('grok', { fetch: false }).args], input: 'file' },
+  deepseek: HEADLESS.deepseek,
+  glm: HEADLESS.glm,
 });
 const MODES = Object.freeze({ plan: HEADLESS, write: WRITE, review: REVIEW, text: TEXT, search: SEARCH });
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;
@@ -459,13 +464,20 @@ function codexTokens(text) {
   return Number.isFinite(total) && total > 0 ? { total } : null;
 }
 
-function killTree(child, platform) {
-  try {
-    if (platform === 'win32') execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
-    else process.kill(-child.pid, 'SIGTERM');
-  } catch {
-    try { child.kill(); } catch { /* gone */ }
+// Stop a program and whatever it started. One SIGTERM to its group is not enough (2026-12-25, macOS CI): a child that is just being
+// forked can miss it, and a program may ignore it; either would go on working after 「停下」. So the group is told once more when the
+// program itself is gone, and whatever is still there after KILL_MS is ended for good.
+const KILL_MS = 5000;
+function killTree(child, platform, grace = KILL_MS) {
+  if (platform === 'win32') {
+    try { execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {}); }
+    catch { try { child.kill(); } catch { /* gone */ } }
+    return;
   }
+  const tell = signal => { try { process.kill(-child.pid, signal); return true; } catch { return false; } };   // false: nobody left
+  if (!tell('SIGTERM')) try { child.kill(); } catch { /* gone */ }
+  if (child.exitCode === null && child.signalCode === null) child.once('exit', () => tell('SIGTERM'));
+  setTimeout(() => tell('SIGKILL'), grace).unref();
 }
 
 // Why a program ended badly, in plain words, when its own output says so (the page turns these into one sentence and a "帮我解决"
@@ -644,7 +656,7 @@ function liveChat({ id, where, dir, childEnv, platform, prompt, model, effort, l
 
 async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
   timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null, effort = null, browser = null, servers = null,
-  resume = null, onText = null, silence = null, rest = undefined } = {}) {
+  resume = null, onText = null, silence = null, rest = undefined, web = false } = {}) {
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : mode === 'search' ? '这一家没有自带的联网搜索' : '这一家暂时不能用来写代码或检查');
@@ -664,6 +676,10 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   const wired = servers && !browserArgs && mode !== 'text' && mode !== 'search' ? serverBridge.wiring(id, servers, env) : null;
   if (wired && servers.act && mode === 'plan' && id === 'claude') args[args.indexOf('--permission-mode') + 1] = 'default';   // plan mode keeps it from acting; its folder is empty and nothing else is allowed
   if (wired?.front) args = [args[0], ...wired.front, ...args.slice(1)];
+  // web: this read-only run may look things up online and open pages (web-access.js); search mode carries its switches itself
+  const online = web && mode === 'plan' ? webAccess(id) : mode === 'search' ? { env: webAccess(id, { fetch: false }).env } : {};
+  if (online.front) args = [args[0], ...online.front, ...args.slice(1)];
+  if (online.args) args = [...args, ...online.args];
   if (typeof prompt !== 'string' || !prompt) throw new PlannerError('没有要发给 AI 的内容');
   const isolated = mode === 'plan' || mode === 'text' || mode === 'search';
   if (!isolated && (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory())) throw new PlannerError('工作文件夹不对');
@@ -673,8 +689,9 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   checkCancelled();
   if (!where) throw new PlannerError('没有找到 ' + providers.provider(id).name + ' 的程序，请先在“AI 助手”里安装');
   if (id === 'claude' && (mode === 'write' || mode === 'review') && !where.shell && !browserArgs) args = [...args, '--allowedTools', ...CLAUDE_TEST_COMMANDS, ...(wired?.allow || [])];   // last: the option takes several values
-  else if (wired?.allow) args = [...args, '--allowedTools', ...wired.allow];
+  else if (wired?.allow || online.allow) args = [...args, '--allowedTools', ...(wired?.allow || []), ...(online.allow || [])];
   const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '', ...(browserArgs && id === 'claude' ? { MCP_TOOL_TIMEOUT: '1000000' } : {}), ...(wired?.env || {}) };
+  if (online.env) Object.assign(childEnv, online.env(childEnv));
   const dir = isolated ? fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-plan-')) : cwd;
   const file = path.join(dir, mode === 'plan' || mode === 'search' ? PROMPT_FILE : TASK_FILE);
   const limit = timeoutFor(mode, timeout);
@@ -850,4 +867,4 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   }
 }
 
-module.exports = { CLAUDE_TEST_COMMANDS, winShellArg, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, codexStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, SEARCH, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, writeTimeNote, run, resolve: resolveProgram, PlannerError };
+module.exports = { CLAUDE_TEST_COMMANDS, winShellArg, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, codexStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, SEARCH, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, writeTimeNote, killTree, run, resolve: resolveProgram, PlannerError };

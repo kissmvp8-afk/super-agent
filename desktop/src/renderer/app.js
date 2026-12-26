@@ -163,6 +163,7 @@
     if (words) showToast({ text: words, tone: 'warn' });   // one of several did not
     return 'done';
   }
+  const CARD_ACTS = new Set(['start', 'apply', 'merge', 'rent', 'road', 'ethics', 'pay', 'limit', 'idea', 'proof', 'fetch', 'say']);   // card-actions.js
   async function decideHome(c, i, reason) {
     const o = c.options[i], a = o?.act, live = district.items.find(x => x.id === c.id);
     if (!a || a.do === 'open') {
@@ -178,12 +179,18 @@
     }
     if (a.do === 'go-on') return goOnWith(a.list || [{ request: c.request, folder: folderOfCard(c) }]);
     if (a.do === 'answer' && a.why && !reason) return 'reason';
-    if (a.do === 'answer') await api.answerDecision(c.request, a.card, a.choice, reason);
-    else if (!live) throw new Error('这件事已经变了，打开「待你处理」看看现在的样子');
-    else { await decideOnBoard(live, a.value); return 'done'; }   // decideOnBoard refreshes by itself
-    await refresh();
-    await loadProjects();
-    return 'done';
+    if (a.do === 'answer' || CARD_ACTS.has(a.do)) {   // done in the project the card belongs to, wherever the person is
+      let r;
+      try { r = await api.cardAct({ project: c.project || null, request: c.request || null, act: a, reason: reason || null }); }
+      catch (error) { projectsSoon(); throw error; }   // part of it may have been done
+      if (r.words) window.Isle.say($('isle'), { text: r.words, tone: 'ok' });
+      await refresh();
+      await loadProjects();
+      return r.how;
+    }
+    if (!live) throw new Error('这件事已经变了，打开「待你处理」看看现在的样子');
+    await decideOnBoard(live, a.value);
+    return 'done';   // decideOnBoard refreshes by itself
   }
   if (api.onDistrictName) api.onDistrictName(name => { district = { ...district, name }; neighborhood.update(projectsCache, district); });
   let projectsCache = [];
@@ -410,8 +417,8 @@
     glide($('isle-ask'), false);
     window.Isle.closeAsk($('isle'));
   }
-  async function pickCard(c, i) {
-    const how = await decideHome(c, i);
+  async function pickCard(c, i, reason = null) {   // reason: which of the option's own reasons
+    const how = await decideHome(c, i, Number.isInteger(reason) ? c.options[i].reasons?.[reason] : null);
     if (how === 'reason') {   // not the recommended one: it asks why, in its own place
       const live = district.items.find(x => x.id === c.id);
       if (live) await openAttention(live); else if (c.request) openById(c.request);
@@ -427,9 +434,9 @@
     box.replaceChildren(window.Isle.askCard({ ...c, why: c.why || c.trouble?.advice || '' }, { live: c.kind === 'choose' ? liveOf(c.request) : null,
       onLater: () => { markSeen([c.id]); closeIsleAsk(); },
       onOpen: it ? () => { markSeen([c.id]); closeIsleAsk(); openAttention(it); } : null,
-      onPick: async i => {
+      onPick: async (i, reason) => {
         clearTimeout(isleAskTimer);
-        const how = await pickCard(c, i);
+        const how = await pickCard(c, i, reason);
         closeIsleAsk();
         if (how === 'done') window.Isle.say($('isle'), { text: c.options[i].label, tone: 'ok' });
         return how;
@@ -454,6 +461,7 @@
     catch (error) { openIsleAsk(isleCard(id) || c, { error: plainError(error) }); }
   }
   function isleNews(it) {
+    if (it.kind === 'choice' && !atHome && document.hasFocus() && it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId) return;   // the question itself just appeared in the conversation in front
     const c = isleCard(it.id), inView = atHome || it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId;
     if (c && !c.trouble && !inView && document.hasFocus() && !isleAsk && !window.ShareIsle?.isOpen() && ui.attentionPop.hidden) { openIsleAsk(c, { brief: true }); return; }
     window.Isle.flash($('isle'), [it.projectName, it.label].filter(Boolean).join(' · '),
@@ -523,7 +531,7 @@
     if (!api.isleDesk) return;
     // put off with 「稍后」: it does not come out by itself again, a tap on 待你处理 unfolds it, the one put off longest first
     const cards = (district.cards || []).filter(settles), halted = heldWorks(), forDesk = c => ({ id: c.id, question: c.question, where: c.where, projectName: c.projectName,
-      why: c.why || c.trouble?.advice || '', recommended: c.recommended, opens: c.kind === 'held' || c.options.some(o => o.act?.do === 'open'), options: c.options.map(o => ({ label: o.label, consequence: o.consequence })), live: c.kind === 'choose' ? liveOf(c.request) : null });
+      why: c.why || c.trouble?.advice || '', recommended: c.recommended, opens: c.kind === 'held' || c.options.some(o => o.act?.do === 'open'), detail: c.detail || '', options: c.options.map(o => ({ label: o.label, consequence: o.consequence, reasons: o.reasons || [] })), live: c.kind === 'choose' ? liveOf(c.request) : null });
     const fresh = cards.find(x => !deskLater.has(x.id)), c = fresh || [...deskLater].map(id => cards.find(x => x.id === id)).find(Boolean) || null, which = window.Isle.heldCard(halted);
     const view = { items: window.IsleFigure.urgent(projectsCache, state.project?.folder).slice(0, 4), waits: district.items.length, seen: district.items.every(it => it.seen), rest: isleRest(),
       held: { items: halted.slice(0, 20).map(({ request, name, project }) => ({ id: request, name, project })), card: which && forDesk(which) },
@@ -533,7 +541,7 @@
     deskSig = sig;
     api.isleDesk(view);
   }
-  api.onIsleAct?.(async ({ token, act, id, option }) => {
+  api.onIsleAct?.(async ({ token, act, id, option, reason }) => {
     const which = window.Isle.heldCard(heldWorks()), c = which?.id === id ? which : (district.cards || []).find(x => x.id === id);
     let answer = { how: 'open' };
     try {
@@ -545,7 +553,7 @@
       }
       else if (act === 'pick') {
         if (!c || !c.options[option]) throw new Error('这件事已经变了，打开软件看看现在的样子');
-        answer = { how: await pickCard(c, option) };
+        answer = { how: await pickCard(c, option, reason) };
       } else if (c) { const it = district.items.find(x => x.id === id); if (it) await openAttention(it); }
       else goHome();
     } catch (error) { answer = { how: 'error', words: plainError(error) }; }
@@ -803,7 +811,11 @@
     const items = collectAttention();
     show(ui.attentionButton, items.length > 0);
     renderIsle();
-    if (isleAsk && !isleAsk.startsWith('held:') && !items.some(it => it.id === isleAsk)) closeIsleAsk();   // answered somewhere else
+    if (isleAsk && !isleAsk.startsWith('held:') && !items.some(it => it.id === isleAsk)) {   // answered, here or somewhere else
+      const wrong = window.Isle.wrongOf($('isle-ask'));
+      closeIsleAsk();
+      if (wrong) window.Isle.say($('isle'), wrong);
+    }
     // nothing waits: the sheet can still be opened from the figure, with only the projects
     show(ui.attentionPop.querySelector('.attention-head'), items.length > 0);
     show(ui.attentionList, items.length > 0);
@@ -1737,7 +1749,7 @@
         li.append(el('div', 'text', item.text), el('div', 'state', fl.name), planRow); return li;
       }
       if (rs) {   // a research request: how its experiments stand, not an outline
-        const rsLabel = rs.status === 'done' ? '做完了，看实验 ✓' : rs.ask ? '等你：' + (rs.ask.kind === 'roadmap' ? '确认路线图' : rs.ask.kind === 'paid' ? '同意开跑' : rs.ask.kind === 'choose' ? '选下一轮' : '看一下')
+        const rsLabel = rs.status === 'done' ? '做完了，看实验 ✓' : rs.ask ? '等你：' + (rs.ask.kind === 'roadmap' ? (rs.ethics === 'judging' ? '马上问你要不要批件' : rs.ethics ? '说一下数据来源和批件' : '确认路线图') : rs.ask.kind === 'paid' ? '同意开跑' : rs.ask.kind === 'choose' ? '选下一轮' : '看一下')
           : rs.running ? (rs.step === 'run' ? '训练在跑 · 查看' : '在做 · 查看') : rs.rounds ? '做了 ' + rs.rounds + ' 轮 · 查看' : '查看';
         const rb = el('button', (rs.ask ? 'primary small' : 'secondary small') + (rs.status === 'done' ? ' finished' : ''), rsLabel);
         rb.addEventListener('click', () => openOutline(item));
@@ -2344,13 +2356,6 @@
       const f = (floorsData.floors || []).find(x => x.id === t.floor);
       if (f) out.push({ at: t.at || 0, key: 'bs:' + t.id, floor: f, backstage: t });
     }
-    // 分几路同时做的活：一张并行过程卡（run-card.js）。在跑时跟在最后，有人说话了就留在那句话上面，新回复总在它下面看得见
-    const talk = [...roomRecords().filter(m => m.to === null).map(m => ({ at: window.TalkBreak.timeOf(m), asked: m.askedAt, seq: m.seq, who: m.role === 'user' ? 'me' : 'reply' })),
-      ...out.map(e => ({ at: e.at, asked: e.said?.askedAt, seq: e.seq, floor: e.floor.id, who: e.said?.role === 'user' ? 'me' : e.ticket || e.joint || e.said?.report ? 'reply' : e.said ? 'floor' : 'note' }))];
-    for (const f of floorsData.floors || []) {
-      const said = talk.map(m => (m.who === 'floor' ? { ...m, who: m.floor === f.id ? 'note' : 'reply' } : m));   // its own floor's words on the way are part of the work
-      for (const r of f.rooms || []) for (const run of [...(r.ranBefore || []), ...(r.run ? [r.run] : [])]) out.push({ at: window.RunCard.at('run:' + run.key, run, said), key: 'run:' + run.key, floor: f, run });
-    }
     return out;
   }
   // var: renderProjectHub may run before this line on start-up
@@ -2514,7 +2519,7 @@
     const busy = (f.steps?.steps || []).filter(st => st.state === 'doing').length;
     head.append(back, who, el('span', 'room-side-note', sv ? '蜂群 ' + sv.active + ' / ' + sv.limit + ' 路在跑' : busy ? busy + ' 步在做' : ''));
     const list = el('div', 'room-side-list');
-    const mine = roomFloorEntries().filter(e => e.floor && e.floor.id === f.id && !e.run).sort((a, b) => (a.at || 0) - (b.at || 0) || (a.seq || 0) - (b.seq || 0));
+    const mine = roomFloorEntries().filter(e => e.floor && e.floor.id === f.id).sort((a, b) => (a.at || 0) - (b.at || 0) || (a.seq || 0) - (b.seq || 0));
     if (!mine.length) list.append(el('p', 'note', '这一层还没说过话。在下面跟它说，它会在这里回你。'));
     for (const e of mine) list.append(roomFloorNode(e, '@side'));
     const waiting = projectQueue ? [projectQueue.currentEntry(), ...projectQueue.waiting()].filter(x => x && !saidAlready(x.item) && x.item.floor === f.id && x.item.folder === state.project.folder) : [];
@@ -2542,28 +2547,18 @@
     side.hidden = false;
     list.scrollTop = list.scrollHeight;
   }
-  // 并行过程卡：做完以后你又说了别的，它自己折成一行；点开过的不再折
+  // 过程卡（run-card.js）只在回答里：放不放由回答的 AI 判断（roles/answers.md）。做完以后你又说了别的，它自己折成一行；点开过的不再折
   const runPinned = new Map();   // key -> 你点开（true）还是折起（false）的
-  // m: the answer it is drawn in, when an answer reports it (:::steps). One task has one card open: the newest report of it, else its own.
+  // m: the answer it is drawn in (:::steps); none while that answer is still being written. One task has one card open: the newest report of it.
   function runActions(run, key, f, m = null) {
     const id = run.request, pin = runPinned.get(key), when = m ? window.TalkBreak.timeOf(m) : 0;
     const said = Math.max(0, ...[...roomRecords(), ...(projectHub?.messages || [])].filter(x => x.role === 'user').map(x => window.TalkBreak.timeOf(x) || 0));
     if (m && window.RunCard.told(id, m.id, when)) setTimeout(() => { if (state.project) renderProjectHub(); window.AnswerView.refresh(); });   // the one before folds
-    const newest = window.RunCard.newest(id), over = window.RunCard.over(run);
-    const stale = m ? newest !== m.id || (over && run.endedAt > when) : run.past || (newest !== null && !over);   // it ended after this was said: the end of it stands on its own
+    const stale = Boolean(m) && window.RunCard.newest(id) !== m.id;
     const act = async fn => { try { await fn(); await loadFloors(); } catch (error) { showToast(plainError(error)); } };
-    return { isFolded: pin === undefined ? Boolean(stale) || (said > when && window.RunCard.folded(run, said)) : !pin,
+    return { isFolded: pin === undefined ? stale || (said > when && window.RunCard.folded(run, said)) : !pin,
       fold: yes => { runPinned.set(key, !yes); renderProjectHub(); window.AnswerView.refresh(); }, stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
-      ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => !m && nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true) };
-  }
-  function runNode(e) {
-    const f = e.floor, run = e.run;
-    window.RunCard.show(e.key, run, runActions(run, e.key, f));
-    const box = el('div', 'hub-msg floor has-ava room-run'), head = el('div', 'hub-msg-head');
-    box.dataset.id = e.key;
-    head.append(floorTag(f));
-    box.append(sideAvatar(f), head, window.RunCard.slot(e.key));
-    return box;
+      ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true) };
   }
   // 你这句补进了哪一层的哪条任务（main.js landedAt）：点一下打开那条任务
   function landedChip(to) {
@@ -2575,7 +2570,6 @@
   }
   function roomFloorNode(e, spot = '') {
     const f = e.floor;
-    if (e.run) return runNode(e);
     if (e.backstage) return backstageNode(e);
     if (e.said) {
       const m = e.said;
@@ -3088,7 +3082,7 @@
             const revBox = el('div', 'doc-revise-body');
             const note = el('textarea');
             note.rows = 2;
-            note.maxLength = 1200;
+            note.maxLength = 8000;
             note.placeholder = '例如：把这一章精简三分之一，补上控制频率和实验环境说明';
             note.setAttribute('aria-label', '修改「' + c.title + '」的意见');
             const revActs = el('div', 'doc-actions');
@@ -4797,7 +4791,7 @@
     if (!team.drafts) {
       const text = document.createElement('textarea');
       text.rows = 7;
-      text.maxLength = 60000;
+      text.maxLength = 200000;
       text.placeholder = '把你给 AI 写的提示词粘贴在这里，一段或一整套都行。也可以直接选文件。';
       text.value = team.text || '';
       const run = async pasted => {
@@ -5250,7 +5244,7 @@
   api.onOpenHelpers(() => { closeOver(); openHelpers(); });
   // A run found an AI whose program cannot start: its card says so (and work goes to another AI meanwhile).
   // One changed because the quota will not last (quota-plan.js) opens the picture that shows it.
-  api.onAiNotice((words, open) => window.Isle.say($('isle'), { text: words, tone: 'swap', keep: true, ...(open === 'quota' ? { onOpen: openCosts } : {}) }));
+  api.onAiNotice((words, open, tone) => window.Isle.say($('isle'), { text: words, tone: tone || 'swap', keep: true, ...(open === 'quota' ? { onOpen: openCosts } : {}) }));
   api.onProvidersBroken(async () => {
     state = await api.state();
     renderHeader();
@@ -5658,7 +5652,7 @@
     if (!inputs.hidden && !inputs.querySelector('textarea')) {
       for (const [key, name] of Object.entries(window.ProfessionalView.fields)) {
         const label = el('label', 'tag', name), input = el('textarea');
-        input.dataset.field = key; input.maxLength = 2400; input.placeholder = '留给 AI 拟定';
+        input.dataset.field = key; input.maxLength = 20000; input.placeholder = '留给 AI 拟定';
         label.append(input); inputs.querySelector('div').append(label);
       }
     }
@@ -7013,7 +7007,7 @@
       if (edit) {
         const input = el('textarea');
         input.value = model[key].text;
-        input.maxLength = 2400;
+        input.maxLength = 20000;
         input.setAttribute('aria-label', name);
         inputs[key] = input;
         label.append(input);
@@ -8063,7 +8057,7 @@
     const box = el('form', 'tweak');
     const input = document.createElement('input');
     input.type = 'text';
-    input.maxLength = 500;
+    input.maxLength = 4000;
     input.placeholder = '哪里不满意？说一句就行，比如“按钮再大一点”';
     input.value = tweakDraft.text;
     input.setAttribute('aria-label', '说一句要改的地方');
@@ -8246,6 +8240,9 @@
   function liveFloorSteps(ref, fallbackFloorId = null, msgRequest = null) {
     const floors = Array.isArray(floorsData?.floors) ? floorsData.floors : [];
     const hasRef = Boolean(ref && (ref.floor || ref.request));
+    // the request it names, also when its floor is showing the steps of another one that goes on next to it
+    const own = ref?.request && floors.flatMap(x => x?.rooms || []).find(r => r.id === ref.request && r.run);
+    if (own) return { run: own.run };
     let fl = null;
     if (ref?.floor) fl = floors.find(x => x && x.id === ref.floor) || null;
     if (!fl && ref?.request) fl = floors.find(x => x?.steps?.request === ref.request) || null;
@@ -8533,6 +8530,7 @@
       await refresh();
       renderProjectHub();
       if (sent) tellPlaced(sent);
+      projectsSoon();   // the answer may end with a question to pick from: the capsule has it too
       if (res.action?.auto) runAssistantAction(res.action, res.reply);
     } catch (error) {
       // not sent: the words go back into the box (unless the person is already typing something else) with what went wrong
@@ -9183,7 +9181,7 @@
           }
           last = plain ? { who, when } : null;
           // what the 总管 or a floor said, and a card waiting on you, can be pinned to the 白板
-          if (node.classList.contains('has-ava') && node.dataset.id && !e.run) {
+          if (node.classList.contains('has-ava') && node.dataset.id) {
             node.append(messageActs(node, () => {
               const q = node.querySelector('.decision-card .question');
               const text = q ? q.textContent : saidIn(node);
@@ -9306,7 +9304,7 @@
 
   if (api.onCoordinatorChanged) {
     api.onCoordinatorChanged((message) => {
-      if (message?.card) projectsSoon();   // a project card just written or filled in changes what waits on the first page
+      projectsSoon();   // a project card written or filled in, a question the 总管 asked: what waits on the first page and in the capsule changes
       if (message?.folder && state.project?.folder && message.folder !== state.project.folder) return;
       loadProjectHub();
     });

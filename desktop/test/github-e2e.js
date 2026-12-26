@@ -132,7 +132,10 @@ async function main() {
     // the page: the request's status says so, with 「合并」
     // (the card dealt on the first page says what waits; playing it goes straight there)
     await page.reload();
-    await page.locator('#home .dk-face', { hasText: 'GitHub 上的改动等你合并' }).locator('.dk-play', { hasText: '去看改动并合并' }).click();
+    const waits = page.locator('#home .dk-face', { hasText: '改动在 GitHub 上等你合并' });
+    await waits.locator('.dk-play', { hasText: '合并' }).waitFor();
+    await waits.click({ position: { x: 40, y: 40 } });
+    await page.locator('.dk-pick', { hasText: '先看改动' }).click();
     const status = page.locator('#work-status');
     await status.locator('.goal', { hasText: '已在 GitHub 上开好合并请求 #1' }).waitFor();
     await status.getByText(/审查意见 · 复核首页标题/).waitFor();
@@ -152,7 +155,13 @@ async function main() {
     assert.equal((await page.evaluate(id => window.superAgent.githubFeedback(id), item.id)).items.length, 0);
     await shot('gh-1-pr-open.png');
     await darkShot('gh-1-pr-open-dark.png');
-    await status.getByRole('button', { name: '合并' }).click();
+    await status.getByRole('button', { name: '合并' }).waitFor();
+    // the same as a tap on 「合并」 in the capsule (card-actions.js): refused without a real tap, then done for that project
+    const tap = () => page.evaluate(async request => { const c = (await window.superAgent.listProjects(true)).district.cards.find(c => c.request === request && c.kind === 'merge'); return window.superAgent.cardAct({ project: c.project, request, act: c.options[c.recommended].act }).catch(e => e.message); }, item.id);
+    await page.waitForTimeout(3200);
+    assert.match(await tap(), /直接点/);
+    await page.keyboard.press('Shift');
+    assert.deepEqual(await tap(), { how: 'done', words: '合并好了' });
     await status.locator('.goal', { hasText: '已合并进 GitHub 上的「main」' }).waitFor();
     const asked = await app.evaluate(() => globalThis.__asked);
     assert.ok(asked.some(a => a.startsWith('把这次的改动合并进 GitHub 上的「main」？') && a.includes('修改  index.html')), asked.join('\n---\n'));

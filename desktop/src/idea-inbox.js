@@ -192,7 +192,7 @@ class IdeaInbox {
     return [...new Set(Object.values(this.cards).filter(c => c.kind === 'project' && c.status === 'open').map(c => c.scope))]
       .filter(scope => !this.busy.has(scope)).map(scope => {
         const c = view(this.pending(scope));
-        return { project: scope, id: c.id, title: c.title, missing: c.missing, prepared: c.prepared, ready: c.ready, reply: c.reply,
+        return { project: scope, id: c.id, version: c.version, title: c.title, missing: c.missing, prepared: c.prepared, ready: c.ready, reply: c.reply,
           moveTo: c.redirect && !c.redirect.choice ? { name: c.redirect.name, reason: c.redirect.reason } : null };
       });
   }

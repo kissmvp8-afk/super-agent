@@ -47,7 +47,6 @@ test('search runs every engine at once, notes failures, drops dead links and mer
     { id: 'codex', run: async () => answer([{ title: 'repo', url: 'https://github.com/x/night-yolo/', kind: 'code' }]) },
     { id: 'kimi', run: async () => { throw new Error('额度用完了'); } },
     { id: 'antigravity', run: async () => ({ output: '没找到' }) },
-    { id: 'deepseek', run: async () => answer([{ title: 'never asked', url: 'https://x.org' }]) },
   ];
   const events = [];
   const r = await ws.search({ goal: 'night detection', engines, check: async urls => ({ dead: urls.filter(u => u.includes('gone')) }),
@@ -61,7 +60,8 @@ test('search runs every engine at once, notes failures, drops dead links and mer
   assert.equal(r.items[0].report, true, 'an AI pointer is a lead, not primary material');
   assert.equal(r.dropped, 1);
   assert.deepEqual(r.tried.map(t => [t.by, t.count, Boolean(t.error)]).sort(), [['antigravity', 0, true], ['claude', 3, false], ['codex', 1, false], ['kimi', 0, true]]);
-  assert.ok(!events.some(e => e.startsWith('deepseek')), 'only programs with their own web search');
+  assert.deepEqual(ws.enginesFor(id => ['grok', 'deepseek', 'glm'].includes(id)), ['grok'], 'only programs with their own web search');
+  assert.deepEqual(ws.enginesFor(id => ['deepseek', 'glm'].includes(id)), ['deepseek'], 'unless there is none');
   assert.match(ws.summaryLine(r.tried), /Claude 联网搜索 3 条/);
   assert.match(ws.summaryLine(r.tried), /没做成：.*额度用完了/);
 });
@@ -83,7 +83,9 @@ test('planner search mode turns on each program\'s own web search, read only, no
   assert.ok(codex.includes('web_search="live"'));
   assert.ok(planner.argsFor('antigravity', 'search', null));
   assert.ok(planner.argsFor('kimi', 'search', null));
-  for (const id of ['grok', 'deepseek', 'glm']) assert.equal(planner.argsFor(id, 'search', null), null);
+  const grok = planner.argsFor('grok', 'search', null);
+  assert.ok(grok.includes('plan') && grok.includes('run_terminal_command') && !grok.includes('WebFetch'));
+  for (const id of ['deepseek', 'glm']) assert.ok(planner.argsFor(id, 'search', null));
   for (const id of ws.ENGINE_IDS) for (const a of planner.SEARCH[id].args) assert.ok(!/\s/.test(a) || a.length > 30, 'no spaces for cmd.exe: ' + a);
 });
 

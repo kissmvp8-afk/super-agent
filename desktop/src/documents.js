@@ -10,6 +10,7 @@ const paperWork = require('./paper-work');
 const paper = require('./paper');
 const evidence = require('./research-evidence');
 const { linksIn } = require('./source-link');
+const ledger = require('./source-ledger');
 const templates = require('./templates');
 const { splitReport } = require('./floor-mail');
 const { runWithRelay, requireReport } = require('./provider-relay');
@@ -77,6 +78,8 @@ function handoff(template, data) {
     + data.discarded.map(o => '暂不选「' + o.title + '」：' + o.tradeoff).join('\n')) + (comparison.length ? '\n核对依据：\n' + comparison.join('\n') : '');
   const sources = (data.sources.length ? '\n出处：' + data.sources.join('、') : '')
     + (data.moreSources?.length ? '\n另列的出处（没有逐条核对）：' + data.moreSources.join('、') : '')
+    + (data.abstractOnly?.length ? '\n其中只读到摘要的：' + data.abstractOnly.join('、') : '')
+    + (data.leftOut?.sources.length ? '\n读到过、这一稿没有引用的重要出处：' + data.leftOut.sources.join('、') + (data.leftOut.why ? '（' + data.leftOut.why + '）' : '') : '')
     + (data.ownNotes?.length ? '\n另参考项目笔记（待验证，不算出处）：' + data.ownNotes.join('、') : '');
   const limit = 4000;
   if (body.length + sources.length <= limit) return body + sources;
@@ -674,7 +677,7 @@ class Documents extends FloorRuns {
         if (survey && s.step === 'review') {
           const resolve = data => this.surveyTexts ? this.surveyTexts(s.folder, data)
             : require('./paper-sources').resolveSources(data, [s.folder, this.vaultOf?.(s.folder)], null);
-          const checked = await evidence.surveySources(s.draft.sources, this.manager.papers?.(s) || [], resolve);
+          const checked = await evidence.surveySources(s.draft.sources, this.manager.papers?.(s) || [], resolve, ledger.texts(s));
           if (checked.unread.length) s.unread = checked.unread; else delete s.unread;   // what a stop is explained with (stop-reasons.js)
           // no sources left on the draft: what it cited could not be read and is already marked 待核实
           if (s.draft.sources.length && (!checked.records.length || checked.missing.length)) {
@@ -687,7 +690,7 @@ class Documents extends FloorRuns {
             if (got !== 'open') continue;
             delete s.revise;
           }
-          records = checked.records;
+          records = ledger.title(s, checked.records, this.manager.papers?.(s) || []);
           s.draft.sources = records.map(r => r.source);
           // kept apart from the sources: a retried review no longer finds them there
           if (checked.notes.length) s.draft.ownNotes = checked.notes;
@@ -706,7 +709,7 @@ class Documents extends FloorRuns {
           ? (this.experienceFor(s.folder, s.goal, s.paper ? 'paper' : 'review') || '')
           : '';
         const prompt = (survey ? require('./research-guidance').METHODS + '\n' : '') + templates.say(t, s.step, { goal: s.goal + agreed(s), stairs: this.context(s.folder, id),
-          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + (/用户补充：/.test(s.feedback) ? goOnNote(s.feedback) : '') + (survey ? lookupsNote(s) + openNote(s) : '') + extraNotes + this.manager.context(s.folder, id)
+          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + (/用户补充：/.test(s.feedback) ? goOnNote(s.feedback) : '') + (survey ? lookupsNote(s) + openNote(s) + require('./web-access').NOTE : '') + extraNotes + this.manager.context(s.folder, id)
           + (records.length ? '\n实际读到的原文，按 S 编号核对：' + JSON.stringify(records) : '')
           + (s.step === 'review' && s.draft?.ownNotes?.length ? '\n稿子还引用了项目自己的笔记：' + JSON.stringify(s.draft.ownNotes)
             + '。它们是软件整理的，不是论文，没有原文可找：不要因此退回或填 evidenceGap，只靠它们支撑的说法按「待验证」看待。' : '')
@@ -714,7 +717,9 @@ class Documents extends FloorRuns {
           + (kept.length ? '\n这几个方案上一轮已经对着原文核对过，之后一个字没改：' + JSON.stringify(kept) + '。不用重新核对，checks 里可以不写；'
             + (kept.length < s.draft.options.length ? '只核对改过的：' + s.draft.options.filter(o => !kept.some(k => k.option === o.title)).map(o => '「' + o.title + '」').join('、') + '，' : '')
             + '再看整体推荐是否仍然成立。' : '')
+          + (survey && s.step === 'review' ? ledger.forReviewer(s, records, this.manager.papers?.(s) || []) : '')
           + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) + exp : '')
+          + (survey && s.step === 'draft' ? ledger.forWriter(s, this.manager.papers?.(s) || []) : '')
           + (survey && s.step === 'draft' && s.revise ? reviseNote(s.revise) : '') + this._repairNote(s)
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
         const exclude = s.step === 'review' ? [s.author] : [];
@@ -724,7 +729,7 @@ class Documents extends FloorRuns {
           const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
             run:(pid,again='')=>{
               usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
-              return this.runAI(pid,prompt+extra+again,{mode:'plan',model:usedModel,signal,stage:s.step==='review'?'check':'draft',...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
+              return this.runAI(pid,prompt+extra+again,{mode:'plan',...(survey?{web:true}:{}),model:usedModel,signal,stage:s.step==='review'?'check':'draft',...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
               activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:path.basename(s.folder)+' · '+s.goal.slice(0,32)+' · '+stepName})
               .then(r=>requireReport(r,'DOCUMENT_JSON',pid));
             },
@@ -758,6 +763,9 @@ class Documents extends FloorRuns {
         const gap = survey && (evidence.evidenceGap(answer, s.unverified?.length ? '' : answer.note || answer.reason) ||
           (parsed.pass === false && /(?:缺少|缺乏|尚无|还缺).*(?:原文|资料|文献|对照|证据)/.test(parsed.note) && parsed.note));
         if (survey && s.step === 'review') {
+          for (const [was, now] of ledger.named(records, parsed.titles)) for (const row of kept) if (row.source === was) row.source = now;
+          s.draft.sources = records.map(r => r.source);
+          ledger.note(s, records);
           const touched = parsed.affected;   // left out of what is kept: the reviewer wants these looked at again
           s.keptChecks = parsed.pass === false && !gap && !touched?.length ? []
             : evidence.checkedRows(s.draft, parsed, records, kept).flatMap((r, i) => (r && !touched?.includes?.(r.option) ? [{ ...r, tradeoff: s.draft.options[i].tradeoff }] : []));
@@ -786,7 +794,8 @@ class Documents extends FloorRuns {
         }
         if (s.step === 'draft') {
           s.draft = packed(parsed);
-          delete s.openRedraft; delete s.revise;
+          s.droppedSources = (Array.isArray(parsed.droppedSources) ? parsed.droppedSources : []).filter(d => d?.source).slice(0, 24).map(d => ({ source: flat(d.source).slice(0, 400), why: flat(d.why).slice(0, 300) }));
+          delete s.openRedraft; delete s.revise; delete s.sourcesAsked;
           if (s.unverified) s.unverified = s.unverified.filter(p => p.kind !== 'source');   // about the sources of the draft before
           s.author = provider; s.authorModel = usedModel || null; s.drafts++; s.step = 'review';
         } else {
@@ -794,6 +803,16 @@ class Documents extends FloorRuns {
           const gate=this.manager.inspect?.(s.folder,id,'document',s.drafts,{sources:s.draft.sources,options:s.draft.options?.length,independent:provider!==s.author,unsourced:survey && s.unverified?.length>0},parsed.expertChecks);
           if (gate) { s.advice=gate.advice; if (gate.problems.length) { parsed.pass=false; parsed.note=gate.problems.join('；'); } }
           if (survey && parsed.pass) {
+            const gone = ledger.lost(s, this.manager.papers?.(s) || []);
+            if (gone.length && !flat(parsed.sourceNote) && !s.sourcesAsked) {   // passed without a word on what went missing: asked once, then its judgement stands
+              s.sourcesAsked = true;
+              s.reviewRedo = '没有说「' + gone.slice(0, 3).map(e => e.source.slice(0, 80)).join('」「') + '」这几条重要出处为什么可以不用（sourceNote），或者退回补上';
+              this.save(s);
+              continue;
+            }
+            if (gone.length) s.draft.leftOut = { sources: gone.slice(0, 10).map(e => e.source), why: flat(parsed.sourceNote).slice(0, 400) };
+            const thin = records.filter(r => r.depth === '摘要').map(r => r.source);
+            if (thin.length) s.draft.abstractOnly = thin;
             const checks = evidence.surveyChecks(s.draft, parsed, records, kept);
             const missingComparison = checks && evidence.comparisonGap(checks);
             if (missingComparison) {

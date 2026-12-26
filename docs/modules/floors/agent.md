@@ -19,7 +19,8 @@
 | 聊天室里的「幕后」：层与层、AI 与 AI、专家之间说了什么 | [backstage.js](../../../desktop/src/backstage.js) 的 `collect` 把楼层邮件、研究层实验线间的信、各轮复核与点评、文稿审稿意见整理成一段段来往，只读已存记录、不调 AI。入口是 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `floors:backstage`，页面经 `preload.js` 的 `backstage` 取用。 |
 | 补资料、继续或停下一步 | [floor-materials.js](../../../desktop/src/floor-materials.js) 的 `importMaterial/stageMaterials` 处理用户选中的文件。[floor-runs.js](../../../desktop/src/floor-runs.js) 的 `FloorRuns.start/resume/stop/pause` 管理同一需求正在进行和排队的工作。恢复后重复执行时优先查这里。 |
 | 说「停下」「继续」，或 `/stop` `/resume` | [stop-words.js](../../../desktop/src/stop-words.js) 听短句（问「停了吗」不算），[stop-work.js](../../../desktop/src/stop-work.js) 的 `stop/resume` 当场结束正在跑的 AI，确认停住才说「已停下」。停着的需求记在 [held-work.js](../../../desktop/src/held-work.js)（`<userData>/held-work.json`），`FloorRuns.start/resume`、`main.js` 的 `goOn` 和自动重试都先看它；人点按钮时由 `goAhead` 放开。绕着说的由 AI 选 `stop/resume` 动作，`stopDecision` 照办，AI 只说「停了」却没停的也会真的去停。训练在跑先出一张卡，不点就跑完再停。叫停的话不当补充说明存（`onlyStop`）；补充里带着的旧叫停，活又跑起来时由 `goOnNote` 告诉 AI 已经作废；AI 只答「已暂停」时同一家再说明一次，仍不做就停在那一步，不换人重跑（`provider-relay.js` 的 `saidStopped`）。「恢复调研……同意按新角度继续」由 `goesOn` 认出是哪类层，等着的换角度卡当场点了，正在跑的把话记下。测试 `old-stop.test.js` |
-| 问「为什么停了」「缺什么」「卡在哪」 | [stop-reasons.js](../../../desktop/src/stop-reasons.js) 把各层账上的停下原因、没读到的出处（`documents` 的 `unread`）、缺工具标记、补查过的问题原样收成一段，给总管、本层 AI 和诊断出错的 AI（`mender.js`）看，怎么办由 AI 判断；没有 AI 时 `plain` 直接给人看。有停着的活时，「卡在哪了」也交给 AI 答，`stopDecision` 不把这类回答换成「现在没有活在跑」。新的一层会停住时，把它的账接进这里。测试 `stop-reasons.test.js`、`stop-e2e.js` 第 6 段 |
+| 问「为什么停了」「缺什么」「卡在哪」 | [stop-reasons.js](../../../desktop/src/stop-reasons.js) 把各层账上的停下原因、没读到的出处（`documents` 的 `unread`）、缺工具标记、补查过的问题原样收成一段，给总管、本层 AI 和诊断出错的 AI（`mender.js`）看，怎么办由 AI 判断；没有 AI 时 `plain` 直接给人看。有停着的活时，「卡在哪了」也交给 AI 答，`stopDecision` 不把这类回答换成「现在没有活在跑」。新的一层会停住时，把它的账接进这里。测试 `stop-reasons.test.js`、`stop-e2e.js` 第 7 段 |
+| 问「研究层在等我决定什么」「有什么要我处理的」 | 没有停着的活时照旧直接列卡片（`main.js` `pendingTurn`）。有停着的（2026-12-25），总管 AI 看着 `stop-reasons.js` 的账来答，卡片由软件挂在下面（`processTurn` 的 `waiting`、[pending-cards.js](../../../desktop/src/pending-cards.js) `askNote`）；AI 都用不了才退回卡片加账上原话。路线图等确认时，`gateFacts` 写明要先过的伦理、预审的总评和每条风险；[machine-reach.js](../../../desktop/src/machine-reach.js) 短短试一次训练机连不连得上（记两分钟，AutoDL 不试）。只会说「等你确认」的卡片点开也是这份账（`told`、`wantsWhy`）。测试 `stop-reasons.test.js`、`stop-e2e.js` 第 7 段 |
 | 每周看一次变化，或按计划自动开工 | [routines.js](../../../desktop/src/routines.js) 的 `dueSlot` 计算时间槽，`Routines.check` 比较变化并生成简报。[routine-work.js](../../../desktop/src/routine-work.js) 的 `blockedBefore/blockedOutline/startRun` 检查授权并启动实际工作，控制入口为 `floors:routine`。 |
 
 **从对话带来的附件。** `research-topic.js` 的 `topicManager.install` 在首层启动前通过 `attachRefs` 将附件交给三层；`floor-actions.js` 的文稿 `runAI` 按 `activity.request` 暂存附件。不要把传递改到 `startFloor` 之后，否则自动开工会先拿到空资料。验证见 [附件流程](../../desktop-chat-attachments.md)。
@@ -39,6 +40,20 @@ node --test desktop/test/stop-work.test.js desktop/test/slash-actions.test.js de
 python3 -m unittest tests.test_step_templates
 ```
 
-**一条任务一张过程卡**（2026-12-24，用户「以后汇报都用这个吧」「每条任务一开工就出卡」）　[neighborhood.js](../../../desktop/src/neighborhood.js) 给每条开工的需求挂 `rooms[].run`（以前的在 `ranBefore`），由 [run-lanes.js](../../../desktop/src/run-lanes.js) 的 `card` 决定：几路同时做是并行卡，其余是 `serial`，照 `floorSteps` 一步一行；`live.trail` 的依据进 `more`（点开看），四维评分进 `scores`（画成小点）。大纲快照经 `planningOf` 进「写大纲」那一步。电脑和手机同一份。测试见 [run-lanes.test.js](../../../desktop/test/run-lanes.test.js)。 调研和文稿退回重写时，标题右边的头像是正在改这一稿的 AI，下面先写「上一稿」是谁写的，再列它的内容（2026-12-25，`floor-steps.js` `documentFacts`）。
+**一条任务一张过程卡**（2026-12-24，用户「以后汇报都用这个吧」；放不放由回答的 AI 判断，见 desktop-ui）　[neighborhood.js](../../../desktop/src/neighborhood.js) 给每条开工的需求挂 `rooms[].run`，由 [run-lanes.js](../../../desktop/src/run-lanes.js) 的 `card` 决定：几路同时做是并行卡，其余是 `serial`，照 `floorSteps` 一步一行；`live.trail` 的依据进 `more`（点开看），四维评分进 `scores`（画成小点）。大纲快照经 `planningOf` 进「写大纲」那一步。电脑和手机同一份。测试见 [run-lanes.test.js](../../../desktop/test/run-lanes.test.js)。 调研和文稿退回重写时，标题右边的头像是正在改这一稿的 AI，下面先写「上一稿」是谁写的，再列它的内容（2026-12-25，`floor-steps.js` `documentFacts`）。
 
 **AI 实时动作与步骤 `live` 字段**　[main.js](../../../desktop/src/main.js) 的 `runAIOnce`（`pushActivityChange` + `sawActivityStep` 防行解析覆盖结构化步骤）采集 `activity.liveAction` 并经 `projectBrief` 与 [neighborhood.js](../../../desktop/src/neighborhood.js) 传入 [floor-steps.js](../../../desktop/src/floor-steps.js) 的 `mergeActivityLive`（含 `surveyDraftLive`/`surveyReviewLive`/`researchStepLive`/`writingStepLive` 按状态推导子步与脱敏依据），为各层步骤挂 `step.live`；`floorTurn` 保存楼层回复时持久化当前 `replyRequest`（`view.steps.request`）防旧卡片被新需求覆盖；[floor-talk.js](../../../desktop/src/floor-talk.js) 的 `floorPrompt` 写入当前子步依据与 `:::steps ... floor=<id>` 绑定提示。测试见 [live-ai-progress.test.js](../../../desktop/test/live-ai-progress.test.js)。
+
+## 交回的东西不合格式，先自己改（2026-12-25）
+
+用户：「这种字数限制有什么用吗？还有没有类似会导致停滞的限制？软件在遇到限制时能不能自己更改然后使格式符合要求？」
+
+能收就收，分三步，前一步能解决就不往后走：
+
+1. **长短和条数由 AI 自己定**（用户「能让ai自己完成的功能我们尽量不要限制或者自己写代码去完成」）：软件不替 AI 截断、删减、合并。大纲、约定、汇报、检查意见、点评、结论、检索词都整份留着，`LIMITS`、`REPORT_TEXT`、`WORDS` 只防失控的输出，提示词里也不写字数。只有界面上的名字（楼层、模块、方案名）会截短。软件只去掉不能用的：带私人信息的检索词不外发（`research-guidance.js` `parsePlan`），格式坏掉的一条附带项单独去掉（`outline_plans.py` `tidy`、`local_planner.py` `_new_roles`）。
+2. **缺一处、写错一处**：[answer-repair.js](../../../desktop/src/answer-repair.js) 的 `usable` 把原稿和「错在哪一处」交回同一家 AI 改一次。接在研究层每一步（`research.js` `_ai`）、会审（`planning-review.js` `settle`）、各层拍板（`research-offices.js` `draft`，两家都答坏以后）、领域现状判断（`floor-actions.js`）、模块检查（`worker.js` `readableReview`，账本用 `work.report_problem` 先看一眼）；大纲由 `main.js` `storeOutline` 照 `outlineWrong` 返工一次。
+3. 还不行才停，由 [mender.js](../../../desktop/src/mender.js) 换办法。
+
+不放开的：真人点头、预算和时长、不编数据、引文和数字核对、写和查两家、改动只在允许的文件夹、三轮不过换人、同时跑几路。改格式时检查结论里的「不通过」不许变少，否则不算数。
+
+**新加上限前**：先想超了能不能截或只改一处；真要退，错误里写清是哪一项、现在多少、最多多少。测试 `self-fix-limits.test.js`、`tests/test_self_fix_limits.py`。

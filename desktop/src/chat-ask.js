@@ -9,6 +9,8 @@
 //   · 页面上的回答必须紧跟真人的鼠标、触控或键盘输入（webContents 的 input-event，页面脚本伪造的 click() 不会产生它），而且卡片
 //     出现后要先停留一小会儿（MIN_SHOWN_MS），一个正在半路的点击落不到刚冒出来的卡片上。
 //   · 红线（type: 'warning' 或 redline: true：删除、退回、高风险改动）只在电脑上答，手机看得到但不能点。
+//   · 人在别的程序里时，同一问也长在桌面顶上的灵动岛里（desk-isle.js），就地点一下就算，红线也一样（2026-12-25 用户选的）。
+//     那颗的回答只认落在它自己窗口里的真人点击，和主窗口的各算各的。
 //   · 页面还没准备好（没装上卡片、窗口没了），或者调用方要 native: true，就回到原来的原生对话框，绝不默认同意。
 //   · 测试里替换了 dialog.showMessageBox 的（e2e 全是这样），照用替换后的那个，行为和以前一模一样。
 //
@@ -29,12 +31,12 @@ const clip = (v, n = TEXT_MAX) => String(v ?? '').slice(0, n);
 const shareView = v => ({ foot: clip(v.foot, 200), always: v.always === true, items: v.items.slice(0, 10).map(i => ({ kind: clip(i.kind, 10), name: clip(i.name, 120), note: clip(i.note, 160),
   held: Boolean(i.held), text: i.held ? '' : String(i.text ?? '') })) });
 
-function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () => {}, now = () => Date.now() } = {}) {
+function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () => {}, onDesk = () => false, now = () => Date.now() } = {}) {
   if (!dialog || typeof dialog.showMessageBox !== 'function') throw new Error('chat-ask needs dialog');
   const original = dialog.showMessageBox;
   const pending = new Map();   // id -> { view, resolve, cancelId, red, createdAt }
   let readyFor = null;         // the webContents id of the page whose dock is mounted
-  let lastInput = 0;
+  const lastInput = { page: 0, desk: 0 };   // the last real input in the app's page, and in the capsule on the desktop
 
   const win = () => { const w = getWindow?.(); return w && !w.isDestroyed?.() ? w : null; };
   const pageReady = () => { const w = win(); return Boolean(w && readyFor !== null && w.webContents && w.webContents.id === readyFor && !w.webContents.isDestroyed?.()); };
@@ -67,6 +69,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
       pending.set(id, { view, resolve, cancelId, red, createdAt: at });
       changed();
       const w = win(), from = b === undefined ? null : a;
+      if (onDesk()) return;   // the capsule on the desktop is out: the question is there, nothing has to come forward
       // asked from another window (the browser pane): bring the chat forward, as a native dialog on the main window would
       try { if (w && from && from !== w) w.focus?.(); else if (w && !w.isFocused?.()) w.flashFrame?.(true); } catch {}
     });
@@ -78,12 +81,12 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     return list();
   }
 
-  // A real mouse, touch or key event reached the page (webContents 'input-event').
-  function input() { lastInput = now(); }
+  // A real mouse, touch or key event reached the page, or the capsule on the desktop (webContents 'input-event').
+  function input(where = 'page') { lastInput[where] = now(); }
   // the person just clicked or typed: for a switch that gives a standing yes
-  const touched = () => now() - lastInput <= INPUT_FRESH_MS;
+  const touched = () => now() - Math.max(lastInput.page, lastInput.desk) <= INPUT_FRESH_MS;
 
-  // via 'page': the computer's card; via 'phone': a paired phone (phone.js checks its start permission).
+  // via 'page': the computer's card; via 'desk': the capsule on the desktop; via 'phone': a paired phone (phone.js checks its start permission).
   function answer(id, index, via = 'page', picked = null, always = false) {
     if (typeof id !== 'string' || !/^[0-9a-f]{24}$/.test(id)) throw new Error('refused');
     const p = pending.get(id);
@@ -99,8 +102,8 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     if (via === 'phone') {
       if (p.red) throw new Error('这件事只能在电脑上确认');
     } else {
-      const t = now();
-      if (t - p.createdAt < MIN_SHOWN_MS || lastInput < p.createdAt + MIN_SHOWN_MS || t - lastInput > INPUT_FRESH_MS) throw new Error('请直接点卡片上的按钮');
+      const t = now(), at = lastInput[via === 'desk' ? 'desk' : 'page'];
+      if (t - p.createdAt < MIN_SHOWN_MS || at < p.createdAt + MIN_SHOWN_MS || t - at > INPUT_FRESH_MS) throw new Error('请直接点卡片上的按钮');
     }
     const w = win();
     try { w?.flashFrame?.(false); } catch {}
@@ -124,4 +127,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
   return { dialog: proxy, isReady: pageReady, ready, input, touched, answer, list, cancelAll, get pending() { return pending.size; } };
 }
 
-module.exports = { create, MIN_SHOWN_MS, INPUT_FRESH_MS };
+// webContents 'input-event' types that only a person makes
+const REAL_INPUT = /^(mouse(Down|Up)|rawKeyDown|keyDown|keyUp|char|touch(Start|End)|gestureTap)$/;
+
+module.exports = { create, REAL_INPUT, MIN_SHOWN_MS, INPUT_FRESH_MS };

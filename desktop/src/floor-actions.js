@@ -476,7 +476,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         + (['research', 'survey', 'writing'].includes(type.template)
           ? '\n项目的研究工作笔记（原文出处、竞争解释和未解决问题）：\n' + researchNotebook(folder) : '')
         + '\n如果需要其他层的实测数据或文献，将 tickets:[{floor,kind:"experiment|literature|data|check",text,why,metric?,round?,precision?}] 放进汇报。已经收到的递单结果：'+JSON.stringify(tickets.view(folder,floors.floorOf(folder,req)||{}).filter(t=>t.from===floors.floorOf(folder,req)?.id && ['done','declined'].includes(t.status)).slice(-5))
-        + (type.template==='survey' ? '\n本次文献单读到的材料：'+JSON.stringify(manager.papers({folder,request:req}).slice(-10).map(p=>({source:p.link,result:p.result,excerpt:p.excerpt}))) : '')
+        + (type.template==='survey' ? '\n本次文献单读到的材料：'+JSON.stringify(manager.papers({folder,request:req}).slice(-10).map(p=>({source:p.link,title:p.title,read:p.depth || '全文',result:p.result,excerpt:p.excerpt}))) : '')
         + rooms.context(floors.floorOf(folder,req),req)
         + floorMail.instructions(floors, folder, req) + experts.prompt(folder, req, type.template, type.goal)
         +(pro ? '\n请用专业术语说明判断。专家清单每条给出证据，指出违反的标准、具体接口或文件及原因。' : '')
@@ -1034,7 +1034,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       // the whole answer first; when it alone is too long, its record (the request) is named so the asking office can read it
       const head = !answer ? '' : answer.length <= 3600 ? '本方向的交付：' + answer
         : '本方向的交付（前 3400 字，完整内容在研究记录 ' + t.request + '）：' + answer.slice(0, 3400);
-      t.handoff = (head ? head + '\n\n整层结论：' + text : text).slice(0, 4000);
+      t.handoff = (head ? head + '\n\n整层结论：' + text : text).slice(0, 20000);
     }
     // Every named 补单 this delivery answers (a pivot's or an ordinary one) keeps its own answer, so that asking by its number
     // reads that answer; waking the asker stays with the pivot tickets above.
@@ -1690,7 +1690,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const done = await require('./provider-relay').reviewWithRelay({ first: reviewer, exclude: own, candidates: cfg.candidates, allow: cfg.allow, signal,
           ask: async (pid, out) => {
             const model = cfg.modelFor(pid);
-            const ran = await runAI(pid, prompt, { mode: 'plan', stage: 'check', exclude: out, excludeProviders: out, request: s.request,
+            const ran = await runAI(pid, prompt, { mode: 'plan', web: true, stage: 'check', exclude: out, excludeProviders: out, request: s.request,
               activity: { folder: s.folder, request: s.request, step, name },
               model, secret: secretOf(pid), signal, purpose: path.basename(s.folder) + ' · ' + name });
             const by = ran?.actualProvider || pid;
@@ -1794,9 +1794,12 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         let judged = null;
         if (kept) try { judged = fp.parseVerdict(kept, material); } catch { /* 重写 */ }
         if (!judged) {
-          const text = await offices.call(lead, prompt, s.folder, s.request, '判断值不值得做', signal, 'plan');
-          if (first) checkpoint.saveAnswer(lead.provider, text);
-          judged = fp.parseVerdict(text, material);
+          const said = await offices.call(lead, prompt, s.folder, s.request, '判断值不值得做', signal, 'plan');
+          if (first) checkpoint.saveAnswer(lead.provider, said);
+          const { text, value, fixed } = await require('./answer-repair').usable(said, t => fp.parseVerdict(t, material),
+            words => offices.call(lead, words, s.folder, s.request, '改判断的格式', signal, 'plan'), { signal, task: prompt });
+          if (first && fixed) checkpoint.saveAnswer(lead.provider, text);
+          judged = value;
         }
         const assessSummary = j => {
           const vWord = fp.VERDICTS[j.verdict] || j.verdict;
@@ -2235,6 +2238,10 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     return p;
   };
   const requestIds = async folder => (await backend().request('request.list', { folder, all: true })).map(r => r.id);
+  // 数据从哪来、要不要伦理批件 (research-ethics.js), answered on the page or on a card. The judgement goes on by itself.
+  function answerEthics(request, input) {
+    if (research.answerEthics(request, input).redraw) { goAhead(request); research.resume(request); }
+  }
   const guard = fn => async (...args) => { try { return await fn(...args); } catch (error) { throw plain(error); } };
   const id = value => { if (typeof value !== 'string' || !value || value.length > 80) throw new Error('refused'); return value; };
 
@@ -2242,7 +2249,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     const v = research.view(request);
     if (!v) return null;
     const last = v.rounds[v.rounds.length - 1];
-    return { status: v.status, running: v.running, ask: v.ask, rounds: v.rounds.filter(r => r.verdict).length, best: v.best,
+    return { status: v.status, running: v.running, ask: v.ask, rounds: v.rounds.filter(r => r.verdict).length, best: v.best, ethics: v.ethics?.step || null,
       step: last ? last.step : v.roadmap ? null : 'roadmap', passed: Boolean(last && last.passed) };
   }
 
@@ -2556,7 +2563,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   const startupChecks = new Map();   // research request -> the check of the development receipt it is about to read
   const UNCHECKED = '【未能和已应用的记录核对，下面的数值待核】';
   function markUnchecked(t) {
-    if (!t.verified && t.handoff && !t.handoff.startsWith(UNCHECKED)) { t.handoff = (UNCHECKED + t.handoff).slice(0, 4000); floors.save(); }
+    if (!t.verified && t.handoff && !t.handoff.startsWith(UNCHECKED)) { t.handoff = (UNCHECKED + t.handoff).slice(0, 20000); floors.save(); }
   }
   // The ticket precedes the backend insert. Its stable identifier recovers either side of a restart.
   for (const [folder, project] of Object.entries(floors.data.projects)) {
@@ -3058,6 +3065,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   handle('research:view', guard(async request => research.view(req(request))));
   handle('research:figure-image', guard(async (request, id) => research.figureImage(req(request), id)));   // 一张样例图
   handle('research:confirm', guard(async (request, patch) => { goAhead(request); research.confirm(req(request), patch || {}); research.resume(request); return research.view(request); }));
+  handle('research:ethics', guard(async (request, input) => { answerEthics(req(request), input || {}); return research.view(request); }));
   handle('research:start', guard(async request => { goAhead(request); research.goOn(req(request)); return research.view(request); }));
   handle('research:stop', guard(async request => { const st=research.get(req(request)); if(st) { stopSynthesis(st.folder,request); heldWork?.hold(request, { folder: st.folder }); } research.stop(request); return research.view(request); }));
   handle('research:record', guard(async (request, input) => { research.record(req(request), input && typeof input === 'object' ? input : {}); goAhead(request); research.resume(request); return research.view(request); }));
@@ -3309,7 +3317,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
   const seriesOf = id => { const state = research.get(id); return state ? require('./research-report').mainSeries(state) : null; };
-  return { wakeProject, dropLane, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { answerEthics, wakeProject, dropLane, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor, finalSummaries };

@@ -709,7 +709,7 @@ function make(deps) {
       if (r.attention?.waiting || r.attention?.accepting || r.need) { asks++; continue; }
       if (floor.template === 'research') {
         const st = building.research?.get?.(r.id);
-        if (st?.ask || st?.status === 'waiting') asks++;
+        if (st?.ask || (st?.status === 'waiting' && !require('./research-evidence').lookingUp(st))) asks++;
       } else if (floor.template === 'survey') {
         const d = docOf(r.id);
         if (d?.field?.status === 'asked' || d?.status === 'waiting') asks++;

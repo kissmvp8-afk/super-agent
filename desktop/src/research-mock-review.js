@@ -39,7 +39,7 @@ function buildPrompt(state, id) {
   const v = getVenue(id);
   return [
     '你是独立于路线图作者的立项前模拟二号审稿人。对照所选轨道审查计划的可检验性与证据。尚未完成的实验不要写作已验证事实。',
-    '总评须取 overallScale.values 中的原值。逐一评所有 dimensions，定性维度写评语。只提交 3–5 条有依据、可缓解的风险。风险标题和分析不得将官方排除的理由作为扣分依据。每项风险用 rubricReason 原样引用一个适用的 fatalRejectReasons 条款。',
+    '总评须取 overallScale.values 中的原值。逐一评所有 dimensions，定性维度写评语。把真正可能导致拒稿、有依据的风险都写出来，有几条写几条，不凑数；没有就写空列表。风险标题和分析不得将官方排除的理由作为扣分依据。每项风险用 rubricReason 原样引用一个适用的 fatalRejectReasons 条款。',
     '禁止用作拒稿或扣分依据：' + JSON.stringify(v.notValidRejectReasons),
     '按轨道核查限制和特殊标记。',
     JSON.stringify({
@@ -121,8 +121,7 @@ function parseMockReview(rawText, venue) {
   const v = typeof venue === 'string' ? getVenue(venue) : venue;
   const o = parseJson(rawText, '模拟预审');
   const { dimensions } = checkScores(o, v);
-  if (!Array.isArray(o.fatalRisks) || o.fatalRisks.length < 3 || o.fatalRisks.length > 5)
-    throw Error('请返回最重要的 3～5 条拒稿风险');
+  if (!Array.isArray(o.fatalRisks)) throw Error('预审没有写 fatalRisks（没有站得住的风险就写空列表）');
   const risks = o.fatalRisks.map((r) => {
     if (!r || !['high', 'medium'].includes(r.severity)) throw Error('风险等级无效');
     const title = words(r.title),

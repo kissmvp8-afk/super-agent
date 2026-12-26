@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { getEventListeners } = require('node:events');
+const { execFileSync, spawn } = require('node:child_process');
+const { getEventListeners, once } = require('node:events');
 const { test } = require('node:test');
 
 const planner = require('../src/planner');
@@ -135,6 +136,21 @@ test('a failing, missing, slow or cancelled program ends with a plain message an
     const left = fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('super-agent-plan-') && !before.has(n));
     assert.deepEqual(left, []);
   } finally { box.cleanup(); }
+});
+
+test('stopping a program also ends what it started, even when that does not listen', { skip: !unix }, async () => {
+  const child = spawn('/bin/sh', ['-c', "(trap '' TERM; echo ready; sleep 30) & wait"], { stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+  const alive = () => execFileSync('ps', ['-eo', 'pgid=,stat=']).toString().split('\n').map(l => l.trim().split(/\s+/))
+    .some(([group, state]) => group === String(child.pid) && !state.startsWith('Z'));   // a dead one nobody collected yet does not count
+  try {
+    await once(child.stdout, 'data');
+    const exited = once(child, 'exit');
+    planner.killTree(child, process.platform, 300);
+    await exited;
+    assert.equal(alive(), true, 'SIGTERM alone leaves it running');
+    for (let i = 0; i < 50 && alive(); i++) await new Promise(r => setTimeout(r, 100));
+    assert.equal(alive(), false);
+  } finally { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } }
 });
 
 test('cancelled work never starts a program or replaces an existing task file', { skip: !unix }, async t => {

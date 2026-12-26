@@ -3,7 +3,8 @@
 const { createHash } = require('node:crypto');
 const { lessonText } = require('./redaction');
 
-const words = (s, n = 400) => (typeof s === 'string' ? [...lessonText(s)].slice(0, n).join('').trim() : '');
+// n is room, not a target: a design, a step or a finding is read by the next AI, which needs all of it. Labels pass their own n.
+const words = (s, n = 8000) => (typeof s === 'string' ? [...lessonText(s, n * 2)].slice(0, n).join('').trim() : '');
 const keyOK = (k) =>
   typeof k === 'string' &&
   /^[A-Za-z][\w.]{0,79}$/.test(k) &&

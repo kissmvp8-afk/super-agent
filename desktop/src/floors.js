@@ -42,13 +42,15 @@ function relay(f, next) {
     summary: f.handoff.slice(0, 240),
     prompt: [
       next.goal || ('基于「' + f.name + '」的成果继续推进「' + next.name + '」'),
-      f.handoff ? '参考下层「' + f.name + '」交接结论：' + f.handoff.slice(0, 600) : '',
+      f.handoff ? '参考下层「' + f.name + '」交接结论：' + f.handoff : '',
     ].filter(Boolean).join('\n'),
     createdAt: Date.now(),
   };
 }
-const LIMITS = { name: 30, goal: 300, handoff: 4000, package: 60000, document: 400000 };   // document: a survey's or an article's own text, whatever its length
+const LIMITS = { name: 30, goal: 3000, handoff: 20000, package: 60000, document: 400000 };   // document: a survey's or an article's own text, whatever its length
 
+// The app's own label for a floor or a note between floors: cut to fit rather than refused (the request itself keeps every word).
+const short = (text, limit) => { const v = typeof text === 'string' ? text.trim() : ''; return v.length > limit ? v.slice(0, limit - 1) + '…' : v; };
 function clean(text, limit, what, { allowEmpty = false } = {}) {
   if (typeof text !== 'string') throw new FloorError(what + '必须是文字');
   const value = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, ' ').trim();
@@ -80,7 +82,7 @@ class FloorStore {
             .map(f => ({ ...f, template: Object.hasOwn(TEMPLATES, f.template) ? f.template : 'build',
               requests: (Array.isArray(f.requests) ? f.requests : []).filter(id => typeof id === 'string' && id.length <= 120).slice(0, MAX_FLOOR_REQUESTS),
               name: typeof f.name === 'string' ? f.name.slice(0, 30) : '楼层', goal: typeof f.goal === 'string' ? f.goal.slice(0, 300) : '',
-              handoff: typeof f.handoff === 'string' ? f.handoff.slice(0, 4000) : '' })) };
+              handoff: typeof f.handoff === 'string' ? f.handoff.slice(0, LIMITS.handoff) : '' })) };
         }
       }
     } catch { /* no file yet, or unreadable: start empty */ }
@@ -158,11 +160,11 @@ class FloorStore {
       const t = template(item.template);
       let routine;
       if (t === 'ops') {
-        const goal = clean(item.goal || '', LIMITS.goal, '定期要做的事');
+        const goal = clean(short(item.goal, LIMITS.goal), LIMITS.goal, '定期要做的事');
         routine = { enabled:true, schedule:require('./routines').schedule(goal, item.schedule), status:'scheduled', reports:[] };
       }
-      return { ...(routine ? {routine} : {}), id: newId(), name: clean(item.name || TEMPLATES[t].floor, LIMITS.name, '楼层名称'), template: t,
-        goal: clean(item.goal || '', LIMITS.goal, '这一层的目标', { allowEmpty: true }), ...(item.idea ? {idea:item.idea} : {}), state: routine ? 'active' : 'shell', requests: [], handoff: '',
+      return { ...(routine ? {routine} : {}), id: newId(), name: clean(short(item.name, LIMITS.name) || TEMPLATES[t].floor, LIMITS.name, '楼层名称'), template: t,
+        goal: clean(short(item.goal, LIMITS.goal), LIMITS.goal, '这一层的目标', { allowEmpty: true }), ...(item.idea ? {idea:item.idea} : {}), state: routine ? 'active' : 'shell', requests: [], handoff: '',
         createdAt: Date.now() };
     });
     const at = before ? p.floors.findIndex(f => f.id === before && f.state === 'shell') : p.floors.length;
@@ -274,7 +276,7 @@ class FloorStore {
     const p = this._project(folder);
     const target = this.floor(folder, targetId);
     if (target.state !== 'done' && !target.followups?.length) throw new FloorError('这一层还在进行中，可以直接继续补充');
-    const cleanNote = clean(note, 400, '补充说明');
+    const cleanNote = clean(short(note, LIMITS.handoff), LIMITS.handoff, '补充说明');
     let fromFloorName = '上层';
     if (fromFloorId) {
       const from = p.floors.find(x => x.id === fromFloorId);

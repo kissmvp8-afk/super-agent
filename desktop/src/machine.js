@@ -31,10 +31,12 @@ function powershell(script) {
   const all = '$ProgressPreference="SilentlyContinue"; $raw=$null; $text=(. { try {' + script + '\n} catch { $_.Exception.Message } } 2>&1 | Out-String -Width 200); $o=[Console]::OpenStandardOutput(); $b=(New-Object Text.UTF8Encoding $false).GetBytes($text); $o.Write($b,0,$b.Length); if ($raw) { $o.Write($raw,0,$raw.Length) }; $o.Flush()';
   return 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + Buffer.from(all, 'utf16le').toString('base64');
 }
-// Over ssh, PowerShell now and then ends without having said a word. Only for what may safely run twice: silence is asked once more.
+// Over ssh, PowerShell now and then ends without having said a word, or the connection is cut while it speaks. Only for what may safely run
+// twice: either is asked once more.
 async function heard(ask) {
   const r = await ask();
-  return r.code === 255 || r.tail.trim() ? r : ask();
+  const cut = r.code === 255 && /connection reset|connection closed|broken pipe/i.test(r.tail);
+  return cut || (r.code !== 255 && !r.tail.trim()) ? ask() : r;
 }
 // PowerShell: the last bytes of a file that may still be written to, from a line's beginning, into $raw (decoded here, not there: see decodeText).
 const readTail = (file, bytes) => '$f=[IO.File]::Open(' + file + ",'Open','Read','ReadWrite'); try { $n=[Math]::Min($f.Length," + bytes + '); $cut=$n -lt $f.Length; [void]$f.Seek(-$n,2); $raw=New-Object byte[] $n; $n=$f.Read($raw,0,$n) } finally { $f.Close() }; '
@@ -144,7 +146,7 @@ function beginTask(token, folder, dir, paid) {
 }
 const HOST = /^[A-Za-z0-9_][A-Za-z0-9._@-]{0,252}$/;   // user@host or a host alias; never starts with "-" (an ssh option)
 const MAX_TAIL = 8000;
-const MAX_METRICS_BYTES = 2 * 1024 * 1024;
+const MAX_METRICS_BYTES = 64 * 1024 * 1024;   // a finished run is not thrown away for logging every step; curves are thinned below
 const MAX_POINTS = 240;   // points kept per curve (enough for a chart; long runs are thinned evenly)
 
 function clean(text, limit, what, { allowEmpty = false } = {}) {
@@ -298,7 +300,9 @@ function readLabels(raw, metrics) {
 // in it is dropped; numbers only.
 function readMetrics(text) {
   let raw;
-  try { raw = JSON.parse(text); } catch { throw new MachineError(METRICS_FILE + ' 不是正确的 JSON'); }
+  // Python writes a diverged value as NaN, which JSON has no word for: it becomes "no number" (never passes), not a lost run
+  const plain = String(text).replace(/^\uFEFF/, '').replace(/([[:,]\s*)(?:NaN|-?Infinity)(?=\s*[,\]}])/g, '$1null');
+  try { raw = JSON.parse(plain); } catch { throw new MachineError(METRICS_FILE + ' 不是正确的 JSON'); }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new MachineError(METRICS_FILE + ' 的格式不对');
   const key = k => typeof k === 'string' && /^[A-Za-z0-9_.\-/]{1,60}$/.test(k);
   const metrics = {};
@@ -846,7 +850,7 @@ class Machines {
     if (machine.kind === 'local') {
       const file = path.join(machine.folder || workCopy, METRICS_FILE);
       if (!fs.existsSync(file)) throw new MachineError('评估跑完了，但没找到 ' + METRICS_FILE);
-      if (fs.statSync(file).size > MAX_METRICS_BYTES) throw new MachineError(METRICS_FILE + ' 太大了');
+      if (fs.statSync(file).size > MAX_METRICS_BYTES) throw new MachineError(METRICS_FILE + ' 太大了（超过 ' + MAX_METRICS_BYTES / 1024 / 1024 + ' MB），请让评估脚本少记一些逐步数据');
       return readMetrics(fs.readFileSync(file, 'utf8'));
     }
     const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-fetch-'));
@@ -854,7 +858,7 @@ class Machines {
       const local = path.join(stage, METRICS_FILE);
       const r = await this.exec('scp', [...scpArgs(machine), remotePath(machine, METRICS_FILE), local], { signal });
       if (r.code !== 0 || !fs.existsSync(local)) throw new MachineError('没能从训练机取回 ' + METRICS_FILE + '：' + sshWords(r.tail));
-      if (fs.statSync(local).size > MAX_METRICS_BYTES) throw new MachineError(METRICS_FILE + ' 太大了');
+      if (fs.statSync(local).size > MAX_METRICS_BYTES) throw new MachineError(METRICS_FILE + ' 太大了（超过 ' + MAX_METRICS_BYTES / 1024 / 1024 + ' MB），请让评估脚本少记一些逐步数据');
       return readMetrics(fs.readFileSync(local, 'utf8'));
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   }

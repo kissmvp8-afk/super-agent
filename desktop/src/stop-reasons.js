@@ -6,7 +6,9 @@
 //   documentFacts(d, tickets) / researchFacts(s, tickets) / moduleFacts(work) -> 一行一条的事实（数组）
 //   make(deps).plain(folder, { floor })   没有 AI 能答时直接给人看的几行
 //   make(deps).text(folder, { floor }) -> 给提示词用的一段；没有停着的活时是空字符串
+//   make(deps).told(folder) -> Map(需求编号 -> 给人看的几行)，待你处理的卡片拿它当「看完整内容」
 const templates = require('./templates');
+const { lookingUp } = require('./research-evidence');
 
 const ONE = 3600, ALL = 9000;
 const cut = (t, n) => { const s = String(t ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
@@ -48,11 +50,39 @@ function documentFacts(d, tickets = []) {
   return out;
 }
 
+// What stands between a drafted roadmap and its first run. The card only says 「路线图等你确认」; the approval it cannot start without and
+// what the second AI objected to are on the same ledger (2026-12-25 实测: 总管 was asked and named neither).
+function gateFacts(s) {
+  const rm = s.roadmap;
+  if (!rm || s.confirmed) return [];
+  const out = [], rules = require('./research-compliance');
+  let gate = null;
+  try { gate = rm.compliance ? rules.validateCompliance(rm.compliance) : null; } catch { gate = { ok: false, reasons: ['伦理声明还没填完整'] }; }
+  if (gate && !gate.ok) {
+    const set = rules.flags.filter(k => rm.compliance?.[k]).map(k => rules.labels[k]);
+    out.push('开跑前必须先过伦理这一关，只有用户能定' + (set.length ? '：涉及' + set.join('、') : '') + (rm.ethicsScreen?.why ? '（' + cut(rm.ethicsScreen.why, 240) + '）' : '')
+      + '。' + gate.reasons.map(x => cut(x, 160)).join('；'));
+  }
+  // the question that is open now (research-ethics.js): the words of the card were written with the roadmap, this one may have moved on since
+  const asking = require('./research-ethics').view(s), asked = rm.ethicsAsk;
+  if (asking) out.push(asked?.answer && !asked.verdict && !asked.decided ? '数据从哪来，用户已经答了「' + cut(asked.answer.text, 120) + '」，AI 正在看要不要伦理批件'
+    : '伦理这一关现在要用户答的一题：' + cut(asking.question, 240) + (asking.options.length ? ' 可选：' + asking.options.map(o => '「' + cut(o.label, 40) + '」').join('') : ''));
+  const review = list(s.mockReviews).at(-1), audit = s.designAudit?.mockReview;
+  if (review && audit?.status === 'completed') {
+    const risks = list(review.fatalRisks);
+    out.push('另一家 AI 预审了这份路线图，总评：' + cut(review.overallScore, 40) + (risks.length ? '，提了 ' + risks.length + ' 条风险，建议改了再确认：' : ''));
+    risks.forEach((x, i) => out.push('风险 ' + (i + 1) + (x.severity === 'high' ? '（严重）' : '') + '：' + cut(x.title, 80) + '。' + cut(x.why, 160) + (x.mitigation ? '；怎么改：' + cut(x.mitigation, 140) : '')));
+  } else if (audit?.status === 'unavailable') out.push('路线图的预审没做成：' + cut(audit.reason, 160));
+  return out;
+}
+
 function researchFacts(s, tickets = []) {
   if (!s) return [];
   const out = [], r = list(s.rounds).at(-1), broke = list(r?.failureHistory).at(-1);
   if (s.ask?.words) out.push((s.ask.kind === 'stuck' ? '停下的原因（账上原话）：' : '在等用户决定：') + cut(s.ask.words, 1500));
+  if (s.ask?.kind === 'roadmap') out.push(...gateFacts(s));
   if (s.waitingSlot) out.push('在排队等机器空出来');
+  if (lookingUp(s)) out.push('在等补查的资料送到，到了会自己接着做。要查的：' + list(s.evidenceReview.questions).slice(0, 8).map(q => cut(q.text, 160)).join('；'));
   if (r) out.push('停在哪一步：第 ' + r.n + ' 轮「' + cut(r.title, 80) + '」');
   const problems = [...list(r?.problems), ...list(r?.review?.problems)].filter(x => typeof x === 'string');
   if (problems.length) out.push('检查指出的问题：' + [...new Set(problems)].slice(0, 6).map(x => cut(x, 240)).join('；'));
@@ -82,20 +112,22 @@ const DOES = {
 };
 
 // requests(folder) -> open [{id, text, attention?}]; floorOf(folder, id) -> {id, name, template}; live(folder, id); held(id);
+// reachOf(research state) -> words on whether its training machine answers now;
 // documentOf / researchOf / troubleOf (id); ticketsOf(folder, id); workOf(folder, id) -> work.state; clean(text): secrets and paths out
-function make({ requests, floorOf, live, held = () => false, documentOf, researchOf, troubleOf = () => null, ticketsOf = () => [], workOf = async () => null, clean = t => t }) {
-  async function facts(folder, r) {
+function make({ requests, floorOf, live, held = () => false, documentOf, researchOf, troubleOf = () => null, ticketsOf = () => [], workOf = async () => null, reachOf = async () => '', clean = t => t }) {
+  async function facts(folder, r, { ask = true } = {}) {
     const floor = floorOf(folder, r.id), kind = floor?.template, trouble = troubleOf(r.id);
     const doc = ['survey', 'writing'].includes(kind) ? documentOf(r.id) : null, lab = kind === 'research' ? researchOf(r.id) : null;
     const tickets = doc || lab ? ticketsOf(folder, r.id) : [];
     const own = held(r.id) ? ['用户自己叫停的，说「继续」就接着做'] : [];
     let lines = [];
     if (doc) { if (own.length || doc.error || doc.waitingForTicket || doc.deep?.status === 'waiting' || doc.field?.status === 'asked') lines = documentFacts(doc, tickets); }
-    else if (lab) { if (own.length || lab.ask || lab.waitingSlot) lines = researchFacts(lab, tickets); }
+    else if (lab) { if (own.length || lab.ask || lab.waitingSlot || lookingUp(lab)) lines = researchFacts(lab, tickets); }
     else if (r.attention?.failed || trouble?.type === 'module') lines = moduleFacts(await workOf(folder, r.id));
     // an outline that did not get written is on nobody's ledger but trouble-desk's
     if (!lines.length && trouble) lines = ['停下的原因：' + cut([trouble.head, trouble.note].filter(Boolean).join('。'), 600)];
-    lines = [...own, ...lines, ...troubleFacts(trouble)];
+    const reach = ask && lab && lines.length ? cut(await Promise.resolve(reachOf(lab)).catch(() => ''), 400) : '';   // right after what it waits for
+    lines = [...own, ...lines.slice(0, 1), ...(reach ? [reach] : []), ...lines.slice(1), ...troubleFacts(trouble)];
     if (!lines.length) return null;
     return { floor: floor?.name || '', does: doc ? 'document' : lab ? 'research' : 'build', lines };
   }
@@ -116,18 +148,29 @@ function make({ requests, floorOf, live, held = () => false, documentOf, researc
       + '接下来怎么办你自己判断，能不劳用户动手就不劳他；真要他动手的（装东西、登录、给资料），直接说要做什么。\n'
       + blocks.join('\n') + '\n你能用的动作：' + [...does].map(k => DOES[k]).join('。') + '。';
   }
+  // for the person's own eyes: the same lines under each request's card
+  const forPerson = line => line.replace(/（账上原话）/, '').replace(/^在等用户决定：/, '等你决定：').replace(/，只有用户能定/, '，要你来定');
+  async function told(folder) {
+    const out = new Map();
+    for (const r of await requests(folder)) {
+      if (live(folder, r.id)) continue;
+      const got = await facts(folder, r, { ask: false }).catch(() => null);
+      if (got) out.set(r.id, clean(got.lines.map(forPerson).join('\n')));
+    }
+    return out;
+  }
   // with no AI to tell it: the reason as it is kept, one line for each
   async function plain(folder, { floor = null } = {}) {
     const out = [];
     for (const r of await requests(folder)) {
       if ((floor && floorOf(folder, r.id)?.id !== floor) || live(folder, r.id)) continue;
       const got = await facts(folder, r).catch(() => null);
-      if (got) out.push('「' + cut(r.text, 18) + '」' + cut(got.lines[0].replace(/（账上原话）/, ''), 300));
+      if (got) out.push('「' + cut(r.text, 18) + '」' + cut(forPerson(got.lines[0]), 600));
       if (out.length === 3) break;
     }
     return clean(out.join('\n'));
   }
-  return { text, plain };
+  return { text, plain, told };
 }
 // whole lines only: half a sentence reads as if it were the reason
 function cutLines(block, n) {
@@ -137,4 +180,4 @@ function cutLines(block, n) {
   return lines.length > 1 ? lines.join('\n') : '';
 }
 
-module.exports = { make, hidePaths, documentFacts, researchFacts, moduleFacts };
+module.exports = { make, hidePaths, documentFacts, researchFacts, gateFacts, moduleFacts };
