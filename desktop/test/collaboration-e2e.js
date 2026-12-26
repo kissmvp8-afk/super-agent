@@ -8,6 +8,7 @@ const { reviewSwarm } = require('../src/review-swarm');
 const { compose } = require('../src/paper-review-panel');
 const { collaboration } = require('../src/collaboration');
 const { homeCards } = require('../src/pending-cards');
+const { ModelChoices } = require('../src/model-choices');
 
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
@@ -19,6 +20,7 @@ async function main() {
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
     await page.setContent('<html lang="zh-CN"><body>' + html.match(/<svg class="ico-sprite"[\s\S]*?<\/svg>/)[0] + html.match(/<section id="board-full"[\s\S]*?<\/section>/)[0] + '</body></html>');
     for (const name of ['style', 'tokens', 'board', 'step-flow', 'board-float', 'swarm-figures', 'icons']) await page.addStyleTag({ path: path.join(root, name + '.css') });
+    await page.addScriptTag({ path: path.join(root, '../tool-words.js') });
     await page.addScriptTag({ path: path.join(root, 'collab-stream.js') });
     await page.addScriptTag({ path: path.join(root, 'swarm-figures.js') });
     await page.addScriptTag({ path: path.join(root, 'collaboration.js') });
@@ -32,11 +34,11 @@ async function main() {
       const host = document.querySelector('#board-collaboration');
       host.hidden = false;
       window.acted = [];
-      const others = [['codex', 'gpt-6.2-sol', 27, 32, 37, 15, 18, 21], ['claude', 'sonnet', 22, 32, 21, 17, 21, 50],
+      window.peers = [['codex', 'gpt-6.2-sol', 27, 32, 37, 15, 18, 21], ['claude', 'sonnet', 22, 32, 21, 17, 21, 50],
         ['antigravity', 'gemini-4-neon-high', 12, 14, 14, 9, 10, 14], ['deepseek', 'default', 7, 14, 9, 5, 9, 8]]
         .map(([provider, model, positive, votes, seconds, passed, checks, price]) =>
           ({ provider, model, positive, votes, ms: seconds * votes * 1000, checks, passed, runs: votes, cents: price * votes, kind: 'coder', sources: 3 }));
-      window.board = window.Collaboration.mount(host, { samples: async () => ({ mine: [], others, count: 3 }),
+      window.board = window.Collaboration.mount(host, {
         open: id => { window.opened = id; },
         cards: (floor, request) => (window.waiting || []).filter(c => c.request === request),
         onPick: async (card, i, reason) => { window.acted.push([card.id, i, reason ?? null]); if (window.refuse) throw new Error(window.refuse); window.waiting = window.waiting.filter(c => c !== card); window.board.refresh(); return 'done'; },
@@ -129,12 +131,7 @@ async function main() {
     assert.equal(await page.evaluate(() => window.opened), 'r0');
     await page.locator('.sw-picker').selectOption({ index: 1 });
     assert.match(await page.locator('.sw').innerText(), /缺少周末数据/);
-    await tab('模型体验');
-    await page.getByRole('button', { name: /同伴 ·/ }).click();
-    await page.getByRole('button', { name: '实验代码', exact: true }).click();
-    await page.locator('.sw-dot').first().click();
-    await capture('models');
-    assert.equal(await page.locator('.sw-dot').count(), 4);
+    assert.deepEqual(await page.locator('.sw-tabs .sw-button').allInnerTexts(), ['实时动态', '任务关系', '执行回放', '证据追溯'], 'the experience of every project is on 排行榜, not on one task');
     await tab('任务关系');
     assert.equal(await page.locator('.sw-node[role=button][data-state=working]').count(), 2);
     assert.equal(await page.locator('.sw-node[role=button][data-state=returned]').count(), 1);
@@ -144,7 +141,7 @@ async function main() {
     for (const [width, colorScheme] of [[1260, 'light'], [760, 'dark'], [390, 'light']]) {
       await page.setViewportSize({ width, height: 840 });
       await page.emulateMedia({ colorScheme });
-      for (const label of ['实时动态', '执行回放', '证据追溯', '模型体验', '任务关系']) {
+      for (const label of ['实时动态', '执行回放', '证据追溯', '任务关系']) {
         await tab(label);
         if (label === '实时动态') { await page.locator('.cs-pcard-toggle').first().click(); await capture('stream-' + width); }
         assert.ok(await page.locator('.co-detail').evaluate(n => n.scrollWidth <= n.clientWidth + 1), label + width);
@@ -181,6 +178,32 @@ async function main() {
     assert.ok(await page.locator('.cs-pending-empty').isVisible());
     await page.evaluate(() => window.board.update('other', [], [], false));
     assert.doesNotMatch(await page.locator('.co-view').innerText(), /城市公交/);
+
+    // 模型体验 across projects is a page of 排行榜 now (研究实测): the same figure, on that page's own colours
+    await page.evaluate(html => { document.querySelector('#board-full').hidden = true; document.body.insertAdjacentHTML('beforeend', html); }, html.match(/<section id="rank-sheet"[\s\S]*?<\/section>/)[0]);
+    await page.addStyleTag({ path: path.join(root, 'leaderboard.css') });
+    await page.addScriptTag({ path: path.join(root, 'leaderboard.js') });
+    const boards = new ModelChoices(path.join(__dirname, 'no-such-file.json')).leaderboard();
+    await page.evaluate(b => window.Leaderboard.open({ modelLeaderboard: async () => b, modelSamples: async () => ({ mine: [], others: window.peers, count: 3 }) }, null, { nameOf: id => ({ codex: 'Codex' })[id] }), boards);
+    const sheet = page.locator('#rank-sheet');
+    const pageTab = name => sheet.locator('.lb-pages').getByRole('tab', { name, exact: true });
+    assert.equal(await pageTab('派活排名').getAttribute('aria-selected'), 'true');
+    assert.ok(await sheet.locator('.lb-row').count() > 0);
+    await pageTab('研究实测').click();
+    assert.equal(await sheet.locator('.lb-list').isVisible(), false, 'the ranking is put away meanwhile');
+    await sheet.getByRole('button', { name: /同伴 ·/ }).click();
+    await sheet.getByRole('button', { name: '实验代码', exact: true }).click();
+    await sheet.locator('.sw-dot').first().click();
+    assert.equal(await sheet.locator('.sw-dot').count(), 4);
+    assert.match(await sheet.locator('.sw-info').innerText(), /3 份汇总 ｜ 22 \/ 32 次满意/);
+    for (const width of [1260, 760, 390]) {
+      await page.setViewportSize({ width, height: 840 });
+      assert.ok(await sheet.locator('.lb-panel').evaluate(n => n.scrollWidth <= n.clientWidth + 1), '研究实测 ' + width);
+      if (process.env.SUPER_AGENT_E2E_SHOTS) await page.screenshot({ path: path.join(process.env.SUPER_AGENT_E2E_SHOTS, 'field-' + width + '.png') });
+    }
+    await pageTab('派活排名').click();
+    assert.ok(await sheet.locator('.lb-list').isVisible());
+    assert.equal(await sheet.locator('.sw-dot').count(), 0);
     assert.deepEqual(errors, []);
     console.log('collaboration e2e: ok');
   } finally { await browser.close(); }

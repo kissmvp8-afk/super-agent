@@ -206,8 +206,13 @@ async function main() {
       assert.deepEqual(await page.locator('#isle-body .isle-row b').allTextContents(), ['记账小工具', '番茄钟']);
       assert.equal(await page.locator('#isle .isle-wait, #isle-body .isle-go').count(), 0, 'how many wait is on the round button only');
       await snap('0b-isle');
-      await page.click('#veil');
+      // 「等你 N」 at the end of a row opens that project's card at once; the rest of the row still opens its board (2026-12-26)
+      assert.equal(await page.locator('#isle-body .isle-row .isle-row-tail').count(), 0, 'a button of its own, not one inside another');
+      await page.locator('#isle-body .isle-row-tail', { hasText: '等你 1' }).click();
+      await page.locator('#decide:not([hidden]) .dcard.is-focus').waitFor();
       await page.locator('#isle-sheet').waitFor({ state: 'hidden' });
+      await page.click('#veil', { position: { x: 12, y: 12 } });
+      await page.locator('#decide').waitFor({ state: 'hidden' });
       await snap('0a-isle-bar');
 
       // 所有项目进度: pictures whose numbers are the computer's (the same districtReport as the 小区总管 on the computer)
@@ -381,6 +386,13 @@ async function main() {
       // 研究层: above its steps the number and its curve; a tap brings the page up, a finger on the curve reads each round
       app.lab = true;
       await page.click('#tab-chat');
+      if (await page.locator('#isle:not([hidden])').count()) {   // the row itself (not its 等你) opens that project's board
+        await page.click('#isle');
+        await page.locator('#isle-body .isle-row').first().click();
+        await page.locator('#board-view:not([hidden])').waitFor();
+        await page.locator('#isle-sheet').waitFor({ state: 'hidden' });
+        await page.click('#tab-chat');
+      }
       await page.click('#tab-board');
       await page.waitForTimeout(600);
       await page.locator('#board-host .tw-room').first().click({ force: true });

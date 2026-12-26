@@ -5,7 +5,7 @@
 // instead of being redrawn; only a new view or a new task plays the entrance. The 任务关系 figure stays the same
 // elements all along (map's update): a branch coming back is seen to come back.
 (() => {
-  const labels = { stream: '实时动态', map: '任务关系', replay: '执行回放', claims: '证据追溯', models: '模型体验' };
+  const labels = { stream: '实时动态', map: '任务关系', replay: '执行回放', claims: '证据追溯' };
   const words = { done: '完成', returned: '已交回', working: '执行中', doing: '执行中', failed: '未交回', stuck: '受阻',
     wait: '等你处理', todo: '待开始', queued: '排队', cancelled: '已取消', unknown: '未回报', waiting: '待汇总', pending: '等回单' };
   const palette = { returned: 'green', done: 'green', failed: 'red', stuck: 'red', cancelled: 'red', wait: 'gold', working: 'blue', doing: 'blue' };
@@ -14,7 +14,7 @@
     map: 'M3 9h6v6H3z M15 3h6v6h-6z M15 15h6v6h-6z M9 12h3V6h3 M12 12v6h3',
     replay: 'M4 6v5h5 M4 11a8.4 8.4 0 1 1 1.5 6 M12 8v5l3 2',
     claims: 'M5 3h10l4 4v5M5 3v18h7 M9 8h4 M9 12h2 M20 17a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M19 20l3 3',
-    models: 'M3 3v18h18 M10 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M21 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M17 15a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+    field: 'M3 3v18h18 M10 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M21 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M17 15a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
     worker: 'M3 7h18v13H3z M12 3v4 M8 12v2 M16 12v2 M10 17h4',
     merge: 'M3 5h4c6 0 4 7 10 7h4 M3 19h4c6 0 4-7 10-7 M17 8l4 4-4 4',
     doc: 'M5 3h10l4 4v14H5z M14 3v5h5 M9 12h6 M9 16h5',
@@ -461,13 +461,10 @@
     if (!rows.length) return info(p, '没有可回放的调用', '开始任务后会保留最近 60 天的执行记录。较早版本没有记录的时间不会补猜。');
     if (item.data.historyUnavailable) p.append(html('p', 'sw-note', '本机回放文件不可用，当前记录可能无法保存。'));
     const events = [];
-    const tool = { agent: '派生帮手', task: '委派任务', websearch: '联网检索', web_search: '联网检索', search: '检索',
-      webfetch: '读取网页', fetch: '读取网页', edit: '编辑', multiedit: '批量编辑', write: '写入', read: '读取', grep: '检索内容',
-      glob: '查找文件', shell: '运行命令', bash: '运行命令', exec: '执行', todowrite: '更新计划' };
     rows.forEach((r, i) => {
       events.push({ i, at: r.queued, label: '派发' });
       if (r.start != null) events.push({ i, at: r.start, label: '开始' });
-      for (const a of r.actions) events.push({ i, at: a.at, label: (tool[a.name] || '使用工具') + (a.count > 1 ? ' × ' + a.count : '') });
+      for (const a of r.actions) events.push({ i, at: a.at, label: window.ToolWords.wordOf(a.name) + (a.count > 1 ? ' × ' + a.count : '') });
       if (r.end != null) events.push({ i, at: r.end, label: words[r.status] });
     });
     events.sort((a, b) => a.at - b.at);
@@ -751,7 +748,7 @@
     const controls = html('div', 'sw-bar');
     p.append(controls);
     const report = state.report;
-    state.showReport = () => { if (p.isConnected && state.tab === 'models') redraw(true); };
+    state.showReport = () => { if (p.isConnected) redraw(true); };
     async function action(op) {
       if (state.loading) return;
       state.loading = true;
@@ -972,7 +969,23 @@
     p.append(share);
   }
 
-  function create({ who, open, samples, onPick, onDrop, notify }) {
+  // 研究实测（2026-12-26 从「蜂群协作」移到顶栏「排行榜」）：跨项目的模型体验不属于哪一条任务，所以单独挂。每次挂上都重新读一遍。
+  function field(host, { who, samples }) {
+    const state = { pills: {} }, body = html('div', 'sw-body');
+    host.replaceChildren(body);
+    function draw(enter = false) {
+      const active = body.contains(document.activeElement) && document.activeElement.getAttribute('aria-label');
+      body.replaceChildren();
+      body.classList.toggle('sw-enter', enter && !calm());
+      models(body, state, draw, who, samples);
+      for (const wrap of body.querySelectorAll('.sw-scroll')) if (wrap.scrollWidth > wrap.clientWidth + 2) wrap.after(html('p', 'sw-note', '左右滑动查看全图'));
+      if (enter) play(body, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 400 });
+      if (active) [...body.querySelectorAll('[aria-label]')].find(n => n.getAttribute('aria-label') === active)?.focus({ preventScroll: true });
+    }
+    draw();
+  }
+
+  function create({ who, open, onPick, onDrop, notify }) {
     let state = {};
     function stop() {
       clearInterval(state.timer);
@@ -1013,7 +1026,6 @@
       };
       const tabs = segmented(Object.entries(labels).map(([id, label]) => [id, label, id]), state.tab, id => {
         state.tab = id;
-        if (id === 'models') state.report = null;
         draw(true);
       }, state.pills, 'tab', 'sw-tabs');
       const body = html('div', 'sw-body');
@@ -1029,7 +1041,6 @@
         state.figure = state.tab === 'stream' ? stream(body, item) : state.tab === 'map' ? map(body, item, state, who) : null;
         if (state.tab === 'replay') replay(body, item, state, who);
         if (state.tab === 'claims') claims(body, item, state, draw, open, floors);
-        if (state.tab === 'models') models(body, state, draw, who, samples);
         for (const wrap of body.querySelectorAll('.sw-scroll')) {
           if (wrap.scrollWidth > wrap.clientWidth + 2) {
             wrap.after(html('p', 'sw-note', '左右滑动查看全图'));
@@ -1041,7 +1052,7 @@
       }
       draw();
     }
-    return { show, stop, refresh: () => { state.report = null; } };
+    return { show, stop };
   }
-  window.SwarmFigures = { create };
+  window.SwarmFigures = { create, field };
 })();

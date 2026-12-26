@@ -3979,7 +3979,7 @@ function registerActions() {
     experts: building.experts, names: providerNames,
     projectMemory: preview => {
       const project = projectInfo();
-      if (!preview) return project ? projectStore.memoryView(project.folder) : null;
+      if (!preview) return project ? { ...projectStore.memoryView(project.folder), gotchas: memory.listGotchas(project.folder).map(g => ({ text: g.text, at: g.at })) } : null;
       if (!project || projectStore.memoryRevision(project.folder) !== preview.revision)
         throw new Error('项目或记忆已变动，请刷新后重试。');
       return projectStore.recallMemory(project.folder, preview.query);

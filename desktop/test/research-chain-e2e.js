@@ -264,9 +264,9 @@ async function main() {
     await page.locator('.rs-ask .tag', { hasText: '实验路线图' }).waitFor();
     await page.locator('.rs-ask .material-supply textarea').fill('加一台训练机');
     await page.locator('.rs-ask .material-supply button', { hasText: '发送' }).click();
-    await page.locator('.rs-machine-form input[name=name]').fill('这台电脑');
-    await page.locator('.rs-machine-form select[name=kind]').selectOption('local');
-    await page.locator('.rs-machine-form button[type=submit]').click();
+    await page.locator('.machine-form input[name=name]').fill('这台电脑');
+    await page.locator('.machine-form select[name=kind]').selectOption('local');
+    await page.locator('.machine-form button[type=submit]').click();
     await page.locator('.rs-machine.on', { hasText: '这台电脑' }).waitFor();
     await page.locator('.rs-ask button.primary', { hasText: '开跑' }).click();
     enter('④ 三种子、两种方法与进程丢失后重跑');

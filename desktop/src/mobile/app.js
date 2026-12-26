@@ -178,8 +178,8 @@
   }
   // From the home screen (an iPhone's 「添加到主屏幕」) the page has storage of its own, so the token Safari got is not here, and the
   // camera cannot open a link into it: the person types the short code shown under the QR code instead (2026-12-23).
-  const PAIR_WORDS = '在电脑上的 Super Agent 里点「用手机连接」，再用手机相机扫一下出现的二维码。';
-  const HOME_WORDS = '从主屏幕打开时扫码进不来。在电脑上的 Super Agent 里点「用手机连接」，把二维码下面的配对码输进来。';
+  const PAIR_WORDS = '在电脑上的 Super Agent 里打开「设置 → 手机」，再用手机相机扫一下那里的二维码。';
+  const HOME_WORDS = '从主屏幕打开时扫码进不来。在电脑上的 Super Agent 里打开「设置 → 手机」，把二维码下面的配对码输进来。';
   function showPair() {
     show('pair');
     $('pair-words').textContent = standalone() ? HOME_WORDS : PAIR_WORDS;
@@ -1277,14 +1277,20 @@
       const total = p.total || 0, done = p.done || 0, item = items.find(i => i.project === p.name);
       const working = (p.brief?.floors || []).flatMap(f => (f.rooms || []).filter(r => r.running || r.retrying || r.fetching).map(r => ({ f, r })));
       const tone = p.waiting ? 'ask' : total && done >= total ? 'done' : '';
-      const row = button('isle-row' + (p.waiting ? ' k-ask' : working.length ? ' k-work' : ''), '', () => { closeIsle(); openBoardAt(p.id); });
+      const line = el('div', 'isle-line'), row = button('isle-row' + (p.waiting ? ' k-ask' : working.length ? ' k-work' : ''), '', () => { closeIsle(); openBoardAt(p.id); });
       const words = el('span', 'isle-row-words');
       words.append(el('b', '', p.name), el('small', '', working[0] ? (working[0].f.name + ' · ' + (working[0].r.words || '在做')) : total ? '做完 ' + done + ' / ' + total : '还没开始'));
       row.append(IsleFigure.ring(total ? done / total : 0, total ? String(done) : '', tone), words);
       const fig = item ? IsleFigure.draw(item.live, 'wide') : null;
       if (fig) { const box = el('span', 'isle-row-fig'); box.append(fig); row.append(box); }
-      if (p.waiting) row.append(el('span', 'isle-row-tail', '等你 ' + p.waiting));
-      rows.push(row);
+      line.append(row);
+      if (p.waiting) {   // 「等你 N」直接翻到这个项目的决定卡；没有能在手机上翻的卡（只能回电脑办的）还是进白板
+        const card = (district.cards || []).find(c => c.project === p.id);
+        const tail = button('isle-row-tail', '等你 ' + p.waiting, () => { closeIsle(); if (card) openDecide(card.id); else openBoardAt(p.id); });
+        tail.setAttribute('aria-label', p.name + '：' + p.waiting + ' 件事等你，' + (card ? '翻到决定卡' : '打开白板'));
+        line.append(tail);
+      }
+      rows.push(line);
     }
     if (!rows.length) rows.push(el('p', 'decide-none', '还没有项目。'));
     body.replaceChildren(...rows);

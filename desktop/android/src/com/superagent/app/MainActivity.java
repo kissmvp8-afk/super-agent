@@ -30,7 +30,7 @@ import java.util.Arrays;
  *
  * The first time (and whenever the computer forgets this phone) it shows its own page, setup.html, served from the app's assets
  * under https://appassets.androidplatform.net so the camera may be used there: scan the QR code the computer shows under
- * 「用手机连接」, or paste the address. After that it opens the computer's phone page (desktop/src/mobile/) straight away; the page
+ * 「设置 → 手机」, or paste the address. After that it opens the computer's phone page (desktop/src/mobile/) straight away; the page
  * keeps its own token and its last progress, exactly as in a phone browser.
  *
  * One QR code, every address: the computer's page tells the app each address the computer can be reached at (remember()), the

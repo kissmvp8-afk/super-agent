@@ -318,13 +318,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .habit-card .error:empty { display: none; }
 .team-rule-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .rule-chip { font-size: var(--fs-xs); padding: 3px 10px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--ok) 10%, var(--panel)); color: var(--ink-soft); }
-.starter-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.starter-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 12px; font: inherit; font-size: var(--fs-s); font-weight: 600;
-  text-align: left; color: var(--text); background: var(--panel); border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: var(--r-s);
-  cursor: pointer; transition: transform var(--motion-fast) var(--ease-flow), border-color var(--motion-fast) var(--ease-flow); max-width: 230px; }
-.starter-chip:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--accent); }
-.starter-chip.mine { border-style: solid; color: var(--ok); cursor: default; }
-.starter-what { font-weight: 400; font-size: var(--fs-xs); color: var(--muted); }
 .ai-made { font-size: var(--fs-2xs); padding: 1px 7px; margin-left: 4px; border-radius: var(--r-pill); color: var(--wait); background: color-mix(in srgb, var(--wait) 12%, var(--panel)); }
 .card.grown { display: flex; flex-direction: column; gap: 8px; }
 .grown-role { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
@@ -650,7 +643,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .ref-thumb img { width: 36px; height: 36px; object-fit: cover; border-radius: var(--r-xs); cursor: zoom-in; }
 .ref-thumb .ref-name { font-size: var(--fs-xs); color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ref-thumb .memory-x { margin-left: 2px; }
-.gotcha-chip { background: color-mix(in srgb, var(--todo-bg) 70%, var(--panel)); border-color: color-mix(in srgb, var(--todo-line) 45%, var(--line)); }
 
 .preview-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; padding: 10px 12px;
   border: 1px dashed color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: var(--r-m);
@@ -1029,13 +1021,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .composer .error { display: block; padding: 2px 8px 4px; font-size: var(--fs-xs); }
 .composer-aux { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 0; padding: 0 10px 6px; }
 .composer-aux:not(:has(> :not([hidden]))) { display: none; }
-.composer-aux .memory-line { flex: 1; min-width: 0; padding: 0; opacity: .85; }
-/* (15th CartPole run) at 1280 a 避坑 chip was 259px wide and its sentence broke into four lines: with 避坑 the line takes the whole
-   width of the box (the rings stay on top), and each 避坑 takes a whole row of it */
-.composer-aux:has(.gotcha-chip) { flex-wrap: wrap; }
-.composer-aux .memory-line:has(.gotcha-chip) { flex-basis: 100%; order: 2; }
-.memory-line .gotcha-chip { flex: 1 1 100%; min-width: 0; }
-.memory-line .gotcha-chip > span:first-child { flex: 1; min-width: 0; }
 .composer-aux .quota-rings { margin-left: auto; flex: none; }
 
 /* Project sections in the left panel (2026-12-01): small quiet headings, as in a Mac sidebar; a click folds the section */

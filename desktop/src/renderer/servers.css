@@ -1,4 +1,4 @@
-/* 控制室 → 服务器（servers.js，2026-12-22）：一台一张卡，机柜小图、后台任务、可以用它的项目。颜色、圆角、动效都取 tokens.css。 */
+/* 控制室 → 服务器（servers.js，2026-12-22），和研究页共用的「加一台机器」（machine-form.js）：一台一张卡，机柜小图、后台任务、可以用它的项目。颜色、圆角、动效都取 tokens.css。 */
 .servers-body { display: flex; flex-direction: column; gap: 12px; }
 .sv-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); }
 .sv-head { display: flex; align-items: center; gap: 14px; }
@@ -38,13 +38,22 @@
 .sv-form { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--line)); border-radius: var(--r-m); background: var(--panel); }
 .sv-form p { margin: 0; }
 .sv-row, .sv-money { display: flex; flex-wrap: wrap; gap: 12px; }
-.cr .sv-form label.sv-field { flex: 1 1 180px; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 5px; }
-.cr .sv-form label.sv-field.short { flex: 0 1 84px; }
+:is(.cr, .rs) .sv-form label.sv-field { flex: 1 1 180px; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 5px; }
+:is(.cr, .rs) .machine-form > label.sv-field { flex: none; }   /* a column here: its basis would be a height */
+:is(.cr, .rs) .sv-form label.sv-field.short { flex: 0 1 84px; }
+.sv-form p.muted { font-size: var(--fs-xs); }
 .sv-field > span { font-size: var(--fs-xs); color: var(--muted); }
-.sv-field input { width: 100%; box-sizing: border-box; }
+.sv-field :is(input, select) { width: 100%; box-sizing: border-box; }
+.sv-form :is(.sv-field, .sv-row, .sv-paid, .sv-fold, p, .mf-hosts)[hidden], .mf-later[hidden] { display: none; }
+.sv-form label.sv-paid { display: flex; align-items: center; justify-content: space-between; gap: 14px; font-size: var(--fs-s); }
 .sv-fold { display: grid; grid-template-rows: 0fr; opacity: 0; margin-top: -12px; }
 .sv-fold > * { overflow: hidden; min-height: 0; }
 .sv-fold.open { grid-template-rows: 1fr; opacity: 1; margin-top: 0; }
+.mf-hosts:empty { display: none; }
+.mf-more > :not(summary) { margin-top: 12px; }
+.mf-more > .sv-fold:not(.open) { margin-top: 0; }
+.mf-later { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+:is(.cr, .rs) .mf-later label.sv-field.short { flex: 0 1 150px; }
 .sv-go { display: flex; align-items: center; gap: 14px; }
 .sv-say:empty { display: none; }
 .sv-say { font-size: var(--fs-s); color: var(--ink-soft); } .sv-say.bad { color: var(--danger); }

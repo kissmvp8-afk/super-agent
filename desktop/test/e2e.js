@@ -362,11 +362,15 @@ read answer
     await emptyTeam.getByText('团队会自动分工。你也可以给某个岗位加上自己的要求。').waitFor();
     // The team is a small pixel office: from the start a planning room, a room for writing and one for checking.
     assert.deepEqual(await emptyTeam.locator('.office-room').evaluateAll(rs => rs.map(r => r.dataset.step)), ['plan', 'write', 'review']);
+    // (2026-12-26) common roles are picked in 设置 → 团队 only: the card leads there, also before any AI is connected
     await emptyTeam.getByRole('button', { name: '挑几个常用的' }).click();
-    await emptyTeam.locator('.starter-chip', { hasText: '界面设计师' }).waitFor();
-    assert.equal(await emptyTeam.locator('.starter-chip').count(), 6);
+    await page.locator('#starter-roles .public-role', { hasText: '界面设计师' }).waitFor();
+    assert.equal(await page.locator('#starter-roles .public-role').count(), 6);
+    assert.equal(await emptyTeam.locator('.starter-chip').count(), 0);
     await shot('2a-starters.png');
-    await emptyTeam.getByRole('button', { name: '收起' }).click();
+    await page.locator('#starter-roles').getByRole('button', { name: '收起' }).click();
+    await page.locator('#settings-close').click();
+    await page.locator('#settings').waitFor({ state: 'hidden' });
 
     // 4. ① Which AI services the user has: Claude, Codex, Antigravity and DeepSeek.
     await fromSide(page.locator('#settings-button'));
@@ -424,8 +428,8 @@ read answer
     await page.locator('#budget-form button').click();
     await page.waitForFunction(() => !document.querySelector('#budget-total').textContent.includes('已到上限'));
     await shot('3-helpers.png');
-    await page.locator('.settings-advanced > summary').click();
-    await page.locator('#roles-step summary').click();
+    assert.equal(await page.locator('.settings-advanced #roles-step').count(), 0, '规划由谁做 is with 团队');
+    await page.locator('#custom-roles-step #roles-step summary').click();
     await page.locator('#role-list').scrollIntoViewIfNeeded();
     await shot('3b-jobs.png');
     await page.locator('#settings-close').click();
@@ -1086,7 +1090,7 @@ read answer
     await page.locator('.message .text', { hasText: later }).waitFor();
     // what the user likes is remembered for the next project, on the 记忆 page only (no second list under the box)
     await page.waitForFunction(async () => { const said = JSON.stringify(await window.superAgent.memoryPage()); return said.includes('蓝色系') && said.includes('手机上也要好用'); });
-    assert.equal(await page.locator('#memory-line .memory-chip', { hasText: '蓝色系' }).count(), 0);
+    assert.equal(await page.locator('#memory-line, .composer-aux .memory-chip').count(), 0);
     await shot('9d-memory.png');
     // The left panel only finds the way: 首页, each project in one line (a dot for how it stands), the app's own things at its foot.
     if (width >= 1000) {
@@ -1099,7 +1103,7 @@ read answer
     assert.equal(await projectRow.locator('.project-open').getAttribute('aria-current'), 'page');
     await page.locator('#side-left .side-foot').getByRole('button', { name: '设置' }).waitFor();
     assert.equal(await page.locator('#side-left #helpers-button').count(), 0, 'AI 助手 is inside 设置 now');
-    assert.equal(await page.locator('#side-left #phone-button').count(), 0, '用手机连接 sits in 设置 now');
+    assert.equal(await page.locator('#side-left #phone-button').count(), 0, '手机 sits in 设置 now');
     if (width < 1000) await page.keyboard.press('Escape');
     // What was made, from its request in the conversation: the project folder and the work copy.
     const finishedItem = page.locator('.message', { hasText: words });
@@ -1387,7 +1391,7 @@ read answer
     await page.waitForSelector('#memory-page', { state: 'hidden' });
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
-    assert.equal(await page.locator('.gotcha-chip').count(), 0);
+    assert.equal((await page.evaluate(() => window.superAgent.state())).gotchas.length, 0);
     // The one input box is also the project coordinator: a setting said in a sentence is applied (and shown with × to undo),
     // a question about progress is answered in the coordinator's conversation, and nothing new is written down for either.
     const requestsBefore = (await page.evaluate(() => window.superAgent.listRequests())).length;

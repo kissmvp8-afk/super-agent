@@ -540,11 +540,9 @@ body { background: var(--bg); letter-spacing: .1px; }
 .professional-report p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .professional-diff pre { overflow: auto; max-height: 50vh; white-space: pre; }
 .reuse.lesson { color: var(--accent); }
-/* 派活：你改过的那几类任务按你的选择加权 (model-choices.js) */
-.dispatch-choices { margin: 6px 0 0; padding-left: 18px; font-size: var(--fs-s); color: var(--muted); }
-.dispatch-choices li { margin: 2px 0; animation: choice-in var(--motion-base) var(--ease-out) both; }
-@keyframes choice-in { from { opacity: 0; transform: translateY(3px); } }
-@media (prefers-reduced-motion: reduce) { .dispatch-choices li { animation: none; } }
+/* 派活谁做、你改过哪些：只在 Memory 和排行榜里看，这里一行路标 */
+.dispatch-links { margin: 6px 0 0; font-size: var(--fs-s); line-height: 1.7; }
+.dispatch-links .link { font-size: inherit; margin-right: 10px; }
 
 #direct-start, #direct-api {
   background: var(--panel); color: var(--ink); border: 1px solid var(--line);

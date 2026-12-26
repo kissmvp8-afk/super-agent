@@ -230,7 +230,6 @@
       <!-- (2026-12-02) the assistant speaks first: one or two things you could say now, from what the project is waiting for -->
       <div id="say-ideas" class="say-ideas" hidden aria-label="可以这样说"></div>
       <div class="composer-aux">
-        <div id="memory-line" class="memory-line" hidden aria-label="本项目避坑"></div>
         <div id="quota-rings" class="quota-rings" aria-label="各家 AI 的剩余额度" hidden></div>
       </div>
       <form id="composer" class="composer">
@@ -341,7 +340,7 @@
     <section id="research-page" class="research-page" hidden aria-label="研究层"></section>
     <section id="memory-page" class="mem" aria-label="Memory" hidden></section>
     <section id="works-page" class="wk" aria-label="作品" hidden></section>
-    <!-- 控制室 (2026-12-22, 「四个抽屉合成一间控制室」): AI 助手, 派活和花钱, 授权记录, 用手机连接 and the rest of 设置 on one page
+    <!-- 控制室 (2026-12-22, 「四个抽屉合成一间控制室」): AI 班底, 花销, 点头, 手机 and the rest of 设置 on one page
          over the main area; it grows out of the 设置 button (control-room.js/.css). ⌘, opens it, as on a Mac. -->
     <section id="settings" class="cr" hidden aria-label="设置">
       <nav class="cr-nav" aria-label="设置的各部分">
@@ -357,7 +356,7 @@
       <button id="settings-close" class="icon-btn cr-close" type="button" aria-label="关上设置" title="关上（Esc）"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
       <div class="cr-body" tabindex="-1">
       <div class="cr-page">
-    <section id="helpers" class="cr-sec wide" aria-label="AI 助手">
+    <section id="helpers" class="cr-sec wide" aria-label="AI 班底">
       <div class="cr-head"><h3>AI 班底</h3><p id="choices-summary" class="summary" hidden><span id="choices-text"></span> <button id="choices-edit" class="link">修改</button></p></div>
       <details id="direct-api">
         <summary>API 直连 · 无需安装命令行工具</summary>
@@ -429,15 +428,15 @@
         <label class="dial-option"><input type="radio" name="dispatch-mode" value="quality">质量优先</label>
       </div>
       <p id="dispatch-words" class="muted"></p>
-      <!-- the user's own changes to who does each kind of task, weighed above the public table (model-choices.js) -->
-      <ul id="dispatch-choices" class="dispatch-choices" hidden></ul>
+      <!-- who does each kind of task, and the user's own changes to it, are kept on two pages; here is only the way there (2026-12-26) -->
+      <p id="dispatch-links" class="dispatch-links muted"></p>
       </div>
       <div id="weekly-bill" class="bill" role="status"></div>
       </div>
       </div>
     </section>
     <div class="cr-col">
-    <section id="phone" class="cr-sec" aria-label="用手机连接">
+    <section id="phone" class="cr-sec" aria-label="手机">
       <h3>手机<small>扫一下就连上</small></h3>
     <div class="phone-qr-box">
       <img id="phone-qr" class="phone-qr" alt="连接手机的二维码" hidden>
@@ -462,7 +461,7 @@
     </section>
     </div>
     <div class="cr-col">
-    <section id="permits" class="cr-sec" aria-label="授权记录">
+    <section id="permits" class="cr-sec" aria-label="点头">
       <h3>要不要你点头<small>随时能撤</small></h3>
       <span id="permits-error" class="error" role="alert"></span>
       <div id="permits-body" class="permits-body"></div>
@@ -511,6 +510,11 @@
       <div id="starter-roles" class="public-roles" hidden></div>
       <div id="public-roles" class="public-roles" hidden></div>
       <p id="custom-role-error" class="error" role="alert"></p>
+      <details id="roles-step" class="plan-defaults" hidden>
+        <summary>规划由谁做</summary>
+        <p class="muted">可指定负责人，也可让研究层参考你在白板上的评价。自动分配按路线图、实验代码、结果分析分别选人。指定的执行员和独立复核规则仍然有效。</p>
+        <ul id="role-list" class="role-list"></ul>
+      </details>
     </section>
     <section id="more-step" class="cr-sec wide" aria-label="其他">
       <h3>其他</h3>
@@ -546,11 +550,6 @@
         <button id="browser-button" class="link" type="button">打开</button></div>
       <details class="settings-advanced">
         <summary>高级（一般不用改）</summary>
-      <details id="roles-step" class="plan-defaults" hidden>
-        <summary>规划由谁做</summary>
-        <p class="muted">可指定负责人，也可让研究层参考你在白板上的评价。自动分配按路线图、实验代码、结果分析分别选人。指定的执行员和独立复核规则仍然有效。</p>
-        <ul id="role-list" class="role-list"></ul>
-      </details>
       <section id="professional-settings" hidden aria-label="专业模式设置">
         <label><input type="checkbox" id="professional-enabled"> 专业模式</label>
         <p class="muted">在这个项目里自己定架构和接口，查看每个模块的测试和代码改动。</p>
@@ -640,7 +639,7 @@
   <div id="palette" class="palette" hidden role="dialog" aria-modal="true" aria-label="快速跳转">
     <div class="palette-panel">
       <div class="palette-head">
-        <input id="palette-input" class="palette-input" type="search" placeholder="输入项目名、需求、模块或操作…" autocomplete="off" spellcheck="false">
+        <input id="palette-input" class="palette-input" type="search" placeholder="输入项目名、需求、页面或设置…" autocomplete="off" spellcheck="false">
         <button id="palette-close" class="icon-btn" type="button" aria-label="收起搜索"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
       <ul id="palette-list" class="palette-list" role="listbox"></ul>
@@ -660,6 +659,7 @@
   <script src="professional-view.js"></script>
   <script src="diagnostics.js"></script>
   <script src="mascots.js"></script>
+  <script src="../tool-words.js"></script>
   <script src="redraw.js"></script>
   <script src="settle.js"></script>
   <script src="friendly.js"></script>
@@ -693,6 +693,8 @@
   <script src="result-figures.js"></script>
   <script src="line-compare.js"></script>
   <script src="research-peers.js"></script>
+  <script src="material-supply.js"></script>
+  <script src="machine-form.js"></script>
   <script src="research.js"></script>
   <script src="answer-parts.js"></script>
   <script src="answer-blocks.js"></script>
