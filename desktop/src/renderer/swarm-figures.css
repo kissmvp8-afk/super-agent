@@ -1,8 +1,9 @@
 /* 蜂群协作: the task list, the task's detail and its four figures (swarm-figures.js, collaboration.js).
+   `.sw-ground` is a place outside the board that shows one of these figures (排行榜 → 研究实测): same tokens, that page's own colours.
    Style words: calm, exact, light, native. Every colour, radius and curve comes from the floating board's
    Apple tokens (board-float.css --wf-*) and the motion tokens (tokens.css); depth comes from soft shadows,
    not from outlines. Classes are `co-` (list and detail) and `sw-` (figures); step-flow.css owns `sf-`. */
-.wb-full .co-view, .wb-full .wb-modes {
+.wb-full .co-view, .wb-full .wb-modes, .sw-ground {
   --sw-font: var(--wf-font, var(--font-sans));
   --sw-label: var(--wf-label, var(--text)); --sw-2: var(--wf-2, var(--muted)); --sw-3: var(--wf-3, var(--line));
   --sw-fill: var(--wf-fill, var(--soft)); --sw-sep: var(--wf-sep, var(--line)); --sw-card: var(--wf-card, var(--panel)); --sw-bg: var(--wf-bg, var(--soft));
@@ -18,22 +19,22 @@
   --cs-lane-3: var(--sw-gold); --cs-lane-4: var(--sw-pink); --cs-lane-5: var(--wf-hand, #30b0c7);
 }
 @media (prefers-color-scheme: dark) {
-  .wb-full .co-view, .wb-full .wb-modes {
+  .wb-full .co-view, .wb-full .wb-modes, .sw-ground {
     --sw-pink: #ff375f;
     --sw-green-ink: var(--sw-green); --sw-blue-ink: #e6c98a; --sw-red-ink: #ff6961; --sw-gold-ink: #ffb340; --sw-purple-ink: #dcbb78; --sw-pink-ink: #ff6482;
     --sw-shadow: 0 0 0 .5px rgba(255, 255, 255, .07), 0 1px 2px rgba(0, 0, 0, .4), 0 8px 18px -8px rgba(0, 0, 0, .7);
     --sw-shadow-up: 0 0 0 .5px rgba(255, 255, 255, .12), 0 2px 4px rgba(0, 0, 0, .45), 0 18px 36px -12px rgba(0, 0, 0, .85);
     --cs-lane-5: var(--wf-hand, #a9cdb9);
   }
-  .wb-full .co-view { --sw-card-2: #2c2c2c; }
+  .wb-full .co-view, .sw-ground { --sw-card-2: #2c2c2c; }
 }
-.co-view .sw-green, .co-view .co-done, .co-view .co-returned { --tone: var(--sw-green); --ink: var(--sw-green-ink); }
-.co-view .sw-blue, .co-view .sw-blue-still, .co-view .co-doing, .co-view .co-working { --tone: var(--sw-blue); --ink: var(--sw-blue-ink); }
-.co-view .sw-red, .co-view .co-stuck, .co-view .co-failed { --tone: var(--sw-red); --ink: var(--sw-red-ink); }
-.co-view .sw-gold, .co-view .co-wait, .co-view .co-pending, .co-view .co-paused { --tone: var(--sw-gold); --ink: var(--sw-gold-ink); }
-.co-view .sw-purple { --tone: var(--sw-purple); --ink: var(--sw-purple-ink); }
-.co-view .sw-pink { --tone: var(--sw-pink); --ink: var(--sw-pink-ink); }
-.co-view .sw-gray, .co-view .co-todo { --tone: var(--sw-gray); --ink: var(--sw-2); }
+:is(.co-view, .sw-ground) .sw-green, .co-view .co-done, .co-view .co-returned { --tone: var(--sw-green); --ink: var(--sw-green-ink); }
+:is(.co-view, .sw-ground) .sw-blue, .co-view .sw-blue-still, .co-view .co-doing, .co-view .co-working { --tone: var(--sw-blue); --ink: var(--sw-blue-ink); }
+:is(.co-view, .sw-ground) .sw-red, .co-view .co-stuck, .co-view .co-failed { --tone: var(--sw-red); --ink: var(--sw-red-ink); }
+:is(.co-view, .sw-ground) .sw-gold, .co-view .co-wait, .co-view .co-pending, .co-view .co-paused { --tone: var(--sw-gold); --ink: var(--sw-gold-ink); }
+:is(.co-view, .sw-ground) .sw-purple { --tone: var(--sw-purple); --ink: var(--sw-purple-ink); }
+:is(.co-view, .sw-ground) .sw-pink { --tone: var(--sw-pink); --ink: var(--sw-pink-ink); }
+:is(.co-view, .sw-ground) .sw-gray, .co-view .co-todo { --tone: var(--sw-gray); --ink: var(--sw-2); }
 
 /* ---- the header switch: one white pill slides between the two views ---- */
 .wb-modes { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); flex: none; padding: 2px; border-radius: var(--sw-r-seg); background: var(--sw-fill); font-family: var(--sw-font); }
@@ -48,9 +49,9 @@
 /* ---- layout: list on the left, the task on the right ---- */
 .co-view { display: grid; grid-template: auto minmax(0, 1fr) / minmax(272px, 32%) minmax(0, 1fr); min-height: 0; flex: 1;
   color: var(--sw-label); font: 400 var(--fs-s)/1.55 var(--sw-font); overflow-wrap: anywhere; background: var(--sw-bg); }
-.co-view button { font: inherit; cursor: pointer; border: 0; background: transparent; color: inherit; -webkit-tap-highlight-color: transparent; }
-.co-view :focus-visible, .wb-modes :focus-visible { outline: 3px solid color-mix(in srgb, var(--sw-blue) 50%, transparent); outline-offset: 2px; }
-.co-view svg [tabindex]:focus, .co-view svg [tabindex]:focus-visible { outline: none; }
+:is(.co-view, .sw-ground) button { font: inherit; cursor: pointer; border: 0; background: transparent; color: inherit; -webkit-tap-highlight-color: transparent; }
+.co-view :focus-visible, .wb-modes :focus-visible, .sw-ground :focus-visible { outline: 3px solid color-mix(in srgb, var(--sw-blue) 50%, transparent); outline-offset: 2px; }
+:is(.co-view, .sw-ground) svg [tabindex]:is(:focus, :focus-visible) { outline: none; }
 
 .co-filters { grid-column: 1 / -1; position: relative; display: flex; gap: 2px; padding: 10px 16px; flex-wrap: wrap; }
 .co-pill { position: absolute; left: 0; top: 0; opacity: 0; border-radius: var(--r-pill); background: var(--sw-label); pointer-events: none; }
@@ -149,6 +150,7 @@
 .sw-bar .sw-seg .sw-button { flex: none; }
 .sw-space { flex: 1; }
 .sw .sw-link { color: var(--sw-blue-ink); font-size: var(--fs-s); font-weight: 500; padding: 4px 2px; border-radius: var(--r-s); }
+.sw.sw-ground .sw-link:not(.is-quiet) { color: var(--accent); }
 .sw .sw-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sw .sw-link.is-quiet { color: var(--sw-2); }
 .sw-share { margin-top: 4px; gap: 4px 16px; }

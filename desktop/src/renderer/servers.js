@@ -7,7 +7,6 @@ window.createServersPanel = function ({ body, api, el, button, plainError }) {
   let view = null, form = null, open = false, error = '';
   const checks = new Map();   // machine id -> 'busy' | { ok, words, needs }
   const SVG = 'http://www.w3.org/2000/svg';
-  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const since = at => { const m = Math.max(0, Math.round((Date.now() - at) / 60000)); return m < 60 ? m + ' 分钟' : m < 2880 ? Math.floor(m / 60) + ' 小时' : Math.floor(m / 1440) + ' 天'; };
 
   // the rack: a shelf for each slot; lit while something runs there
@@ -26,12 +25,7 @@ window.createServersPanel = function ({ body, api, el, button, plainError }) {
     return svg;
   }
 
-  function leave(node, then) {   // what is taken away folds up first
-    if (calm()) return then();
-    const a = node.animate([{ height: node.offsetHeight + 'px', opacity: 1 }, { height: 0, opacity: 0, paddingBlock: 0, marginBlock: 0 }], { duration: 240, easing: 'cubic-bezier(.3,0,.2,1)' });
-    node.style.overflow = 'hidden';
-    a.onfinish = then; a.oncancel = then;
-  }
+  const leave = window.MachineForm.away;   // what is taken away folds up first
   async function act(work, node = null) {
     error = '';
     try {
@@ -53,7 +47,7 @@ window.createServersPanel = function ({ body, api, el, button, plainError }) {
     const name = el('div', 'sv-name', m.name);
     if (m.paid) name.append(el('i', 'sv-tag', m.price ? '租 ¥' + m.price + '/时' : '租'));
     const gpus = Object.entries((m.gpus || []).reduce((all, g) => ({ ...all, [g]: (all[g] || 0) + 1 }), {})).map(([g, n]) => g.replace(/^NVIDIA (?:GeForce )?/, '') + (n > 1 ? ' ×' + n : ''));
-    info.append(name, el('div', 'sv-host', [...(m.host === m.name ? [] : [m.host + (m.port ? ':' + m.port : '')]), ...gpus].join(' · ')));
+    info.append(name, el('div', 'sv-host', [...(m.kind === 'local' ? ['就是这台电脑，研究层拿它训练'] : m.host === m.name ? [] : [m.host + (m.port ? ':' + m.port : '')]), ...gpus].join(' · ')));
     if (state && state !== 'busy') info.append(el('div', 'sv-state ' + (state.ok ? 'ok' : 'bad'), state.ok ? '连得上' : state.words));
     const tools = el('div', 'sv-tools');
     if (state?.needs === 'password') tools.append(button('输密码重新连', 'secondary small', () => ask({ host: m.host, port: m.port, again: true })));
@@ -88,81 +82,34 @@ window.createServersPanel = function ({ body, api, el, button, plainError }) {
     return box;
   }
 
-  // The form keeps what was typed while the rest is painted again.
+  // The form keeps what was typed while the rest is painted again. It is the one the research page uses too (machine-form.js).
   function ask(from = {}) {
     open = true;
-    form = makeForm(from);
+    form = window.MachineForm.create({ api, el, button, plainError, from, hosts: from.again ? null : view.hosts,
+      onCancel: old => leave(old, () => { open = false; form = null; paint(); }),
+      onDone: (got, old) => leave(old, async () => {
+        if (got.view) return done(got);
+        try { done({ ...got, view: await api.listServers() }); } catch (e) { error = plainError(e); open = false; form = null; paint(); }
+      }) });
     paint();
-    (from.host ? form.querySelector('[name="password"]') : form.querySelector('[name="host"]'))?.focus();
+    form.elements[from.host ? 'password' : 'host'].focus();
   }
-  function makeForm(from) {
-    const f = el('form', 'sv-form');
-    const field = (label, name, type, hint, cls = '') => {
-      const wrap = el('label', 'sv-field ' + cls), i = el('input');
-      Object.assign(i, { name, type, placeholder: hint, autocomplete: type === 'password' ? 'off' : 'on', spellcheck: false });
-      wrap.append(el('span', '', label), i);
-      return wrap;
-    };
-    const host = field('地址', 'host', 'text', 'root@123.45.6.7'), port = field('端口', 'port', 'text', '22', 'short'), password = field('密码', 'password', 'password', '有钥匙就空着');
-    const paid = el('label', 'sv-paid'), box = el('input'); box.type = 'checkbox'; box.name = 'paid'; box.setAttribute('role', 'switch');
-    paid.append(el('span', '', '租来的，按时间花钱'), box);
-    const money = el('div', 'sv-money');
-    money.append(field('每小时多少元', 'price', 'number', '2.5'), field('一次最多几小时', 'maxHours', 'number', '8'));
-    money.querySelectorAll('input').forEach(i => { i.min = 0; i.step = 'any'; });
-    const fold = el('div', 'sv-fold'); fold.append(money);
-    const unfold = () => { fold.classList.toggle('open', box.checked); money.inert = !box.checked; };
-    box.addEventListener('change', unfold); unfold();
-    const say = el('p', 'sv-say'); say.setAttribute('role', 'status');
-    const go = el('button', 'primary', from.again ? '重新连' : '连上'); go.type = 'submit';
-    const bar = el('div', 'sv-go'); bar.append(go, button('取消', 'link', () => { const old = form; leave(old, () => { open = false; form = null; paint(); }); }));
-    const first = el('div', 'sv-row'); first.append(host, port, password);
-    f.append(first, el('p', 'muted', '密码只用这一次：软件拿它装好自己的钥匙，以后不用再输，也不保存。'));
-    if (!from.again) f.append(paid, fold);
-    f.append(say, bar);
-    if (from.host) f.elements.host.value = from.host;
-    if (from.port) f.elements.port.value = from.port;
-    if (from.words) say.textContent = from.words;
-    if (from.again) { f.elements.host.readOnly = true; f.elements.port.readOnly = true; }
-    f.addEventListener('submit', async e => {
-      e.preventDefault();
-      const v = n => f.elements[n]?.value.trim() || null;
-      if (!v('host')) { f.elements.host.focus(); return; }
-      const secret = f.elements.password.value;
-      f.elements.password.value = '';
-      f.classList.add('is-busy'); go.disabled = true; go.textContent = '在连…'; say.textContent = ''; say.classList.remove('bad');
-      let got;
-      try { got = await api.addServer({ host: v('host'), port: v('port'), password: secret || null, paid: box.checked, price: v('price'), maxHours: v('maxHours') }); } catch (err) { got = { ok: false, words: plainError(err) }; }
-      f.classList.remove('is-busy'); go.disabled = false; go.textContent = from.again ? '重新连' : '连上';
-      if (!got.ok) { say.textContent = got.words; say.classList.add('bad'); if (got.needs === 'password') f.elements.password.focus(); return; }
-      leave(f, () => { done(got.view); });
-    });
-    return f;
-  }
-  function done(next) {
-    const before = new Set((view?.machines || []).map(m => m.id));
-    view = next; open = false; form = null; error = ''; checks.clear();
-    for (const m of view.machines) if (!before.has(m.id)) checks.set(m.id, { ok: true });
+  function done(got) {
+    view = got.view; open = false; form = null; error = ''; checks.clear();
+    const m = view.machines.find(x => x.id === got.id);
+    if (m && m.kind !== 'local' && got.ok) checks.set(m.id, { ok: true });
     paint();
-    for (const m of view.machines) if (!before.has(m.id)) body.querySelector('[data-id="' + CSS.escape(m.id) + '"]')?.classList.add('is-new');
+    if (m) body.querySelector('[data-id="' + CSS.escape(m.id) + '"]')?.classList.add('is-new');
   }
 
   function hostChips() {
-    if (!view.hosts.length) return null;
-    const list = el('div', 'sv-hosts');
-    list.append(el('small', '', '你电脑上连过的'));
-    for (const h of view.hosts) {
-      const chip = el('button', 'sv-chip add', h.host); chip.type = 'button';
-      if (h.address) chip.title = (h.user ? h.user + '@' : '') + h.address;
-      chip.addEventListener('click', async () => {
-        chip.disabled = true; chip.classList.add('is-busy'); error = '';
-        try {
-          const got = await api.addServer({ host: h.host });
-          if (got.ok) done(got.view); else if (got.needs === 'password') ask({ host: h.host, words: got.words }); else { error = got.words; paint(); }
-        } catch (e) { error = plainError(e); paint(); }
-      });
-      list.append(chip);
-    }
-    return list;
+    return window.MachineForm.chips({ el, hosts: view.hosts, onPick: async (h, chip) => {
+      chip.disabled = true; chip.classList.add('is-busy'); error = '';
+      try {
+        const got = await api.addServer({ host: h.host });
+        if (got.ok) done(got); else if (got.needs === 'password') ask({ host: h.host, words: got.words }); else { error = got.words; paint(); }
+      } catch (e) { error = plainError(e); paint(); }
+    } });
   }
 
   function paint() {
@@ -172,7 +119,7 @@ window.createServersPanel = function ({ body, api, el, button, plainError }) {
     if (error) { const e = el('p', 'error', error); e.setAttribute('role', 'alert'); parts.push(e); }
     if (open && form) parts.push(form);
     else {
-      const add = button('加一台服务器', 'secondary sv-add', () => ask());
+      const add = button('加一台机器', 'secondary sv-add', () => ask());
       parts.push(...[hostChips(), add].filter(Boolean));
     }
     const typing = form?.contains(document.activeElement) ? document.activeElement : null;

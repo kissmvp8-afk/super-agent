@@ -1,5 +1,5 @@
 'use strict';
-// 控制室（2026-12-22）：设置、AI 助手、授权记录、用手机连接四个抽屉合成的一页，盖在主区上，从左下角的「设置」按钮里长出来。
+// 控制室（2026-12-22）：设置、AI 助手、授权记录、手机四个旧抽屉合成的一页，盖在主区上，从左下角的「设置」按钮里长出来。
 // 这里只管这一页的开合、左边目录和滚动位置；各部分的内容仍由 app.js、permits-drawer.js、phone-drawer.js 画。
 //   ControlRoom.mount({ root, opener, over, onOpen, onClose }) → { open(part), close(), isOpen, go(part), whenSeen(part, run) }
 

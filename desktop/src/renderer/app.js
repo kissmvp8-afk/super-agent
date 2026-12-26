@@ -4,7 +4,8 @@
 (() => {
   const api = window.superAgent;
   // 模型排行榜（leaderboard.js）：顶栏按钮打开
-  document.getElementById('rank-open')?.addEventListener('click', e => window.Leaderboard?.open(api, e.currentTarget));
+  const openRanking = page => window.Leaderboard.open(api, document.getElementById('rank-open'), { page, nameOf: id => nameOf(id), onReset: () => { room.close(); window.MemoryPage.open('personal', '.mem-who'); } });
+  document.getElementById('rank-open')?.addEventListener('click', () => openRanking());
   const $ = id => document.getElementById(id);
   const ui = {
     home: $('home'), homeHero: $('home-hero'), homeNudge: $('home-nudge'), chat: $('chat'), pageTitle: $('page-title'), navHome: $('nav-home'),
@@ -39,7 +40,7 @@
     decisions: $('decisions'),
     permitsButton: $('permits-button'), permits: $('permits'), permitsError: $('permits-error'),
     permitsBody: $('permits-body'),
-    delivery: $('delivery'), memoryLine: $('memory-line'),
+    delivery: $('delivery'),
     composerRefs: $('composer-refs'), refPicker: $('ref-picker'), refAdd: $('ref-add'),
     outlineRefs: $('outline-refs'), outlineFast: $('outline-fast'),
     shotModal: $('shot-modal'), shotTitle: $('shot-title'), shotImg: $('shot-img'), shotClose: $('shot-close'),
@@ -323,7 +324,6 @@
     show($('direct-start'), !chosen().some(p => p.ready));
     renderAutopilot();
     renderHabits();
-    renderMemory();
     renderTeamCard();
     const home = atHome || !state.project;
     ui.pageTitle.textContent = home ? '首页' : state.project.name;
@@ -1424,7 +1424,7 @@
     if (page.isOpen()) { room.close(); for (const p of overPages) if (p.page !== page) p.page.close(); }
     renderMain();
   };
-  window.MemoryPage.mount({ api, root: $('memory-page'), opener: $('nav-memory'), onToggle: turned(window.MemoryPage) });
+  window.MemoryPage.mount({ api, root: $('memory-page'), opener: $('nav-memory'), onToggle: turned(window.MemoryPage), toast: showToast, openPermits: () => openPermits() });
   window.WorksPage.mount({ api, root: $('works-page'), opener: $('nav-works'), onToggle: turned(window.WorksPage), toast: showToast, plain: plainError, enterSends,
     goTo: (folder, request) => goTo(folder, request), github: () => { closePages(); openGithub(true); } });
   document.addEventListener('click', event => {
@@ -1437,7 +1437,6 @@
       if (!await api.memoryUndo(id)) return false;
       window.MemoryPage.refresh();
       state = await api.state();
-      renderMemory();
       return true;
     });
   });
@@ -1996,7 +1995,7 @@
       host.replaceChildren(el('p', 'co-meta', '正在读取任务分工…'));
     }
     if (!teamView) teamView = window.Collaboration.mount(host, {
-      nameOf, samples: api.modelSamples, open: id => { closeBoard(); void openById(id); },
+      nameOf, open: id => { closeBoard(); void openById(id); },
       cards: teamCards, onPick: pickTeamCard, notify: showToast,
       onDrop: async (request, lane) => { await api.dropLane(request, lane); await loadTeam(); },
       rate: async (request, key, vote) => {
@@ -2792,6 +2791,7 @@
     if (decision !== 'REVIEW' || !c.signoff) return true;
     return !c.proof.results.filter(r => r.decision === 'REVIEW').every(r => (c.signoff.clauses || []).includes(r.text));
   }
+  let docSupply = {};   // what is being written in the 补充资料 box of the open report: it stays when the page is drawn again
   async function renderDocument(action = 'view', input) {
     const id = documentOpen;
     if (!id) return;
@@ -3136,48 +3136,13 @@
       const canSupplyDoc = !memberReport && ((d.error && !['setup', 'queued', 'done'].includes(d.status))
         || (!d.paper && ['waiting', 'idle', 'done'].includes(d.status) && !d.waitingForTicket));
       if (canSupplyDoc) {
-        const files = [];
+        const draft = docSupply.id === id ? docSupply.draft : (docSupply = { id, draft: { note: '', files: [] } }).draft;
         const wrap = d.error ? el('section', 'card') : el('details', 'doc-revise');
         if (d.error) wrap.append(el('div', 'tag', '补充资料后重跑'));
-        else wrap.append(el('summary', '', '补充资料或提意见重做这一版'));
-        const bodyBox = el('div', 'material-supply');
-        const noteTa = el('textarea');
-        noteTa.rows = 2;
-        noteTa.maxLength = 2000;
-        noteTa.placeholder = '输入需要参考的出处链接、补充背景或修改要求……';
-        noteTa.setAttribute('aria-label', '给当前文档补充资料或要求');
-        const chipsRow = el('div', 'material-files');
-        const submitBtn = docAct(d.status === 'done' ? '带着新资料重做' : '带着补充继续这一步', 'secondary', 'supply', () => ({ note: noteTa.value, files: [...files] }));
-        submitBtn.disabled = true;
-        const syncDocSupply = () => { submitBtn.disabled = docBusy || (!noteTa.value.trim() && !files.length); };
-        const drawDocChips = () => {
-          chipsRow.replaceChildren(...files.map((rel, i) => {
-            const chip = el('span', 'material-chip', rel);
-            const del = button('', 'chip-x', () => { files.splice(i, 1); drawDocChips(); syncDocSupply(); });
-            del.append(ico('x', '×'));
-            del.setAttribute('aria-label', '移除 ' + rel);
-            chip.append(del);
-            return chip;
-          }));
-        };
-        noteTa.addEventListener('input', syncDocSupply);
-        const sActs = el('div', 'doc-actions');
-        if (api.importFloorMaterial) {
-          sActs.append(button('导入本地资料（PDF/文档/数据）', 'link', async () => {
-            try {
-              const res = await api.importFloorMaterial();
-              if (res?.note) showToast(res.note);
-              if (res && !res.canceled && res.relPath && !files.includes(res.relPath)) {
-                files.push(res.relPath);
-                drawDocChips();
-                syncDocSupply();
-              }
-            } catch (e) { showToast(plainError(e)); }
-          }));
-        }
-        sActs.append(submitBtn);
-        bodyBox.append(noteTa, chipsRow, sActs);
-        wrap.append(bodyBox);
+        else { wrap.append(el('summary', '', '补充资料或提意见重做这一版')); wrap.open = !window.MaterialSupply.empty(draft); }
+        const submit = docAct(d.status === 'done' ? '带着新资料重做' : '带着补充继续这一步', 'secondary', 'supply', () => { docSupply = {}; return { note: draft.note, files: [...draft.files] }; });
+        wrap.append(window.MaterialSupply.box({ api, el, button, draft, placeholder: '输入需要参考的出处链接、补充背景或修改要求……', label: '给当前文档补充资料或要求',
+          busy: () => docBusy, submit, onNote: showToast, onError: e => showToast(plainError(e)) }));
         shell.append(wrap);
       }
       const foot = el('div', 'doc-actions');
@@ -4115,8 +4080,8 @@
     ui.dialWords.textContent = DIAL_WORDS[mode];
     // 派活默认按公共评分表；你改过的那几类任务，按你的选择加权（model-choices.js）
     const choices = state.modelChoices || [];
-    show($('dispatch-choices'), choices.length > 0);
-    $('dispatch-choices').replaceChildren(...choices.slice(0, 6).map(c => el('li', '', c.words)));
+    $('dispatch-links').replaceChildren(choices.length ? '你改过 ' + choices.length + ' 类活派给谁。' : '哪类活派给谁，照公共评分来。',
+      link('排行榜 ›', () => { room.close(); openRanking(); }), ...(choices.length ? [link('Memory 里改回 ›', () => { room.close(); window.MemoryPage.open('personal', '.mem-who'); })] : []));
     const bill = state.bill;
     if (!bill || !bill.runs) {
       ui.bill.replaceChildren(el('div', 'bill-empty muted', '近 7 天还没有派过活。'));
@@ -4232,7 +4197,7 @@
   }
 
   function renderCustomRoles() {
-    show(ui.customStep, chosen().length > 0);
+    show(ui.customStep, chosen().length > 0 || drawerStarters);   // a role can be picked before any AI is connected
     const roles = state.customRoles;
     if (openRole && !roles.some(r => r.id === openRole)) openRole = null;
     ui.teamFlow.replaceChildren(...FLOW.filter(step => !STEP_HINTS[step] || roles.some(r => r.steps.includes(step))).map((step, i) => {
@@ -4352,7 +4317,7 @@
     show(ui.teamCard, Boolean(state.project));
     if (!state.project) { teamCardSig = ''; return; }
     const sig = JSON.stringify([
-      state.project.folder, teamFolded, startersOpen, state.planRole, state.critics, state.rules, state.teamGaps, state.research,
+      state.project.folder, teamFolded, state.planRole, state.critics, state.rules, state.teamGaps, state.research,
       selectedFloor, (floorsData.floors || []).map(f => [f.id, f.name, f.template, (f.rooms || []).map(r => r.team)]),
       state.planningNow, state.critiquingNow, state.working, state.roles,
       (offices.get('chat') || {}).picked || null,
@@ -4375,11 +4340,11 @@
     head.append(el('span', 'team-card-title', '你的团队'));
     if (!floors.length) head.append(el('span', 'note', customized ? '规划定下目标，执行按大纲做，复核逐项检查'
       : '团队会自动分工。你也可以给某个岗位加上自己的要求。'));
-    if (customized) head.append(link('管理', () => openHelpers().then(() => ui.customStep.scrollIntoView({ block: 'start', behavior: 'smooth' }))));
-    else head.append(link(startersOpen ? '收起' : '挑几个常用的', () => { startersOpen = !startersOpen; renderTeamCard(); }));
+    // roles are picked and kept in 设置 → 团队 only (2026-12-26): here is the way there
+    if (customized) head.append(link('管理', () => openTeam()));
+    else head.append(link('挑几个常用的', () => openTeam(true)));
     head.append(link('收拢', openFold));
     const parts = [head];
-    if (!customized && startersOpen) parts.push(starterChips());
     if (floors.length) {
       for (const f of floors) {
         const line = el('div', 'team-rule-line');
@@ -4565,24 +4530,7 @@
     return seen.node;
   }
 
-  // A few common roles to start from: one click adds one to the team (it is then the user's own to change).
-  let startersOpen = false;
-  function starterChips() {
-    const row = el('div', 'starter-chips');
-    for (const r of state.starters || []) {
-      const chip = el('button', 'starter-chip' + (r.mine ? ' mine' : ''), (r.mine ? '✓ ' : '＋ ') + r.name);
-      chip.type = 'button';
-      chip.dataset.role = r.id;
-      const jobs = r.steps.map(step => STEP_NAMES[step] + (roleAi(r, step) ? '（' + shortAi(roleAi(r, step)) + '）' : '')).join(' + ');
-      chip.title = jobs + '：' + r.summary;
-      chip.disabled = r.mine;
-      chip.append(el('span', 'starter-what', jobs + ' · ' + r.summary));
-      chip.addEventListener('click', () => addStarter(r));
-      row.append(chip);
-    }
-    return row;
-  }
-
+  // A common role picked in 设置 → 团队 joins the team (it is then the user's own to change).
   async function addStarter(r) {
     try {
       const result = await api.saveRole({ name: r.name, summary: r.summary, steps: r.steps, prompt: r.prompt, ai: null, parts: r.parts || null }, null);
@@ -5412,16 +5360,22 @@
     if (roomLoading) await roomLoading;
   }
   const openPermits = () => room.open('permits'), openPhone = () => room.open('phone');
+  const openPart = async id => { await openSettings(); room.go(id); };
+  async function openTeam(starters = false) {
+    if (starters || !chosen().length) { drawerStarters = true; renderCustomRoles(); }   // before any AI is connected 团队 has only the common roles to show
+    await openPart('custom-roles-step');
+  }
   ui.settingsButton.addEventListener('click', () => { closeOver(); if (room.isOpen) room.close(); else openSettings(); });
   ui.settingsClose.addEventListener('click', () => room.close());
 
-  // ---- 授权记录 & 用手机连接 (permits-drawer.js, phone-drawer.js) ---------------------------------------------------------------
+  // ---- 设置 → 点头、手机 (permits-drawer.js, phone-drawer.js) ---------------------------------------------------------------
   const { loadPermits } = window.createPermitsDrawer({
     ui, api, el, button, plainError,
     dayTime: ms => dayTime(ms),   // dayTime is defined further down: looked up when used, not here
     getRequest: id => requestsById.get(id),
-    refreshHeader, showToast,
+    refreshHeader, showToast, openMemory: () => { room.close(); window.MemoryPage.open('personal', '.mem-allow'); },
   });
+  api.onPermitsChanged(() => window.MemoryPage.refresh());   // the same rules on two pages: taken back on one, gone from the other
 
   const servers = window.createServersPanel({ body: document.getElementById('servers-body'), api, el, button, plainError });
 
@@ -5483,14 +5437,26 @@
         })),
       );
     }
+    // the pages first, by the names they have on screen; then each part of 设置. The names of the four old drawers (AI 助手, 授权记录,
+    // 用手机连接, 派活和花钱) are still found when typed.
+    const page = (label, keywords, run) => ({ cat: '页面', label, hint: '', keywords, run });
+    const part = (label, id, keywords, run = () => openPart(id)) => ({ cat: '设置', label, hint: '', keywords: 'settings 设置 ' + keywords, run });
     items.push(
+      page('作品', 'works artifacts 作品 成品 交付', () => window.WorksPage.open()),
+      page('Memory', 'memory 记忆 项目记忆 偏好 习惯 避坑 规矩', () => window.MemoryPage.open()),
+      page('模型排行榜', 'ranking leaderboard models 排行榜 模型 思考强度', () => openRanking()),
+      page('研究实测', 'samples 模型体验 排行榜 满意率 耗时 同伴', () => openRanking('field')),
+      { ...part('打开设置', null, 'preferences ⌘, 专业模式', () => openSettings()), hint: '⌘,' },
+      part('AI 班底', 'helpers', 'ai helpers providers AI 助手 登录 连接', () => openHelpers()),
+      part('花销', 'cost-step', 'budget dispatch spending 花钱 派活 预算 额度 账单'),
+      part('点头', 'permits', 'permits rules throttle 授权记录 要不要你点头 批准', () => openPermits()),
+      part('手机', 'phone', 'phone qr mobile 用手机连接 配对 二维码', () => openPhone()),
+      part('服务器', 'servers-step', 'server ssh machine gpu 训练机 机器'),
+      part('笔记', 'notes-step', 'notes papers 笔记和论文 文献'),
+      part('团队', 'custom-roles-step', 'team roles 角色 岗位 规划由谁做', () => openTeam()),
       { cat: '操作', label: leftShown() ? '收起项目栏' : '展开项目栏', hint: '⌘B', keywords: 'sidebar left projects', run: () => toggleLeft() },
-      { cat: '操作', label: '打开 AI 助手', hint: '', keywords: 'ai helpers providers roles', run: () => openHelpers() },
-      { cat: '操作', label: '打开设置', hint: '⌘,', keywords: 'settings preferences budget dispatch 设置 花钱 派活 预算 专业模式', run: () => openSettings() },
       { cat: '操作', label: '打开专家公寓', hint: '', keywords: 'expert office apartment 专家 公寓 规范', run: () => openExperts('all') },
       { cat: '操作', label: '浏览器小窗', hint: '', keywords: 'browser preview window 浏览器 小窗 网页', run: () => { closeOver(); window.superAgent.openBrowser(); } },
-      { cat: '操作', label: '打开授权记录', hint: '', keywords: 'permits rules throttle', run: () => openPermits() },
-      { cat: '操作', label: '用手机连接', hint: '', keywords: 'phone qr mobile', run: () => openPhone() },
       ...HANDS.map(h => ({ cat: '托管', label: '切到「' + h.name + '」', hint: h.id === handsOf().id ? '现在' : '',
         keywords: 'autopilot handsfree auto 省心 托管 免打扰 盯着 全交给 ' + h.name, run: () => setHands(h.id) })),
     );
@@ -6132,8 +6098,8 @@
         if (result.applied) {
           workLogBuffer = '';
           ui.workLog.textContent = '';
-          applyNote = result.auto ? '这次按你的习惯自动放行，没有再问你（可以在「授权记录」里撤销）。'
-            : result.learned ? '你已经连续 ' + PERMIT_LEARN_AFTER + ' 次同意「' + result.learned + '」，这个项目以后自动放行。不想这样可以在「授权记录」里撤销。' : '';
+          applyNote = result.auto ? '这次按你的习惯自动放行，没有再问你（可以在「设置 → 点头」里撤销）。'
+            : result.learned ? '你已经连续 ' + PERMIT_LEARN_AFTER + ' 次同意「' + result.learned + '」，这个项目以后自动放行。不想这样可以在「设置 → 点头」里撤销。' : '';
         }
       }));
     } else {
@@ -8163,35 +8129,6 @@
     return box;
   }
 
-  // 经验证的项目避坑账本: what this project learned the hard way; one click forgets one, or shares it. What the user likes is on the
-  // Memory page (memory-page.js) only.
-  function renderMemory() {
-    if (!ui.memoryLine) return;
-    const gotchas = state.gotchas || [];
-    show(ui.memoryLine, gotchas.length > 0);
-    ui.memoryLine.replaceChildren(...(gotchas.length ? [el('span', 'memory-title', '本项目避坑'), ...gotchas.slice(0, 4).map(g => {
-        const chip = el('span', 'memory-chip gotcha-chip');
-        const x = el('button', 'memory-x');
-        x.append(ico('x', '×'));
-        x.type = 'button';
-        x.title = '删掉这条避坑经验';
-        x.setAttribute('aria-label', '删掉「' + g.text + '」');
-        x.addEventListener('click', async () => {
-          try { state = await api.forgetGotcha(g.text); renderMemory(); } catch (error) { ui.error.textContent = plainError(error); }
-        });
-        chip.append(el('span', null, g.text), x);
-        const send = button('分享', 'link', async () => {
-          send.disabled = true;
-          showToast('正在去掉隐私、写好说明，好了会出一张卡请你点一下');
-          try { const r = await api.shareLesson(g.text); if (r.held) showToast('先没有分享：' + r.held); }
-          catch (e) { showToast(plainError(e)); }
-          send.disabled = false;
-        });
-        chip.append(send);
-        return chip;
-      }), el('span', 'note memory-note', '后续规划和开发会自动参考，点 × 随时忘掉')] : []));
-  }
-
   // ---- Files and photos: one bounded draft per project/floor conversation -------------------
   const updateProjectSend = () => { ui.send.disabled = projectFiles?.reading()
     || (!window.Room.parse(ui.input.value, floorsData.floors).text && !projectFiles?.items().length); };
@@ -9338,7 +9275,8 @@
         el('div', 'hub-suggest-actions'),
       );
       box.querySelectorAll('.hub-suggest-actions')[0].append(briefSave);
-      box.querySelectorAll('.hub-suggest-actions')[1].append(memSave, link('查找与管理记忆', () => window.MemoryPage.open('project')));
+      const pits = (state.gotchas || []).length;
+      box.querySelectorAll('.hub-suggest-actions')[1].append(memSave, link('查找与管理记忆' + (pits ? '（含避坑 ' + pits + ' 条）' : ''), () => window.MemoryPage.open('project')));
 
       if (mem.topics && mem.topics.length) {
         const topicsBox = el('div', 'hub-topics');

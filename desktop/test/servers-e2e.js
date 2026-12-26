@@ -111,6 +111,21 @@ run
     await page.waitForTimeout(600);
     await shoot(page, 'three');
 
+    // 就是这台电脑 is on the same list (the research floor trains there): the form then asks for nothing about SSH or money
+    await page.locator('.sv-add').click();
+    await page.locator('.sv-form [name="kind"]').selectOption('local');
+    assert.equal(await page.locator('.sv-form [name="host"]').isVisible(), false);
+    assert.equal(await page.locator('.sv-form [name="paid"]').isVisible(), false);
+    await shoot(page, 'add-local');
+    await page.locator('.sv-form button[type="submit"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('.sv-card').length === 4);
+    const here = page.locator('.sv-card', { hasText: '这台电脑' });
+    await shoot(page, 'four');
+    await here.locator('.sv-off').click();
+    await ask.waitFor(); await page.waitForTimeout(400);
+    await page.locator('#ask-dock .ask-btn.is-main').click();
+    await page.waitForFunction(() => document.querySelectorAll('.sv-card').length === 3);
+
     // stop the task, take the permission back
     await page.locator('.sv-job button').click();
     await page.locator('.sv-job').waitFor({ state: 'detached' });

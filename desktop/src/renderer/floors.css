@@ -79,7 +79,6 @@
 .rs-machines { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .rs-machine { display: grid; gap: 2px; text-align: left; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--bg); color: var(--text); cursor: pointer; font: inherit; font-size: var(--fs-s); }
 .rs-machine.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
-.rs-machine-form { display: grid; gap: 4px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: var(--r-s); }
 .rs-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .rs-check { font-size: var(--fs-s); margin-top: 6px; }
 .rs-auto { font-size: var(--fs-s); color: var(--ink-soft); }

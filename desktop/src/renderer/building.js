@@ -18,28 +18,7 @@
   const ROOMS = { meeting: { x: PAD, y: PAD, w: W - 2 * PAD, h: ROOM_H }, lobby: { x: PAD, y: LOW_Y, w: HALF, h: LOW_H }, experts: { x: PAD + HALF + GAP, y: LOW_Y, w: HALF, h: LOW_H } };
 
   // ---- drawing bits ----------------------------------------------------------------------------------------------------------
-  const SHIRTS = ['#c0674a', '#4f7a5a', 'var(--art-blue, #3f7fd0)', 'var(--art-violet, #8a64c0)', '#c49a4a', '#3d9a7a', '#b5583a', 'var(--art-blue-2, #6d87a6)'];
-  const HAIR = ['#3b2f26', '#6b4a2f', '#1f1d1a', '#8a6a4a', '#4a453f'];
-  function hash(text) { let h = 7; for (const c of String(text)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h; }
-  function person(name) {   // the same seated person the team office draws for an expert role, coloured from the name
-    const h = hash(name), fill = { H: HAIR[(h >>> 4) % HAIR.length], S: '#f1c9a5', E: '#1f1d1a', C: SHIRTS[h % SHIRTS.length] };
-    const rows = ['....HHHH....', '...HHHHHH...', '...HSSSSH...', '...SSSSSS...', '...SESSES...', '...SSSSSS...', '....SSSS....',
-      '..CCCCCCCC..', '.CCCCCCCCCC.', '.CCCCCCCCCC.', '.SCCCCCCCCS.', '.SCCCCCCCCS.', '..CCCCCCCC..', '..CCCCCCCC..'];
-    const paths = {};
-    rows.forEach((row, y) => [...row].forEach((c, x) => { if (fill[c]) (paths[c] = paths[c] || []).push('M' + x + ' ' + y + 'h1v1h-1z'); }));
-    const pic = document.createElementNS(SVG, 'svg');
-    pic.setAttribute('viewBox', '0 0 12 14');
-    pic.setAttribute('class', 'bd-person');
-    pic.setAttribute('shape-rendering', 'crispEdges');
-    pic.setAttribute('aria-hidden', 'true');
-    for (const [c, d] of Object.entries(paths)) {
-      const p = document.createElementNS(SVG, 'path');
-      p.setAttribute('d', d.join(''));
-      p.setAttribute('fill', fill[c]);
-      pic.append(p);
-    }
-    return pic;
-  }
+  const person = name => window.Mascots.person(name, 'bd-person');   // the same seated person the team office draws for an expert role (mascots.js)
   const PAL = { g: '#4f9a62', G: '#86c48f', V: '#c8775a', v: '#9d553c', F: '#f2c14e', P: '#e58aa6', p: '#c9617f',
     B: 'var(--art-water, #8fc3e8)', b: 'var(--art-water-2, #d4ecfa)', W: '#f1ede6', w: '#d3cbbf', k: '#6b645b', K: '#4a453f', r: '#d9604a', u: 'var(--art-blue, #4a86c8)',
     o: '#a77f5b', O: '#7d5d40', R: '#c0674a', Y: '#e0b44c', N: '#4f7a5a', L: 'var(--art-blue-2, #6d87a6)', S: '#b9a184', s: '#9a8266',

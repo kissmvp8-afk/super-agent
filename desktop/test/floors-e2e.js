@@ -323,9 +323,9 @@ async function main() {
     // (2026-12-02) said in the roadmap's box, not a button
     await page.locator('.rs-ask .material-supply textarea').fill('加一台训练机');
     await page.locator('.rs-ask .material-supply button', { hasText: '发送' }).click();
-    await page.locator('.rs-machine-form input[name=name]').fill('这台电脑');
-    await page.locator('.rs-machine-form select[name=kind]').selectOption('local');
-    await page.locator('.rs-machine-form button[type=submit]').click();
+    await page.locator('.machine-form input[name=name]').fill('这台电脑');
+    await page.locator('.machine-form select[name=kind]').selectOption('local');
+    await page.locator('.machine-form button[type=submit]').click();
     await page.locator('.rs-machine.on', { hasText: '这台电脑' }).waitFor();
     assert.equal(await start.innerText(), '开跑', 'the reason goes once a machine is picked');
     await page.locator('.rr-stop[data-stop=loop]').click();

@@ -1020,7 +1020,7 @@ class PhoneLink {
     const hash = match ? sha(match[1]) : null;
     const same = h => crypto.timingSafeEqual(Buffer.from(h), Buffer.from(hash));
     const phone = hash && this.phones.find(p => same(p.hash) || (p.alt || []).some(same));
-    if (!phone) throw new PhoneLinkError(401, '这台手机还没连上电脑，请在电脑上点「用手机连接」再扫一次');
+    if (!phone) throw new PhoneLinkError(401, '这台手机还没连上电脑，请在电脑上打开「设置 → 手机」再扫一次');
     phone.lastSeen = this.now();
     return phone;
   }
@@ -1168,14 +1168,14 @@ class PhoneLink {
   _pair(body) {
     const code = typeof body.code === 'string' ? body.code : '';
     const fresh = this.pairCode && this.now() < this.pairCode.expires;
-    if (this.failures >= 20) throw new PhoneLinkError(429, '试得太多了，请在电脑上重新点「用手机连接」');
+    if (this.failures >= 20) throw new PhoneLinkError(429, '试得太多了，请在电脑上重新打开「设置 → 手机」');
     const typed = normalShort(code);   // the short code typed in, or the long one from the QR code
     const right = fresh && code && (typed ? sha(typed) === this.pairCode.short : sha(code) === this.pairCode.hash);
     if (!right) {
       this.failures += 1;
       throw new PhoneLinkError(403, typed
-        ? '配对码不对，或者已经过期、用过了。请看电脑上「用手机连接」里现在显示的配对码'
-        : '这个二维码已经用过或过期了，请在电脑上重新点「用手机连接」');
+        ? '配对码不对，或者已经过期、用过了。请看电脑上「设置 → 手机」里现在显示的配对码'
+        : '这个二维码已经用过或过期了，请在电脑上重新打开「设置 → 手机」');
     }
     this.pairCode = null;   // one use
     this.failures = 0;
@@ -1200,13 +1200,13 @@ class PhoneLink {
 
   _resume(body) {
     const code = typeof body.code === 'string' ? body.code : '';
-    if (this.failures >= 20) throw new PhoneLinkError(429, '试得太多了，请在电脑上重新点「用手机连接」');
+    if (this.failures >= 20) throw new PhoneLinkError(429, '试得太多了，请在电脑上重新打开「设置 → 手机」');
     const key = code ? sha(code) : '', h = this.handoffs.get(key);
     const phone = h && this.now() < h.expires && this.phones.find(p => p.id === h.phone);
     this.handoffs.delete(key);
     if (!phone) {
       this.failures += 1;
-      throw new PhoneLinkError(403, '换网址没成功，请在电脑上点「用手机连接」再扫一次');
+      throw new PhoneLinkError(403, '换网址没成功，请在电脑上打开「设置 → 手机」再扫一次');
     }
     const secret = token(32);
     phone.alt = [...(phone.alt || []), sha(secret)].slice(-MAX_ALT);

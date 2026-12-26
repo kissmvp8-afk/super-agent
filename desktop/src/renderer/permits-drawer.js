@@ -3,7 +3,7 @@
 
 window.createPermitsDrawer = function ({
   ui, api, el, button, dayTime, plainError,
-  getRequest, refreshHeader, showToast,
+  getRequest, refreshHeader, showToast, openMemory = null,
 }) {
   const DECISION_WORDS = { approved: '同意', denied: '拒绝', auto: '自动放行', revoked: '撤销' };
   let permitsView = null;
@@ -52,6 +52,11 @@ window.createPermitsDrawer = function ({
         offSwitch('不再自动放行「' + r.words + '」', () => api.revokeRule(r.id)), ' low');
       if (r.folder) row.querySelector('.what').append(button('所有项目都这样', 'link', () => permitAct(() => api.widenRule(r.id))));
       parts.push(row);
+    }
+    if (v.rules.length && openMemory) {
+      const same = el('p', 'permit-same', '上面学会不再问的 ' + v.rules.length + ' 件，也列在 Memory 的「不用再问你」，在哪边撤都一样。');
+      same.append(button('去 Memory ›', 'link', openMemory));
+      parts.push(same);
     }
     for (const l of v.learnable.filter(l => l.streaks && !v.rules.some(r => r.category === l.category))) {
       const pips = el('span', 'permit-pips');

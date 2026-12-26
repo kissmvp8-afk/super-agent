@@ -5,7 +5,8 @@
 //   你常说的       一笔是一次的「正」字；已经定成规矩的是酒红，还在数的是淡金
 //   派活你爱用谁   原来是谁 → 你换成了谁，横条是你的选择在排名里占的份
 //   你拍过的板     一次一颗菱形，实心是答应，空心是没答应；点开看是哪件事
-//   不用再问你     连续同意三次后自动放行的事
+//   不用再问你     连续同意三次后自动放行的事；和设置里的「点头」是同一份，哪边撤都一样
+//   本项目避坑     （项目记忆里）这个项目做错又改对后学到的，规划和开发自动参考；2026-12-26 从聊天输入框上方搬来
 // 数据和忘掉都在 src/memory-page.js（主进程），这里只管画。
 (function () {
   const COLOURS = [[/蓝/, '#2f6db5'], [/绿/, '#3f8f6c'], [/红/, '#b8404a'], [/紫/, '#7d5fb0'], [/橙|橘/, '#d8803a'], [/粉/, '#d9799a'], [/黄|金/, '#c99a2e'],
@@ -14,7 +15,7 @@
   // 「正」的五笔，按笔顺
   const STROKES = ['M4 4H28', 'M16 4V28', 'M16 15H26', 'M8 14V28', 'M2 28H30'];
   const EFFORT = { low: '低', medium: '中', high: '高', xhigh: '最高' };
-  let api = null, root = null, opener = null, onToggle = () => {}, data = null, scene = '', picked = '', closing = 0;
+  let api = null, root = null, opener = null, onToggle = () => {}, toast = () => {}, openPermits = null, data = null, scene = '', picked = '', closing = 0;
 
   const make = (tag, cls, ...kids) => {
     const n = document.createElement(tag);
@@ -177,7 +178,8 @@
   }
   function allows() {
     if (!data.allows.length) return null;
-    return section('不用再问你', '连续同意 3 次后学到的', 'mem-allow', make('ul', 'mem-rows', ...data.allows.map(a => {
+    return section('不用再问你', '连续同意 3 次后学到的', 'mem-allow', make('p', 'mem-empty mem-same', '和设置里的「点头」是同一份，在哪边撤都一样。',
+      openPermits ? action('去「点头」看全部 ›', openPermits, 'link') : null), make('ul', 'mem-rows', ...data.allows.map(a => {
       const li = make('li', '', make('span', 'mem-words', a.words), make('small', '', a.project + (a.uses ? ' · 替你点过 ' + a.uses + ' 次' : '')));
       li.append(forgetButton(li, { type: 'allow', id: a.id }, '以后还是先问我'));
       return li;
@@ -208,7 +210,7 @@
       if (busy) return;
       busy = true;
       try {
-        const next = await api.saveProjectMemory({ action: kind, id: row?.id, text, revision: project.revision });
+        const next = { ...await api.saveProjectMemory({ action: kind, id: row?.id, text, revision: project.revision }), gotchas: project.gotchas };
         if (!panel.isConnected) return;
         data.project = project = next;
         if (kind !== 'forget') { filter = 'all'; search.value = ''; }
@@ -244,10 +246,44 @@
     });
     tryTask.title = '按当前任务预览开发助手会读到的项目记忆，不调用模型';
     const refresh = action('刷新', () => load().catch(fail));
+    const pits = make('section', 'mem-pits');
     const add = action('＋ 记一条', () => edit(null), 'mem-primary');
     const bar = make('div', 'mem-tools', search, tryTask, add);
     search.addEventListener('input', () => { limit = 6; render(); });
-    panel.append(summary, make('div', 'mem-main', bar, status, list));
+    panel.append(summary, make('div', 'mem-main', bar, status, list, pits));
+
+    // 避坑: learned by itself after something went wrong and was put right; it can only be shared or forgotten, not written by hand
+    let allPits = false;
+    function drawPits(q) {
+      const all = project.gotchas || [], found = all.filter(g => g.text.toLowerCase().includes(q));
+      pits.hidden = Boolean(preview) || filter !== 'all' || !found.length;
+      if (pits.hidden) { pits.replaceChildren(); return; }
+      const rows = found.slice(0, allPits || q ? found.length : 4).map(g => {
+        const line = make('li', 'mem-entry mem-pit'), ops = make('div', 'mem-ops');
+        const share = action('分享', async () => {
+          share.disabled = true;
+          toast('正在去掉隐私、写好说明，好了会出一张卡请你点一下');
+          try { const r = await api.shareLesson(g.text); if (r.held) toast('先没有分享：' + r.held); } catch (error) { fail(error); }
+          share.disabled = false;
+        });
+        const drop = action('忘掉', () => ops.replaceChildren(make('small', '', '以后规划和开发不再参考这条。'), action('取消', () => drawPits(q)), action('确认忘掉', async () => {
+          try {
+            await api.forgetGotcha(g.text);
+            project.gotchas = project.gotchas.filter(x => x.text !== g.text);
+            data.project = project;
+            drawPits(q);
+            status.textContent = '已忘掉这条避坑。';
+          } catch (error) { fail(error); }
+        }, 'mem-danger')));
+        drop.setAttribute('aria-label', '忘掉「' + g.text + '」');
+        ops.append(make('small', '', g.at ? day(g.at) : ''), share, drop);
+        line.append(make('p', '', g.text), ops);
+        return line;
+      });
+      const left = found.length - rows.length;
+      pits.replaceChildren(make('h3', '', '本项目避坑', make('small', '', '做错又改对后记下的，规划和开发自动参考')), make('ul', 'mem-list', ...rows,
+        left ? make('li', '', action('再看 ' + left + ' 条', () => { allPits = true; drawPits(q); })) : null));
+    }
 
     function render(showPreview = false) {
       generation++;
@@ -273,6 +309,7 @@
       const q = search.value.trim().toLowerCase();
       const found = preview || rows.filter(r => (filter === 'all' || category(r) === filter) && r.text.toLowerCase().includes(q))
         .sort((a, b) => b.pinned - a.pinned);
+      drawPits(q);
       status.textContent = preview ? '开发助手将读到以下 ' + found.length + ' 条项目记忆。本次预览未调用模型。'
         : q ? '找到 ' + found.length + ' 条记忆' : '';
       list.replaceChildren();
@@ -307,7 +344,7 @@
     const personal = root.querySelector('.mem-grid'), slot = root.querySelector('.mem-project-slot');
     const tabs = root.querySelector('.mem-scope');
     if (!data.project) scope = 'personal';
-    if (!scope) scope = data.project.entries.length ? 'project' : 'personal';
+    if (!scope) scope = data.project.entries.length || data.project.gotchas?.length ? 'project' : 'personal';
     tabs.replaceChildren();
     if (data.project) {
       for (const [key, label] of [['project', '项目记忆'], ['personal', '偏好与习惯']]) {
@@ -341,8 +378,12 @@
     // A background preference announcement must not clear a draft or search.
     if (!keepEditor || scope !== 'project') paintScope();
   }
-  async function open(initial = '') {
-    if (isOpen()) return;
+  // initial: 'project' | 'personal'; at: the part to bring into view, e.g. '.mem-who' (from 排行榜「重置个人偏好」)
+  async function open(initial = '', at = '') {
+    if (isOpen()) {
+      if (initial && data) { scope = initial; paintScope(); show(at); }
+      return;
+    }
     scope = initial;
     for (const node of root.querySelectorAll('.mem-project-slot, .mem-scope, .mem-grid')) node.replaceChildren();
     clearTimeout(closing);
@@ -358,6 +399,15 @@
     try { await load(); } catch { note('Memory 还没准备好，稍后再打开看看。'); return; }
     [...root.querySelectorAll('.mem-part')].forEach((p, i) => window.Motion.animate(p, [{ opacity: 0, translate: '0 14px' }, { opacity: 1, translate: '0 0' }],
       { duration: 'slow', easing: 'out', delay: window.Motion.ms('stagger') * (i + 1), fill: 'backwards' }));
+    show(at);
+  }
+  function show(at) {
+    const part = at && root.querySelector(at);
+    if (!part) return;
+    part.scrollIntoView({ block: 'center', behavior: window.Motion.calm() ? 'instant' : 'smooth' });
+    part.classList.remove('is-called');
+    void part.offsetWidth;
+    part.classList.add('is-called');
   }
   function close() {
     if (!isOpen()) return;
@@ -370,7 +420,7 @@
   const refresh = () => { if (isOpen()) load(true).catch(() => {}); };
 
   function mount(options) {
-    ({ api, root, opener, onToggle } = options);
+    ({ api, root, opener, onToggle, toast = toast, openPermits = null } = options);
     root.replaceChildren(make('div', 'mem-inner', make('header', 'mem-head', make('h2', '', 'Memory'), make('small', '', '保存在这台电脑上'),
       Object.assign(make('span', 'mem-note'), { role: 'status' })), make('div', 'mem-tabs mem-scope'), make('div', 'mem-project-slot'), make('div', 'mem-grid')));
     opener.addEventListener('click', () => (isOpen() ? close() : open()));

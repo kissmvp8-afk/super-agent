@@ -67,61 +67,19 @@
       return line;
     }
 
+    // 加一台训练机: the same form as 设置 → 服务器 (machine-form.js). One form for as long as it is open: the page is drawn again
+    // whenever the research moves on, and what is typed must stay.
+    let adding = null;
     function machineForm() {
-      const f = el('form', 'rs-machine-form');
-      const row = (label, input) => { const l = el('label', 'rs-field'); l.append(el('span', '', label), input); return l; };
-      const input = (name, placeholder, value = '') => { const i = el('input'); i.name = name; i.placeholder = placeholder; i.value = value; return i; };
-      const kind = el('select'); kind.name = 'kind';
-      for (const [k, t] of [['ssh', '用 SSH 连的电脑（自己的 Windows 显卡、租的云服务器，Tailscale 机器名也行）'], ['local', '就是这台电脑']]) { const o = el('option', '', t); o.value = k; kind.append(o); }
-      const os = el('select'); os.name = 'os';
-      for (const [k, t] of [['windows', 'Windows'], ['unix', 'Linux / macOS']]) { const o = el('option', '', t); o.value = k; os.append(o); }
-      const paid = el('input'); paid.type = 'checkbox'; paid.name = 'paid';
-      const paidRow = el('label', 'rs-check'); paidRow.append(paid, document.createTextNode(' 这台是租的，要花钱（每轮开跑前都先问你）'));
-      const price = input('price', '每小时多少钱（元）'), cap = input('maxHours', '一轮最多跑几小时', '8');
-      const money = el('div', 'rs-row'); money.append(row('价格', price), row('上限', cap)); money.hidden = true;
-      const early = el('input'); early.type = 'checkbox'; early.name = 'autoEarlyStop';
-      const earlyRow = el('label', 'rs-check');
-      earlyRow.append(early, document.createTextNode(' 训练明显跑崩了（出现 NaN、显存爆掉、成绩连续一分钟崩盘）就自动停下，省算力和钱'));
-      paid.addEventListener('change', () => { money.hidden = !paid.checked; if (paid.checked) early.checked = true; });
-      // A university / company cluster: jobs wait in a queue (Slurm) instead of starting at once.
-      const slurm = el('input'); slurm.type = 'checkbox'; slurm.name = 'slurm';
-      const slurmRow = el('label', 'rs-check');
-      slurmRow.append(slurm, document.createTextNode(' 这是学校或单位的计算集群，任务要排队提交（Slurm，登录后能用 sbatch 命令的那种）'));
-      const slurmPart = el('div'); slurmPart.hidden = true;
-      const slurmRowA = el('div', 'rs-row'), slurmRowB = el('div', 'rs-row');
-      slurmRowA.append(row('分区（不知道可空着）', input('slurmPartition', '比如 gpu')), row('显卡', input('slurmGpus', '比如 1 或 a100:1')));
-      slurmRowB.append(row('最长运行时间', input('slurmTime', '比如 12:00:00 或 1-00:00')), row('计费账户（不知道可空着）', input('slurmAccount', '比如 lab-zhang')));
-      slurmPart.append(slurmRowA, slurmRowB, el('p', 'note', '这些在集群的使用说明里都有，问管理员也行。排队时软件显示「排队中」，排上了才开始算时间。'));
-      slurm.addEventListener('change', () => { slurmPart.hidden = !slurm.checked; if (slurm.checked) os.value = 'unix'; });
-      const sshPart = el('div');
-      sshPart.append(row('地址', input('host', '用户名@机器名，比如 me@gpu-pc')), row('系统', os), row('训练项目在那台电脑上的文件夹', input('folder', '比如 C:/Users/me/tita')), slurmRow, slurmPart);
-      const localPart = el('div'); localPart.hidden = true;
-      localPart.append(row('训练文件夹（空着就在软件的工作副本里跑）', input('localFolder', '完整路径，可不填')));
-      const sshNote = el('p', 'note', '软件用你电脑上已经配好的 SSH 钥匙连。要输密码的服务器请到「设置 → 服务器」加，输一次就行。网页版终端（WebShell）不能自动操作，不支持。');
-      // 就是这台电脑: nothing is rented and there is no SSH key, so neither question is asked (2026-12-11 实测).
-      kind.addEventListener('change', () => {
-        const ssh = kind.value === 'ssh';
-        sshPart.hidden = !ssh; localPart.hidden = ssh; paidRow.hidden = !ssh; sshNote.hidden = !ssh;
-        if (!ssh) { paid.checked = false; money.hidden = true; }
-      });
-      f.append(row('名字', input('name', '比如 家里的 Windows 显卡')), row('怎么连', kind), sshPart, localPart, paidRow, money, earlyRow, sshNote);
-      const save = el('button', 'secondary small', '保存训练机'); save.type = 'submit';
-      const cancel = button('取消', 'link', () => { addingMachine = false; render(); });
-      const bar = el('div', 'rs-actions'); bar.append(save, cancel);
-      f.append(bar);
-      f.addEventListener('submit', async e => {
-        e.preventDefault();
-        const g = n => f.elements[n].value;
-        try {
-          const m = await api.saveMachine({ name: g('name'), kind: kind.value, host: g('host'), os: os.value, folder: kind.value === 'ssh' ? g('folder') : g('localFolder'),
-            paid: paid.checked, price: g('price'), maxHours: g('maxHours'), autoEarlyStop: early.checked,
-            ...(kind.value === 'ssh' && slurm.checked ? { platform: 'slurm', slurm: { partition: g('slurmPartition'), gpus: g('slurmGpus'), time: g('slurmTime'), account: g('slurmAccount') } } : {}) });
-          draft.machine = m.id; addingMachine = false; error = '';
-          v = await api.researchView(request);
-        } catch (err) { error = plainError(err); }
-        render();
-      });
-      return f;
+      adding ||= window.MachineForm.create({ api, el, button, plainError, open: true,
+        hosts: api.listServers ? api.listServers().then(view => view.hosts) : null,
+        onCancel: () => { addingMachine = false; render(); },
+        onDone: async got => {
+          draft.machine = got.id; addingMachine = false; error = '';
+          try { v = await api.researchView(request); } catch (e) { error = plainError(e); }
+          render();
+        } });
+      return adding;
     }
 
     function protocolInput(plugin, values) {
@@ -143,57 +101,14 @@
     }
     let designForm = {}, supplyDraft = { note: '', files: [] };
     function supplyBox({ placeholder, submitLabel, submitCls = 'secondary small', compact = false, onSend }) {
-      const box = el('div', 'material-supply');
-      const ta = el('textarea');
-      ta.rows = compact ? 1 : 2;
-      ta.maxLength = 2000;
-      ta.value = supplyDraft.note;
-      ta.placeholder = placeholder;
-      ta.setAttribute('aria-label', '补充资料或说明');
-      const filesRow = el('div', 'material-files');
-      const go = button(submitLabel, submitCls + ' material-send', async () => {
-        const note = supplyDraft.note.trim();
-        const files = [...supplyDraft.files];
+      const send = button(submitLabel, submitCls, async () => {
+        const note = supplyDraft.note.trim(), files = [...supplyDraft.files];
         if (!note && !files.length) return;
         const sent = await onSend({ note, files });
         if (sent !== false) supplyDraft = { note: '', files: [] };
       });
-      const syncSubmit = () => {
-        go.disabled = busy || (!supplyDraft.note.trim() && !supplyDraft.files.length);
-      };
-      const drawChips = () => {
-        filesRow.replaceChildren(...supplyDraft.files.map((rel, idx) => {
-          const chip = el('span', 'material-chip', rel);
-          const del = button('', 'chip-x', () => { supplyDraft.files.splice(idx, 1); drawChips(); syncSubmit(); });
-          del.append(window.Icon ? window.Icon('x') : '×');
-          del.setAttribute('aria-label', '移除 ' + rel);
-          chip.append(del);
-          return chip;
-        }));
-      };
-      drawChips();
-      ta.addEventListener('input', () => { supplyDraft.note = ta.value; syncSubmit(); });
-      if (compact) ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); go.click(); } });
-      const bar = el('div', 'rs-actions');
-      if (api.importFloorMaterial) {
-        const pick = button(compact ? '' : '导入本地资料（PDF/文档/数据）', compact ? 'material-pick' : 'link', async () => {
-          try {
-            const res = await api.importFloorMaterial();
-            if (res?.note) window.Isle.say(document.getElementById('isle'), res.note);
-            if (res && !res.canceled && res.relPath && !supplyDraft.files.includes(res.relPath)) {
-              supplyDraft.files.push(res.relPath);
-              drawChips();
-              syncSubmit();
-            }
-          } catch (e) { error = plainError(e); render(); }
-        });
-        if (compact) { pick.append(window.Icon ? window.Icon('plus') : '+'); pick.title = '导入本地资料（PDF/文档/数据）'; pick.setAttribute('aria-label', pick.title); }
-        bar.append(pick);
-      }
-      syncSubmit();
-      bar.append(go);
-      box.append(ta, filesRow, bar);
-      return box;
+      return window.MaterialSupply.box({ api, el, button, draft: supplyDraft, placeholder, compact, busy: () => busy, submit: send,
+        onNote: words => window.Isle.say(document.getElementById('isle'), words), onError: e => { error = plainError(e); render(); } });
     }
 
     // Words said to the roadmap that change the draft on the page (nothing runs until 「开跑」). true = handled.
@@ -442,7 +357,7 @@
       }
       if (!addingMachine) machines.append(button('加一台训练机', v.machines.length ? 'link' : 'secondary small', () => { addingMachine = true; draft.route.station = 'machine'; render(); }));
       where.append(machines);
-      if (addingMachine && !manual) where.append(machineForm());
+      if (addingMachine && !manual) where.append(machineForm()); else adding = null;
 
       const missing = () => (v.ethics ? 'data' : manual ? null : !draft.machine ? 'machine' : !hasCommands() ? 'base' : null);
       const versusCount = () => (draft.comparators || []).length, parts = () => String(draft.components || '').split(/[,，、]/).filter(x => x.trim()).length;
@@ -1001,7 +916,7 @@
     }
 
     return {
-      async open(it) { item = it; request = it.id; v = null; draft = null; designForm = {}; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); cards.clear(); turnSeals = null; book.leaves([]); book.reset(); expandedCharts = new Set(); shownCharts = null; addingMachine = false; render(); await refresh(); },
+      async open(it) { item = it; request = it.id; v = null; draft = null; designForm = {}; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); cards.clear(); turnSeals = null; book.leaves([]); book.reset(); expandedCharts = new Set(); shownCharts = null; addingMachine = false; adding = null; render(); await refresh(); },
       output(chunk, live) {
         const r = v?.rounds?.[v.rounds.length - 1];
         if (!r?.run) return;

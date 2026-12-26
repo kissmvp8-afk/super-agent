@@ -191,7 +191,7 @@ class Settings {
   }
 
   // 在外面也能用: the phone link also through the app's own Tailscale node (tailnet.js). Turned on by itself the first time the
-  // person opens 「用手机连接」 (remoteChosen false), so the first QR code already works away from home; off once they turn it off.
+  // person opens 「设置 → 手机」 (remoteChosen false), so the first QR code already works away from home; off once they turn it off.
   get remote() { return this.value.remote === true; }
   get remoteChosen() { return typeof this.value.remote === 'boolean'; }
 
