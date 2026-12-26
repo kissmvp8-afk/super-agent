@@ -10,14 +10,18 @@ const { assetPath, largeProjectFile, safeInventoryPath } = require('../src/proje
 
 test('desktop main-process modules have no cycles through literal local require calls, including lazy calls', () => {
   const root = path.resolve(__dirname, '../src');
-  const modules = new Set(fs.readdirSync(root).filter(file => file.endsWith('.js')));
+  const modules = new Set(fs.readdirSync(root, { recursive: true }).filter(file =>
+    file.endsWith('.js') && !/^(renderer|mobile|gemini-extension)\//.test(file.split(path.sep).join('/'))));
   const checked = new Set();
   function visit(file, ancestors) {
     assert.ok(!ancestors.includes(file), [...ancestors, file].join(' -> '));
     if (checked.has(file)) return;
     const source = fs.readFileSync(path.join(root, file), 'utf8');
-    for (const match of source.matchAll(/\brequire\s*\(\s*(['"])\.\/([^/'"]+)\1\s*\)/g)) {
-      const dep = match[2].replace(/\.js$/, '') + '.js';
+    if (['core','transports','cloud-drivers'].includes(file.split(path.sep)[0]))
+      assert.doesNotMatch(source, /require\s*\(\s*['"]electron['"]/, file);
+    for (const match of source.matchAll(/\brequire\s*\(\s*(['"])(\.{1,2}\/[^'"]+)\1\s*\)/g)) {
+      const target = path.join(path.dirname(file), match[2]);
+      const dep = [target, target+'.js', path.join(target,'index.js')].find(f => modules.has(f));
       if (modules.has(dep)) visit(dep, [...ancestors, file]);
     }
     checked.add(file);
@@ -75,7 +79,7 @@ test('a partial write preserves the old file and removes only its own staging fi
 
 test('application ledgers use the shared writer for private JSON snapshots', () => {
   const root = path.resolve(__dirname, '../src');
-  for (const file of fs.readdirSync(root).filter(f => f.endsWith('.js'))) {
+  for (const file of fs.readdirSync(root, { recursive: true }).filter(f => f.endsWith('.js'))) {
     const lines = fs.readFileSync(path.join(root, file), 'utf8').split('\n');
     for (const [i, line] of lines.entries()) {
       // A workspace rollback manifest belongs to the backup/restore transaction.

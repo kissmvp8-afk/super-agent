@@ -143,7 +143,7 @@ function scrubArchiveText(input, { extraSensitive = [], anonymous = false } = {}
   const original = input.toString();
   let text = original;
   // Preserve diff prefixes and line counts when a PEM block spans several patch lines.
-  text = text.replace(RULES[0].re, block => {
+  text = text.replace(RULES.find(rule => rule.kind === '私钥').re, block => {
     add('私钥', 1);
     return block.split(/(\r\n|\n|\r)/).map((line, i) => i % 2 || !line ? line :
       (i ? line.match(/^[ +\-]?[ \t]*/)[0] : '') + '[已隐藏的私钥]').join('');

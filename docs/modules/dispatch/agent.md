@@ -68,3 +68,6 @@ node --test desktop/test/track-record.test.js desktop/test/outline-dials.test.js
 - 价格单位为人民币元 / 百万 Token。每轮只取最终用量快照，跨轮累加。输入含缓存读写，未另填缓存价的部分按输入价计费。[预算](../../../desktop/src/budget.js) 在调用前按单轮请求字节数估算输入，再加输出限额并按最多轮数预留。返回后用 [tokenCost](../../../desktop/src/costs.js) 结算并在 [usage.json](../../../desktop/src/usage.js) 记录该次费用，后续改价不影响已核算记录。缺少单价或用量不完整时按时长估算。预留和本地核算无法保证与服务商最终账单一致。
 
 从仓库根目录运行 `node --test desktop/test/http-transport.test.js`，检查[四协议、工具边界和预算回归](../../../desktop/test/http-transport.test.js)。
+
+### 调度与运行
+`desktop/src/core/ai-runner.js` 选择可用服务并运行 AI，`desktop/src/core/engine.js` 处理项目回合。两者由 main.js 的服务对象创建，禁止直接引入 Electron。验证 `cd desktop && node --test test/core-engine.test.js test/architecture.test.js`。

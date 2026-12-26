@@ -28,3 +28,7 @@ node --test desktop/test/architecture.test.js desktop/test/diagnostics.test.js
 ```
 
 `outline:progress` 在阶段切换时立即通知页面，并合并连续的输出事件。阶段一变，页面就重读楼层，过程卡跟着长。项目卡整理失败时，`idea_parse_retry` 只记录尝试次数、错误类别和卡片类型。[主进程](../../../desktop/src/main.js) · [规划快照](../../../desktop/src/planning-progress.js)
+
+### IPC 注册与主进程拆分
+- `desktop/src/main.js` 组装服务。所有渲染请求经 `desktop/src/ipc/registry.js` 验证发送窗口、就绪状态和错误出口。服务商、手机和大纲路由分别在同目录的 `providers-ipc.js`、`phone-ipc.js`、`work-outline-ipc.js`，可变状态用访问器读取。
+- 验证 `cd desktop && node --test test/ipc-registry.test.js test/architecture.test.js`，再跑 `npm test`。
