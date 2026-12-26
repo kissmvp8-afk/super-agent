@@ -43,7 +43,7 @@ class ServerBridge {
     const token = crypto.randomBytes(24).toString('hex');
     this.runs.set(token, run);
     return { close: () => this.runs.delete(token),
-      spec: { node: this.node, script: this.script, act: run.access === 'act', only: run.operator === true, note: run.note || '',
+      spec: { lookup: Boolean(run.lookup), node: this.node, script: this.script, act: run.access === 'act', only: run.operator === true, note: run.note || '',
         tools: this.tools(run).map(t => t.name),
         env: { ELECTRON_RUN_AS_NODE: '1', SUPER_AGENT_SERVERS: '127.0.0.1:' + this.port, SUPER_AGENT_SERVERS_TOKEN: token } } };
   }
@@ -56,6 +56,7 @@ class ServerBridge {
     req.setEncoding('utf8');
     req.on('data', chunk => { body += chunk; if (body.length > MAX_BODY) req.destroy(); });
     req.on('end', async () => {
+      if (run.signal?.aborted || this.runs.get(req.headers['x-token']) !== run) return done(403, { error: 'forbidden' });
       if (req.url === '/tools') return done(200, { tools: this.tools(run) });
       let input;
       try { input = JSON.parse(body); } catch { return done(400, { error: 'bad json' }); }
@@ -90,8 +91,9 @@ function wiring(id, spec, env = process.env) {
   let base = {};
   try { base = JSON.parse(env.OPENCODE_CONFIG_CONTENT || '{}') || {}; } catch { /* not ours to mend */ }
   const own = Object.fromEntries(['ssh', 'scp', 'sftp', 'rsync'].flatMap(p => [[p + ' *', 'deny'], ['* ' + p + ' *', 'deny'], ['*/' + p + ' *', 'deny']]));
-  const permission = spec.only ? { bash: 'deny', edit: 'deny', webfetch: 'deny', task: 'deny' } : { bash: { '*': 'allow', ...own } };
-  return { env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...base, permission: { ...(typeof base.permission === 'object' ? base.permission : {}), ...permission },
+  const permission = spec.lookup ? { '*': 'deny', ...Object.fromEntries(spec.tools.map(t => [NAME + '_' + t, 'allow'])) }
+    : spec.only ? { bash: 'deny', edit: 'deny', webfetch: 'deny', task: 'deny' } : { bash: { '*': 'allow', ...own } };
+  return { env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...base, permission: { ...(!spec.lookup && typeof base.permission === 'object' ? base.permission : {}), ...permission },
     mcp: { ...base.mcp, [NAME]: { type: 'local', command: [spec.node, spec.script], environment: spec.env, enabled: true, timeout: CALL_MS } } }) } };
 }
 
