@@ -176,3 +176,47 @@ class AssetQuarantine:
             return dict(self.db.execute('SELECT * FROM assets WHERE asset_id=?',(asset_id,)).fetchone())
         finally:
             if path is not None: path.unlink(missing_ok=True)
+
+
+def member_upload(data_dir, params):
+    """Local backend only. The desktop has authenticated the device and checked the live round."""
+    import base64
+    import re
+    project, actor = params['project'], params['actor']
+    if not re.fullmatch('[0-9a-f]{16}', project) or not re.fullmatch('[a-zA-Z0-9_-]{1,64}', actor):
+        raise AssetError('invalid member')
+    task = _id(params['request'])
+    limit = 5 * 1024 * 1024
+    data = base64.b64decode(params['data'], validate=True)
+    if not data or len(data) > limit:
+        raise AssetError('attachment exceeds size cap')
+    source = Source(project, 'desktop-member', task, actor)
+    root = Path(data_dir) / 'member-quarantine'
+    root.mkdir(mode=0o700, exist_ok=True)
+    identity = hashlib.sha256(json.dumps([actor, task, params['round']]).encode()).hexdigest()
+    digest = hashlib.sha256(data).hexdigest()
+    request_id = hashlib.sha256((project + identity + digest).encode()).hexdigest()
+    event = VerifiedAsset(source, request_id, identity, digest, 'member-upload', params['mediaType'])
+
+    class LocalVerifier:
+        def verify(self, envelope):
+            if envelope is not event:
+                raise AssetError('invalid local event')
+            return event
+
+    vault = AssetQuarantine(root, verifier=LocalVerifier(), allowed_sources=[source])
+    try:
+        old = vault.db.execute('SELECT * FROM assets WHERE request_id=?', (request_id,)).fetchone()
+        if old is not None:
+            vault._verify_stored(old)
+            if old['media_type'] != event.media_type:
+                raise AssetError('attachment type changed')
+            return {'id': old['asset_id'], 'size': old['size']}
+        if vault.db.execute('SELECT count(*) FROM assets').fetchone()[0] >= 200:
+            raise AssetError('quarantine full')
+        vault.request(request_id, task_id=task, source=source, media_type=event.media_type,
+                      max_bytes=limit, expires=time.time() + 60)
+        row = vault.receive(event, [data], enabled=True)
+        return {'id': row['asset_id'], 'size': row['size']}
+    finally:
+        vault.close()

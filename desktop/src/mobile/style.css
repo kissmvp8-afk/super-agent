@@ -608,3 +608,8 @@ html.sheet-up, html.sheet-up body { background: #000; }
 .lab-fig > .rf { flex: 1; }
 .lab-fig .rf-stage { flex: 1; height: auto; min-height: 0; touch-action: none; }
 .lab-fig .rf-tab { min-height: 40px; }
+
+.member-intake { height: 100%; overflow-y: auto; padding: max(24px, env(safe-area-inset-top)) 20px 48px; box-sizing: border-box; }
+.member-intake section { padding: 16px 0; overflow-wrap: anywhere; }
+.member-intake label, .member-intake input, .member-intake button { display: block; margin: 12px 0; max-width: 100%; }
+.member-intake textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; color: inherit; background: var(--bg); border-radius: 8px; padding: 8px; }

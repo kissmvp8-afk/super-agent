@@ -1,5 +1,5 @@
 'use strict';
-// A voluntary snapshot, local file exchange only. A new snapshot replaces that installation's old one.
+// Voluntary local file exchange and independent, read-only community summaries. A new snapshot replaces that installation's old one.
 // Imported totals are for comparison only. They never enter Cells or influence unattended dispatch.
 const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
@@ -99,4 +99,26 @@ class Samples {
     return { mine, others: [...by.values()], count: peers.length };
   }
 }
-module.exports = { Samples, local };
+function leaderboard(data, day) {
+  if (data?.format !== 'sa-leaderboard-1' || !Number.isInteger(data.day) || data.day > day || day - data.day >= 60 ||
+      !Array.isArray(data.rows) || data.rows.length > 160) throw Error('社区榜无效或已过期');
+  const rows = data.rows.length ? validated({ ...data, format: 'sa-experience-1', source: '00000000-0000-0000-0000-000000000000' }, day).rows : [];
+  for (const [i,row] of rows.entries()) {
+    const n = data.rows[i].sources;
+    if (!Number.isSafeInteger(n) || n < 3 || row.votes < 3*n) throw Error('社区样本不足');
+    row.sources = n;
+  }
+  return { format: data.format, day:data.day, rows };
+}
+
+Samples.prototype.community = async function(inbox, refresh) {
+  const file = this.file + '.community';
+  if (refresh) {
+    const board = leaderboard(await inbox.leaderboard(), this.day());
+    writeStateJson(file, board);
+    return board.rows;
+  }
+  try { return leaderboard(JSON.parse(fs.readFileSync(file, 'utf8')), this.day()).rows; }
+  catch { return []; }
+};
+module.exports = { Samples, local, leaderboard };

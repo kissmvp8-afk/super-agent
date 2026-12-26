@@ -47,6 +47,21 @@ class Settings {
   }
 
   get project() { return this.value.project; }
+  get feishuOwner() { return this.value.feishuOwner || ''; }
+  teamFor(folder) {
+    return folder && this.value.projects.includes(folder) ? this.value.projectTeams[require('./attention').projectId(folder)] || '' : '';
+  }
+  setCollaboration(folder, team, owner) {
+    if (owner !== '' && !require('./feishu-bridge').validOwner(owner)) throw new Error('请填写飞书 Open ID');
+    if (team !== '' && (!require('./team-scope').validTeam(team) || !this.value.projects.includes(folder))) throw new Error('请打开项目，团队名只用文字、数字、下划线或短横线');
+    const projectTeams = { ...this.value.projectTeams };
+    if (folder) {
+      const key = require('./attention').projectId(folder);
+      if (team) projectTeams[key] = team;
+      else delete projectTeams[key];
+    }
+    this._save({ ...this.value, projectTeams, feishuOwner: owner });
+  }
 
   setProject(folder) {
     this.value.project = folder;
@@ -355,6 +370,9 @@ function load(file) {
   }
   return { ...(directApi ? { directApi } : {}), ...(typeof raw.driveClientId==='string' && /^[\w-]{6,180}\.apps\.googleusercontent\.com$/.test(raw.driveClientId)?{driveClientId:raw.driveClientId}:{}), modelFolderAsked:raw.modelFolderAsked===true, mirrorNoted:raw.mirrorNoted===true, ...(typeof raw.driveBinding?.account==='string' && raw.driveBinding.folder===raw.modelStore?.folder?{driveBinding:raw.driveBinding}:{}), singleAISeen: raw.singleAISeen === true,
     ...(typeof raw.modelStore?.folder === 'string' && path.isAbsolute(raw.modelStore.folder) ? {modelStore:{folder:raw.modelStore.folder, detected:raw.modelStore.detected===true,...(['stream','mirror'].includes(raw.modelStore.mode)?{mode:raw.modelStore.mode}:{})}} : {}),
+    feishuOwner: require('./feishu-bridge').validOwner(raw.feishuOwner) ? raw.feishuOwner : '',
+    projectTeams: Object.fromEntries(Object.entries(raw.projectTeams || {}).filter(([k, v]) =>
+      /^[a-f0-9]{16}$/.test(k) && require('./team-scope').validTeam(v))),
     districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, pinnedRoles, planRole, critics, projects, removed, phonePort, remote: typeof raw.remote === 'boolean' ? raw.remote : null, handsOff, notesVaults,
     ...(CLEANING_FREQUENCIES.includes(raw.cleaningFrequency) ? {cleaningFrequency:raw.cleaningFrequency} : {}),
     ...(raw.autoShare === true ? { autoShare: true } : {}),

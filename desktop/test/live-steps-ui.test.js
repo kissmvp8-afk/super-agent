@@ -673,7 +673,7 @@ test('board-section.js timber tower shows live.step, distinct live.action, live.
 test('app.js liveFloorSteps binds coordinator :::steps floor=f1 request=r1 cleanly, ignores m.request on explicit floor=, and refreshes in place', () => {
   const appSrc = read('renderer/app.js');
   // Verify coordinator & floor message wiring invariants in app.js
-  assert.match(appSrc, /renderCoordinatorMessage\(m\)[\s\S]*?answerNode\(m,\s*null\)/);
+  assert.match(read('renderer/project-hub-view.js'), /renderCoordinatorMessage\(m\)[\s\S]*?answerNode\(m,\s*null\)/);
   assert.match(appSrc, /function roomFloorNode\(e,\s*spot = ''\)[\s\S]*?answerNode\(m,\s*f,\s*spot\)/);
   assert.match(appSrc, /floorSteps:\s*ref => liveFloorSteps\(ref,\s*floor,\s*m\?\.request \|\| null\)/);
   assert.match(appSrc, /function takeFloors[\s\S]*?window\.AnswerView\?\.refresh\(\);/);

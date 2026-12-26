@@ -18,7 +18,7 @@ test('the page loads the ticks and both coordinator conversations draw them', ()
   const page = src('index.html');
   assert.match(page, /<script src="read-ticks\.js"><\/script>/);
   assert.match(page, /<link rel="stylesheet" href="read-ticks\.css">/);
-  const app = src('app.js');
+  const app = src('app.js') + src('project-hub-view.js');
   assert.equal((app.match(/ReadTicks\.node\(m\.seen\)/g) || []).length, 2);   // 小区总管, 项目总管
   assert.match(app, /seen: false/);                                           // a new home message starts as sent
   assert.match(app, /onAssistantDoing\?\.\(now => \{\s*homeDoing\?\.set\(now\); markHomeSeen\(\);/);

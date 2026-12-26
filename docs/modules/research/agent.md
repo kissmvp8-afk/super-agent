@@ -74,3 +74,6 @@ node --test desktop/test/scientific-engine.test.js desktop/test/training-storage
 **按难度做和查**（2026-12-23，用户选定）　[research.js](../../../desktop/src/research.js) 的 `changeSize`：改算法、网络、奖励或返工时由强模型一口气做完，只调参数时由便宜模型直接做，都不再先写执行单（[floor-orders.js](../../../desktop/src/floor-orders.js) 的 `direct`，改了哪些文件由 `changedFiles` 对比得出）；中间的仍走执行单。`_settingsOnly`：自己的机器上只改了配置文件里 1～5 个参数，开跑前由软件核对，改动记在 `round.checkLater`，跑完的独立检查一并核对。付费机器、消融、同场比较、专业模式、返工和碰到评估文件的照旧先审。
 
 * 等补查资料的研究层（2026-12-25）：`research-evidence.js` 的 `lookingUp(state)` 是唯一判断（正在等资料、没在等用户）；步骤清单、过程卡、首页简报、总管说原因都用它，这时那一步算「在做」，不算「还没开始」。测试 `test/halt-notes.test.js`。
+
+## 云训练机启停
+[研究页](../../../desktop/src/renderer/research.js) 在付费 SSH 训练机表单中选平台、填已有实例 ID 和令牌。[驱动注册表](../../../desktop/src/cloud-drivers/index.js) 负责实例格式、凭据槽、固定动作和 SSH 端点检查。[AutoDL](../../../desktop/src/cloud-drivers/autodl.js) 使用带请求体的 HTTPS GET，[RunPod](../../../desktop/src/cloud-drivers/runpod.js) 和 [Vast.ai](../../../desktop/src/cloud-drivers/vastai.js) 使用平台 REST 接口。[MachinePlatform](../../../desktop/src/machine-platform.js) 统一处理逐轮批准后的启动、重启核对及模型取回后的空闲关机。平台密钥只进钥匙串。用 [cloud-drivers.test.js](../../../desktop/test/cloud-drivers.test.js) 和 [training-storage.test.js](../../../desktop/test/training-storage.test.js) 做离线验证。

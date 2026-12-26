@@ -472,9 +472,9 @@ test('ProjectStore persists swarmPending across restarts for propose and route-a
 });
 
 test('main.js, preload.js, and renderer/app.js wire in-place /swarm, swarmOff refresh, propose inheritance, and swarm:set', () => {
-  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  const mainSrc = ['main.js','ipc/phone-ipc.js','core/engine.js','core/ai-runner.js'].map(f => fs.readFileSync(path.join(__dirname,'../src',f),'utf8')).join('\n');
   const preloadSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload.js'), 'utf8');
-  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+  const appSrc = ['app.js','outline-work-view.js'].map(f => fs.readFileSync(path.join(__dirname,'../src/renderer',f),'utf8')).join('\n');
 
   assert.match(mainSrc, /if\s*\(!cleanText\s*&&\s*slash\.swarm\)\s*return\s+swarmOnHand\(/, 'bodyless /swarm N tunes in place');
   assert.match(mainSrc, /function swarmMark[\s\S]*?worker\.wake\(\)/, 'swarmMark wakes worker');

@@ -49,7 +49,7 @@ function register({
     const role = roleStore.get(id);
     if (!role) return appState();
     const answer = await dialog.showMessageBox(getWindow(), {
-      type: 'question', buttons: ['删除', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+      permitCategory: 'delete', type: 'question', buttons: ['删除', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
       message: '删除角色「' + role.name + '」？', detail: '已经确认的大纲里存着它当时的副本，不受影响。',
     });
     if (answer.response !== 0) return appState();

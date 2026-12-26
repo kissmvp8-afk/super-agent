@@ -79,6 +79,16 @@
       const paidRow = el('label', 'rs-check'); paidRow.append(paid, document.createTextNode(' 这台是租的，要花钱（每轮开跑前都先问你）'));
       const price = input('price', '每小时多少钱（元）'), cap = input('maxHours', '一轮最多跑几小时', '8');
       const money = el('div', 'rs-row'); money.append(row('价格', price), row('上限', cap)); money.hidden = true;
+      const platform = el('select');
+      for (const [id, label] of [['none','手动开关机'],['autodl','AutoDL Pro'],['runpod','RunPod'],['vastai','Vast.ai']]) {
+        const option = el('option', '', label); option.value = id; platform.append(option);
+      }
+      const instance = input('instance', '已有实例的 ID');
+      const token = input('cloudKey', '保存到系统钥匙串'); token.type = 'password'; token.autocomplete = 'new-password';
+      const connection = el('div'); connection.hidden = true;
+      connection.append(row('实例编号', instance), row('平台令牌', token));
+      platform.onchange = () => { connection.hidden = platform.value === 'none'; token.value = ''; instance.value = ''; };
+      money.append(row('自动启停', platform), connection);
       const early = el('input'); early.type = 'checkbox'; early.name = 'autoEarlyStop';
       const earlyRow = el('label', 'rs-check');
       earlyRow.append(early, document.createTextNode(' 训练明显跑崩了（出现 NaN、显存爆掉、成绩连续一分钟崩盘）就自动停下，省算力和钱'));
@@ -113,9 +123,17 @@
         e.preventDefault();
         const g = n => f.elements[n].value;
         try {
+          const cloud = kind.value === 'ssh' && paid.checked && platform.value !== 'none';
+          if (cloud && (slurm.checked || !token.value.trim())) throw Error('请关闭 Slurm 并填写平台令牌');
           const m = await api.saveMachine({ name: g('name'), kind: kind.value, host: g('host'), os: os.value, folder: kind.value === 'ssh' ? g('folder') : g('localFolder'),
+            ...(cloud ? { platform: platform.value, instance: instance.value.trim() } : {}),
             paid: paid.checked, price: g('price'), maxHours: g('maxHours'), autoEarlyStop: early.checked,
             ...(kind.value === 'ssh' && slurm.checked ? { platform: 'slurm', slurm: { partition: g('slurmPartition'), gpus: g('slurmGpus'), time: g('slurmTime'), account: g('slurmAccount') } } : {}) });
+          if (cloud) {
+            const saving = api.setMachineToken({ machine: m.id, token: token.value.trim() });
+            token.value = '';
+            if (!(await saving).saved) throw Error('已添加机器，未保存令牌');
+          }
           draft.machine = m.id; addingMachine = false; error = '';
           v = await api.researchView(request);
         } catch (err) { error = plainError(err); }

@@ -757,6 +757,7 @@
       state.loading = true;
       try {
         state.report = await samples(op);
+        if (op !== 'view') state.community = op === 'community';
         if (op !== 'view') state.peers = op === 'import' && state.report.count > 0;
         state.error = '';
       } catch (e) { state.error = e.message; }
@@ -779,12 +780,12 @@
       info(p, '读取或交换未完成', state.error).append(retry);
     }
     if (!report) return;
-    const source = state.peers ? report.others : report.mine;
+    const source = state.community ? report.community || [] : state.peers ? report.others : report.mine;
     const kind = state.kind || source[0]?.kind || 'research';
     controls.append(segmented(Object.entries(tasks), kind, id => { state.kind = id; state.model = 0; redraw(); }, state.pills, 'kind'),
       html('span', 'sw-space'),
-      segmented([['mine', '本机'], ['peers', '同伴 · ' + report.count]], state.peers ? 'peers' : 'mine',
-        id => { state.peers = id === 'peers'; state.model = 0; redraw(); }, state.pills, 'source'));
+      segmented([['mine', '本机'], ['peers', '同伴 · ' + report.count], ['community', '社区 · ' + (report.community?.length || 0)]], state.community ? 'community' : state.peers ? 'peers' : 'mine',
+        id => { state.community = id === 'community'; state.peers = id === 'peers'; state.model = 0; redraw(); }, state.pills, 'source'));
     const rows = source.filter(x => x.kind === kind);
     const i = Math.min(state.model || 0, rows.length - 1), current = rows[i];
     const keyOf = r => r.provider + '|' + r.model;
@@ -964,11 +965,13 @@
     if (current) info(p, who(current), [current.sources && current.sources + ' 份汇总', current.votes ? current.positive + ' / ' + current.votes + ' 次满意' : '还没有评价',
       current.runs && current.runs + ' 次调用，平均 ' + time(current.ms / current.runs), current.votes < 3 && '样本不足'].filter(Boolean).join(' ｜ '));
     p.append(html('p', 'sw-note', '圆越大，评价越多。复核只统计评价时已有独立复核的成果，费用按配置单价估算。' +
-      (state.peers ? '同伴数据来自自愿分享的快照，只供比较，不参与自动派活。' : '这里是本机近 60 天数据，个人派活另按 90 天计算。')));
+      (state.community ? '社区榜只展示至少 3 个来源的分组，仅供比较。' : state.peers ? '同伴数据来自自愿分享的快照，只供比较，不参与自动派活。' : '这里是本机近 60 天数据，个人派活另按 90 天计算。')));
     const share = html('div', 'sw-bar sw-share');
     share.append(button('导出我的汇总', () => action('export'), null, 'sw-button sw-link'), button('导入同伴汇总', () => action('import'), null, 'sw-button sw-link'));
     if (report.count) share.append(button('清除导入', () => action('clear'), null, 'sw-button sw-link is-quiet'));
-    share.append(html('span', 'sw-note', '只手动交换文件，不会上传或转发他人的数据。'));
+    if (report.enabled) share.append(button('刷新社区榜', () => action('community'), null, 'sw-button sw-link'),
+      button('分享本机汇总', () => action('contribute'), null, 'sw-button sw-link'));
+    share.append(html('span', 'sw-note', '只在确认后分享本机汇总，不转发同伴数据。'));
     p.append(share);
   }
 

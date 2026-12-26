@@ -319,6 +319,19 @@ async function main() {
       await shareCard.getByRole('button', { name: '分享 1 件' }).tap();
       await page.waitForFunction(() => document.getElementById('ask-dock').hidden);
       assert.deepEqual(app.log.filter(l => l[0] === 'ask'), [['ask', 0, [1], true]]);
+
+      // a red line is answered here too (2026-12-26 用户「红线手机上也要能点」), but not by a tap that was already on its way when it came up
+      app.askList.push({ id: 'cd'.repeat(12), message: '把做好的东西放进「记账小工具」文件夹？', detail: '会删除 1 个文件：\n删除  old/report.js', buttons: ['放进去', '先不了'], cancelId: 1, level: 'red' });
+      link.notify('asks');
+      const redCard = page.locator('#ask-dock[data-level="red"] .ask-card');
+      await redCard.waitFor();
+      await redCard.getByRole('button', { name: '放进去' }).evaluate(b => b.click());
+      assert.equal(app.log.filter(l => l[0] === 'ask').length, 1, 'too soon');
+      await page.waitForTimeout(700);
+      await snap('2d-red');
+      await redCard.getByRole('button', { name: '放进去' }).tap();
+      await page.waitForFunction(() => document.getElementById('ask-dock').hidden);
+      assert.deepEqual(app.log.filter(l => l[0] === 'ask').at(-1).slice(0, 2), ['ask', 0]);
       link.allowStart = mayStart;
 
       // what waits for you: a card with the options, what each leads to and the recommended one

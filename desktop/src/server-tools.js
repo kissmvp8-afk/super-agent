@@ -1,4 +1,5 @@
 'use strict';
+const cloud = require('./cloud-drivers');
 // 让各层的 AI 自己用用户的服务器（2026-12-22 用户：「要，包括实验层等」）。AI 拿到一套工具（server-bridge.js），看什么、传什么、跑什么由它定，
 // 每一步都在这里过一遍：只连用户加过的机器；一个项目第一次用某台机器问一次；危险命令（server-guard.js）每次都问，只能在电脑上点；
 // 付费机器开跑前每次都问。用户的三个选择和补充：
@@ -262,7 +263,7 @@ class ServerTools {
     }
     const m = this.machine(args.machine);
     await this.allow(run, m);
-    if (m.platform === 'autodl') { this.store.ledger.data(m).idleSince = this.now(); }   // in use: not idle
+    if (cloud.managed(m)) { this.store.ledger.data(m).idleSince = this.now(); }   // in use: not idle
     const text = await ({ server_look: () => this.look(run, m, args), server_run: () => this.command(run, m, args), server_upload: () => this.upload(run, m, args),
       server_download: () => this.download(run, m, args), server_job_start: () => this.startJob(run, m, args), server_do: () => this.hand(run, m, args) })[tool]();
     return { text: noKeys(text) };
@@ -507,7 +508,7 @@ class ServerTools {
       const waiting = s.slurmState === 'pending';
       Object.assign(job, { seenAt: this.now(), unreachable: false, tail: s.tail || job.tail });
       if (waiting) job.startedAt = this.now();
-      if (this.store.get(job.machine)?.platform === 'autodl') this.store.ledger.data(job.config).idleSince = this.now();
+      if (cloud.managed(this.store.get(job.machine))) this.store.ledger.data(job.config).idleSince = this.now();
       if (s.done) this.end(job, s.expired ? 'expired' : s.leaseError ? 'lost' : 'done', { exit: s.oom ? 1 : s.exits.train ?? null });
       else if (s.gone && job.missing) this.end(job, 'lost');
       else if (s.gone) job.missing = true;   // looked just as it was ending: once more
