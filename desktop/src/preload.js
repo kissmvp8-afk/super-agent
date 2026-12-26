@@ -347,7 +347,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   githubDeliver: request => ipcRenderer.invoke('github:deliver', String(request)),
   githubMerge: request => ipcRenderer.invoke('github:merge', String(request)),
   githubOpen: request => ipcRenderer.invoke('github:open', typeof request === 'string' ? request : null),
-  phonePair: () => ipcRenderer.invoke('phone:pair'),
+  phonePair: role => ipcRenderer.invoke('phone:pair', role),
   phoneDevices: () => ipcRenderer.invoke('phone:devices'),
   phoneForget: id => ipcRenderer.invoke('phone:forget', String(id)),
   phoneRemote: yes => ipcRenderer.invoke('phone:remote', yes === true),

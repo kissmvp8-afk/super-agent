@@ -78,6 +78,7 @@
         "to": "backend/super_agent",
         "filter": [
           "__init__.py",
+          "asset_quarantine.py",
           "command_inbox.py",
           "local_backend.py",
           "local_channel.py",

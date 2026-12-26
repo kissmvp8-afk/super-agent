@@ -33,3 +33,8 @@ node test/phone-remote-e2e.js
 ```
 
 `outline` 在首稿入库前也可返回阶段、模型与计时，手机读取固定阶段说明。公开给手机的进度字段在桌面端汇总时限定。[手机接口](../../../desktop/src/phone.js) · [离线接口测试](../../../desktop/test/planning-progress.test.js)
+
+### 手机成员
+- 在电脑设置的「手机」选择「成员」，仅绑定当前项目。旧配对默认为 owner。配对权限由 `desktop/src/ipc/phone-ipc.js` 和 `desktop/src/phone.js` 生成，恢复地址不改变权限，断开设备即撤销。成员没有事件流、通知、聊天、审批或项目目录访问权限。
+- `desktop/src/mobile/app.js` 只为成员列出等待 collect 的实测轮次。提交后研究停在分析前，待本人继续。附件需先传，`desktop/src/member-quarantine.js` 与 `super_agent/asset_quarantine.py` 校验 PNG、JPEG、PDF、5 MiB 上限。仅在支持 POSIX 私有权限的平台写入应用数据 data/member-quarantine，最多 200 件，无自动释放或执行。
+- 验证 `cd desktop && node --test test/phone-roles.test.js test/phone.test.js test/phone-lite.test.js test/research-records.test.js test/architecture.test.js`。根目录运行 `python3 -m unittest tests.test_member_upload tests.test_local_backend tests.test_desktop_resources`。

@@ -68,7 +68,7 @@ from .local_score import follow_models, preserve_labels, rescore
 from .local_work import WorkLedger
 from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger, rules as outline_rules
 
-MAX_LINE = 4 * 1024 * 1024   # above what one AI answer may be (model_reply.MAX_OUTPUT)
+MAX_LINE = 8 * 1024 * 1024   # a 5 MiB member upload in base64, with its envelope
 # The desktop writes the integer correlation ID before any potentially large params.
 _FRAME_ID = r'^\s*\{\s*"id"\s*:\s*(-?(?:0|[1-9][0-9]{0,15}))\s*,'
 MAX_NOTE = 8000      # what the user adds when asking for a revision, with the suggestions they adopted
@@ -85,6 +85,9 @@ def handle(channel, request):
     try:
         if method == 'hello':
             result = {'version': __version__, 'data_dir': str(channel.data_dir)}
+        elif method == 'member.quarantine':
+            from .asset_quarantine import member_upload
+            result = member_upload(channel.data_dir, params)
         elif method == 'status':
             result = channel.status()
         elif method == 'request.submit':

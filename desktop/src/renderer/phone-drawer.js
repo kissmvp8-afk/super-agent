@@ -2,6 +2,9 @@
 // 控制室里的「手机」（docs/mobile.md）：一次性配对二维码和同一次配对的短配对码（给手机主屏幕打开、扫不了码时输入）、Tailscale 公网开关与已连接手机管理。
 
 window.createPhoneDrawer = function ({ ui, api, plainError, onPhoneSync }) {
+  const role = document.getElementById('phone-role');
+  role.addEventListener('change', newPhoneCode);
+  let generation = 0;
   let phoneTimer = null;
   let shownVia = null;
   const remoteOpened = new Set();
@@ -18,14 +21,17 @@ window.createPhoneDrawer = function ({ ui, api, plainError, onPhoneSync }) {
   async function newPhoneCode() {
     ui.phoneError.textContent = '';
     clearTimeout(phoneTimer);
+    const current = ++generation;
+    ui.phoneQr.hidden = ui.phoneCodeRow.hidden = true;
     try {
-      const pair = await api.phonePair();
+      const pair = await api.phonePair(role.value);
+      if (generation !== current) return;
       ui.phoneQr.src = 'data:image/svg+xml;base64,' + btoa(pair.svg);
       ui.phoneQr.hidden = false;
       ui.phoneCode.textContent = pair.short || '';
       ui.phoneCodeRow.hidden = !pair.short;
       ui.phoneQrAgain.hidden = true;
-      ui.phoneQrNote.textContent = '5 分钟内有效，只能用一次（扫码和配对码用掉一个，另一个也失效）。';
+      ui.phoneQrNote.textContent = (pair.label ? '仅录入「' + pair.label + '」实测。' : '本人设备，请勿分享。') + '5 分钟内有效，只能用一次（扫码和配对码用掉一个，另一个也失效）。';
       renderPhones(pair.devices);
       renderRemote(pair.remote);
       shownVia = pair.via;
@@ -36,6 +42,7 @@ window.createPhoneDrawer = function ({ ui, api, plainError, onPhoneSync }) {
         ui.phoneQrAgain.hidden = false;
       }, Math.max(0, pair.expiresAt - Date.now()));
     } catch (error) {
+      if (generation !== current) return;
       ui.phoneQr.hidden = true;
       ui.phoneCodeRow.hidden = true;
       ui.phoneError.textContent = plainError(error);
@@ -58,7 +65,7 @@ window.createPhoneDrawer = function ({ ui, api, plainError, onPhoneSync }) {
     ui.phoneList.replaceChildren(...devices.map(d => {
       const li = document.createElement('li');
       const name = document.createElement('span');
-      name.textContent = d.name + (d.lastSeen
+      name.textContent = d.name + (d.role === "member" ? " · 成员" : " · 本人") + (d.lastSeen
         ? ' · 最近 ' + new Date(d.lastSeen).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
         : '');
       const forget = document.createElement('button');

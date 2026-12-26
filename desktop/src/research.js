@@ -1326,7 +1326,7 @@ class Research extends FloorRuns {
   // A batch of measurements the person collected (questionnaire, wet lab, by hand) for the round that waits for it. The raw table is
   // kept under <request>.records/<id>.csv in the app data folder; the round then goes on exactly like a machine round: the app
   // judges the thresholds, an AI writes the conclusion and another one critiques it.
-  record(request, input = {}) {
+  record(request, input = {}, { waitForOwner = false } = {}) {
     const state = this.get(request);
     if (!state) throw new ResearchError('找不到这一层');
     const r = state.rounds.at(-1);
@@ -1349,8 +1349,9 @@ class Research extends FloorRuns {
     r.step = 'analyze';
     state.sinceUser = 0;
     state.ask = null;
-    state.status = 'idle';
-    state.resumeAfterDecision = true;
+    state.status = waitForOwner ? 'stopped' : 'idle';
+    if (waitForOwner) delete state.resumeAfterDecision;
+    else state.resumeAfterDecision = true;
     this._log(state, { who: 'user', step: 'collect', text: records.words(r.record) });
     this.save(state);
     return state;

@@ -31,6 +31,10 @@
   const calm = () => reducedMotion.matches;
 
   let token = store.get('token', null);
+  let member = store.get('role', 'owner') === 'member';
+  const intake = el('main', 'member-intake');
+  intake.hidden = true;
+  document.body.append(intake);
   let online = null;
   let state = store.get('state', null);             // { allowStart, asks, ... }
   let projects = store.get('projects', []);         // [{ id, name, total, done, waiting, working, brief }]
@@ -142,6 +146,8 @@
   }
   function forgetToken() {
     token = null;
+    intake.hidden = true;
+    intake.replaceChildren();
     store.drop('token');
     showPair();
   }
@@ -202,6 +208,12 @@
     try {
       const name = /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android 手机' : '手机';
       const result = await api(kind, kind === 'resume' ? { code } : { code, name }, { keep: false });
+      member = result.role === 'member';
+      if (member) {
+        // A shared browser must not show a previous owner's cached board or replay their outbox.
+        for (const key of Object.keys(localStorage)) if (key.startsWith('sa.')) localStorage.removeItem(key);
+      }
+      store.set('role', result.role || 'owner');
       token = result.token;
       store.set('token', token);
       $('pair-code-input').value = '';
@@ -257,7 +269,62 @@
   const works = window.PhoneWorks.mount({ api, store, toast: text => toast(text), away: error => error instanceof Away, el, button, calm });
 
   // ---- refresh -------------------------------------------------------------------------------------------------------------
+  async function drawIntake() {
+    const active = token;
+    try {
+      const { tasks } = await api('state');
+      if (!active || token !== active || !member) return;
+      intake.replaceChildren(el('h2', '', '实测录入'), button('link', '刷新', drawIntake), button('link', '退出', forgetToken));
+      if (!tasks.length) intake.append(el('p', '', '当前没有等待录入的实测。'));
+      for (const { label, project, request, round, keys } of tasks) {
+        const ref = { project, request, round };
+        const card = el('section');
+        card.append(el('h3', '', label + ' · ' + request + ' · 第 ' + (round + 1) + ' 轮'),
+          el('p', '', '每个指标可填多个数，用逗号或空格分隔。请先上传附件，再提交本轮。'));
+        const fields = keys.map(key => {
+          const field = el('label', '', key);
+          const input = el('textarea');
+          field.append(input);
+          card.append(field);
+          return [key, input];
+        });
+        const file = el('input');
+        file.type = 'file';
+        file.accept = 'image/png,image/jpeg,application/pdf';
+        const upload = button('link', '上传到隔离区（最多 5 MB）', async () => {
+          const item = file.files[0];
+          if (!item || item.size > 5 * 1024 * 1024) return toast('请选择 5 MB 以内的 PNG、JPEG 或 PDF');
+          upload.disabled = true;
+          try {
+            const data = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result.split(',')[1]);
+              reader.onerror = () => reject(new Error('读取附件失败'));
+              reader.readAsDataURL(item);
+            });
+            await api('member-upload', { ...ref, data, mediaType: item.type });
+            file.value = '';
+            toast('已隔离保存');
+          } catch (error) { toast(error.message); }
+          finally { upload.disabled = false; }
+        });
+        const save = button('primary', '提交本轮实测', async () => {
+          save.disabled = true;
+          try {
+            await api('manual', { ...ref, values: Object.fromEntries(fields.map(([k, input]) => [k, input.value])) });
+            toast('已提交');
+            await drawIntake();
+          } catch (error) { toast(error.message); }
+          finally { save.disabled = false; }
+        });
+        card.append(file, upload, save);
+        intake.append(card);
+      }
+    } catch (error) { toast(error.message); }
+  }
+
   async function refresh() {
+    if (member) return; // preserve partially entered measurements across background refreshes
     const seq = ++refreshSeq;
     try {
       const [s, list] = await Promise.all([api('state'), api('projects', { district: true })]);
@@ -1415,6 +1482,12 @@
   setInterval(() => { if (token && !document.hidden) refresh(); }, 30000);
 
   function start(link = '') {
+    intake.hidden = !member;
+    if (member) {
+      show('member');
+      intake.replaceChildren(button('link', '重新加载实测', drawIntake), button('link', '退出', forgetToken));
+      return drawIntake();
+    }
     show('app');
     setTab(PANES[tab] ? tab : 'chat', { quiet: true });
     drawChat();

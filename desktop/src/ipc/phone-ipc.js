@@ -124,6 +124,19 @@ function register(services) {
         floors: brief.floors.map(f => ({ ...f, tickets: raw.get(f.id)?.tickets || [], ...(raw.get(f.id)?.pendingReopen ? { pendingReopen: true } : {}) })) };
     },
     ownsRequest: async (folder, request) => Boolean(await callIn(folder, 'request.get', { request }).catch(() => null)),
+    memberRound: (folder, request) => {
+      const state = services.building?.research.get(request);
+      const round = state?.rounds?.at(-1);
+      if (state?.folder !== folder || state.roadmap?.collection !== 'manual' || round?.step !== 'collect') return null;
+      return { round: round.n, keys: state.roadmap.thresholds.map(t => t.key) };
+    },
+    memberManual: (folder, request, round, values) => {
+      if (phoneActions.memberRound(folder, request)?.round !== round) throw new Error('过期');
+      // Persist measurements only. The owner resumes analysis on the desktop.
+      services.building.research.record(request, { kind: 'manual', values }, { waitForOwner: true });
+      tellPhone('research', request);
+    },
+    memberUpload: params => requireBackend().request('member.quarantine', params),
     researchRoom: (folder, request) => {
       const state = services.building.research.get(request);
       if (!state || state.folder !== folder) throw new Error('这个项目里找不到这轮实验');
@@ -280,11 +293,17 @@ function register(services) {
   const phoneView = () => ({ on: services.phone.running(), devices: services.phone.devices(), remote: { wanted: services.settings.remote, chosen: services.settings.remoteChosen, ...services.tailnet.state() } });
   const folderForIdea = id => phoneActions.folderFor(id);
 
-  handle('phone:pair', async () => {
+  let pairingGeneration = 0;
+  handle('phone:pair', async (role = 'owner') => {
+    const generation = ++pairingGeneration;
+    services.phone.pairCode = null;
+    const folder = projectInfo()?.folder;
+    if (role === 'member' && (!folder || !phoneActions.folderFor(projectId(folder)))) throw new Error('请先打开要授权的项目');
     // the first time: 在外面也能用 comes on by itself, so the first QR code can already carry the address that works everywhere
     if (!services.settings.remoteChosen && services.tailnet.state().state !== 'missing') services.settings.setRemote(true);
     await phoneOn();
-    return { ...services.phone.pairing(), ...phoneView() };
+    if (generation !== pairingGeneration || (role === 'member' && projectInfo()?.folder !== folder)) throw new Error('请重新选择手机权限');
+    return { ...services.phone.pairing({ role, projects: role === 'member' ? [projectId(folder)] : [] }), label: role === 'member' ? path.basename(folder) : '', ...phoneView() };
   });
   handle('phone:devices', async () => phoneView());
   handle('phone:forget', async id => {
