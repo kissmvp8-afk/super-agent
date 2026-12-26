@@ -184,6 +184,143 @@
     })));
   }
 
+  const action = (title, run, cls = '') => {
+    const b = make('button', cls, title);
+    b.type = 'button';
+    b.addEventListener('click', run);
+    return b;
+  };
+  const sources = { chat: '聊天中记下', confirmed: '已确认的建议', idea: '立项时记录', manual: '手动添加', edit: '手动修改', legacy: '已有记录' };
+
+  // Literal search stays on this page. The optional preview uses the worker's
+  // actual selection and excerpts without starting a model or recording a hit.
+  function projectPanel(project) {
+    const panel = make('div', 'mem-project');
+    const summary = make('aside', 'mem-summary');
+    const status = Object.assign(make('p', 'mem-feedback'), { role: 'status' });
+    const list = make('ul', 'mem-list');
+    const search = Object.assign(make('input'), { type: 'search', placeholder: '搜索记忆和归档，或输入一项任务', maxLength: 3000 });
+    search.setAttribute('aria-label', '搜索记忆或输入任务');
+    let filter = 'all', limit = 6, preview = null, busy = false, generation = 0;
+    const fail = error => { status.textContent = String(error.message || error).split('Error: ').at(-1); };
+
+    async function save(kind, row, text) {
+      if (busy) return;
+      busy = true;
+      try {
+        const next = await api.saveProjectMemory({ action: kind, id: row?.id, text, revision: project.revision });
+        if (!panel.isConnected) return;
+        data.project = project = next;
+        if (kind !== 'forget') { filter = 'all'; search.value = ''; }
+        render();
+        status.textContent = { add: '已记下', forget: '已从项目记忆中删除，原聊天仍保留。', edit: '已更新', restore: '已移回当前记忆', pin: '已置顶', unpin: '已取消置顶' }[kind];
+      } catch (error) { fail(error); } finally { busy = false; }
+    }
+
+    function edit(row) {
+      render();
+      const input = Object.assign(make('textarea'), { rows: 2, value: row?.text || '', placeholder: '写下本项目以后要遵守的一条约定' });
+      input.setAttribute('aria-label', '记忆内容');
+      const submit = action('保存', () => save(row ? 'edit' : 'add', row, input.value.trim()), 'mem-primary');
+      const check = () => { submit.disabled = !input.value.trim() || input.value.trim() === row?.text; };
+      input.addEventListener('input', check);
+      check();
+      const editor = make('li', 'mem-editor', input, make('div', 'mem-ops', make('small', '', row?.archived ? '保存后移回当前记忆' : '仅本项目可用'),
+        action('取消', () => render()), submit));
+      if (row) list.querySelector('[data-id="' + row.id + '"]').replaceWith(editor);
+      else list.prepend(editor);
+      input.focus();
+    }
+
+    const tryTask = action('预览匹配', async () => {
+      if (preview) { render(); return; }
+      const ticket = ++generation;
+      try {
+        const result = await api.memoryPage({ query: search.value, revision: project.revision });
+        if (ticket !== generation || !panel.isConnected) return;
+        preview = result;
+        render(true);
+      } catch (error) { if (ticket === generation) fail(error); }
+    });
+    tryTask.title = '按当前任务预览开发助手会读到的项目记忆，不调用模型';
+    const refresh = action('刷新', () => load().catch(fail));
+    const add = action('＋ 记一条', () => edit(null), 'mem-primary');
+    const bar = make('div', 'mem-tools', search, tryTask, add);
+    search.addEventListener('input', () => { limit = 6; render(); });
+    panel.append(summary, make('div', 'mem-main', bar, status, list));
+
+    function render(showPreview = false) {
+      generation++;
+      if (!showPreview) preview = null;
+      tryTask.textContent = preview ? '返回搜索' : '预览匹配';
+      const rows = project.entries;
+      const pins = rows.filter(r => r.pinned).length, archive = rows.filter(r => r.archived).length;
+      const current = rows.length - archive - pins;
+      const ring = make('div', 'mem-ring', make('b', '', String(rows.length)), make('small', '', '条记忆'));
+      ring.style.setProperty('--pinned', (pins / (rows.length || 1) * 100) + '%');
+      ring.style.setProperty('--active', ((pins + current) / (rows.length || 1) * 100) + '%');
+      ring.setAttribute('aria-hidden', 'true');
+      const category = row => row.pinned ? 'pin' : row.archived ? 'archive' : 'current';
+      const filters = make('div', 'mem-filters');
+      for (const [key, label, count] of [['all', '全部', rows.length], ['pin', '置顶', pins], ['current', '常规', current], ['archive', '归档', archive]]) {
+        const btn = action(label, () => { filter = key; limit = 6; render(); }, 'is-' + key);
+        btn.setAttribute('aria-pressed', String(!preview && filter === key));
+        btn.append(make('span', '', String(count)));
+        filters.append(btn);
+      }
+      summary.replaceChildren(make('h3', '', project.name, refresh), make('div', 'mem-chart', ring, filters),
+        make('p', 'mem-empty', '最多置顶 ' + project.maxPins + ' 条，每条 ' + project.pinLength + ' 字以内。归档内容只在任务相关时引用。'));
+      const q = search.value.trim().toLowerCase();
+      const found = preview || rows.filter(r => (filter === 'all' || category(r) === filter) && r.text.toLowerCase().includes(q))
+        .sort((a, b) => b.pinned - a.pinned);
+      status.textContent = preview ? '开发助手将读到以下 ' + found.length + ' 条项目记忆。本次预览未调用模型。'
+        : q ? '找到 ' + found.length + ' 条记忆' : '';
+      list.replaceChildren();
+      if (!found.length) list.append(make('li', 'mem-empty', rows.length ? '这里还没有匹配的记忆。' : '用「记一条」保存约定，也可以在聊天时输入「/remember 图表要附原始数据」。'));
+      for (const row of found.slice(0, preview ? found.length : limit)) {
+        const line = make('li', 'mem-entry is-' + category(row));
+        line.dataset.id = row.id;
+        const meta = make('div', 'mem-ops');
+        if (row.reason || row.pinned || row.archived) meta.append(make('span', 'mem-badge', row.reason || (row.pinned ? '置顶' : '归档')));
+        if (row.reason && row.archived) meta.append(make('small', '', '来自归档'));
+        if (!preview) {
+          meta.append(make('small', '', (sources[row.source] || '已有记录') + (row.at ? ' · ' + new Date(row.at).toLocaleDateString('zh-CN') : '')));
+          if (row.archived) meta.append(action('恢复', () => save('restore', row)));
+          meta.append(action(row.pinned ? '取消置顶' : '置顶', () => save(row.pinned ? 'unpin' : 'pin', row)), action('修改', () => edit(row)),
+            action('忘掉', () => meta.replaceChildren(make('small', '', '仅删除项目记忆，保留原聊天。'),
+              action('取消', () => render()), action('确认忘掉', () => save('forget', row), 'mem-danger'))));
+        }
+        const body = make('p', '', row.text);
+        const at = q && !preview ? row.text.toLowerCase().indexOf(q) : -1;
+        if (at >= 0) body.replaceChildren(row.text.slice(0, at), make('mark', '', row.text.slice(at, at + q.length)), row.text.slice(at + q.length));
+        line.append(body, meta);
+        list.append(line);
+      }
+      if (!preview && found.length > limit) list.append(make('li', '', action('再看 ' + Math.min(found.length - limit, 12) + ' 条', () => { limit += 12; render(); })));
+    }
+    render();
+    return panel;
+  }
+
+  let scope = '';
+  function paintScope() {
+    const personal = root.querySelector('.mem-grid'), slot = root.querySelector('.mem-project-slot');
+    const tabs = root.querySelector('.mem-scope');
+    if (!data.project) scope = 'personal';
+    if (!scope) scope = data.project.entries.length ? 'project' : 'personal';
+    tabs.replaceChildren();
+    if (data.project) {
+      for (const [key, label] of [['project', '项目记忆'], ['personal', '偏好与习惯']]) {
+        const tab = action(label, () => { scope = key; paintScope(); }, scope === key ? 'on' : '');
+        tab.setAttribute('aria-pressed', String(scope === key));
+        tabs.append(tab);
+      }
+    }
+    personal.hidden = scope === 'project';
+    slot.hidden = !personal.hidden;
+    if (!slot.hidden) slot.replaceChildren(projectPanel(data.project));
+  }
+
   function paint() {
     const top = root.scrollTop;
     note('');
@@ -194,12 +331,20 @@
 
   // ---- coming and going -----------------------------------------------------------------------------------------------------------
   const isOpen = () => Boolean(root) && !root.hidden && !closing;
-  async function load() {
-    data = await api.memoryPage();
+  let loading = 0;
+  async function load(keepEditor = false) {
+    const ticket = ++loading;
+    const next = await api.memoryPage();
+    if (ticket !== loading || !isOpen()) return;
+    data = next;
     paint();
+    // A background preference announcement must not clear a draft or search.
+    if (!keepEditor || scope !== 'project') paintScope();
   }
-  async function open() {
+  async function open(initial = '') {
     if (isOpen()) return;
+    scope = initial;
+    for (const node of root.querySelectorAll('.mem-project-slot, .mem-scope, .mem-grid')) node.replaceChildren();
     clearTimeout(closing);
     closing = 0;
     root.classList.remove('closing');
@@ -222,12 +367,12 @@
     onToggle();
   }
   // something new was learned while the page is open: it appears here too
-  const refresh = () => { if (isOpen()) load().catch(() => {}); };
+  const refresh = () => { if (isOpen()) load(true).catch(() => {}); };
 
   function mount(options) {
     ({ api, root, opener, onToggle } = options);
-    root.replaceChildren(make('div', 'mem-inner', make('header', 'mem-head', make('h2', '', 'Memory'), make('small', '', '只存在这台电脑，点 × 就忘掉'),
-      Object.assign(make('span', 'mem-note'), { role: 'status' })), make('div', 'mem-grid')));
+    root.replaceChildren(make('div', 'mem-inner', make('header', 'mem-head', make('h2', '', 'Memory'), make('small', '', '保存在这台电脑上'),
+      Object.assign(make('span', 'mem-note'), { role: 'status' })), make('div', 'mem-tabs mem-scope'), make('div', 'mem-project-slot'), make('div', 'mem-grid')));
     opener.addEventListener('click', () => (isOpen() ? close() : open()));
   }
 

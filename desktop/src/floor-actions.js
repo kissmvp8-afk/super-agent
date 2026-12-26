@@ -92,7 +92,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null, tokensOf = null, quickJob = null }) {
+function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', projectMemoryFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null, tokensOf = null, quickJob = null }) {
   const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -1279,9 +1279,10 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   };
   const experienceMod = require('./experience');
   const experienceFor = (folder, query, category = null) => {
-    if (!memory || !folder) return '';
-    const matched = memory.matchGotchas(folder, query, { category, limit: 5, recordHit: true });
-    return experienceMod.formatForPrompt(matched);
+    if (!folder) return '';
+    const matched = memory?.matchGotchas(folder, query, { category, limit: 5, recordHit: true }) || [];
+    const decisions = projectMemoryFor(folder, query);
+    return (decisions ? '\n\n' + decisions : '') + experienceMod.formatForPrompt(matched);
   };
   const recordLessons = (folder, request, kind, moduleName, lessons) => {
     if (!memory || !folder || !Array.isArray(lessons) || !lessons.length) return;
@@ -1506,7 +1507,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         return [...reuse, ...got];
       };
       const topicValue = require('./topic-value');
-      const projectContext = [currentFloor ? briefFor(s.folder, currentFloor) : '', takeover.context(s.folder, 'survey')].filter(Boolean).join('\n').slice(0, 2000);
+      const projectContext = [projectMemoryFor(s.folder, s.goal), currentFloor ? briefFor(s.folder, currentFloor) : '', takeover.context(s.folder, 'survey')].filter(Boolean).join('\n').slice(0, 2000);
       // 上一次停在判断这一步：同样的目标和设置就接着用查到的材料和已经写好的判断（survey-checkpoint.js）
       const checkpoint = require('./survey-checkpoint').open(dataDir, s.request,
         { goal: s.goal, framing: s.framing || null, deep: deep?.text || '', projectContext, papers: settings.surveyPapers });

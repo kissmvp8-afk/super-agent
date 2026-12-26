@@ -1,6 +1,7 @@
 'use strict';
 // Memory 页（2026-12-22，用户：「我们对用户选择的习惯、喜好的收集，用户在哪里能直接看到呢？」）: everything the app keeps about what the
 // user likes, gathered from the six places it lives in, and one way to forget any of it. Nothing is stored here.
+//   project    project-store.js    decisions in the current project, kept apart from personal preferences
 //   looks      memory.js          colours, look, platform, technology, learned from the user's words and projects
 //   scenes     experts.js         tastes for an occasion (做海报时…), learned from a project's choice
 //   said       habits.js          the team's rules, and the wishes still being counted
@@ -15,8 +16,9 @@ const SAYS_NO = /^(?:先不|不|取消|暂|算了)/;   // answers kept before th
 const short = words => String(words).replace(/（.*?）/g, '').trim();
 const place = folder => (folder ? path.basename(folder) || folder : '所有项目');
 
-function view({ memory, experts, habitStore, modelChoices, decisionLog, permits, names }) {
+function view({ memory, experts, habitStore, modelChoices, decisionLog, permits, names, projectMemory }) {
   return {
+    project: projectMemory?.() || null,
     looks: memory.list(),
     scenes: experts.learnedTastes(),
     said: habitStore.said(),
@@ -50,7 +52,8 @@ function register(services) {
   memory.onLearn = change => announce('记下了：' + change.added.slice(0, 2).map(i => i.text).join('、')
     + (change.added.length > 2 ? ' 等 ' + change.added.length + ' 条' : ''), () => memory.unlearn(change));
 
-  handle('memory:page', async () => view(services));
+  handle('memory:page', async preview => preview && typeof preview.query === 'string'
+    ? services.projectMemory(preview) : view(services));
   handle('memory:page-forget', async item => {
     if (!item || !Object.hasOwn(forget, item.type)) throw new Error('refused');
     forget[item.type](item);

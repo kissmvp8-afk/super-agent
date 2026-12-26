@@ -1611,6 +1611,7 @@ function registerActions() {
     floorDone: (folder, floor, request, text) => {
       if (floor && floor.template !== 'build') aligner?.changed(folder, { request, what: '交了结论', title: floor.name, detail: text });
     },
+    projectMemoryFor: (folder, query) => projectStore.memoryContext(folder, query, { limit: 6, chars: 1000, recent: 0 }),
     briefFor: (folder, f) => [projectStore.get(folder).brief?.goal, ...(f?.requests || []).map(id => {
       const r = building?.research.get(id); return r?.ask?.words || r?.rounds?.at(-1)?.conclusion?.text;
     })].filter(Boolean).join('\n'),
@@ -2220,8 +2221,6 @@ function registerActions() {
     if (!project) throw new Error('请先选择一个项目文件夹');
     lists.professional = modeFor(project.folder, request);
     if (lists.professional && decisions && kind === 'draft') lists.decisions = decisions;
-    const standingLines = projectStore && project ? projectStore.planningLines(project.folder) : [];
-    const preferences = kind === 'draft' || kind === 'revise' ? memory.forPlanning(project && project.folder, standingLines, { scopedTastes: true }) : [];
     if (kind === 'revise' && userWords !== null && typeof note === 'string') noteWishes(note, request);
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
     const controller = new AbortController();
@@ -2237,6 +2236,9 @@ function registerActions() {
         if (latest.latest?.author === 'ai' && latest.latest.provider === id) throw new Error('请让另一家 AI 点评这份大纲');
       }
       const item = await callIn(project.folder, 'request.get', { request });
+      const query = [userWords, item.text].filter(Boolean).join(' ');
+      const preferences = kind === 'draft' || kind === 'revise'
+        ? memory.forPlanning(project.folder, projectStore.planningLines(project.folder, 7, query), { scopedTastes: true, query }) : [];
       const floor = building.floors.floorOf(project.folder, request);
       const before = kind === 'draft' ? null : (await callIn(project.folder, 'outline.state', { request })).latest?.outline;
       named = directUse.of({ agents: connectedAgents(), words: [item.text, kind === 'revise' ? userWords : ''], pinned: settings.pinnedRoles, jobs: settings.roles,
@@ -3974,7 +3976,14 @@ function registerActions() {
 
   // ---- Memory 页 (memory-page.js): everything kept about what the user likes, in one place ------------------------------------
   memoryPage = require('./memory-page').register({ handle, send, memory, habitStore, modelChoices, decisionLog, permits,
-    experts: building.experts, names: providerNames });
+    experts: building.experts, names: providerNames,
+    projectMemory: preview => {
+      const project = projectInfo();
+      if (!preview) return project ? projectStore.memoryView(project.folder) : null;
+      if (!project || projectStore.memoryRevision(project.folder) !== preview.revision)
+        throw new Error('项目或记忆已变动，请刷新后重试。');
+      return projectStore.recallMemory(project.folder, preview.query);
+    } });
 
   // ---- 作品 (works.js): what the projects delivered, on one page, opened where it stands ---------------------------------------
   works = require('./works').register({ handle, send, electron: { shell, clipboard, nativeImage }, dialog: askDialog, getWindow: () => window, github,
@@ -4096,6 +4105,13 @@ function registerActions() {
   handle('project:memory-save', async data => {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
+    if (data?.action) {
+      if (typeof data.revision !== 'string') throw new Error('请刷新项目记忆后重试。');
+      const change = data.action === 'add' ? { addDecision: data.text } : { action: data.action, id: data.id, text: data.text };
+      projectStore.saveMemory(project.folder, { ...change, revision: data.revision });
+      send('coordinator:changed', { folder: project.folder });
+      return projectStore.memoryView(project.folder);
+    }
     let saved;
     try { saved = projectStore.saveMemory(project.folder, data || {}); } catch (error) {
       if (error instanceof ProjectStoreError) throw new Error(error.message);
@@ -5213,7 +5229,7 @@ function registerActions() {
       projectStore.setPacing(project.folder, tuning.patch);
       if (worker) worker.wake();
     }
-    for (const dec of tuning.memoryDecisions) projectStore.saveMemory(project.folder, { addDecision: dec });
+    for (const dec of tuning.memoryDecisions) projectStore.saveMemory(project.folder, { addDecision: dec, source: 'chat' });
     for (const rule of tuning.rules) {
       try { habitStore.keep(rule, null); } catch { /* duplicate or max rules reached */ }
     }
@@ -6667,9 +6683,10 @@ app.whenReady().then(async () => {
     layeredContextFor: ({ folder, query, moduleQuery, targetPaths }) => {
       const repoFacts = contextRules.readRepoFacts(folder);
       const pathRules = contextRules.matchPathRules(contextRules.readPathRules(folder), targetPaths);
-      const projectBrief = projectStore ? projectStore.workerBrief(folder, query) : '';
+      const task = [moduleQuery, query].filter(Boolean).join(' ');
+      const projectBrief = projectStore ? projectStore.workerBrief(folder, task) : '';
       const gotchas = memory
-        ? memory.matchGotchas(folder, [moduleQuery, query].filter(Boolean).join(' '), { moduleName: moduleQuery || '', limit: 5, recordHit: true }).map(g => g.text)
+        ? memory.matchGotchas(folder, task, { moduleName: moduleQuery || '', limit: 5, recordHit: true }).map(g => g.text)
         : [];
       const base = contextRules.composeLayeredContext({ repoFacts, matchedRules: pathRules, projectBrief, gotchas });
       const guild = neighborhoodGuild.collectGuildContext({
