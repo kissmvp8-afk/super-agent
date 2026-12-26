@@ -32,8 +32,6 @@ button:disabled { cursor: default; opacity: .5; }
 .brand { font-weight: 600; }
 .spacer { flex: 1; }
 .chip { border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 999px; padding: 4px 14px; }
-.dots { letter-spacing: 2px; margin-left: 4px; }
-.dot-on { color: var(--ok); } .dot-off { color: var(--off); }
 
 main { flex: 1; display: flex; min-height: 0; }
 .primary { background: var(--accent); color: var(--accent-text); border: 0; border-radius: var(--r-s); padding: 8px 18px; }
@@ -408,13 +406,9 @@ body { background: var(--bg); letter-spacing: .1px; }
 .branch.working { background: var(--todo-bg); border-color: var(--todo-line); }
 .branch.working .leaf, .key.working::before { background: var(--todo-line); }
 
-/* the AIs at work: birds on the branch, each in its AI's colour with its name */
-.birds { display: flex; flex-wrap: wrap; gap: 2px 10px; padding: 0 0 2px 6px; }
+/* the AIs at work: each figure in its AI's colour with its name */
 .bird { display: inline-flex; align-items: flex-end; gap: 4px; color: var(--bird); font-size: var(--fs-xs); font-weight: 600; }
 .bird-pic { width: 42px; height: 32px; overflow: visible; }
-.bird-body { fill: var(--bird); }
-.bird-wing { fill: color-mix(in srgb, var(--bird) 65%, #000); transform-origin: 15px 14px; }
-.bird-beak { fill: #f2b233; } .bird-eye { fill: #fff; } .bird-leg { stroke: var(--muted); stroke-width: 1.2; }
 .bird:not(.active) { opacity: .6; }
 /* the middle: a big progress bar, and what waits for the user, big */
 .work-status .status-row .primary, .work-status .status-row .secondary { font-size: var(--fs-m); padding: 10px 22px; }
@@ -474,12 +468,6 @@ body { background: var(--bg); letter-spacing: .1px; }
 /* ---- second opinions: pick the AIs, adopt suggestions ---- */
 .critique-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .critique-head .tag { flex: 1; }
-.critic-picker { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-s); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-.critic-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.critic-choice { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
-.critic-choice.on { border-color: var(--accent); }
-.critic-picker .actions { display: flex; gap: 8px; justify-content: flex-end; }
-.outline-buttons #critic-change { align-self: center; }
 
 /* ---- the outline, kept light: the whiteboard is the module list; one module open under it; one list of the other AIs' ideas ---- */
 :root { --pick-ring: color-mix(in srgb, var(--accent) 55%, transparent); --opinion-gap: 10px; }

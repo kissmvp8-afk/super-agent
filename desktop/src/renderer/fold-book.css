@@ -186,5 +186,4 @@
 .outline-bar { width: min(860px, calc(100% - 152px)); flex-direction: row; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shadow-1); flex-wrap: wrap; transition: border-color var(--motion-fast) var(--ease), box-shadow var(--motion-base) var(--ease); }
 .outline-bar:focus-within { border-color: var(--gold); box-shadow: var(--shadow-2); }
 .outline-bar textarea { flex: 1 1 260px; min-width: 0; height: 40px; padding: 9px 0; border: 0; background: none; box-shadow: none; outline: none; field-sizing: content; max-height: 120px; }
-.outline-bar .critic-picker { flex: 1 0 100%; }
 .outline-buttons { flex: none; }

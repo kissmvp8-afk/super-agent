@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="newcomer.css">
   <link rel="stylesheet" href="motion.css">
   <link rel="stylesheet" href="building.css">
-  <link rel="stylesheet" href="neighborhood.css">
+  <link rel="stylesheet" href="city-dialog.css">
   <link rel="stylesheet" href="home-sky.css">
   <link rel="stylesheet" href="floors.css">
   <link rel="stylesheet" href="floor-steps.css">
@@ -156,9 +156,8 @@
          seed of a project; the person decides whether it becomes one. It also says how any project stands. -->
     <section id="home" class="home sky-home" aria-label="首页">
       <!-- 2026-12-11: the city is the home page (home-sky.js): a skyline of every project and the day's deck of decisions; the head line,
-           the 3D district (#neighborhood), 灵感箱 and the nudge move into its sky -->
+           灵感箱 and the nudge move into its sky -->
       <div id="home-hero" class="home-hero">
-        <div id="neighborhood" class="city-host"></div>
         <button id="home-ideas" class="assistant-hint idea-pill" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/></svg><span>灵感箱</span><em></em></button>
         <button id="home-nudge" class="home-nudge" type="button" hidden></button>
       </div>
@@ -189,10 +188,8 @@
       <div id="connect-hint" class="hint" hidden>
         还没有连接 AI 助手。<button id="connect-now" class="link">去连接</button>
       </div>
-      <!-- pinned one-line floor switcher: always reachable without scrolling back to the top -->
-      <nav id="floor-nav" class="floor-nav" hidden aria-label="快速切换项目助手与楼层"></nav>
       <!-- one scroll for the top line, the building, requests and the full Project Assistant conversation;
-           only the lightweight floor switcher, the floor's steps and the input box stay put -->
+           only the input box stays put -->
       <div id="chat-scroll" class="chat-scroll">
         <!-- one quiet line on top: how work goes, where it is kept, who is on the team (2026-11-29: the page was crowded) -->
         <div class="project-bar">
@@ -204,7 +201,6 @@
         </div>
         <div id="professional-offer-chat" class="habit-card" hidden></div>
         <div id="habit-chat" class="habit-card" hidden role="status"></div>
-        <div id="project-overview" class="project-overview" hidden aria-label="项目总览"></div>
         <div id="floor-note" class="fl-note" hidden></div>
         <ol id="messages" class="messages" aria-live="polite"></ol>
         <section id="project-hub" class="project-hub" hidden aria-label="项目总管"></section>
@@ -221,7 +217,6 @@
             <button type="button" class="empty-say" data-say="调研一下同类产品都怎么定价">调研同类产品怎么定价</button>
             <button type="button" class="empty-say" data-say="帮我把这个项目现在的情况理一理">理一理项目现状</button>
           </div>
-          <div id="empty-quick" class="empty-quick" hidden></div>
         </div>
       </div>
       <button id="scroll-bottom" class="scroll-bottom" type="button" hidden title="回到底部最新消息" aria-label="回到底部最新消息"><svg class="ico" aria-hidden="true"><use href="#i-arrow-down"/></svg>回到底部</button>
@@ -326,11 +321,8 @@
       <div id="outline-error" class="error" role="alert"></div>
       <div id="habit-work" class="habit-card" hidden role="status"></div>
       <div id="outline-bar" class="outline-bar" hidden>
-        <div id="critic-picker" class="critic-picker" hidden></div>
         <textarea id="outline-note" rows="2" maxlength="2000" placeholder="想改哪里，直接说一句" title="比如：模块 2 改成……；加个模块：……；请 Gemini 挑毛病"></textarea>
         <div class="outline-buttons">
-          <button id="outline-critique" class="secondary"></button>
-          <button id="critic-change" class="link">换几家</button>
           <button id="outline-revise" class="secondary">让 AI 按我的修改再整理一遍</button>
           <button id="outline-approve" class="primary">大纲没问题，开工</button>
         </div>
@@ -345,7 +337,7 @@
          over the main area; it grows out of the 设置 button (control-room.js/.css). ⌘, opens it, as on a Mac. -->
     <section id="settings" class="cr" hidden aria-label="设置">
       <nav class="cr-nav" aria-label="设置的各部分">
-        <button id="helpers-button" type="button" data-to="helpers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="3"/><circle cx="16.5" cy="10" r="2.3"/><path d="M3.5 19c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5M14 15.4c2.6-.6 5 .6 6 3.6"/></svg>AI 班底<span id="helpers-dots" class="dots"></span></button>
+        <button id="helpers-button" type="button" data-to="helpers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="3"/><circle cx="16.5" cy="10" r="2.3"/><path d="M3.5 19c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5M14 15.4c2.6-.6 5 .6 6 3.6"/></svg>AI 班底</button>
         <button type="button" data-to="cost-step"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l5 7 5-7M12 11v9M8 13h8M8 16.5h8"/></svg>花销</button>
         <button id="permits-button" type="button" data-to="permits"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>点头</button>
         <button id="phone-button" type="button" data-to="phone"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></svg>手机</button>
@@ -697,9 +689,7 @@
   <script src="answer-parts.js"></script>
   <script src="answer-blocks.js"></script>
   <script src="answer-view.js"></script>
-  <script src="city-model.js"></script>
-  <script src="city-street.js"></script>
-  <script src="neighborhood.js"></script>
+  <script src="decision-row.js"></script>
   <script src="home-sky.js"></script>
   <script src="idea-box.js"></script>
   <script src="project-card.js"></script>

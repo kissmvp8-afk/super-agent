@@ -1141,7 +1141,6 @@
       $('confirm-yes').textContent = yes || '';
       $('confirm-yes').hidden = Boolean(choices);
       $('confirm-no').textContent = no;
-      $('confirm-note').hidden = true;
       $('confirm-choices').replaceChildren(...(choices || []).map((c, i) => button(i === 0 ? 'primary' : 'secondary', c.label, () => done({ ok: true, value: c.value }))));
       const done = (answer, speed = 0) => {
         confirmDone = null;

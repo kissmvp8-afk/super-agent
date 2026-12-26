@@ -146,7 +146,6 @@ async function main() {
   // stand-in for a phone does that, so here frames share the page's process (the sandbox itself is the same)
   const browser = await chromium.launch({ args: ['--disable-features=IsolateSandboxedIframes'], ...(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {}) });
   try {
-    await require('./district-street')(browser);   // the computer's street drawing (the phone no longer has one)
     for (const scheme of shots ? ['light', 'dark'] : ['light']) {
       app.reset();
       const context = await browser.newContext({ ...devices['iPhone 13'], colorScheme: scheme,

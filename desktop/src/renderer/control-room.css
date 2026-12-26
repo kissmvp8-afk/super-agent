@@ -19,7 +19,6 @@
 .cr-nav button:hover { color: var(--text); background: color-mix(in srgb, var(--text) 5%, transparent); }
 .cr-nav button[aria-current] { color: var(--text); font-weight: 600; }
 .cr-nav button:active { scale: .97; }
-.cr-nav .dots { display: none; }   /* the rings on the page say it */
 
 .cr-sec { min-width: 0; display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 26px; }
 .cr-sec[hidden] { display: none; }

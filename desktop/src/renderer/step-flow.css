@@ -314,13 +314,10 @@
 .wb-detail-run { display: flex; gap: 10px 14px; flex-wrap: wrap; padding: 2px 0 10px; border-bottom: .5px solid var(--sf-sep); margin-bottom: 4px; }
 .sf-card.is-past { cursor: default; padding: 9px 12px; gap: 6px; background: color-mix(in srgb, var(--sf-card) 60%, transparent); box-shadow: inset 0 0 0 1px var(--sf-sep); }
 .sf-card.is-past .sf-name { font-weight: 500; font-size: var(--fs-xs); color: var(--sf-2); }
-/* a floor on the 白板 opens its 步骤树, the project and the numbers open the 总图: a small chevron says so, and moves on hover */
+/* a floor on the 白板 opens its 步骤树, the project opens the 总图: a small chevron says so, and moves on hover */
 .wb-node.has-flow .wb-node-name::after { content: ' ›'; color: var(--muted); display: inline-block; }
-.wb-tally.has-flow { cursor: pointer; }
-@media (prefers-reduced-motion: no-preference) { .wb-node.has-flow .wb-node-name::after { transition: translate var(--motion-fast) var(--ease-spring); } .wb-tally.has-flow { transition: background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); } }
+@media (prefers-reduced-motion: no-preference) { .wb-node.has-flow .wb-node-name::after { transition: translate var(--motion-fast) var(--ease-spring); } }
 .wb-node.has-flow:hover .wb-node-name::after { translate: 3px 0; }
-.wb-tally.has-flow:hover { background-color: color-mix(in srgb, var(--soft) 60%, transparent); }
-.wb-tally.has-flow:active { scale: .99; }
 .sf-about { display: flex; flex-wrap: wrap; gap: 6px 8px; }
 .sf-about-i { display: inline-flex; gap: 6px; max-width: 100%; padding: 4px 11px; border-radius: var(--r-pill); background: var(--sf-card); box-shadow: var(--sf-shadow); font-size: var(--fs-xs); }
 .sf-about-i b { font-weight: 600; color: var(--sf-2); white-space: nowrap; }

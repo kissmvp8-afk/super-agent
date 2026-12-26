@@ -169,36 +169,9 @@
 @keyframes dm-fade { from { opacity: 1; } to { opacity: .45; } }
 
 /* ---- 2026-12-11 减负（用户：界面有些拥挤；还要一眼看出是聊天室）----
-   The room has a head of its own (who is in it), every message that is not yours starts with its speaker's round face, the
+   Every message that is not yours starts with its speaker's round face, the
    stream gets more air, and what only matters now and then (the room's 简报 tab, healthy quota rings) steps back until asked. */
-.room-face.coord, .room-ava.coord { --floor-c: var(--text); }
-#floor-nav.room-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 4px 2px 12px;
-  border-bottom: 0; box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--line) 75%, transparent); overflow: visible; }
-.room-head-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.room-head-title b { font-family: var(--font-serif, serif); font-size: var(--fs-l, 17px); font-weight: 600; color: var(--text); letter-spacing: .02em; }
-.room-head-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--muted); }
-.room-faces { display: flex; align-items: center; flex: none; }
-.room-face { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 30px; margin-left: -3px; padding: 0; border: 0;
-  border-radius: var(--r-pill); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-s); cursor: pointer; }
-.room-face:first-child { margin-left: 0; }
-.room-face-pic { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font: 700 var(--fs-2xs)/1 var(--font-num);
-  color: var(--panel); background: var(--floor-c, var(--ink-soft)); box-shadow: 0 0 0 2px var(--bg); }
-.room-face.coord .room-face-pic { font: 600 var(--fs-s)/1 var(--font-serif, serif); }
-.room-face.on { margin-left: 4px; padding-right: 10px; background: color-mix(in srgb, var(--floor-c) 12%, transparent); }
-.room-face.on:first-child { margin-left: 0; }
-.room-face.on .room-face-pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--floor-c); }
-.room-face.coord.on { padding-right: 0; background: transparent; }
-.room-face-name { font-weight: 600; color: var(--floor-c); }.room-face.ask::after { content: ''; position: absolute; top: -1px; left: 21px; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
-.room-face:hover .room-face-pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px color-mix(in srgb, var(--floor-c) 55%, transparent); }
-.room-face:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.room-face.has-swarm .room-face-pic { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 3px color-mix(in srgb, var(--gold, var(--wait)) 72%, transparent); }
-.room-face.has-swarm.s-active .room-face-pic { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 3px var(--accent); }
-.room-face-swarm { position: absolute; top: -4px; left: 16px; z-index: 2; padding: 0 4px; border-radius: var(--r-pill);
-  font-size: var(--fs-2xs); line-height: 14px; font-weight: 600; font-variant-numeric: tabular-nums;
-  background: var(--panel); color: var(--gold, var(--wait)); border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 60%, var(--line));
-  pointer-events: none; }
-.room-face.s-active .room-face-swarm { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.room-ava.coord { --floor-c: var(--text); }
 
 /* a speaker's face on the left of its words */
 .room-ava { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font: 700 var(--fs-xs)/1 var(--font-num);
@@ -236,7 +209,7 @@
 /* ---- 2026-12-11 质感（用户：还是简陋，参考热门聊天软件；动效多一点但要克制、舒服）----
    Borrowed from the chat apps people live in: the other side speaks in bubbles too, a speaker's run of messages is one group
    (face and name once, tails only on the first), the time sits quietly inside the bubble, the room has a faint wallpaper of its
-   own (tiny lit windows, this app's pixel buildings), and who is in the room shows whether they are busy. */
+   own (tiny lit windows, this app's pixel buildings). */
 #chat:has(#project-hub:not([hidden])) > .chat-scroll {
   background-image: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--text) 7%, transparent) 1px, transparent 1.6px),
     radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--accent) 9%, transparent) 1px, transparent 1.6px);
@@ -259,21 +232,7 @@
 .hub-msg.user .room-time { margin-left: 8px; }
 .talk-break { margin: 18px 0 4px; }
 
-/* who is in the room: a small dot says whether they are busy (breathing), waiting on you, or done */
-.room-face.coord::after, .room-face.active::after, .room-face.done::after { content: ''; position: absolute; top: 20px; left: 20px; width: 7px; height: 7px;
-  border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); }
-.room-face.coord::after { background: var(--ok); }
-.room-face.active::after { background: var(--wait); }
-.room-face.done::after { background: var(--ok); opacity: .7; }
-.room-face.ask::after { top: 20px; left: 20px; width: 7px; height: 7px; }
-
 @media (prefers-reduced-motion: no-preference) {
-  .room-face-pic { transition: translate var(--motion-fast) var(--ease-spring), box-shadow var(--motion-base) var(--ease); }
-  .room-face:hover .room-face-pic { translate: 0 -2px; }
-  .room-face { transition: background-color var(--motion-base) var(--ease), padding var(--motion-base) var(--ease), margin var(--motion-base) var(--ease); }
-  .room-face-name { animation: room-name-in var(--motion-base) var(--ease-out) both; }
-  .room-face.active::after { animation: room-breathe var(--motion-tide) var(--ease-flow) infinite; }
-  .room-head-note { animation: room-note-in var(--motion-base) var(--ease-out) both; }
   .hub-msg.has-ava:not(.asks) > .hub-msg-text, .hub-msg.user { transition: box-shadow var(--motion-fast) var(--ease); }
   .hub-msg.has-ava:not(.asks) > .hub-msg-text:hover, .hub-msg.user:hover { box-shadow: var(--rim), 0 3px 10px color-mix(in srgb, var(--text) 8%, transparent); }
   .decision-card.room-card { transition: box-shadow var(--motion-base) var(--ease), translate var(--motion-base) var(--ease); }
@@ -283,7 +242,6 @@
   .mention-chip-glide { transition: background-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
 }
 @keyframes room-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-@keyframes room-name-in { from { opacity: 0; translate: -4px 0; } to { opacity: 1; translate: 0 0; } }
 @keyframes room-note-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* 幕后（2026-12-12）：各层内部、AI 和 AI、专家和专家之间的来往。一行淡色的线，点开才看全文；不是在问你，所以没有头像、没有气泡色 */
@@ -320,16 +278,14 @@ main.staged > .chat { background: var(--panel); }
 @media (prefers-color-scheme: dark) { main.staged > .chat { background: color-mix(in srgb, var(--panel) 70%, var(--bg)); } }
 
 /* the badge: floors a rounded square in their colour with a soft top light; the 总管 an ink circle */
-.room-ava, .room-face-pic, .mention-badge {
+.room-ava, .mention-badge {
   --badge-c: var(--floor-c, var(--ink-soft));
   color: #fff; letter-spacing: -.02em;
   background: linear-gradient(160deg, color-mix(in srgb, var(--badge-c) 80%, #fff) 0%, var(--badge-c) 55%, color-mix(in srgb, var(--badge-c) 86%, #000) 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), inset 0 -1px 0 rgba(0, 0, 0, .12), 0 1px 2px rgba(0, 0, 0, .12);
 }
 .room-ava { width: 28px; height: 28px; border-radius: var(--r-s); font: 650 var(--fs-2xs)/1 var(--font-num); }
-.room-face-pic { border-radius: var(--r-s); }
-.room-face:hover .room-face-pic, .room-face.on .room-face-pic { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), 0 0 0 2px var(--bg), 0 0 0 3.5px var(--floor-c); }
-.room-ava.coord, .room-face.coord .room-face-pic { --badge-c: var(--text); border-radius: 50%; color: var(--panel); font: 600 var(--fs-xs)/1 var(--font-sans); }
+.room-ava.coord { --badge-c: var(--text); border-radius: 50%; color: var(--panel); font: 600 var(--fs-xs)/1 var(--font-sans); }
 .hub-msg.has-ava { grid-template-columns: 28px minmax(0, 1fr); column-gap: 11px; max-width: 100%; }
 .hub-msg.has-ava > .room-ava { margin-top: 1px; }
 
@@ -408,8 +364,6 @@ main.staged > .chat { background: var(--panel); }
 .hub-msg.user > .hub-msg-text { color: inherit; }
 .hub-msg.user { max-width: 82%; }
 .hub-msg.report.has-ava { padding: 2px; border: 0; border-radius: 0; background: transparent; font-size: var(--fs-m); max-width: 100%; }
-.room-face { margin-left: 4px; }
-.room-face-pic { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), 0 1px 2px rgba(0, 0, 0, .12); }
 
 /* 主线瘦身（room-fold.js，2026-12-16 参考 t3code 的活动记录）：一层连着说的过程折成一行淡字，点开就地展开；
    主线放多少由头部「全部 / 精简 / 只看结果」决定 */

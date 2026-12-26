@@ -35,8 +35,6 @@ h2, h3 { letter-spacing: .2px; }
   max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon-btn { border-radius: var(--r-s); color: var(--muted); }
 .icon-btn:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); border-color: transparent; color: var(--accent); }
-.dots { letter-spacing: 1px; }
-.dot-on { color: var(--ok); }
 
 /* ---- buttons: one solid accent, quiet secondaries (how they move: motion.css) ---- */
 .primary { border: 0; border-radius: var(--r-s); padding: 9px 20px; font-weight: 550; color: var(--accent-text); background: var(--accent-grad);
@@ -382,7 +380,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .office-fig:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .office-body { position: relative; display: grid; place-items: end center; width: 46px; height: 36px; }
 .office-body .mascot.pixel { width: 46px; height: 34px; }
-.office-body .bird-pic:not(.mascot) { width: 36px; height: 27px; }
 .office-person { width: 27px; height: 32px; }
 .office-tag { max-width: 84px; font-size: var(--fs-2xs); line-height: 1.3; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   padding: 0 5px; border-radius: 3px; background: color-mix(in srgb, var(--panel) 85%, transparent); }
@@ -700,9 +697,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 #project-button[data-attention="1"] { position: relative; }
 #project-button[data-attention="1"]::after { content: ""; position: absolute; top: 4px; right: 5px; width: 7px; height: 7px;
   border-radius: 50%; background: var(--wait); box-shadow: 0 0 0 2px var(--glass-strong); }
-
-.project-overview { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px;
-  border: 1px solid var(--line); border-radius: var(--r-m); background: var(--glass); }
 .project-hub { flex-shrink: 0; display: flex; flex-direction: column; gap: 12px; padding: 2px 0 0;
   border: 0; border-radius: 0; background: transparent; }
 .project-hub.compact { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px;
@@ -752,17 +746,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 
 /* 要你管多少: one switch, three levels */
 .hands-wrap { position: relative; display: inline-flex; }
-.hands-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 25; width: 300px; max-width: calc(100vw - 32px);
-  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-l); box-shadow: var(--shadow-3);
-  padding: 6px; display: flex; flex-direction: column; gap: 2px; }
-.hands-menu[hidden] { display: none; }
-.hands-item { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 0;
-  border-radius: var(--r-m); background: transparent; color: var(--text); font: inherit; cursor: pointer; }
-.hands-item:hover { background: color-mix(in srgb, var(--accent) 7%, var(--soft)); }
-.hands-item.on { background: color-mix(in srgb, var(--done-bg) 70%, var(--panel)); }
-.hands-item b { font-size: var(--fs-s); font-weight: 600; }
-.hands-item span { font-size: var(--fs-xs); color: var(--muted); line-height: 1.5; }
-.hands-foot { padding: 6px 10px 4px; font-size: var(--fs-2xs); color: var(--muted); border-top: 1px solid var(--line); margin-top: 4px; }
 
 /* ---- the header (2026-11-26): where you are, and only what belongs to it ---- */
 .page-title { font-size: var(--fs-m); font-weight: 600; color: var(--ink-soft); padding-left: var(--sp-2); margin-left: 2px; border-left: 1px solid var(--line);
@@ -778,7 +761,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .nav-item.on { background: var(--soft); color: var(--text); font-weight: 600; }
 .nav-icon { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .nav-item.on .nav-icon, .nav-item:hover .nav-icon { stroke: var(--ink-soft); }
-.nav-item .dots { margin-left: auto; font-size: var(--fs-2xs); }
 .side-label { display: flex; align-items: center; justify-content: space-between; padding: 14px 6px 2px 10px; font-size: var(--fs-xs); color: var(--muted); }
 .side-label .icon-btn { padding: 0 6px; font-size: var(--fs-m); }
 .side-left > .projects-list { gap: 1px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
@@ -950,14 +932,14 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .page-title { font-size: var(--fs-m); font-weight: 600; color: var(--text); }
 .goal { font-size: var(--fs-l); line-height: 1.55; }
 .detail.decision > h3 { font-size: var(--fs-l); line-height: 1.4; }
-.card, .repo-picker, .project-overview, .project-hub.compact, .project-hub.in-brief, .seed-card {
+.card, .repo-picker, .project-hub.compact, .project-hub.in-brief, .seed-card {
   box-shadow: var(--rim), var(--shadow-1);
 }
 .composer, .assistant-form {
   box-shadow: var(--rim), var(--shadow-2);
   transition: border-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease);
 }
-.code-panel, .palette-panel, .hands-menu, .shot-panel {
+.code-panel, .palette-panel, .shot-panel {
   box-shadow: var(--rim), var(--shadow-3);
 }
 .composer:focus-within, .assistant-form:focus-within {
@@ -1109,8 +1091,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .talk-queued-note { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 3px;
   font-size: var(--fs-xs); color: var(--muted); }
 .talk-queued-note .link { font-size: inherit; padding: 0; }
-.composer-queue:not([hidden]) { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; padding: 6px 6px 2px; }
-.composer-queue .hub-msg.user { max-width: 92%; padding: 6px 12px; font-size: var(--fs-s, 13px); }
 
 /* File drops use the existing attachment strip and focus colour. */
 .assistant-form { flex-wrap: wrap; }

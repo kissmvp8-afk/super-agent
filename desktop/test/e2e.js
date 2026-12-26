@@ -465,7 +465,7 @@ read answer
     await page.locator('.xterm-rows', { hasText: '登录成功' }).waitFor();
     await page.getByRole('button', { name: '我已登录好了' }).click();
     await row('claude').locator('.pill', { hasText: '已连接' }).waitFor();
-    await page.locator('#helpers-dots .dot-on').first().waitFor({ state: 'attached' });   // the dots sit in the left panel's foot
+    assert.ok((await page.evaluate(() => window.superAgent.state())).providers.find(p => p.id === 'claude').ready, 'the app itself counts it as connected, not only its card');
 
     // DeepSeek's key: kept only with a real system keychain. Without one (Linux under xvfb has none), saving is refused.
     const keychain = (await page.evaluate(() => window.superAgent.state())).keychain;
@@ -1424,7 +1424,6 @@ read answer
     await needsMsg.evaluate(el => el.scrollIntoView({ block: 'nearest' }));
     await shot('9b-needs-cards.png');
     assert.equal((await page.evaluate(() => window.superAgent.listRequests())).length, requestsBefore, 'no request was made of either');
-    assert.equal(await page.locator('#project-overview').isVisible(), false, 'what waits on you is only in 待你处理');
     // A list said in one message comes back as a card of suggestions to tick. A report that redraws the hub keeps what was unticked,
     // and two overlapping clicks never write the same suggestion down twice.
     await page.locator('#input').fill('- 订单页加一个导出按钮\n- 首页加一个最近订单列表');

@@ -9,7 +9,7 @@
   const ui = {
     home: $('home'), homeHero: $('home-hero'), homeNudge: $('home-nudge'), chat: $('chat'), pageTitle: $('page-title'), navHome: $('nav-home'),
     handsWrap: $('hands-wrap'),
-    helpersButton: $('helpers-button'), settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), dots: $('helpers-dots'), helpers: $('helpers'), 
+    helpersButton: $('helpers-button'), settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), helpers: $('helpers'), 
     connectHint: $('connect-hint'), connectNow: $('connect-now'), note: $('status-note'), messages: $('messages'), empty: $('empty'),
     composer: $('composer'), rings: $('quota-rings'), input: $('input'), send: $('send'), error: $('error'),
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
@@ -22,10 +22,9 @@
     outlineRunning: $('outline-running'), outlineRunningText: $('outline-running-text'), outlineLog: $('outline-log'),
     outlineLogToggle: $('outline-log-toggle'), outlineCancel: $('outline-cancel'), outlineError: $('outline-error'),
     outlineBody: $('outline-body'), outlineApproved: $('outline-approved'), outlineBar: $('outline-bar'), outlineNote: $('outline-note'),
-    criticPicker: $('critic-picker'), criticChange: $('critic-change'),
-    outlineCritique: $('outline-critique'), outlineRevise: $('outline-revise'), outlineApprove: $('outline-approve'),
+    outlineRevise: $('outline-revise'), outlineApprove: $('outline-approve'),
     working: $('working-chip'),
-    workClosing: $('work-closing'), workStatus: $('work-status'), workLog: $('work-log'), tree: $('tree'),
+    workClosing: $('work-closing'), workStatus: $('work-status'), workLog: $('work-log'),
     detail: $('module-detail'),
     techBox: $('tech-box'), techToggle: $('tech-toggle'), techBody: $('tech-body'),
     teamCard: $('team-card'), workTeam: $('work-team'), habitChat: $('habit-chat'), habitWork: $('habit-work'),
@@ -35,21 +34,21 @@
     projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
     projectsSearch: $('projects-search'),
     sideLeft: $('side-left'), leftToggle: $('left-toggle'), leftClose: $('left-close'),
-    floorNote: $('floor-note'), emptyQuick: $('empty-quick'),
+    floorNote: $('floor-note'),
     decisions: $('decisions'),
-    permitsButton: $('permits-button'), permits: $('permits'), permitsError: $('permits-error'),
+    permits: $('permits'), permitsError: $('permits-error'),
     permitsBody: $('permits-body'),
     delivery: $('delivery'), memoryLine: $('memory-line'),
     composerRefs: $('composer-refs'), refPicker: $('ref-picker'), refAdd: $('ref-add'),
     outlineRefs: $('outline-refs'), outlineFast: $('outline-fast'),
     shotModal: $('shot-modal'), shotTitle: $('shot-title'), shotImg: $('shot-img'), shotClose: $('shot-close'),
-    phoneButton: $('phone-button'), phone: $('phone'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'), phoneCode: $('phone-code'), phoneCodeRow: $('phone-code-row'),
+    phone: $('phone'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'), phoneCode: $('phone-code'), phoneCodeRow: $('phone-code-row'),
     phoneRemote: $('phone-remote'), phoneRemoteNote: $('phone-remote-note'), phoneRemoteGo: $('phone-remote-go'),
     phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
-    projectOverview: $('project-overview'), projectHub: $('project-hub'), floorNav: $('floor-nav'), chatScroll: $('chat-scroll'), scrollBottom: $('scroll-bottom'),
+    projectHub: $('project-hub'), chatScroll: $('chat-scroll'), scrollBottom: $('scroll-bottom'),
     attentionButton: $('attention-button'), attentionPop: $('attention-pop'), attentionSub: $('attention-sub'), attentionList: $('attention-list'),
-    autopilotButton: $('autopilot-button'), handsMenu: $('hands-menu'), handsLabel: $('hands-label'),
-    paletteButton: $('palette-button'), palette: $('palette'), paletteInput: $('palette-input'), paletteClose: $('palette-close'), paletteList: $('palette-list'),
+    autopilotButton: $('autopilot-button'), handsLabel: $('hands-label'),
+    palette: $('palette'), paletteInput: $('palette-input'), paletteClose: $('palette-close'), paletteList: $('palette-list'),
   };
   // The projects panel on the left and the building architecture panel on the right can both fold away (remembered locally).
   const remembered = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; } };
@@ -57,9 +56,7 @@
   const rememberedText = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; } };
   const rememberText = (key, value) => { try { localStorage.setItem(key, value); } catch { /* only a convenience */ } };
   let leftOpen = remembered('side.left', true);
-  // Second opinions: which AIs to ask (several at once), and the suggestions the user adopted (sent with the next revision).
-  let pickingCritics = false;
-  let criticChoice = null;   // Set of AI ids, or null for "the suggested one"
+  // Second opinions: the suggestions the user adopted (sent with the next revision).
   const adopted = new Map(); // 'version|provider|index' -> the suggestion's words
   let adoptedVersion = null;
   let state = { project: null, autopilot: false, handsOff: 'watch', providers: [], roles: [], recommendation: {}, keychain: false, customRoles: [], planRole: null, starters: [], rules: [], habit: null };
@@ -116,34 +113,20 @@
       } catch (error) { ui.error.textContent = plainError(error); throw error; }
       await refresh();
   }
-  const neighborhood = window.Neighborhood.mount($('neighborhood'), { onIdeas:()=>openIdeas(null), onVisit(p, f) {
-    const room = (f?.roomCount ?? f?.rooms.length) === 1 ? f.rooms[0] : null;
-    goTo(p.id, room?.id, f?.id);
-  }, onItem: openAttention, onSeen: ids => { markSeen(ids); settleSeen(); },
-    onRename: api.setDistrictName ? name => api.setDistrictName(name) : null,   // 小区改名：存在电脑上，手机同步
-    // 公告栏上直接拍板（研究回头、会审分歧、专家草稿、失联训练止损）；答完条目由电脑撤下
-    onDecide: api.researchPivot && api.reviewChoice ? decideOnBoard : null });
   // The home page is the city (home-sky.js): the skyline of every project and the deck of what waits for you, one card each with
-  // the recommended answer (pending-cards.js homeCards, in projects:list). It draws whatever the district draws, so it rides on
-  // neighborhood.update.
+  // the recommended answer (pending-cards.js homeCards, in projects:list). drawSky feeds it.
   const homeSky = window.HomeSky ? window.HomeSky.mount(ui.homeHero, {
     onVisit(p, f) { const room = (f?.roomCount ?? f?.rooms?.length) === 1 ? f.rooms[0] : null; goTo(p.folder || p.id, room?.id, f?.id); },
     onDecide: decideHome,
     onLater: c => { if (district.items.some(x => x.id === c.id)) markSeen([c.id]); },
   }) : null;
   var skyMissed = null;   // what the skyline was not told while another page was in front
-  if (homeSky) {
-    // 2026-12-17: the 3D district (「小区 · N 栋楼」) is no longer offered on the desktop — it drew the skyline a second time. It stays
-    // mounted, hidden, because neighborhood.update is what feeds the skyline; the phone still shows it.
-    $('neighborhood').hidden = true;
-    homeSky.tools.append($('home-ideas'), ui.homeNudge);
-    const drawCity = neighborhood.update;
-    // away from the first page the skyline is not redrawn (it cost every page change a few frames); goHome draws what it missed
-    neighborhood.update = (list, snap) => {
-      drawCity(list, snap);
-      const args = { projects: list, cards: snap?.cards || [] };
-      if (atHome || !state.project) { skyMissed = null; homeSky.update(args); } else skyMissed = args;
-    };
+  if (homeSky) homeSky.tools.append($('home-ideas'), ui.homeNudge);
+  // away from the first page the skyline is not redrawn (it cost every page change a few frames); goHome draws what it missed
+  function drawSky(list, snap) {
+    if (!homeSky) return;
+    const args = { projects: list, cards: snap?.cards || [] };
+    if (atHome || !state.project) { skyMissed = null; homeSky.update(args); } else skyMissed = args;
   }
   // A card answered on the home deck: the same three ways as the cards in the 总管's conversation (chooseNeed).
   const folderOfCard = it => projectsCache.find(p => p.cityId === it.project)?.folder || null;
@@ -192,7 +175,6 @@
     await decideOnBoard(live, a.value);
     return 'done';   // decideOnBoard refreshes by itself
   }
-  if (api.onDistrictName) api.onDistrictName(name => { district = { ...district, name }; neighborhood.update(projectsCache, district); });
   let projectsCache = [];
   let projectsLoaded = false;
   let projectsSig = '';
@@ -274,13 +256,7 @@
     ui.autopilotButton.classList.toggle('on', level.id !== 'watch');
     if (ui.handsLabel) ui.handsLabel.textContent = level.name;
   }
-  function closeHands() {
-    if (!ui.handsMenu || ui.handsMenu.hidden) return;
-    ui.handsMenu.hidden = true;
-    ui.autopilotButton.setAttribute('aria-expanded', 'false');
-  }
   async function setHands(level) {
-    closeHands();
     if (level === handsOf().id) return;
     try {
       state = await api.setHandsOff(level);
@@ -295,28 +271,6 @@
       showToast(plainError(error));
     }
   }
-  if (ui.autopilotButton && ui.handsMenu) {
-    ui.autopilotButton.addEventListener('click', event => {
-      event.stopPropagation();
-      if (!ui.handsMenu.hidden) { closeHands(); return; }
-      const now = handsOf().id;
-      ui.handsMenu.replaceChildren(...HANDS.map(h => {
-        const b = el('button', 'hands-item' + (h.id === now ? ' on' : ''));
-        b.type = 'button';
-        b.setAttribute('role', 'menuitemradio');
-        b.setAttribute('aria-checked', String(h.id === now));
-        b.dataset.level = h.id;
-        b.append(el('b', null, h.name), el('span', null, h.words));
-        b.addEventListener('click', () => setHands(h.id));
-        return b;
-      }), el('div', 'hands-foot', '删文件、写到项目外、花钱联网、碰账号密钥：哪一档都会先问你。'));
-      ui.handsMenu.hidden = false;
-      ui.autopilotButton.setAttribute('aria-expanded', 'true');
-    });
-    document.addEventListener('pointerdown', event => {
-      if (!event.target.closest('.hands-wrap')) closeHands();
-    });
-  }
 
   // ---- header and main ------------------------------------------------------------------------------------------------------
   function renderHeader() {
@@ -329,13 +283,6 @@
     ui.pageTitle.textContent = home ? '首页' : state.project.name;
     ui.pageTitle.title = home ? '' : state.project.folder;
     markPages();
-    ui.dots.replaceChildren(...state.roles.map(r => {
-      const p = state.providers.find(x => x.id === r.provider);
-      const on = Boolean(p && p.ready);
-      const dot = el('span', on ? 'dot-on' : 'dot-off', '●');
-      dot.title = r.name + '：' + (p ? p.name + (on ? '（已连接）' : '（还没连接）') : '还没安排');
-      return dot;
-    }));
     show(ui.connectHint, Boolean(state.project) && !state.providers.some(p => p.chosen && p.ready));
     renderAttention();
   }
@@ -611,9 +558,6 @@
           ui.input.focus();
           ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length);
         },
-        // 白板导图 as the main area's first view (2026-12-15 用户：「白板应该放在最显眼的位置」): its own map-only board, fed like the full one
-        // (while it is over the whole window it stays there: closing it puts it back into this body)
-        drawMap: body => { const host = stageMapHost(); if (boardFull && !boardFull.hidden) boardHome = body; else if (host.parentNode !== body) body.replaceChildren(host); renderBoard(); },
         // the 版本墙 entry rides in the main area's head; without the main area it is on the chat's top line (placeDesignEntry)
         // (2026-12-17) only where there is a design or the project is about one: an empty 「设计稿」 on every project was noise; the first
         // design still comes from a picture in the chat (存成设计稿)
@@ -797,7 +741,7 @@
     const fresh = waiting && await waiting;
     district = fresh ? { ...district, ...fresh } : { ...district, items: district.items.filter(it => !(it.notice && it.seen)) };
     renderAttention();
-    neighborhood.update(projectsCache, district);
+    drawSky(projectsCache, district);
   }
 
   const isleOpeners = [ui.working, $('isle-live'), $('isle-more')];
@@ -849,7 +793,7 @@
       if (it.seen && !it.notice) title.append(el('span', 'attention-seen', '已看过，等你决定'));
       b.append(title, el('span', 'attention-meta', [it.projectName, it.floorName, it.text].filter(Boolean).join(' · ')));
       // what can be settled here opens as the island's card, not on its page; one whose choices already stand in the row still goes there
-      const here = window.Neighborhood.decidable?.(it) && api.researchPivot, card = here ? null : isleCard(it.id), quick = quickOf(card);
+      const here = window.DecisionRow.decidable(it) && api.researchPivot, card = here ? null : isleCard(it.id), quick = quickOf(card);
       b.addEventListener('click', () => {
         const c = card && isleCard(it.id);
         markSeen([it.id]); closeAttention();
@@ -857,7 +801,7 @@
       });
       li.append(b);
       if (quick) li.append(window.Isle.goButton(quick.label, () => pickCard(isleCard(it.id) || card, quick.i), it.label));
-      if (here) li.append(window.Neighborhood.decisionRow(it, decideOnBoard));
+      if (here) li.append(window.DecisionRow.decisionRow(it, decideOnBoard));
       return li;
     }));
   }
@@ -1545,7 +1489,7 @@
   const folded = new Set((rememberedText('projects.folded', '') || '').split(',').filter(Boolean));
   function renderProjects(projects, force = false) {
     projectsCache = projects || [];
-    neighborhood.update(projectsCache, district);
+    drawSky(projectsCache, district);
     ideaCount();
     projectsLoaded = true;
     // The search box only appears once there are enough projects to need it; with a few, the panel stays plain.
@@ -1859,14 +1803,6 @@
     messagesSig = null;
     if (lastItems) renderMessages(floorItems(lastItems));
   }
-  // 2026-12-17: the room has no head any more — the top bar already names the project, and who is in the room is the row of @
-  // chips over the box (room.js chips, which also carry the 等你 dot and a running swarm's count).
-  function renderFloorNav() {
-    const nav = ui.floorNav;
-    if (!nav) return;
-    show(nav, false);
-    nav.replaceChildren();
-  }
   // (2026-12-02) no quick buttons under the empty page: the assistant offers one or two things worth saying now, above the box.
   // A chip ending in 「：」 only starts the sentence; any other is sent as if typed.
   function sayIdeas() {
@@ -1884,7 +1820,6 @@
     return [...new Set(ideas)].slice(0, 2);
   }
   function renderEmptyQuick() {
-    if (ui.emptyQuick) { ui.emptyQuick.replaceChildren(); show(ui.emptyQuick, false); }
     const box = $('say-ideas');
     if (!box) return;
     const ideas = ui.input && ui.input.value.trim() ? [] : sayIdeas();
@@ -1905,9 +1840,7 @@
     }));
   }
   // ---- 白板（2026-12-11 用户：做一个入口，一点开可以自由放大；2026-12-23「只留白板」，现场侧栏已去掉）：右下角圆按钮点开（board.js） ----
-  // (2026-12-16 用户：「主区和白板是不是重复了」) one 白板: the side panel's lanes with the pinned cards under them. 「铺满」 lifts that
-  // same board over the whole window and puts it back when it closes.
-  let boardHome = null;
+  // (2026-12-16 用户：「主区和白板是不是重复了」) one 白板, with the pinned cards beside its drawing.
   const boardFull = $('board-full');
   // (2026-12-17 用户：「白板……可以不做成侧栏，做成一个悬浮窗一类的，点击就会浮现，当然需要一个动画过渡」) the 白板 floats: a round button
   // (#board-fab) brings it up as a window over the chat, growing out of the button on a spring (a circle opening out of it, the
@@ -1929,7 +1862,7 @@
     if (!boardFull || !state.project) return;
     if (!boardFull.hidden) { stageBoard?.focus(); return; }
     const host = stageMapHost();
-    if (host.parentNode !== $('board-slot')) { boardHome = host.parentNode; $('board-slot').replaceChildren(host); }
+    if (host.parentNode !== $('board-slot')) $('board-slot').replaceChildren(host);
     boardFull.hidden = false;
     fabSet(true);
     setBoardMode(false);
@@ -2038,11 +1971,7 @@
     const done = () => {
       boardFull.hidden = true;
       stageBoard?.shut();
-      // back into the side panel, if it still shows the 白板 (else it waits there until the 白板 tab draws it again)
-      const host = stageMapNode;
-      if (host && boardHome?.isConnected && boardHome.classList.contains('map-body')) { boardHome.replaceChildren(host); requestAnimationFrame(() => stageBoard?.fit()); }
-      else host?.remove();
-      boardHome = null;
+      stageMapNode?.remove();
       renderBoard();
       boardEntry()?.focus({ preventScroll: true });
     };
@@ -2070,23 +1999,12 @@
   $('board-zoom')?.addEventListener('click', () => stageBoard?.zoomTo(1));
   $('board-fit')?.addEventListener('click', () => stageBoard?.fit());
   boardFull?.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); closeBoard(); } });
-  // the side panel's 白板 (stage.js 'map' view): the one board, moved into the panel when that view is up
+  // the one board and what holds it: put into the window's slot while the window is open
   let stageBoard = null, stageMapNode = null;
   function stageMapHost() {
     if (!stageMapNode) {
       stageMapNode = el('div', 'stage-map');
-      // a small dock in the map's corner: smaller, larger, all of it, the whole window (with the pinned cards)
-      const dock = el('div', 'stage-map-dock');
-      for (const [word, label, go] of [['−', '缩小', () => stageBoard?.zoomBy(1 / 1.2)], ['＋', '放大', () => stageBoard?.zoomBy(1.2)],
-        ['全部看见', '全部看见', () => stageBoard?.fit()], ['铺满', '铺满窗口，还能摆钉上来的卡片', openBoard]]) {
-        const b = el('button', 'stage-map-act', word);
-        b.type = 'button'; b.title = label; b.setAttribute('aria-label', label);
-        if (go === openBoard) { b.id = 'stage-map-full'; const n = el('span', 'side-tab-count'); n.id = 'stage-map-count'; n.hidden = true; b.append(n); }
-        b.addEventListener('click', go);
-        dock.append(b);
-      }
-      stageMapNode.append(dock);
-      stageBoard = window.Board.mount(stageMapNode, { mapOnly: true, withPins: true, web: true, look: boardLook(), onRequest: showRequest, onSwarm: setSwarmCount,
+      stageBoard = window.Board.mount(stageMapNode, { look: boardLook(), onRequest: showRequest, onSwarm: setSwarmCount,
         onZoom: z => { const b = $('board-zoom'); if (b) b.textContent = Math.round(z * 100) + '%'; },
         // a pinned card's 「在聊天里看」: the board (if over the window) closes and the chat scrolls to the message
         onOpen: item => {
@@ -2106,24 +2024,25 @@
     if (stageMapNode && boardFull && !boardFull.hidden) closeBoard();
     if (!window.FloorSteps?.jump?.(request, stageMapNode || document.createElement('div'))) void openById(request);
   }
-  // where the full-window 白板 opens from and pinned cards fly to: the round button, or the main area's 「铺满」
-  const boardEntry = () => { const f = $('board-fab'); if (f && !f.hidden && f.getClientRects().length) return f; const m = $('stage-map-full'); return m && m.isConnected && m.offsetParent ? m : null; };
+  // where the 白板 opens from and pinned cards fly to: the round button
+  const boardEntry = () => { const f = $('board-fab'); return f && !f.hidden && f.getClientRects().length ? f : null; };
   // what the board is fed: one copy for the computer and the phone (renderer/board-feed.js)
   function boardFloors() {
     const floors = (floorsData.floors || []).filter(f => !f.virtual);
     return { floors, live: window.BoardFeed.live(floors, { tone: floorNavTone, swarmBadge: sv => window.FloorSteps?.swarmBadge?.(sv) || '', token: f => window.Room?.floorToken?.(f) || '' }) };
   }
   function renderBoard() {
-    if ((!state.project || (showTeam && teamFolder !== state.project.folder)) && boardFull && !boardFull.hidden) { showTeam = false; teamView?.stop(); teamSeq++; fabSet(false); boardFull.hidden = true; stageMapNode?.remove(); boardHome = null; }
+    if ((!state.project || (showTeam && teamFolder !== state.project.folder)) && boardFull && !boardFull.hidden) { showTeam = false; teamView?.stop(); teamSeq++; fabSet(false); boardFull.hidden = true; stageMapNode?.remove(); }
     if (boardFab && !state.project) boardFab.hidden = true;
     if (!window.Board || !state.project) return;
     stageMapHost();
     // each floor's step list (floor-steps.js), modules / chapters / research steps, their tags and the swarm
     stageBoard.update(state.project.folder, { floors: boardFloors().live, root: { name: state.project.name || '', ...(Array.isArray(floorsData.asked) && floorsData.asked.length ? { decisions: floorsData.asked } : {}) } });
     if (boardFab) boardFab.hidden = !boardFloors().live.some(f => f.steps);   // the round button: once some floor has steps to draw
-    for (const count of [$('stage-map-count'), $('board-fab-count')]) if (count) { const n = stageBoard.pins.length; count.hidden = !n; count.textContent = String(n); }
+    const count = $('board-fab-count'), pinned = stageBoard.pins.length;
+    if (count) { count.hidden = !pinned; count.textContent = String(pinned); }
   }
-  // 钉到白板: a small card flies from the message to the 白板 tab and lands there
+  // 钉到白板: a small card flies from the message to the 白板 button and lands there
   function pinToBoard(node, item) {
     if (!stageBoard) renderBoard();
     if (!stageBoard) return;
@@ -2159,7 +2078,6 @@
   function renderFloors() {
     projectFiles?.render();
     const slot = $('floors-slot');
-    renderFloorNav();
     if (!window.FloorsView || !state.project) { show(slot, false); renderSides(); return; }
     floorNote = ui.floorNote;
     if (!floorsView) {
@@ -2545,7 +2463,7 @@
     if (t && (t.needsDetail || t.needsMaterial)) {   // these need a sentence or a file first: the row with its input box
       box.append(el('div', 'hub-msg-text', (t.needsMaterial ? '文献递单等你补资料：' : '递单等你补一句：') + t.text));
       if (t.needsMaterial && t.decision) box.append(el('p', 'note', t.decision));
-      if (window.Neighborhood?.decisionRow) box.append(window.Neighborhood.decisionRow(it, decideOnBoard));
+      box.append(window.DecisionRow.decisionRow(it, decideOnBoard));
       return box;
     }
     const from = t && (floorsData.floors || []).find(x => x.id === t.from);
@@ -2855,9 +2773,9 @@
           const row = el('div', 'doc-ticket-row');
           row.append(el('p', 'text', (t.toName ? '交给「' + t.toName + '」：' : '') + t.text));
           if (t.decision) row.append(el('p', 'note', t.decision));
-          if (t.needsUser && window.Neighborhood?.decisionRow) {
+          if (t.needsUser) {
             const item = { kind: 'ticket', project: curCity, floor: t.to, ticket: t.id, needsDetail: Boolean(t.needsDetail), needsMaterial: Boolean(t.needsMaterial) };
-            row.append(window.Neighborhood.decisionRow(item, async (it, value) => {
+            row.append(window.DecisionRow.decisionRow(item, async (it, value) => {
               await decideOnBoard(it, value);
               await renderDocument('view');
             }));
@@ -3893,7 +3811,6 @@
   });
   api.onPatrolChanged((_items,v) => {
     if (v.revised) loadProjects();
-    else { district = {...district,patrolAt:v.at}; neighborhood.update(projectsCache,district); }
     teamChanged();
   });
   api.onBudgetWarning(words => window.Isle.say($('isle'), { text: words, tone: 'coin', keep: true, onOpen: openCosts }));
@@ -5519,7 +5436,6 @@
       if (ui.palette && !ui.palette.hidden) { closePalette(); return; }
       if (isleAsk) { closeIsleAsk(); return; }
       if (ui.attentionPop && !ui.attentionPop.hidden) { closeAttention(); return; }
-      if (ui.handsMenu && !ui.handsMenu.hidden) { closeHands(); return; }
       if (!code.view.hidden) { code.close.click(); return; }
       if (room.isOpen) { room.close(); return; }
       if (narrow.matches && leftOver) { closeOver(); return; }
@@ -5697,11 +5613,6 @@
     show(ui.outlineBar, Boolean(latest) && !approved && !s.running);
     if (latest && adoptedVersion !== latest.version) { adopted.clear(); adoptedVersion = latest.version; }
     // (2026-12-02) no 挑毛病 button: say it in the box below (「请 Gemini 挑毛病」), the one button under it does what the words say
-    show(ui.outlineCritique, false);
-    show(ui.criticChange, false);   // (2026-12-01) one button: with several AIs it opens the picker, defaults ticked
-    ui.outlineCritique.textContent = agentList.length > 1 ? '请 AI 挑毛病（可选）'
-      : '请 ' + defaultCritics().map(id => nameOf(id).replace(/（.*）/, '')).join('、') + ' 挑毛病（可选）';
-    renderCriticPicker();
     renderAdopted();
     show(ui.workStatus, Boolean(workState));
     if (workState) renderWork(); else renderOffice();
@@ -6387,29 +6298,7 @@
   const moduleKind = m => m.done ? 'done' : m.state === 'accepting' ? 'accepting' : m.state === 'failed' ? 'failed' : m.working ? 'working' : 'todo';
   const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: 'var(--ai-antigravity, #4285f4)', deepseek: 'var(--ai-deepseek, #7c5cff)', kimi: 'var(--ai-kimi, #5b6b8a)', grok: '#5a554e', glm: 'var(--ai-glm, #2e6fd8)' };
   const SVG = 'http://www.w3.org/2000/svg';
-  function birdPicture() {
-    const pic = document.createElementNS(SVG, 'svg');
-    pic.setAttribute('viewBox', '0 0 32 24');
-    pic.setAttribute('class', 'bird-pic');
-    pic.setAttribute('aria-hidden', 'true');
-    const add = (tag, attrs) => {
-      const e = document.createElementNS(SVG, tag);
-      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-      pic.append(e);
-      return e;
-    };
-    add('polygon', { points: '9,15 2,11 4,18', class: 'bird-body' });
-    add('ellipse', { cx: '15', cy: '15', rx: '8', ry: '5.5', class: 'bird-body' });
-    add('circle', { cx: '22.5', cy: '10.5', r: '4', class: 'bird-body' });
-    add('polygon', { points: '26,9.5 31,11 26,12.5', class: 'bird-beak' });
-    add('circle', { cx: '23.5', cy: '9.6', r: '0.9', class: 'bird-eye' });
-    add('path', { d: 'M12 14 Q8 3 18 5 Q17 10 15 14 Z', class: 'bird-wing' });
-    add('line', { x1: '13', y1: '20', x2: '12', y2: '23.5', class: 'bird-leg' });
-    add('line', { x1: '17', y1: '20', x2: '18', y2: '23.5', class: 'bird-leg' });
-    return pic;
-  }
-  // Claude, ChatGPT (Codex) and Antigravity (Gemini) are drawn as little pixel figures that act out a routine while they work
-  // (mascots.js); the other AIs keep the bird.
+  // Every AI is drawn as a little pixel figure that acts out a routine while it works (mascots.js).
   const mascotPicture = provider => window.Mascots.picture(provider);
   // ---- the meeting room while the request is planned (building.js): the planning AI, the critics, the experts, the project assistant ----
   // While the request is being planned it is one meeting room (on the planning card); once the work starts, the building sits on the
@@ -7458,39 +7347,14 @@
     return ['请按下面这些采纳的建议修改大纲：', ...[...adopted.values()].map((w, i) => (i + 1) + '. ' + w), ...(own ? ['', '另外：' + own] : [])].join('\n');
   }
 
-  function renderCriticPicker() {
-    show(ui.criticPicker, pickingCritics);
-    if (!pickingCritics) { ui.criticPicker.replaceChildren(); return; }
-    if (!criticChoice) criticChoice = new Set(defaultCritics());
-    const boxes = agentList.map(a => {
-      const label = el('label', 'critic-choice' + (criticChoice.has(a.id) ? ' on' : ''));
-      label.dataset.id = a.id;
-      const box = document.createElement('input');
-      box.type = 'checkbox';
-      box.checked = criticChoice.has(a.id);
-      box.addEventListener('change', () => { if (box.checked) criticChoice.add(a.id); else criticChoice.delete(a.id); renderCriticPicker(); });
-      label.append(box, el('span', null, a.name + (a.id === outlineState.planner ? '（写大纲的）' : '')));
-      return label;
-    });
-    const go = button('开始挑毛病（' + criticChoice.size + ' 家）', 'primary small', () => runCritics([...criticChoice]));
-    go.disabled = criticChoice.size === 0;
-    const row = el('div', 'critic-row');
-    row.append(...boxes);
-    const actions = el('div', 'actions');
-    actions.append(button('取消', 'secondary small', () => { pickingCritics = false; renderOutline(); }), go);
-    ui.criticPicker.replaceChildren(el('div', 'tag', '请哪些 AI 挑毛病？可以选几家，它们同时看，各自列出建议'), row, actions);
-  }
-
   // Who gives a second opinion by default: every connected AI except the one that wrote the outline (or, with only one AI, that one).
   function defaultCritics() {
-    if (criticChoice && criticChoice.size) return [...criticChoice];
     if (autoCritics(outlineState.planner).length) return autoCritics(outlineState.planner);
     const others = agentList.map(a => a.id).filter(id => id !== outlineState.planner);
     return others.length ? others : outlineState.reviewer ? [outlineState.reviewer] : [];
   }
 
   async function runCritics(ids) {
-    pickingCritics = false;
     ui.outlineError.textContent = '';
     ui.outlineLog.textContent = '';
     outlineState = { ...outlineState, running: true };
@@ -7846,10 +7710,6 @@
   ui.outlineNote.addEventListener('keydown', event => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !ui.outlineRevise.hidden) { event.preventDefault(); outlineGo(); }
   });
-  ui.outlineCritique.addEventListener('click', () => {
-    if (agentList.length > 1) { pickingCritics = true; renderOutline(); } else runCritics(defaultCritics());
-  });
-  ui.criticChange.addEventListener('click', () => { pickingCritics = true; renderOutline(); });
   ui.outlineCancel.addEventListener('click', () => api.cancelPlanner(current.id));
   ui.outlineLogToggle.addEventListener('click', () => {
     ui.outlineLog.hidden = !ui.outlineLog.hidden;
@@ -8426,9 +8286,9 @@
   // (2026-12-03, user) Enter sends, as in every chat app; Shift+Enter starts a new line. Ctrl/⌘+Enter still sends.
   enterSends(ui.input, () => { if (!ui.send.disabled) ui.composer.requestSubmit(); });
   // 插话（2026-12-05，用户）：项目总管还在想的时候接着说，话不丢。按下发送就清空输入框、把这句画进对话（hub-stream 末尾的
-  // 临时气泡；选了某层时画在输入框上方），排在后面的标「等总管说完」，上一句答完按顺序接着发（talk-queue.js）。
+  // 临时气泡），排在后面的标「等总管说完」，上一句答完按顺序接着发（talk-queue.js）。
   // var, not const: renderProjectHub may run before this line on start-up, and then there is simply nothing queued yet
-  var projectQueue = window.TalkQueue.make(sendToCoordinator, () => { renderComposerQueue(); renderProjectHub(); });
+  var projectQueue = window.TalkQueue.make(sendToCoordinator, () => renderProjectHub());
   ui.composer.addEventListener('submit', event => {
     event.preventDefault();
     if (projectFiles.reading() || !state.project) return;
@@ -8485,23 +8345,6 @@
     return [...(now && now.folder === folder && !saidAlready(now) ? [pendingCoordinatorBubble(entry, false)] : []),
       ...(projectDraft && projectDraft.folder === folder ? [projectDraftBubble()] : []),
       ...projectQueue.waiting().filter(e => e.item.folder === folder).map(e => pendingCoordinatorBubble(e, true))];
-  }
-  function renderComposerQueue() {   // with a floor picked the 总管's conversation is hidden: show them above the box instead
-    let box = $('composer-queue');
-    if (!box) {
-      box = el('div', 'composer-queue');
-      box.id = 'composer-queue';
-      box.setAttribute('aria-label', '还没回的话');
-      ui.composer.prepend(box);
-    }
-    const bubbles = [];   // (2026-12-11) one chat room: what is waiting shows in the room itself, whoever it went to
-    const before = window.TalkIn?.snap(box);
-    const scope = 'queue:' + (state.project?.folder || '') + ':' + (selectedFloor || '');
-    if (!box.children.length) window.TalkIn?.freshIds(scope, []);
-    box.hidden = !bubbles.length;
-    box.replaceChildren(...bubbles);
-    if (bubbles.some(n => !before?.has(n.dataset.id))) scrollChatScroll(true);
-    window.TalkIn?.play(box, before, scope);
   }
   // An option pressed on the 总管's choice card: said to the 总管 as if typed (no @: it answers the 总管's own question).
   const choicesSent = new Map();   // message id -> option pressed, until the conversation shows the tick itself
@@ -8664,7 +8507,6 @@
     loadRepoStrip();
     if (!state.project || !api.projectHub) {
       projectHub = null;
-      renderProjectOverview();
       renderProjectHub();
       return;
     }
@@ -8673,7 +8515,6 @@
       const hub = await api.projectHub();
       if (folder !== state.project?.folder || hub && hub.folder !== folder) return;
       if (takeHub(folder, hub)) syncStage();
-      renderProjectOverview();
       renderProjectHub();
     } catch { /* non-blocking */ }
   }
@@ -8687,11 +8528,6 @@
     // An unrelated chat refresh must not invalidate a curve/manuscript fetch already in flight.
     professionalOffer('professional-offer-chat', projectHub?.professional?.pending);
     return designChanged && Boolean(hadDesign || designData.length || designIssue || /设计|海报|标志|画册|界面/.test(state.project?.name || ''));
-  }
-
-  // What waits for the person is in one place, 待你处理 in the header; here only the project button's dot.
-  function renderProjectOverview() {
-    if (ui.projectOverview) { show(ui.projectOverview, false); ui.projectOverview.replaceChildren(); }
   }
 
   // Only what the person set by saying it in the input box, each with × to undo; nothing to set here by hand.
@@ -8730,7 +8566,6 @@
     try {
       projectHub = await api.unsnoozeRequest(id);
       hubNote = '拿回来了。';
-      renderProjectOverview();
       renderProjectHub();
     } catch (error) {
       hubError = plainError(error);
@@ -8744,7 +8579,6 @@
     try {
       projectHub = await api.saveProjectPacing(patch);
       hubNote = '改好了。';
-      renderProjectOverview();
       renderProjectHub();
     } catch (error) {
       hubError = plainError(error);
@@ -9105,7 +8939,6 @@
     const msgs = (projectHub && projectHub.messages) || [];
     // Full-height conversation with the Project Assistant directly above the composer; hidden only when empty (on chat tab)
     // or while talking directly to a picked floor.
-    renderComposerQueue();
     const pend = pendingCoordinatorBubbles();   // said but not answered yet (插话)
     const floorSaid = state.project && projectHub && !atHome ? roomFloorEntries() : [];
     if (projectHub && !msgs.length && !pend.length && !floorSaid.length) window.TalkIn?.freshIds('hub:' + projectHub.folder, []);

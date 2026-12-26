@@ -15,7 +15,7 @@
 
 /* the ornament: a gold hairline broken by a small diamond. Used under centred titles. */
 :root { --ornament-w: 62%; }
-.stage-head::after, .room-head::after {
+.stage-head::after {
   content: '◆'; position: absolute; left: 50%; bottom: 0; width: var(--ornament-w); transform: translateX(-50%);
   font-size: var(--fs-2xs); line-height: 1; text-align: center; color: var(--gold); pointer-events: none;
   background:
@@ -94,12 +94,8 @@ main.staged > .stage .stage-head::after { --ornament-w: 44%; width: 44%; }
 .lab-ask { outline: 1px solid color-mix(in srgb, var(--gold) 45%, transparent); outline-offset: 3px; box-shadow: var(--rim), inset 0 0 0 1px var(--gold), var(--shadow-3); }
 .lab-ask .opt.rec { box-shadow: var(--rim), inset 0 0 0 1px var(--gold); }
 
-/* ---- the chat room: its name centred over the faces of who is in it ------------------------------------------- */
-.room-head.floor-nav { position: relative; flex-direction: column; align-items: center; gap: 6px; height: auto; padding: 8px 0 14px; }
-.room-head .room-head-title { flex-direction: column; align-items: center; gap: 2px; text-align: center; }
-.room-head .room-head-title b { font-weight: 700; letter-spacing: .3em; text-indent: .3em; }
-.room-face-pic, .room-ava { font-family: var(--font-serif); }
-.room-face .room-face-pic { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 2.5px color-mix(in srgb, var(--gold) 70%, transparent); }
+/* ---- the chat room: who is speaking ---------------------------------------------------------------------------- */
+.room-ava { font-family: var(--font-serif); }
 .room-ava { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 2.5px color-mix(in srgb, var(--gold) 55%, transparent); }
 .room-name { font-family: var(--font-serif); font-weight: 700; letter-spacing: .08em; }
 .rep-head { font-family: var(--font-serif); }
@@ -118,7 +114,7 @@ main.staged > .stage .stage-head::after { --ornament-w: 44%; width: 44%; }
 
 /* the unveiling: when a floor's title page is drawn, the hairline grows out from the diamond to both sides */
 @media (prefers-reduced-motion: no-preference) {
-  .stage-head::after, .room-head::after { animation: classic-unveil calc(var(--motion-slow) * 2) var(--ease-out) both; }
+  .stage-head::after { animation: classic-unveil calc(var(--motion-slow) * 2) var(--ease-out) both; }
   .stage-head h2, .stage-head .stage-who, .stage-head .stage-sub { animation: classic-rise calc(var(--motion-slow) * 1.5) var(--ease-out) both; }
   .stage-head .stage-who { animation-delay: var(--stagger); }
   .stage-head .stage-sub { animation-delay: calc(var(--stagger) * 3); }
@@ -144,11 +140,10 @@ main.staged > .stage .stage-head::after { --ornament-w: 44%; width: 44%; }
 .stage-map .wb { background-image: none; background-color: color-mix(in srgb, var(--panel) 60%, var(--bg)); }
 .wb-map { --swarm: var(--gold); }
 /* 蜂群：一圈极淡的金色虚线框，左上角一行金字，不挂实心牌 */
-.wb-band, .wb-map.is-columns .wb-band { border: 1px dashed color-mix(in srgb, var(--swarm) 45%, transparent); background: none; }
+.wb-band { border: 1px dashed color-mix(in srgb, var(--swarm) 45%, transparent); background: none; }
 .wb-band.live { border-style: dashed; }
-.wb-band-tag, .wb-map.is-columns .wb-band-tag { padding: 0 6px; border-radius: 0; background: color-mix(in srgb, var(--panel) 60%, var(--bg)); box-shadow: none;
+.wb-band-tag { padding: 0 6px; border-radius: 0; background: color-mix(in srgb, var(--panel) 60%, var(--bg)); box-shadow: none;
   color: color-mix(in srgb, var(--swarm) 88%, var(--text)); font-weight: 400; letter-spacing: .08em; }
-.wb-map.is-columns .wb-band-tag { left: 8px; translate: 0 -50%; }
 .wb-band-tag::before { content: none; }
 /* 每一路「并行中」：没有底色，金字细框；在跑的那一路字色深一点 */
 .wb-lane, .wb-lane.live { border-color: color-mix(in srgb, var(--swarm) 45%, transparent); background: var(--panel); color: color-mix(in srgb, var(--swarm) 85%, var(--text)); font-weight: 400; }
@@ -156,7 +151,6 @@ main.staged > .stage .stage-head::after { --ornament-w: 44%; width: 44%; }
 .wb-node.is-lane, .wb-node.is-lane.doing { border-color: transparent; }
 /* 层名牌上的蜂群：一枚金字细框小签，不填色 */
 .wb-node.is-swarm { border-color: color-mix(in srgb, var(--line) 85%, transparent); }
-.wb-map.is-columns .wb-node.k-floor.is-swarm { border-top-color: var(--floor-c, var(--gold)); }
 .wb-node-swarm, .wb-node.is-swarm .wb-node-swarm { padding: 0 6px; border: 1px solid color-mix(in srgb, var(--swarm) 45%, transparent); background: none;
   color: color-mix(in srgb, var(--swarm) 88%, var(--text)); font-weight: 400; }
 .wb-node.is-swarm .wb-node-swarm::before { content: none; }
@@ -167,11 +161,6 @@ main.staged > .stage .stage-head::after { --ornament-w: 44%; width: 44%; }
 .wb-av.r-worker { background: var(--ink-soft); }
 .wb-av.r-checker { background: color-mix(in srgb, var(--ok) 70%, var(--ink-soft)); }
 .wb-av.st-doing { box-shadow: 0 0 0 1px var(--panel), 0 0 0 2px color-mix(in srgb, var(--swarm) 70%, transparent); }
-/* 细节数、模型名：同一种金字细框，不铺底 */
-.wb-node-facts { border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent); background: none; color: color-mix(in srgb, var(--gold) 70%, var(--text)); }
-/* 正在做的条目：只留左边一道细线和极浅的底 */
-.wb-map.is-columns .wb-node.k-leaf.doing { background: color-mix(in srgb, var(--wait) 5%, transparent); }
-.wb-map.is-columns .wb-node.k-leaf.wait, .wb-map.is-columns .wb-node.k-leaf.stuck { background: color-mix(in srgb, var(--accent) 5%, transparent); }
 @media (prefers-reduced-motion: no-preference) {
   /* 呼吸、外发光、扫光都停；在跑的连线流动保留，那是唯一在告诉你「这几路在跑」的动效 */
   .wb-node.is-lane.doing, .wb-band.live, .wb-node.is-swarm.live .wb-node-swarm { animation: none; }
@@ -182,15 +171,8 @@ main.staged > .stage .stage-head::after { --ornament-w: 44%; width: 44%; }
 
 /* ---- 聊天室：平的头像、纸色签条 ---------------------------------------------------------------------------------- */
 /* 头像：层色实心，没有高光渐变、没有金圈；总管是一枚墨色圆印 */
-.room-ava, .room-face-pic, .mention-badge { background: var(--badge-c); color: var(--panel); box-shadow: none; letter-spacing: 0; }
-.room-face .room-face-pic { box-shadow: 0 0 0 2px var(--bg); }
+.room-ava, .mention-badge { background: var(--badge-c); color: var(--panel); box-shadow: none; letter-spacing: 0; }
 .room-ava { box-shadow: none; }
-.room-face:hover .room-face-pic, .room-face.on .room-face-pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px color-mix(in srgb, var(--floor-c, var(--gold)) 70%, transparent); }
-.room-face.has-swarm .room-face-pic, .room-face.has-swarm.s-active .room-face-pic { box-shadow: 0 0 0 2px var(--bg); }
-/* 「2/3」角标换成一个金点，路数留在悬停提示里 */
-.room-face-swarm { top: -2px; left: auto; right: -1px; width: 7px; height: 7px; padding: 0; overflow: hidden; border: 0; border-radius: 50%;
-  background: var(--gold); color: transparent; font-size: 0; box-shadow: 0 0 0 2px var(--bg); }
-.room-face.s-active .room-face-swarm { background: var(--gold); }
 /* 你说的话：浅纸色签条、墨字、一道金色细边，不再是一整块墨 */
 .hub-msg.user { background: color-mix(in srgb, var(--gold) 9%, var(--panel)); color: var(--text);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 30%, transparent); }
