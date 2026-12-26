@@ -14,12 +14,15 @@
 
   function button(text, cls, onClick) { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', onClick); return b; }
 
-  function mount(host, { api, nameOf = id => id, trouble = null, onBack = () => {} }) {
+  function mount(host, { api, nameOf = id => id, trouble = null, onBack = () => {}, peersOf = () => [], onPeer = () => {} }) {
     let request = null, item = null, v = null, error = '', openRounds = new Set(), turnSeals = null, expandedCharts = new Set(), shownCharts = null, logOpen = false, draft = null, addingMachine = false, busy = false;
     const root = el('div', 'rs');
     // 折页（2026-12-22）: the roadmap, one leaf per round, and 成绩 (numbers, curves, method). What is going on stands above the book.
     const top = el('div', 'rs-top'), folds = el('div', 'rs-book');
-    root.append(top, folds);
+    const peers = el('div', 'rp');   // 同一层的几个方向（research-peers.js）：切换和对照图
+    peers.hidden = true;
+    const across = window.ResearchPeers.mount(peers, { onPick: onPeer });
+    root.append(top, peers, folds);
     host.append(root);
     // 每轮的成绩单（round-card.js）：built once per change, so the training log's redraws leave its drawing alone; drawn in as its leaf opens
     const cards = new Map();
@@ -899,6 +902,7 @@
       if (window.ResearchCharts.afterDrag(root, render)) return;
       if (!v) { folds.hidden = true; top.replaceChildren(el('p', 'muted', error || '正在读取……')); return; }
       folds.hidden = false;
+      across.draw(peersOf(request), request);
       const head = el('div', 'outline-head');
       const title = el('h2', 'outline-title', v.goal || (item && item.text) || '');
       title.title = title.textContent;
@@ -1011,7 +1015,7 @@
         }
         render();
       },
-      refresh, close() { refreshSeq++; request = null; item = null; v = null; },
+      refresh, peers() { if (request && v) across.draw(peersOf(request), request); }, close() { refreshSeq++; request = null; item = null; v = null; },
       get request() { return request; },
     };
   }

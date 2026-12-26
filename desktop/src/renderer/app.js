@@ -1821,6 +1821,7 @@
     renderProfessionalSettings();
     renderMentionChips();
     syncStage();
+    if (researchOpen) researchView?.peers();
     stageView?.refresh();
     window.AnswerView?.refresh();
   }
@@ -3168,12 +3169,18 @@
     }
     finally { if (isAct) docBusy = false; }
   }
+  // the directions of one research floor, for the switch on its page: what is being worked on as the board has it, and the finished ones
+  function researchPeers(request) {
+    const f = floorOf.get(request), rooms = (f?.rooms || []).filter(r => requestsById.has(r.id)), lines = new Map((f?.lines || []).map(l => [l.request, l]));
+    return rooms.map(r => ({ request: r.id, title: r.direction || lines.get(r.id)?.title || String(r.text || '').split(/[\n。！？；]/)[0].slice(0, 24) || '这个方向',
+      state: r.done ? 'done' : lines.get(r.id)?.state || (r.need ? 'wait' : r.running ? 'doing' : r.paused ? 'paused' : 'todo'), words: lines.get(r.id)?.words || r.words || '', ...(r.score ? { score: r.score } : {}) }));
+  }
   async function openResearch(item, floor) {
     ++openOutlineSeq;
     current = item;
     researchOpen = true;
     if (!researchView && window.ResearchView) {
-      researchView = window.ResearchView.mount($('research-page'), { api, nameOf, trouble: troubleCard, onBack: async () => {
+      researchView = window.ResearchView.mount($('research-page'), { api, nameOf, trouble: troubleCard, peersOf: researchPeers, onPeer: request => { const it = requestsById.get(request); if (it) openOutline(it); }, onBack: async () => {
         current = null; researchOpen = false; researchView.close(); renderMain(); await refresh();
       } });
     }
