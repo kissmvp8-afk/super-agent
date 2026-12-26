@@ -77,7 +77,13 @@ function loadCatalog(file, warn = console.warn) {
     check(path.isAbsolute(file));
     const stat = fs.statSync(file);
     check(stat.isFile() && stat.size <= 256 * 1024);
-    return validateCatalog(JSON.parse(fs.readFileSync(file, 'utf8')));
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    // Keep user-edited v1 catalogs created before direct API support.
+    if (data.version === 1 && !Object.hasOwn(data.prices, 'openai-compat')) {
+      data.prices['openai-compat'] = defaults.prices['openai-compat'];
+      for (const order of Object.values(data.ranking)) order.push('openai-compat');
+    }
+    return validateCatalog(data);
   } catch {
     warn('无法读取自定义模型目录或内容无效，已使用随应用提供的目录。');
     return defaults;

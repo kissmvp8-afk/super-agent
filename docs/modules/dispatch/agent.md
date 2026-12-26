@@ -58,3 +58,13 @@ node --test desktop/test/track-record.test.js desktop/test/outline-dials.test.js
 **按剩余额度轮流分**（2026-12-23，用户选定）　[fair-share.js](../../../desktop/src/fair-share.js)：`suited` 列出这类活排名前三、走订阅、有强模型的几家，`workOf` 按最近 24 小时的调用算谁干了多少，`next` 挑剩得多、干得少的（多出 1.25 倍才换），`modules` 给新大纲逐个模块分。研究、调研、写作各层由 `research-roles.js`、`floor-actions.js` 的 `who` 调用；没有传 `work` 就不分。用户指定的人选、习惯和实际成绩换过的模块不动，写和查仍是两家，按量付费的不拉进来。测试 [fair-share.test.js](../../../desktop/test/fair-share.test.js)。
 
 **后台 Codex 实时事件流**　[planner.js](../../../desktop/src/planner.js) 的 `codexStream` 在非纯文本后台调用且传入 `onStep` 时启用 `codex exec --json` 解析实时步骤、输出与 token（旧版 CLI 不支持时自动重试并记入 `notCodexJson` 退回纯文本）；[doing.js](../../../desktop/src/doing.js) 的 `fromLine` 识别非 Claude CLI 进度行并在 `watchRun` 收到结构化步骤（`sawStep`）后停止行覆盖。测试见 [codex-stream.test.js](../../../desktop/test/codex-stream.test.js) 与 [doing.test.js](../../../desktop/test/doing.test.js)。
+
+## API 直连
+
+[主进程](../../../desktop/src/main.js) 从已保存的配置取协议、地址、模型和单价。凭据由系统钥匙串保护，按协议和基础地址隔离。外部地址只接受 HTTPS，本机回环可用 HTTP。请求禁止重定向，不带浏览器 Cookie。一个配置占用一个 `openai-compat` 岗位候选。旧版 v1 模型目录会补齐该候选及估算价。[规划器](../../../super_agent/local_planner.py) 的 `context` 最多接收八家助手，`check_against` 校验型号是否在本次候选里，见[大纲测试](../../../tests/test_outline_plans.py)。
+
+- [planner.run](../../../desktop/src/planner.js) 在解析命令行程序前分流。[http-transport.js](../../../desktop/src/transports/http-transport.js) 处理 Anthropic Messages、OpenAI Responses、OpenAI Chat Completions、Gemini 的原生消息和工具格式，[sse.js](../../../desktop/src/transports/sse.js) 逐帧解码。限流和上游故障交给 [provider-relay.js](../../../desktop/src/provider-relay.js) 分类。
+- [http-agent-loop.js](../../../desktop/src/transports/http-agent-loop.js) 对规划和纯文本关闭工具，复核只提供列目录和读文件，写入模式增加新建和唯一匹配替换。只允许工作副本内 64 KiB 以内的文本，拒绝隐藏路径、链接和检测到的凭据。最多 8 轮、24 次工具调用，收到最终答复后才写入。没有终端、联网搜索、看图或浏览器能力。
+- 价格单位为人民币元 / 百万 Token。每轮只取最终用量快照，跨轮累加。输入含缓存读写，未另填缓存价的部分按输入价计费。[预算](../../../desktop/src/budget.js) 在调用前按单轮请求字节数估算输入，再加输出限额并按最多轮数预留。返回后用 [tokenCost](../../../desktop/src/costs.js) 结算并在 [usage.json](../../../desktop/src/usage.js) 记录该次费用，后续改价不影响已核算记录。缺少单价或用量不完整时按时长估算。预留和本地核算无法保证与服务商最终账单一致。
+
+从仓库根目录运行 `node --test desktop/test/http-transport.test.js`，检查[四协议、工具边界和预算回归](../../../desktop/test/http-transport.test.js)。

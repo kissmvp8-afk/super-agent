@@ -13,7 +13,7 @@ const QUOTA_ERR = /额度用完|usage limit|rate.?limit|quota|too many requests|
 function isRateOrQuotaError(error) {
   if (!error) return false;
   if (error.aborted || error.name === 'AbortError') return false;
-  return QUOTA_ERR.test(String(error.message || error));
+  return error.rateLimited === true || error.status === 429 || QUOTA_ERR.test(String(error.message || error));
 }
 
 // An AI whose program is not on this computer or cannot start (installed half way), that handed back no answer, or that ran past its
@@ -28,7 +28,7 @@ function isUnusableError(error) {
   // providerUnavailable: the only model the user allows for it was turned down (planner.run: DeepSeek without V4.1 Flash)
   // noReport: the program ended normally but handed back no marked report (2026-11-30: Antigravity in print mode wanted to run a
   // command, the call was turned down and it stopped with nothing; the step stayed stuck on "没有收到完整报告" every time)
-  return Boolean(error.broken) || Boolean(error.providerUnavailable) || Boolean(error.noReport) || Boolean(error.timedOut)
+  return (error.status >= 500 && error.status < 600) || Boolean(error.broken) || Boolean(error.providerUnavailable) || Boolean(error.noReport) || Boolean(error.timedOut)
     || UNUSABLE_ERR.test(String(error.message || error)) || AWAY_ERR.test(String(error.message || error));
 }
 

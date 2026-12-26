@@ -80,7 +80,7 @@ test('an explicit Pro preset reaches routing, saved choices, slash commands, Ope
     assert.equal(require('./model-catalog').choose('deepseek', pro, [pro]).model, pro);
     assert.equal(require('./request-tuning').resolveModel('deepseek').model, pro);
     assert.equal(require('./costs').rateOf('deepseek', pro), 1.23);
-    assert.equal(p.RANKING.review[0], 'kimi');
+    assert.deepEqual(p.RANKING.review.slice(0, 2), ['openai-compat', 'kimi']);
     const { pickQuickJob } = require('./costs');
     assert.equal(pickQuickJob(['antigravity', 'codex'], { handoffFrom: 'deepseek', modelFor: p.modelFor }).provider, 'codex');
     const { selectJob } = require('./research-roles');

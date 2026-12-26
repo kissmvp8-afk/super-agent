@@ -54,6 +54,10 @@ const PROVIDERS = Object.freeze([
     id: 'glm', name: '智谱 GLM', vendor: 'Zhipu AI', account: '智谱开放平台 API Key（含 Coding Plan）', method: 'apikey',
     keyVar: 'ZHIPU_API_KEY', vision: null,
   }),
+  Object.freeze({
+    id: 'openai-compat', name: 'API 直连', vendor: 'HTTP', account: 'OpenAI、Anthropic、Gemini 或兼容服务的 API Key',
+    method: 'http', npm: false, vision: false,
+  }),
 ]);
 
 const ROLES = Object.freeze([
@@ -277,6 +281,7 @@ function commandOf(id) {
 // The command that installs (or, run again, brings up to date) this provider's program on this platform.
 function installOf(id, platform = process.platform) {
   const p = provider(id);
+  if (p.method === 'http') throw Error('API 直连无需安装程序');
   const line = p.method === 'apikey' ? OPENCODE.install : p.install;
   return typeof line === 'string' ? line : (platform === 'win32' ? line.win32 : line.posix);
 }
@@ -522,6 +527,8 @@ function backupsOf(command, inUsePath, home = os.homedir()) {
 // Is the program this provider needs there, and is a newer version out? Never starts it interactively, never touches a sign-in.
 async function detect(id, options = {}) {
   const p = provider(id);
+  if (p.method === 'http') return { id: p.id, installed: true, version: null, path: null, latest: null,
+    outdated: false, broken: null, copies: [], removable: [], leftovers: [] };
   const command = commandOf(p.id);
   const [found, latest] = await Promise.all([probe(command, options), options.latest === false ? null : latestOf(p.id, options).catch(() => null)]);
   const version = found?.version || null;
@@ -552,7 +559,7 @@ function childEnv(id, secret, env = process.env) {
 }
 
 function launch(id, kind, { secret = null, env = process.env, platform = process.platform, line = null } = {}) {
-  provider(id);
+  if (provider(id).method === 'http') throw Error('API 直连无需启动程序');
   if (kind === 'install') return { ...shellFor(installOf(id, platform), { platform, env }), env: { ...env } };
   if (kind === 'update') return { ...shellFor(line || updateOf(id, platform), { platform, env }), env: { ...env } };
   if (kind !== 'connect') throw new Error('unknown terminal kind');

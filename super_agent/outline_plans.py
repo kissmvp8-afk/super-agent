@@ -25,7 +25,7 @@ LIMITS = {'goal': 3000, 'name': 60, 'what': 8000, 'criterion': 3000, 'question':
           'tech': 20000, 'technical': 30000, 'why': 1000}
 PART_WHAT = 2000
 # Who does a module (the dispatch, written into the outline by the planning AI and editable by the user): a provider and a model.
-PROVIDERS = ('claude', 'codex', 'antigravity', 'kimi', 'grok', 'deepseek', 'glm', 'gemini')   # gemini: older outlines (now Antigravity)
+PROVIDERS = ('claude', 'codex', 'antigravity', 'kimi', 'grok', 'deepseek', 'glm', 'openai-compat', 'gemini')   # gemini: older outlines (now Antigravity)
 MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}\Z')   # a model name: no spaces or shell characters (Windows cmd.exe safe)
 OPENCODE_PREFIX = {'deepseek': 'deepseek/', 'glm': 'zhipuai/'}  # an API-key provider's model must be that provider's
 REUSE_ID = re.compile(r'm-[0-9a-f]{16}\Z')

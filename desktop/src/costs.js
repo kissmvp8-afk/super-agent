@@ -26,7 +26,7 @@ const DEFAULT_MODE = 'balanced';
 
 const BILLING = Object.freeze({
   claude: 'subscription', codex: 'subscription', antigravity: 'subscription', kimi: 'subscription', grok: 'subscription',
-  deepseek: 'metered', glm: 'metered',
+  deepseek: 'metered', glm: 'metered', 'openai-compat': 'metered',
 });
 
 // tier: 1 cheap, 2 middle, 3 strong. rate: about how many yuan one minute of an agent run costs at the official API prices.
@@ -57,6 +57,15 @@ function priceOf(provider, model) {
   return table[model === undefined || model === null ? 'null' : model] || table.null || UNKNOWN_PRICE;
 }
 const tierOf = (provider, model) => priceOf(provider, model).tier;
+// Per million tokens in yuan. The normalized input includes reads and cache creation.
+function tokenCost(tokens, prices) {
+  if (!tokens || tokens.partial || !prices) return null;
+  const { input, output, cached = 0, cacheWrite = 0 } = tokens;
+  if (![input, output, cached, cacheWrite].every(n => Number.isSafeInteger(n) && n >= 0) || cached + cacheWrite > input) return null;
+  const total = (input - cached - cacheWrite) * prices.input + output * prices.output +
+    cached * (prices.cached ?? prices.input) + cacheWrite * (prices.cacheWrite ?? prices.input);
+  return Number.isFinite(total) && total >= 0 ? total / 1e6 : null;
+}
 const rateOf = (provider, model) => priceOf(provider, model).rate;
 const billingOf = provider => BILLING[provider] || 'subscription';
 
@@ -236,6 +245,8 @@ function quotaUrgency(q) {
 // ---- ordering AIs -------------------------------------------------------------------------------------------------------------
 // The prior: how high the public ranking puts this AI for writing (providers.RANKING.write), 0 (last) .. 1 (first).
 function prior(provider, ranking) {
+  // A user-supplied model has no public quality score. Keep the scale for ranked models stable.
+  if (ranking.at(-1) === 'openai-compat') ranking = ranking.slice(0, -1);
   const at = ranking.indexOf(provider);
   return at < 0 ? 0 : 1 - at / Math.max(1, ranking.length - 1);
 }
@@ -424,6 +435,7 @@ function fastLevels(mode = DEFAULT_MODE) {
 
 // What the planning AI is told about an AI's cost (appended to its strengths): how it is paid for and, for a subscription, what is left.
 function costNote(provider, q) {
+  if (provider === 'openai-compat') return '按量计费，按服务商返回的 Token 和已填单价核算。';
   if (billingOf(provider) === 'metered') return '费用：按量付费，便宜，适合多干杂活。';
   if (!q) return '费用：订阅制（额度用完要等重置）。';
   const back = q.hours === null ? '' : q.hours < 1 ? '，不到 1 小时后重置' : q.hours < 48 ? '，约 ' + Math.round(q.hours) + ' 小时后重置'
@@ -466,7 +478,7 @@ function weeklyBill(runs, scorecard, { now = Date.now(), names = {} } = {}) {
   const subs = {};
   for (const r of week) {
     const min = (Number(r.ms) || 0) / 60000;
-    const cost = min * rateOf(r.provider, r.model);
+    const cost = r.tokenCost ?? min * rateOf(r.provider, r.model);
     equivalent += cost;
     baseline += min * TOP_RATE;
     if (billingOf(r.provider) === 'metered') {
@@ -495,6 +507,6 @@ function weeklyBill(runs, scorecard, { now = Date.now(), names = {} } = {}) {
 }
 
 pickQuickJob.HANDOFF = HANDOFF;
-module.exports = { MODES, MODE_WORDS, DEFAULT_MODE, BILLING, PRICES, KINDS, KIND_NAME, TOP_RATE, MIN_SAMPLES, priceOf, tierOf, rateOf, billingOf, effectiveRate,
+module.exports = { tokenCost, MODES, MODE_WORDS, DEFAULT_MODE, BILLING, PRICES, KINDS, KIND_NAME, TOP_RATE, MIN_SAMPLES, priceOf, tierOf, rateOf, billingOf, effectiveRate,
   useQuotaUsage, quotaBurn, QUOTA_PRIOR, BURN_REF,
   expectedCost, helperOrders, recommend, pickQuickJob, escalateWrite, escalateWriteModel, classify, sampleOf, Scorecard, quotaOf, quotaUrgency, quality, orderHelpers, fastLevels, costNote, policy, weeklyBill };

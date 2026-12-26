@@ -19,6 +19,7 @@ const fairShare = require('./fair-share');
 const expertTastes = require('./expert-tastes');
 const { attachReports, nextDiff } = require('./professional-report');
 const providers = require('./providers');
+const { configOf, keySlot } = require('./transports/http-transport');
 const { adoptLoginEnv, addUsualFolders, resolveProgram } = require('./shell-env');
 const progress = require('./progress');
 const updates = require('./updates');
@@ -480,6 +481,7 @@ function projectInfo() {
 
 function ready(id) {
   const p = providers.provider(id);
+  if (p.method === 'http') return Boolean(settings.directApi && secrets.has(keySlot(settings.directApi)));
   return p.method === 'apikey' ? secrets.has(id) : settings.connected(id);
 }
 
@@ -573,6 +575,7 @@ function appState() {
     ...activity,
     professional: projectStore?.projects[settings.project]?.professional || { enabled: false, floors: {} },
     autopilot: settings.autopilot,
+    directApi: settings.directApi,
     providers: providers.PROVIDERS.map(p => ({
       id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null, needsNpm: providers.needsNpm(p.id),
       chosen: available.includes(p.id), ready: ready(p.id), broken: brokenAI.get(p.id) || null, strengths: providers.strengths(p.id),
@@ -698,6 +701,10 @@ function connectedAgents() {
   const connected = providers.PROVIDERS.filter(p => settings.available.includes(p.id) && usable(p.id));
   const roles = connected.length && roleStore ? roleStore.list() : [];
   return connected.map(p => {
+    if (p.method === 'http') {
+      const { model } = settings.directApi;
+      return { id: p.id, name: p.name, strengths: costWords(p.id), models: [{ model, label: model.slice(0, 60) }] };
+    }
     const models = providers.MODELS[p.id] ? providers.MODELS[p.id].options.map(([model, label]) => ({ model, label }))
       : [{ model: null, label: '默认模型' }];
     for (const r of roles) {
@@ -1073,7 +1080,13 @@ async function runAIOnce(id, prompt, options = {}) {
   if (allowed.model !== (options.model ?? null)) options = { ...options, model: allowed.model };
   const effort = options.effort !== undefined ? options.effort : options.level ? providers.effortFor(id, options.level, options.model ?? null) : null;
   if (effort) options = { ...options, effort, model: planner.modelWithEffort(id, options.model ?? null, effort) };
-  if (options.model) options = { ...options, model: await realModel(id, options.model) };
+  if (id === 'openai-compat') {
+    const http = settings.directApi;
+    if (!http || !ready(id) || !settings.available.includes(id)) throw Error('请先在 AI 助手里配置 API 直连');
+    if (options.model && options.model !== http.model) throw Error('直连模型已变更，请重新选择');
+    options = { ...options, http, model: http.model, secret: secrets.get(keySlot(http)),
+      fetcher: (url, init) => net.fetch(url, init) };
+  } else if (options.model) options = { ...options, model: await realModel(id, options.model) };
   options = { ...options, effortRecord: planner.effortOf(id, options.model ?? null, options.effort ?? null) };
   if (activity) { activity.model = options.model ?? null; activity.effort = options.effortRecord?.sent ?? null; }   // the office seats say which model works there
   const told = { ...options, onModelFallback: info => { if (activity) activity.model = null; tellModelFallback(info); options.onModelFallback?.(info); } };
@@ -1681,7 +1694,7 @@ function registerActions() {
     return projectInfo();
   });
 
-  handle('providers:choose', async ids => {
+  function chooseProviders(ids) {
     if (!Array.isArray(ids) || ids.length > providers.PROVIDERS.length || ids.some(id => typeof id !== 'string')) throw new Error('refused');
     ids.forEach(id => providers.provider(id));
     settings.setAvailable(ids);
@@ -1692,7 +1705,8 @@ function registerActions() {
       }
     }
     return appState();
-  });
+  }
+  handle('providers:choose', async ids => chooseProviders(ids));
 
   handle('providers:detect', async () => {
     await syncCliLogins();
@@ -1740,13 +1754,25 @@ function registerActions() {
     return appState();
   });
 
-  handle('key:save', async (id, key) => {
+  handle('key:save', async (id, key, config) => {
+    if (providers.provider(id).method === 'http') {
+      const previous = settings.directApi;
+      const next = configOf(config);
+      secrets.set(keySlot(next), key);
+      settings.setDirectApi(next);
+      if (previous && keySlot(previous) !== keySlot(next)) secrets.remove(keySlot(previous));
+      return chooseProviders([...new Set([...settings.available, id])]);
+    }
     if (providers.provider(id).method !== 'apikey') throw new Error('refused');
     secrets.set(id, key);
     return appState();
   });
 
   handle('key:remove', async id => {
+    if (providers.provider(id).method === 'http') {
+      if (settings.directApi) secrets.remove(keySlot(settings.directApi));
+      return appState();
+    }
     if (providers.provider(id).method !== 'apikey') throw new Error('refused');
     secrets.remove(id);
     return appState();
@@ -2357,10 +2383,12 @@ function registerActions() {
       || list.find(a => a.id !== writerAgent.id);
     if (!reviewerAgent) throw new Error('小改动也要由另一家 AI 检查，请在“AI 助手”里再连一家');
     const levels = costs.fastLevels(settings.dispatchMode);   // cheap ones do, expensive ones check (均衡)
-    const writeJob = { provider: writerAgent.id, model: providers.modelFor(writerAgent.id, levels.write) };
-    const reviewJob = { provider: reviewerAgent.id, model: providers.modelFor(reviewerAgent.id, levels.review) };
+    const fastJob = (a, level) => ({ provider: a.id,
+      model: a.id === 'openai-compat' ? a.models[0].model : providers.modelFor(a.id, level) });
+    const writeJob = fastJob(writerAgent, levels.write);
+    const reviewJob = fastJob(reviewerAgent, levels.review);
     const fast={name:'快速改动',what:item.text,difficulty:'normal',dispatch:{write:writeJob,review:reviewJob}};
-    const choices=level=>list.map(a=>({provider:a.id,model:providers.modelFor(a.id,level)})).filter(job=>feasibleJob(job));
+    const choices = level => list.map(a => fastJob(a, level)).filter(job => feasibleJob(job));
     const pin=settings.pinnedRoles;
     const quotas = liveQuota.forRouting(quota.LIVE);
     const write=costs.recommend(fast,choices(levels.write),scorecard?.cells,settings.dispatchMode,{...pin,review:true},{ quotas }).write || writeJob;

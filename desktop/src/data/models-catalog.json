@@ -47,6 +47,7 @@
     }
   },
   "prices": {
+    "openai-compat": { "null": { "tier": 2, "rate": 2 } },
     "claude": {
       "haiku": { "tier": 1, "rate": 0.86 },
       "sonnet": { "tier": 2, "rate": 2.07 },
@@ -85,9 +86,9 @@
   },
   "handoff": { "deepseek": "antigravity" },
   "ranking": {
-    "plan": ["antigravity", "claude", "codex", "deepseek", "glm", "kimi", "grok"],
-    "write": ["claude", "codex", "antigravity", "deepseek", "glm", "grok", "kimi"],
-    "review": ["codex", "claude", "deepseek", "antigravity", "glm", "grok", "kimi"],
-    "ui": ["antigravity", "claude", "codex", "kimi", "grok", "deepseek", "glm"]
+    "plan": ["antigravity", "claude", "codex", "deepseek", "glm", "kimi", "grok", "openai-compat"],
+    "write": ["claude", "codex", "antigravity", "deepseek", "glm", "grok", "kimi", "openai-compat"],
+    "review": ["codex", "claude", "deepseek", "antigravity", "glm", "grok", "kimi", "openai-compat"],
+    "ui": ["antigravity", "claude", "codex", "kimi", "grok", "deepseek", "glm", "openai-compat"]
   }
 }

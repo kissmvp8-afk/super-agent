@@ -549,6 +549,12 @@ function noteTurnedDown(id, model, now = Date.now()) {
 // (onModelFallback, and modelFallback on the result) so the work goes on instead of stopping on a message about signing in.
 async function run(id, prompt, options = {}) {
   const canon = providers.canonical(id);
+  if (canon === 'openai-compat') {
+    return require('./transports/http-agent-loop').runHttp(prompt, {
+      ...options, timeout: timeoutFor(options.mode, options.timeout),
+      effortRecord: effortOf(canon, options.model, options.effort),
+    });
+  }
   const model = options.model;
   // A provider with an allowlist must never fall back to the CLI's unrestricted default.
   const limited = Boolean(providers.ALLOWED_MODELS[canon]);
