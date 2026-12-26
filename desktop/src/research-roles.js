@@ -2,7 +2,7 @@
 
 const { RANKING, modelFor, hasHardModel, effortFor, canonical } = require('./providers');
 const fair = require('./fair-share');
-const { effectiveRate, tierOf } = require('./costs');
+const { effectiveRate, tierOf, pickQuickJob } = require('./costs');
 const { selectCritic } = require('./planning-review');
 
 // GPT's Astra as Codex knows it. Codex has no model called just "astra": an early version of the app asked for that and every
@@ -42,7 +42,10 @@ function codexModel(model, options = {}) {
 // lead or the planner runs on the same AI's cheaper model (2026-12-24, the user: 简单的任务用便宜的，难的才用 Astra); a research model the person
 // picked themselves stays.
 function selectJob(kind, { settings, agents, available = () => true, cells, quotas = {}, exclude = [], task = null, size = null, work = null }) {
-  const connected = agents().map((a) => a.id);
+  // whom the person put on this seat, or on the one that stands in for it
+  const own = kind === 'runner' || kind === 'execution' || kind === 'coder' ? [settings.roles.runner?.provider]
+    : [researchChosen(settings) && settings.roles.research?.provider, settings.pinnedRoles?.plan && settings.roles.plan];
+  const connected = agents(own).map((a) => a.id);
   const eligible = RANKING.plan.filter((id) => connected.includes(id) && available(id) && !exclude.includes(id));
   if (!eligible.length) throw new Error('请先连接一位有额度的 AI');
   const research = settings.roles.research || DEFAULT_RESEARCH;
@@ -80,8 +83,9 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
     const to = fair.next(job.provider, fair.suited(coder ? 'write' : 'plan', pickFrom), { quotas, work });
     return to === job.provider ? assignment(job) : { ...assignment({ provider: to, model: modelOf(to) }, true), reason: '按剩余额度轮到它' };
   }
-  // When DeepSeek is connected but cannot take light work now, Gemini Hydrogen takes it first (2026-11-30, the user).
-  const heir = runner && connected.includes('deepseek') && !eligible.includes('deepseek') && eligible.includes('antigravity') ? 'antigravity' : null;
+  // Preferred handoffs still have to pass the availability and exclusion checks above.
+  const heir = runner && connected.filter(id => !eligible.includes(id))
+    .map(id => pickQuickJob.HANDOFF[id]).find(id => eligible.includes(id));
   if (heir) return assignment({ provider: heir, model: modelFor(heir, coder ? 'normal' : 'light') });
   const candidates = pickFrom.map((provider, idx) => {
     const actingModel = modelOf(provider);
@@ -143,7 +147,7 @@ function researchChosen(settings) {
 }
 
 function seats(job, { settings, agents, available = () => true, critic, quotas = {}, work = null }) {
-  const eligible = agents()
+  const eligible = agents(settings.critics || [])
     .map((a) => a.id)
     .filter(available);
   const selected = selectCritic(job.provider, {

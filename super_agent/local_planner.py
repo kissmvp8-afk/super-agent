@@ -133,7 +133,7 @@ def _files_section(folder):
         len(names), '，只列出前 %d 个' % MAX_FILES if truncated else '', '\n'.join('- ' + n for n in names))
 
 
-MAX_AGENTS, MAX_CANDIDATES = 7, 3000
+MAX_AGENTS, MAX_CANDIDATES = 8, 3000
 MAX_LIBRARY = 3000                 # public roles and lessons each (desktop/src/library-shelf.js MAX_ENTRIES)
 NAMES_LIMIT = 12000                # characters of the names list in the prompt; the files in library/ have everything
 

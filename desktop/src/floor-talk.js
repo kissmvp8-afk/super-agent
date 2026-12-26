@@ -126,7 +126,7 @@ function parseFloorOutput(output, open, floor = null, { mayHandUp = false } = {}
   if (handsUp(output)) return mayHandUp ? { handUp: true } : null;
   const d = parseCoordinatorOutput(output);
   if (!d) return null;
-  if (floor?.template === 'ops') return { ...d, action: 'answer' };
+  if (floor?.template === 'ops' || d.action === 'ask_project') return { ...d, action: 'answer' };   // a floor asks no other project
   if (d.action === 'propose') {   // a floor takes one thing at a time: the first suggestion becomes its new request; keep the rest attached
     const first = d.suggestions[0];
     const extraSuggestions = d.suggestions.slice(1);

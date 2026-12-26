@@ -12,6 +12,7 @@ const { writeStateJson } = require('./state-json');
 const { DiagnosticLog } = require('./diagnostics');
 const { cleanAction, cleanPrep } = require('./assistant-intents');
 const { cleanCards } = require('./pending-cards');
+const { cleanAcross } = require('./ask-across');
 const doing = require('./doing');
 
 const LIMITS = Object.freeze({ active: 2000, protected: 4000, block: 250, archives: 512,
@@ -62,6 +63,7 @@ function cleanEntry(raw, fallbackAt = 0) {
   if (own(v, 'needs')) v.needs = cleanCards(v.needs);
   for (const k of ['suggestions', 'links']) if (own(v, k)) v[k] = (Array.isArray(v[k]) ? v[k] : []).filter(plain);
   if (own(v, 'tuningApplied')) v.tuningApplied = (Array.isArray(v.tuningApplied) ? v.tuningApplied : []).filter(x => typeof x === 'string');
+  if (own(v, 'across')) v.across = cleanAcross(v.across);
   if (own(v, 'covers')) v.covers = (Array.isArray(v.covers) ? v.covers : []).filter(x => typeof x === 'string');
   for (const k of ['route', 'routeAsk', 'githubOffer', 'halt', 'landed']) if (own(v, k) && !plain(v[k])) delete v[k];
   if (own(v, 'projectCard') && typeof v.projectCard !== 'string') delete v.projectCard;

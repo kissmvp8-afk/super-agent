@@ -20,7 +20,7 @@ async function main() {
     await page.setContent('<main id="research-page" class="research-page" style="display:block;height:800px"></main><div id="rank-sheet" class="lb" hidden></div><section></section>');
     const file = name => path.join(__dirname, '../src/renderer', name);
     for (const name of ['tokens', 'style', 'water', 'stage', 'floors', 'research-charts', 'round-card', 'result-figures', 'seal', 'fold-book', 'leaderboard']) await page.addStyleTag({ path: file(name + '.css') });
-    for (const name of ['motion', 'seal', 'fold-book', 'research-charts', 'round-card', 'result-figures', 'research', 'leaderboard', 'design-wall']) await page.addScriptTag({ path: file(name + '.js') });
+    for (const name of ['motion', 'seal', 'fold-book', 'research-charts', 'round-card', 'result-figures', 'line-compare', 'research-peers', 'research', 'leaderboard', 'design-wall']) await page.addScriptTag({ path: file(name + '.js') });
 
     // ---- the drawings of a round (result-figures.js): they grow each time, a key or the pointer reads one mark at a time
     const figures = require('../src/research-figures').read([

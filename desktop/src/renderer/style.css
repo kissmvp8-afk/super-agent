@@ -546,3 +546,16 @@ body { background: var(--bg); letter-spacing: .1px; }
 @keyframes choice-in { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) { .dispatch-choices li { animation: none; } }
 
+#direct-start, #direct-api {
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+  padding: 12px 16px; border-radius: var(--r-s); margin-bottom: 12px;
+}
+#direct-start { width: 100%; text-align: left; }
+#direct-start span { float: right; }
+#direct-start:hover, #direct-api[open] { border-color: var(--accent); }
+#direct-api summary { cursor: pointer; font-weight: 600; }
+#direct-form, .direct-prices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+#direct-form .wide { grid-column: 1 / -1; }
+#direct-form label { display: grid; gap: 4px; min-width: 0; font-size: var(--fs-s); }
+#direct-form input, #direct-form select { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px; }
+#direct-message:empty { display: none; }

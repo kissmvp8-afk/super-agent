@@ -36,9 +36,9 @@ function team(ids, quotas) {
 }
 // No tool definitions, third-party proxy or project context are sent to the metered service.
 async function meteredText(id, prompt, { model, secret, signal, timeout, fetcher = fetch }) {
-  // Checked before anything is sent: DeepSeek's own API is asked only for 'deepseek-flash' (V4.1 Flash), never another model.
+  // Check the OpenCode id before stripping its provider prefix for the direct API.
   if (!providers.modelAllowed(id, model)) throw new Error(providers.provider(id).name + ' 只允许用 ' + providers.ALLOWED_MODELS[id].join('、'));
-  const apiModel = providers.API_MODEL[id] || model.split('/').at(-1);
+  const apiModel = model.split('/').at(-1);
   const response = await fetcher(endpoints[id], {
     method: 'POST',
     redirect: 'error',

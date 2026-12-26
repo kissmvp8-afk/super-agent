@@ -7,8 +7,10 @@
   const MODES = ['all', 'brief', 'result'];
   const LABELS = { all: '全部', brief: '精简', result: '只看结果' };
   // what stays on the main line whatever the mode
-  const kept = e => !e || !e.floor || e.coord || e.ticket || e.joint || (e.said && (e.said.role === 'user' || e.said.report || e.said.halt || e.said.landed));
+  const kept = e => !e || !e.floor || e.coord || e.ticket || e.joint || isAsk(e) || (e.said && (e.said.role === 'user' || e.said.report || e.said.halt || e.said.landed));
   const isSaid = e => Boolean(e.said && e.said.role !== 'user');
+  // 层与层互问的一句（2026-12-26 用户「聊天里也留一行吧」）：精简里也各占一行，只看结果时不出现
+  const isAsk = e => e?.backstage?.kind === 'ask';
   // entries: the room in order, as app.js builds it ({ coord } | { floor, said|handoff|backstage|ticket|joint }).
   // Returns the same entries, with folded runs replaced by { fold: { key, floor, entries, from, to, said, backstage, handoffs } }.
   function fold(entries, mode = 'brief') {
@@ -33,7 +35,7 @@
       stretch.push(e);
     }
     flush();
-    return mode === 'result' ? out.filter(x => !x.fold) : out;
+    return mode === 'result' ? out.filter(x => !x.fold && !isAsk(x)) : out;
   }
   function summary(entries) {
     const at = entries.map(e => e.at).filter(Number.isFinite);

@@ -13,6 +13,7 @@
 // 记在 <userData>/request-tuning.json；纯函数（parseModel / parseEffort / stageOfRun / partOfRun / overrideFor）不读写文件，方便测试。
 const fs = require('node:fs');
 const path = require('node:path');
+const { models: MODELS } = require('./catalog-loader').catalog;
 const { writeStateJson } = require('./state-json');
 
 const STAGES = Object.freeze([
@@ -116,13 +117,19 @@ function resolveModel(word) {
   if (w === 'hydrogen') return { provider: 'antigravity', model: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen' };
   if (/^(?:codex|gpt|chatgpt|openai)$/.test(w)) return { provider: 'codex', model: null, label: 'ChatGPT（Codex）' };
   if (/^gpt-|^(?:sol|luna|astra)$/.test(w)) return { provider: 'codex', model: w, label: 'Codex ' + w };
-  if (/^deepseek|^flash$/.test(w)) return { provider: 'deepseek', model: 'deepseek/deepseek-flash', label: 'DeepSeek V4.1 Flash' };
+  if (/^deepseek|^flash$/.test(w)) {
+    const { normal, options } = MODELS.deepseek;
+    const [model, label] = options.find(([id]) => id === w || id === 'deepseek/' + w)
+      || options.find(([id]) => id === (w === 'flash' ? MODELS.deepseek.light : normal));
+    return { provider: 'deepseek', model, label: 'DeepSeek ' + label };
+  }
   if (/^(?:zhipuai\/)?glm/.test(w)) {
     if (/flash/.test(w)) return { provider: 'glm', model: 'zhipuai/glm-5.3-flash', label: 'GLM-5.3 Flash' };
     if (/5\.3/.test(w)) return { provider: 'glm', model: 'zhipuai/glm-5.3', label: 'GLM-5.3' };
     return { provider: 'glm', model: 'zhipuai/glm-5.4', label: 'GLM-5.4' };
   }
   if (/^kimi/.test(w)) return { provider: 'kimi', model: null, label: 'Kimi' };
+  if (/^(?:api|direct|openai-compat)$/.test(w)) return { provider: 'openai-compat', model: null, label: 'API 直连' };
   if (/^grok/.test(w)) return { provider: 'grok', model: null, label: 'Grok' };
   return null;
 }

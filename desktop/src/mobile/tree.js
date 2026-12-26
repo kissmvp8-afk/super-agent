@@ -4,6 +4,8 @@
 // 没开始的是小芽。蜂群从枝上同一点分出几根细枝，一路一根，在跑的那几根有光往上走；拆得更细的一路，枝头再分一次。
 // 字在枝的下面，一层几行。整棵树只上下滑，不用拖、不用缩放。点一层或一片叶，步骤树从那一层里展开。
 //
+// 同一层同时做着几件（几个方向…，2026-12-26）：一件一根细枝，枝头是它的步骤；字里一件一行，点哪件开哪件的步骤树。
+//
 //   PhoneTree.layout(steps, more)  -> 一根枝上依次长什么：[{ kind: 'step' | 'swarm', t: 0..1, rooms: [{ step, i, state }] }]（纯函数，node 里可测）
 //   PhoneTree.mount(host, { onWait(floorId) }) -> { update(id, data), openFloor(id), close() }
 //     data: 动作 board 给的 { floors, root }（renderer/board-feed.js，和电脑同一份喂法）
@@ -14,6 +16,14 @@
   const STATES = new Set(['done', 'doing', 'wait', 'stuck', 'todo']);
   const WORDS = { done: '做完了', doing: '在做', wait: '等你', stuck: '卡住了', todo: '还没做' };
   const st = s => (STATES.has(s) ? s : 'todo');
+  const ROWS = 4;   // 一层先露几件，其余收成「还有 n 个」
+  const feed = () => window.BoardFeed;
+  // a floor with several lines of work, as the bough draws it: each line a lane, its steps (those around where it is) at the lane's end
+  function asLanes(floor) {
+    if (!floor?.lines?.length) return floor;
+    const f = feed().asSteps(floor);
+    return { ...f, steps: { ...f.steps, steps: f.steps.steps.map((s, i) => { const at = Math.max(0, Math.min(s.tree.findIndex(k => k.state !== 'done') - 2, s.tree.length - 5)); return { ...s, lane: i + 1, tree: s.tree.slice(at, at + 5) }; }) } };
+  }
   const MAX = 12, LANES = 8;   // more than this on one bough: the ones around where the work is are drawn (every step is still in the step tree)
 
   // What grows on a floor's bough, from the trunk outward, in the order it is done. Lanes of one swarm that stand side by side spring
@@ -117,7 +127,7 @@
           g.append(face);
         } else g.append(disc(tip, size, 'tw-fruit'));
       }
-      const go = e => { e.stopPropagation(); openFlow(floor.id, own ? r.i : null); };
+      const go = e => { e.stopPropagation(); if (s.line) openFlow(floor.id, null, s.line); else openFlow(floor.id, own ? r.i : null); };
       g.addEventListener('click', go);
       g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(e); } });
       return g;
@@ -165,7 +175,31 @@
       if (more > 0) box.append(el('span', 'tw-who', '另有 ' + more + ' 路同时在做'));
       return box;
     }
-    function floorOf(floor, floors) {
+    // 一件一行：状态、名字、成绩（领先的是主色）；下面小字是走到哪一步
+    const spread = new Set();
+    const linesOf = floor => feed().pick(floor.lines, ROWS, spread.has(floor.id));
+    function rowsOf(floor) {
+      const box = el('div', 'tw-lines'), { shown, rest, spread: open } = linesOf(floor);
+      for (const l of shown) {
+        const b = el('button', 'tw-line is-' + l.state + (l.best ? ' is-lead' : ''));
+        b.type = 'button';
+        b.dataset.request = l.request;
+        b.append(el('i'), el('span', 'tw-line-n', l.title), ...(l.score ? [el('b', '', window.LineCompare.worth(l.score))] : []), el('span', 'tw-line-w', [l.words, l.steps.swarmShort].filter(Boolean).join(' · ')));
+        b.addEventListener('click', e => { e.stopPropagation(); openFlow(floor.id, null, l.request); });
+        box.append(b);
+      }
+      if (rest || open) {
+        const b = el('button', 'tw-more', rest ? '还有 ' + rest + (floor.template === 'research' ? ' 个方向' : ' 件') : '收起');
+        b.type = 'button';
+        b.addEventListener('click', e => { e.stopPropagation(); if (rest) spread.add(floor.id); else spread.delete(floor.id); paint(false); });
+        box.append(b);
+      }
+      return box;
+    }
+    // how much lower the next bough starts, so the rows have their room
+    const extra = floor => { if (!floor.lines?.length) return 0; const { shown, rest, spread: open } = linesOf(floor); return shown.length * 40 + (rest || open ? 28 : 0) - 24; };
+    function floorOf(whole, floors) {
+      const floor = asLanes(whole), all = whole.lines?.length ? feed().allSteps(whole) : null;
       const steps = floor.steps?.steps || [], tone = toneOf(floor);
       const box = el('section', 'tw-floor is-' + tone + (steps.length ? '' : ' is-shell'));
       box.dataset.floor = floor.id;
@@ -177,8 +211,8 @@
       const [, no, name] = /^(\d+F)\s*(.*)$/.exec(floor.name) || [null, '', floor.name];
       if (no) head.append(el('span', 'tw-no', no));
       head.append(el('b', null, name || floor.name));
-      if (steps.length) head.append(el('span', 'tw-count', steps.filter(x => x.state === 'done').length + '/' + steps.length));
-      words.append(head, nowOf(floor, tone));
+      if (steps.length) head.append(el('span', 'tw-count', (all || steps).filter(x => x.state === 'done').length + '/' + (all || steps).length));
+      words.append(head, all ? rowsOf(whole) : nowOf(floor, tone));
       const row = el('div', 'tw-extra');
       if (tone === 'wait') {
         const ask = el('button', 'tw-ask', '等你拿主意');
@@ -198,7 +232,7 @@
       }
       // 层间递单：往哪一层递，等你点头的橙色
       for (const t of (floor.handoffs || []).slice(-2)) {
-        const to = floors.findIndex(f => f.id === t.to), from = floors.indexOf(floor);
+        const to = floors.findIndex(f => f.id === t.to), from = floors.indexOf(whole);
         if (to < 0) continue;
         const chip = el('span', 'tw-hand' + (t.needsUser ? ' is-wait' : ''));
         chip.append(draw(to < from ? UP : DOWN, 'tw-hand-i'), document.createTextNode((/^\d+F/.exec(floors[to].name) || [floors[to].name])[0]));
@@ -219,21 +253,21 @@
     // ---- the tree: a trunk, a bough for each floor from the ground up, right and left in turn; each floor's words hang under its bough ----
     const GAP = 128, CROWN = 156, ROOT = 126;
     function treeOf(floors) {
-      const W = Math.max(280, Math.min(420, host.clientWidth || 340)), n = floors.length, H = CROWN + ROOT + GAP * Math.max(0, n - 1), foot = H - 14;
+      const W = Math.max(280, Math.min(420, host.clientWidth || 340)), n = floors.length, up = floors.slice().reverse(), more = up.map(extra), H = CROWN + ROOT + GAP * Math.max(0, n - 1) + more.reduce((a, b) => a + b, 0), foot = H - 14;
       const svg = part('svg', 'tw-tree');
       svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-      const cx = n > 1 ? W / 2 : W * .3, top = H - ROOT - GAP * Math.max(0, n - 1) - 40;
+      const cx = n > 1 ? W / 2 : W * .3, rise = k => H - ROOT - GAP * k - more.slice(0, k + 1).reduce((a, b) => a + b, 0), top = rise(Math.max(0, n - 1)) - 40;
       const sway = y => cx + 5 * Math.sin((foot - y) / 84) + (n % 2 ? -1 : 1) * 16 * ((foot - y) / (foot - top)) ** 9;   // where the trunk is at a height; its tip leans away from the last bough
       const shade = part('ellipse', 'tw-ground');
       for (const [k, v] of [['cx', cx], ['cy', foot + 1], ['rx', 74], ['ry', 5]]) shade.setAttribute(k, v);
       const trunk = limb(t => { const y = foot + (top - foot) * t; return [sway(y), y]; }, t => 14 * (1 - t) + .8 + 15 * Math.exp(-t * (foot - top) / 11), 'tw-wood tw-trunk', 60);
       svg.append(shade);
       const boughs = [], tall = [];
-      floors.slice().reverse().forEach((floor, k) => {
-        const side = k % 2 ? -1 : 1, y = H - ROOT - GAP * k, x = sway(y), long = (side > 0 ? W - x : x) - 20;
+      up.forEach((whole, k) => {
+        const floor = asLanes(whole), side = k % 2 ? -1 : 1, y = rise(k), x = sway(y), long = (side > 0 ? W - x : x) - 20;
         const p = [[x, y + 7], [x + side * long * .22, y - 8], [x + side * long * .5, y - 50], [x + side * long, y - 56]];
-        const steps = floor.steps?.steps || [], more = (floor.steps?.swarmList || []).filter(s => s && !s.current && Array.isArray(s.lanes) && s.lanes.length > 1).slice(0, 2);
-        const slots = layout(steps, more), g = part('g', 'tw-bough is-' + toneOf(floor) + (steps.length ? '' : ' is-shell'));
+        const steps = floor.steps?.steps || [], swarms = (floor.steps?.swarmList || []).filter(s => s && !s.current && Array.isArray(s.lanes) && s.lanes.length > 1).slice(0, 2);
+        const slots = layout(steps, swarms), g = part('g', 'tw-bough is-' + toneOf(floor) + (steps.length ? '' : ' is-shell'));
         g.dataset.floor = floor.id;
         g.style.transformOrigin = F(x) + 'px ' + F(y) + 'px';
         g.append(line(p, 'tw-reach'), limb(t => cubic(p, t), t => 7.5 - 5.6 * t, 'tw-wood'));
@@ -249,7 +283,7 @@
         });
         g.addEventListener('click', () => openFlow(floor.id));
         boughs.push(g);
-        const box = floorOf(floor, floors);
+        const box = floorOf(whole, floors);
         box.classList.add(side > 0 ? 'on-right' : 'on-left');
         box.style.top = F(y + 6) + 'px';
         box.style.width = F((side > 0 ? W - x : x) - 18) + 'px';
@@ -299,33 +333,36 @@
         { duration: M.ms(open ? 'slow' : 'exit', open ? 1.4 : 1.1), easing: M.ease(open ? 'spring' : 'in'), fill: 'both' });
       a.finished.then(() => { sheet.style.animation = 'none'; sheet.classList.remove('is-morph'); if (open) a.cancel(); done(); }, done);
     }
-    function openFlow(id, step = null) {
+    function openFlow(id, step = null, line = null) {
       if (!withSteps().some(f => f.id === id) || !window.StepFlow) return false;
       const was = flow;
-      if (was) { was.id = id; was.step = step; paintFlow(); return true; }
+      if (was) { if (was.id !== id || line) was.line = line; was.id = id; was.step = step; paintFlow(); return true; }
       const sheet = el('div', 'sf-sheet tw-sheet');
       sheet.setAttribute('role', 'dialog');
       sheet.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
       host.parentNode.append(sheet);
-      flow = { id, step, sheet };
+      flow = { id, step, line, sheet };
       paintFlow();
       morph(sheet, id, true);
       return true;
     }
     function paintFlow() {
-      const list = withSteps(), f = list.find(x => x.id === flow.id);
-      if (!f) return close();
+      const list = withSteps(), whole = list.find(x => x.id === flow.id);
+      if (!whole) return close();
+      const line = whole.lines?.length ? feed().lineOf(whole, flow.line) : null, f = line ? feed().lineFloor(whole, line) : whole;
       const { sheet } = flow, scroll = sheet.querySelector('.sf-sheet-body')?.scrollTop || 0;
-      const moved = sheet.dataset.floor !== f.id;
+      const at = f.id + (line ? '|' + line.request : ''), moved = sheet.dataset.at !== at, slid = moved && sheet.dataset.floor === f.id && line;
+      const right = slid && whole.lines.findIndex(l => sheet.dataset.at === f.id + '|' + l.request) < whole.lines.indexOf(line);
+      sheet.dataset.at = at;
       sheet.dataset.floor = f.id;
       sheet.setAttribute('aria-label', f.name + ' 的步骤树');
       const head = el('header', 'sf-sheet-head'), seg = el('div', 'tw-seg');
       seg.setAttribute('role', 'tablist');
       for (const x of list) {
-        const b = el('button', 'tw-seg-i' + (x === f ? ' is-on' : ''), x.name);
+        const b = el('button', 'tw-seg-i' + (x === whole ? ' is-on' : ''), x.name);
         b.type = 'button';
         b.setAttribute('role', 'tab');
-        b.setAttribute('aria-selected', String(x === f));
+        b.setAttribute('aria-selected', String(x === whole));
         b.addEventListener('click', () => { if (x.id !== flow.id) openFlow(x.id); });
         seg.append(b);
       }
@@ -335,7 +372,23 @@
       back.append(draw('M6 6l12 12M18 6 6 18', 'tw-x'));
       back.addEventListener('click', close);
       head.append(seg, back);
-      const body = el('div', 'sf-sheet-body');
+      if (line) {   // 同时做着的几件：再分一排
+        const row = el('div', 'sf-lines');
+        row.setAttribute('role', 'tablist');
+        for (const l of whole.lines) {
+          const b = el('button', 'sf-line-i is-' + l.state + (l === line ? ' on' : '') + (l.best ? ' is-lead' : ''));
+          b.type = 'button';
+          b.setAttribute('role', 'tab');
+          b.setAttribute('aria-selected', String(l === line));
+          b.append(el('i'), el('span', '', l.title), ...(l.score ? [el('b', '', window.LineCompare.worth(l.score))] : []));
+          b.addEventListener('click', () => { if (l !== line) openFlow(f.id, null, l.request); });
+          row.append(b);
+        }
+        head.classList.add('has-lines');
+        head.append(row);
+        requestAnimationFrame(() => { const on = row.querySelector('.on'); row.scrollLeft = Math.max(0, on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2); });
+      }
+      const body = el('div', 'sf-sheet-body' + (slid ? right ? ' from-right' : ' from-left' : ''));
       const tree = window.StepFlow.render(f, { onStep: (s, i) => { flow.step = flow.step === i ? null : i; paintFlow(); } });
       const top = topOf?.(f);
       body.append(...(top ? [top] : []), tree);

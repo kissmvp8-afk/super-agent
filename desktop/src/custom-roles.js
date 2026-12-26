@@ -21,7 +21,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PROVIDERS = ['claude', 'codex', 'antigravity', 'kimi', 'grok', 'deepseek', 'glm'];
+const PROVIDERS = ['claude', 'codex', 'antigravity', 'kimi', 'grok', 'deepseek', 'glm', 'openai-compat'];
 // The three fixed jobs, and the two kinds of extra job (a team member beyond the three): act works on a module after the writer and
 // before the checker; check checks it with the checker (read only). An extra-job role is only that one kind.
 const STEPS = ['plan', 'write', 'review', 'act', 'check'];

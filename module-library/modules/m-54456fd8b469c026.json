@@ -1,0 +1,24 @@
+{
+ "format": 1,
+ "name": "内存列表分页",
+ "summary": "按从 1 开始的页码提取数组切片，同时返回总页数与下一页标记。",
+ "tags": [
+  "分页",
+  "列表",
+  "JavaScript"
+ ],
+ "criteria": [
+  "尾页只含剩余元素，越界页为空。",
+  "页码和页长拒绝零、负数和小数。"
+ ],
+ "files": {
+  "paginate.cjs": "J3VzZSBzdHJpY3QnOwptb2R1bGUuZXhwb3J0cyA9IGZ1bmN0aW9uIHBhZ2luYXRlKGl0ZW1zLCBwYWdlLCBzaXplKSB7CiAgaWYgKCFbcGFnZSwgc2l6ZV0uZXZlcnkobiA9PiBOdW1iZXIuaXNTYWZlSW50ZWdlcihuKSAmJiBuID4gMCkpIHRocm93IFJhbmdlRXJyb3IoJ+mhteeggeWSjOmhtemVv+mhu+S4uuato+aVtOaVsCcpOwogIGNvbnN0IHN0YXJ0ID0gKHBhZ2UgLSAxKSAqIHNpemU7CiAgY29uc3QgdG90YWxQYWdlcyA9IE1hdGguY2VpbChpdGVtcy5sZW5ndGggLyBzaXplKTsKICByZXR1cm4geyBpdGVtczogaXRlbXMuc2xpY2Uoc3RhcnQsIHN0YXJ0ICsgc2l6ZSksIHRvdGFsUGFnZXMsIGhhc05leHQ6IHBhZ2UgPCB0b3RhbFBhZ2VzIH07Cn07Cg==",
+  "README.md": "IyDlhoXlrZjliJfooajliIbpobUKCuaMieS7jiAxIOW8gOWni+eahOmhteeggeaPkOWPluaVsOe7hOWIh+eJh++8jOWQjOaXtui/lOWbnuaAu+mhteaVsOS4juS4i+S4gOmhteagh+iusOOAggoKTm9kZS5qcyDnpLrkvosKCn5+fmpzCmNvbnN0IHBhZ2luYXRlID0gcmVxdWlyZSgnLi9wYWdpbmF0ZS5janMnKTsKcGFnaW5hdGUoWyJhIiwgImIiLCAiYyJdLCAyLCAyKQp+fn4K"
+ },
+ "id": "m-54456fd8b469c026",
+ "submission": {
+  "type": "module",
+  "problem": "按从 1 开始的页码提取数组切片，同时返回总页数与下一页标记。",
+  "reproduction": "在模块目录运行 README 示例。尾页只含剩余元素，越界页为空。页码和页长拒绝零、负数和小数。"
+ }
+}

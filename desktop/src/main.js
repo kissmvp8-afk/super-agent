@@ -19,6 +19,8 @@ const fairShare = require('./fair-share');
 const expertTastes = require('./expert-tastes');
 const { attachReports, nextDiff } = require('./professional-report');
 const providers = require('./providers');
+const { configOf, keySlot } = require('./transports/http-transport');
+const directUse = require('./direct-use');
 const { adoptLoginEnv, addUsualFolders, resolveProgram } = require('./shell-env');
 const progress = require('./progress');
 const updates = require('./updates');
@@ -67,7 +69,8 @@ const { IdeaInbox } = require('./idea-inbox');
 const doing = require('./doing');
 const ideaActions = require('./idea-actions');
 const guideExperts = require('./guide-experts');
-const { districtInquiry } = require('./floor-mail');
+const { districtInquiry, handover } = require('./floor-mail');
+const askAcross = require('./ask-across');
 const floorTalk = require('./floor-talk');
 // a floor's level (1F, 2F…) as floors.list numbers them; floors.floor() returns the stored floor, which has none
 const floorLevel = (folder, f) => { try { return building.floors.list(folder).find(x => x.id === f.id)?.level ?? null; } catch { return null; } };
@@ -279,9 +282,10 @@ function feasibleJob(job, mode = 'write') {
 function rescueHelpers() {
   if (!settings) return [];
   const held = new Set(throttledProviders());
-  // taking over is always a step up: an AI with no stronger model than its usual one (DeepSeek, V4.1 Flash only) does not rescue
+  const own = new Set(providers.standing(connectedAgents()).map(a => a.id));   // API 直连 is never turned to unasked
+  // taking over is always a step up: a provider without a stronger model does not rescue
   const list = providers.RANKING.write.filter(id => settings.available.includes(id) && usable(id) && !held.has(id) && providers.hasHardModel(id))
-    .map(id => ({ provider: id, model: providers.modelFor(id, 'hard') })).filter(job=>feasibleJob(job));
+    .map(id => ({ provider: id, model: providers.modelFor(id, 'hard') })).filter(job=>feasibleJob(job) && own.has(job.provider));
   const ordered = costs.orderHelpers(list, { mode: settings.dispatchMode, ranking: providers.RANKING.write, scorecard:scorecard?.cells.available?null:scorecard, quotas: liveQuota.forRouting(quota.LIVE) });
   if (ordered.length) dispatchShadow('rescue', ordered[0], ordered.map(j => ({ ...j, mode: 'write' })), { task: { role: 'rescue' } });
   return ordered;
@@ -480,6 +484,7 @@ function projectInfo() {
 
 function ready(id) {
   const p = providers.provider(id);
+  if (p.method === 'http') return Boolean(settings.directApi && secrets.has(keySlot(settings.directApi)));
   return p.method === 'apikey' ? secrets.has(id) : settings.connected(id);
 }
 
@@ -573,6 +578,7 @@ function appState() {
     ...activity,
     professional: projectStore?.projects[settings.project]?.professional || { enabled: false, floors: {} },
     autopilot: settings.autopilot,
+    directApi: settings.directApi,
     providers: providers.PROVIDERS.map(p => ({
       id: p.id, name: p.name, vendor: p.vendor, account: p.account, method: p.method, vision: p.vision, note: p.note || null, needsNpm: providers.needsNpm(p.id),
       chosen: available.includes(p.id), ready: ready(p.id), broken: brokenAI.get(p.id) || null, strengths: providers.strengths(p.id),
@@ -691,13 +697,20 @@ function nearlyOut(id) {
 // The AIs work is handed to now; connectedAgents() is every connected one (what the page lists, what the person may pick by name).
 // An AI nearly out of quota is left out only while two others can really work now: one resting after two failures in a row
 // (coolingDown) does not count as spare (2026-12-01 review: Codex resting and Gemini at 5% left the writing review with Codex alone).
-function agents() {
-  return workPool(connectedAgents(), { nearlyOut, coolingDown }).agents;
+// API 直连 is left out as well, unless the person chose it for the seat being filled (named) or it is the only one (providers.standing).
+function agents(named = []) {
+  return workPool(providers.standing(connectedAgents(), { named }), { nearlyOut, coolingDown }).agents;
 }
+// Whom the person themselves put on these jobs (a job filled in by default is nobody's choice).
+const pinnedOn = (...jobs) => jobs.filter(r => settings.pinnedRoles[r]).map(r => settings.roles[r]);
 function connectedAgents() {
   const connected = providers.PROVIDERS.filter(p => settings.available.includes(p.id) && usable(p.id));
   const roles = connected.length && roleStore ? roleStore.list() : [];
   return connected.map(p => {
+    if (p.method === 'http') {
+      const { model } = settings.directApi;
+      return { id: p.id, name: p.name, strengths: costWords(p.id), models: [{ model, label: model.slice(0, 60) }] };
+    }
     const models = providers.MODELS[p.id] ? providers.MODELS[p.id].options.map(([model, label]) => ({ model, label }))
       : [{ model: null, label: '默认模型' }];
     for (const r of roles) {
@@ -735,7 +748,7 @@ function offeredRoles() {
 // A role as it can be followed now: {role, gaps: [{step, provider}]}, every step whose AI is not connected handed to the app instead.
 function rolesWithTeam(roles) {
   if (!roles.length) return [];
-  const have = new Set(agents().map(a => a.id));
+  const have = new Set(agents(roles.flatMap(r => r.steps.map(s => customRoles.roleAi(r, s)?.provider))).map(a => a.id));
   return roles.map(r => {
     const gaps = [], parts = {};
     for (const step of r.steps) {
@@ -908,7 +921,7 @@ function tellModelLimit(id, model) {
   const key = id + ' ' + model;
   if (modelLimitsTold.has(key)) return;
   modelLimitsTold.add(key);
-  send('ai:notice', providers.provider(id).name + ' 只用 ' + (providers.MODELS[id]?.options?.[0]?.[1] || providers.ALLOWED_MODELS[id][0]) + '：原定的「' + model + '」已改用它。');
+  send('ai:notice', providers.provider(id).name + ' 的「' + model + '」不在允许范围内，已改用「' + providers.ALLOWED_MODELS[id][0] + '」。');
 }
 
 // The models each program really offers (model-catalog.js): a preset the program does not list is swapped for the closest one it
@@ -1066,14 +1079,20 @@ async function runAIOnce(id, prompt, options = {}) {
     || null;
   const swFolder = options.folder || options.activity?.folder || null;
   const isSwarmReq = Boolean(rootReq && swarmFor(rootReq));
-  // Allowed models first (DeepSeek: V4.1 Flash only; an old Pro choice becomes Flash, said once), then this run's reasoning effort
+  // Catalog permissions first, then this run's reasoning effort
   // (asked for directly, or from the level of the work), then the closest model the program really offers.
   const allowed = providers.allowedModel(id, options.model ?? null);
   if (allowed.replaced) tellModelLimit(id, options.model);
   if (allowed.model !== (options.model ?? null)) options = { ...options, model: allowed.model };
   const effort = options.effort !== undefined ? options.effort : options.level ? providers.effortFor(id, options.level, options.model ?? null) : null;
   if (effort) options = { ...options, effort, model: planner.modelWithEffort(id, options.model ?? null, effort) };
-  if (options.model) options = { ...options, model: await realModel(id, options.model) };
+  if (id === 'openai-compat') {
+    const http = settings.directApi;
+    if (!http || !ready(id) || !settings.available.includes(id)) throw Error('请先在 AI 助手里配置 API 直连');
+    if (options.model && options.model !== http.model) throw Error('直连模型已变更，请重新选择');
+    options = { ...options, http, model: http.model, secret: secrets.get(keySlot(http)),
+      fetcher: (url, init) => net.fetch(url, init) };
+  } else if (options.model) options = { ...options, model: await realModel(id, options.model) };
   options = { ...options, effortRecord: planner.effortOf(id, options.model ?? null, options.effort ?? null) };
   if (activity) { activity.model = options.model ?? null; activity.effort = options.effortRecord?.sent ?? null; }   // the office seats say which model works there
   const told = { ...options, onModelFallback: info => { if (activity) activity.model = null; tellModelFallback(info); options.onModelFallback?.(info); } };
@@ -1230,7 +1249,7 @@ function lightMode(id) {
   return planner.MODES.text[providers.canonical(id)] ? 'text' : 'plan';
 }
 // Who answers such a short judgment: obeys the dispatch dial, live quotas, and budget feasibility.
-// An AI resting after failing twice (coolingDown) is left out; when that is DeepSeek, its light work goes to Gemini Hydrogen first.
+// The catalog may name a preferred replacement for an unavailable provider.
 function quickJob(fallback = null, exclude = []) {
   const held = new Set([...throttledProviders(), ...exclude]);
   const all = agents().map(a => a.id);
@@ -1273,7 +1292,7 @@ const { replyWithRelay, isProgramFault, workPool } = require('./provider-relay')
 // the planner's ordinary one. Only tier 'deep' (corrections, trade-offs, pictures) reaches a strong model.
 function coordinatorJobFor(folder, exclude = [], { tier = 'fast', preferFast = true, vision = false } = {}) {
   const p = folder && projectStore ? projectStore.get(folder) : null;
-  const all = agents().filter(a => !exclude.includes(a.id));
+  const all = agents([p?.coordinatorModel?.provider]).filter(a => !exclude.includes(a.id));
   const resting = all.map(a => a.id).filter(coolingDown);
   const preference = p?.coordinatorModel && !exclude.includes(p.coordinatorModel.provider) && !resting.includes(p.coordinatorModel.provider) ? p.coordinatorModel : null;
   return coordinator.pickCoordinatorJob(all, preference, settings.roles.plan, { held: [...throttledProviders(), ...resting], tier, preferFast, vision });
@@ -1441,6 +1460,7 @@ function registerActions() {
   });
   diagnostics.register({
     log: diagnosticsLog,
+    getPython: () => backend?.python,
     handle,
     dialog,
     shell,
@@ -1459,7 +1479,7 @@ function registerActions() {
     type: 'question', message, detail, buttons: ['确认', '取消'], defaultId: 1, cancelId: 1, noLink: true,
   })).response === 0;
   // research and survey offices skip an AI with nothing left, and one nearly out while two others can do the work (agents() above)
-  const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || workPool(connectedAgents(), { nearlyOut, coolingDown }).healthy < 2)
+  const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || workPool(providers.standing(connectedAgents()), { nearlyOut, coolingDown }).healthy < 2)
     && (!coolingDown(id) || agents().every(a => a.id === id || coolingDown(a.id)));
   // 例行任务按时开工 (routine-work.js, docs/desktop-routine-work.md): the 例行授权 is only ever given in this native dialog.
   const routineWork = {
@@ -1505,6 +1525,7 @@ function registerActions() {
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),   // the project's cap on work at once
     swarmFor,   // /swarm N on a request: chapters / seeds side by side (paper-work.js, research-seed-batch.js)
     swarmRouter,
+    quickJob: quickFloorJob,   // who answers a question one floor asks another first (floor-ask.js)
     held: throttledProviders,
     coolingDown,
     feasibleJob,
@@ -1520,7 +1541,7 @@ function registerActions() {
     memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), work:workload, shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     folderForProject:id=>phoneActions.folderFor(id),
-    pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
+    pickMaterial:async (folder,bibtex)=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:bibtex?[{name:'Zotero BibTeX',extensions:['bib']}]:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
     stageRefs:(request,dir)=>attachments?attachments.stageInto(request,dir):'',
     attachRefs:(source,request)=>attachments?.attachFrom(source,request),
     officesFor: (folder, items, detailed) => {
@@ -1689,18 +1710,21 @@ function registerActions() {
     return projectInfo();
   });
 
-  handle('providers:choose', async ids => {
+  function chooseProviders(ids) {
     if (!Array.isArray(ids) || ids.length > providers.PROVIDERS.length || ids.some(id => typeof id !== 'string')) throw new Error('refused');
     ids.forEach(id => providers.provider(id));
     settings.setAvailable(ids);
     const recommended = recommendNow();   // a job with nobody yet gets the recommendation; a choice stays
     for (const r of providers.ROLES) {
-      if (!settings.roles[r.id] && recommended[r.id] && recommended[r.id].provider) {
+      // API 直连 sat there only because there was nobody else
+      const standIn = !settings.pinnedRoles[r.id] && settings.roles[r.id] && providers.byNameOnly(settings.roles[r.id]);
+      if ((!settings.roles[r.id] || standIn) && recommended[r.id] && recommended[r.id].provider) {
         settings.setRole(r.id, recommended[r.id].provider, { pinned: false });
       }
     }
     return appState();
-  });
+  }
+  handle('providers:choose', async ids => chooseProviders(ids));
 
   handle('providers:detect', async () => {
     await syncCliLogins();
@@ -1748,13 +1772,25 @@ function registerActions() {
     return appState();
   });
 
-  handle('key:save', async (id, key) => {
+  handle('key:save', async (id, key, config) => {
+    if (providers.provider(id).method === 'http') {
+      const previous = settings.directApi;
+      const next = configOf(config);
+      secrets.set(keySlot(next), key);
+      settings.setDirectApi(next);
+      if (previous && keySlot(previous) !== keySlot(next)) secrets.remove(keySlot(previous));
+      return chooseProviders([...new Set([...settings.available, id])]);
+    }
     if (providers.provider(id).method !== 'apikey') throw new Error('refused');
     secrets.set(id, key);
     return appState();
   });
 
   handle('key:remove', async id => {
+    if (providers.provider(id).method === 'http') {
+      if (settings.directApi) secrets.remove(keySlot(settings.directApi));
+      return appState();
+    }
     if (providers.provider(id).method !== 'apikey') throw new Error('refused');
     secrets.remove(id);
     return appState();
@@ -2008,7 +2044,7 @@ function registerActions() {
     if (!lane || lane === 'plan' || tuningOf(item.id)?.planOnly) return 'plan';
     const small = lane === 'fast' ? coordinator.fastAllowed(text) : coordinator.smallChange(text);
     if (!small || (item.place && item.place.template !== 'build') || modeFor(folder, item.id)) return 'plan';
-    const list = agents();
+    const list = agents(pinnedOn('write', 'review'));
     if (list.length < 2 || coordinator.namedEmployee(text, list) || !listProjectFilesShallow(folder, 5).length) return 'plan';
     return 'fast';
   }
@@ -2179,6 +2215,7 @@ function registerActions() {
     const key = kind === 'critique' ? request + '\u0000' + id : request;
     if (planning.has(key)) throw new Error(providers.provider(id).name + ' 正在挑毛病，请稍等');
     const lists = { agents: agents(), candidates: [], roles: offeredRoles(), rules: teamRules() };
+    let named = null;   // API 直连 in this outline: only where the person put it (direct-use.js)
     const project = folder ? { folder } : projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
     lists.professional = modeFor(project.folder, request);
@@ -2201,6 +2238,10 @@ function registerActions() {
       }
       const item = await callIn(project.folder, 'request.get', { request });
       const floor = building.floors.floorOf(project.folder, request);
+      const before = kind === 'draft' ? null : (await callIn(project.folder, 'outline.state', { request })).latest?.outline;
+      named = directUse.of({ agents: connectedAgents(), words: [item.text, kind === 'revise' ? userWords : ''], pinned: settings.pinnedRoles, jobs: settings.roles,
+        roles: lists.roles, before });
+      if (named) lists.agents = agents(named.ids);
       await building.manager.prepareTaste(project.folder, item, floor);
       if (kind === 'revise' && typeof userWords === 'string' && userWords) await building.manager.prepareTaste(project.folder, item, floor, userWords, true);
       let shelf = null;
@@ -2249,7 +2290,8 @@ function registerActions() {
           const { modules } = await callIn(project.folder, 'outline.review_input', {
             request, output, score_for: kind, professional: lists.professional, roles: lists.roles, tiers, difficulty_limits: lists.difficulty_limits,
           });
-          const choices = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
+          const all = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
+          const choices = providers.standing(all.map(job => ({ ...job, id: job.provider }))).map(({ id: _, ...job }) => job);   // what the app may move work to by itself
           const quotas = liveQuota.forRouting(quota.LIVE);
           lists.scores = modules.map(m => costs.recommend(m, choices, scorecard?.cells, settings.dispatchMode,
             specified || (kind === 'revise' && !m.fixed_dispatch) ? {write:true,review:true} : settings.pinnedRoles, { quotas, tiers }));
@@ -2271,12 +2313,13 @@ function registerActions() {
               sc[role] = role === 'write' && tiers[want.provider]?.[sc.difficulty] !== undefined ? { ...want, model: tiers[want.provider][sc.difficulty] } : want;
             }
           });
+          named?.keep(modules, lists.scores, { agents: lists.agents, tiers });
           // 按剩余额度轮流分: what no record, habit or choice speaks for goes to whoever is freer
           const even = !specified && kind === 'draft' ? fairShare.modules(modules, lists.scores, { choices, tiers, quotas, work: workload() || {},
             available: lists.agents.filter(a => !coolingDown(a.id)).map(a => a.id),
             free: (i, role) => !settings.pinnedRoles[role] && !kept.has(i + role) && !lists.scores[i].moves?.[role]
               && !(modules[i].fixed_dispatch?.includes(role) ?? modules[i].roles?.[role]) }) : [];
-          modules.forEach((m, i) => outlineDials.follow(lists.scores[i], m, tuningOf(request), choices));   // the AI turned to for the whole stage
+          modules.forEach((m, i) => outlineDials.follow(lists.scores[i], m, tuningOf(request), all));   // the AI turned to for the whole stage
           // only what is still where the records put it: the person's own choice for the stage goes first, and is not asked about
           const still = (sc, role, job) => sc[role]?.provider === job.provider && (sc[role].model ?? null) === (job.model ?? null);
           moves = lists.scores.flatMap((sc, i) => Object.entries(sc.moves || {}).filter(([role, move]) => still(sc, role, move.to))
@@ -2351,7 +2394,7 @@ function registerActions() {
   handle('outline:fast', async request => {
     if (typeof request !== 'string') throw new Error('refused');
     const item = await backendCall('request.get', { request });
-    const list = agents();
+    const list = agents(pinnedOn('write', 'review'));
     // A saved fast lane or the manual shortcut must respect complex work and the user's named team too.
     if (modeFor(projectInfo().folder, request) || !coordinator.fastAllowed(item.text, list)) {
       await runOutline(request, 'draft');
@@ -2365,10 +2408,12 @@ function registerActions() {
       || list.find(a => a.id !== writerAgent.id);
     if (!reviewerAgent) throw new Error('小改动也要由另一家 AI 检查，请在“AI 助手”里再连一家');
     const levels = costs.fastLevels(settings.dispatchMode);   // cheap ones do, expensive ones check (均衡)
-    const writeJob = { provider: writerAgent.id, model: providers.modelFor(writerAgent.id, levels.write) };
-    const reviewJob = { provider: reviewerAgent.id, model: providers.modelFor(reviewerAgent.id, levels.review) };
+    const fastJob = (a, level) => ({ provider: a.id,
+      model: a.id === 'openai-compat' ? a.models[0].model : providers.modelFor(a.id, level) });
+    const writeJob = fastJob(writerAgent, levels.write);
+    const reviewJob = fastJob(reviewerAgent, levels.review);
     const fast={name:'快速改动',what:item.text,difficulty:'normal',dispatch:{write:writeJob,review:reviewJob}};
-    const choices=level=>list.map(a=>({provider:a.id,model:providers.modelFor(a.id,level)})).filter(job=>feasibleJob(job));
+    const choices = level => list.map(a => fastJob(a, level)).filter(job => feasibleJob(job));
     const pin=settings.pinnedRoles;
     const quotas = liveQuota.forRouting(quota.LIVE);
     const write=costs.recommend(fast,choices(levels.write),scorecard?.cells,settings.dispatchMode,{...pin,review:true},{ quotas }).write || writeJob;
@@ -2740,6 +2785,7 @@ function registerActions() {
       return { created: res.created || null, reply: desktopAuto ? (replyText + '（此操作需在电脑端确认或打开面板）') : replyText,
         ...(!desktopAuto && res.reply?.body ? { body: answerParts.pinned(res.reply.body, id => { try { return building?.seriesOf(id) || null; } catch { return null; } }), guessed: res.reply.guessed } : {}),
         ...(!desktopAuto && res.reply?.choice?.options ? { ways: res.reply.choice.options.map(o => o.say) } : {}),
+        ...(res.reply?.across ? { across: res.reply.across } : {}),
         ...(landed?.name ? { floorName: (landed.level ? landed.level + ' 楼 · ' : '') + landed.name } : {}) };
     },
     briefFor: (folder, items, office) => folder ? projectBrief(folder, items, false, office) : null,
@@ -2751,7 +2797,7 @@ function registerActions() {
       const brief = projectBrief(folder, items, false, true);
       const raw = new Map(building.floors.list(folder, items.map(i => i.id)).map(f => [f.id, f]));
       return { name: path.basename(folder) || folder, asked: decisionLog.list(folder),
-        floors: brief.floors.map(f => ({ ...f, tickets: raw.get(f.id)?.tickets || [], ...(raw.get(f.id)?.pendingReopen ? { pendingReopen: true } : {}) })) };
+        floors: brief.floors.map(f => ({ ...f, tickets: building.tickets.view(folder, f), asks: building.asks.view(folder, f), ...(raw.get(f.id)?.pendingReopen ? { pendingReopen: true } : {}) })) };
     },
     ownsRequest: async (folder, request) => Boolean(await callIn(folder, 'request.get', { request }).catch(() => null)),
     researchRoom: (folder, request) => {
@@ -3808,10 +3854,11 @@ function registerActions() {
     for (const item of district.items) counts.set(item.project,(counts.get(item.project) || 0) + 1);
     // 预计交付 (renderer/delivery-eta.js): a project that has not finished something of a kind yet borrows how long it took elsewhere
     const paceAll = deliveryEta.history(raw.map(p => p.brief.pace));
+    const askAs = askAcross.labels([...raw, ...settings.removed.map(r => ({ folder: r.folder, name: path.basename(r.folder) || r.folder }))]);   // what 「@」 calls each
     const projects = await Promise.all(raw.map(async p => {
       const cityId = projectId(p.folder);
       const eta = p.archived || p.brief.unavailable ? null : deliveryEta.estimate(p.brief.pace, paceAll);
-      return { cityId, folder:p.folder, name:p.name, current:p.current, archived:p.archived, items:await requestsIn(p.folder,p.items),
+      return { cityId, folder:p.folder, name:p.name, askAs:askAs.get(p.folder), current:p.current, archived:p.archived, items:await requestsIn(p.folder,p.items),
         brief:{...districtBrief(p.brief), waiting:counts.get(cityId) || 0, ...(eta ? { eta } : {})},
         error:p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null };
     }));
@@ -4208,6 +4255,26 @@ function registerActions() {
     // An option pressed on the 总管's choice card arrives as its words (or its / command): the card keeps the tick, and a plain
     // pick reaches the 总管 with the question and what the option leads to (coordinator-choice.js, 2026-12-18 用户：选择题而不是填空题).
     const picked = !floor && typeof text === 'string' ? coordinatorChoice.pick(projectStore.get(project.folder).messages, text) : null;
+    // 「@官网 一月号哪天发」, or one of 「你问的是哪个项目？」 pressed (ask-across.js): that project is asked straight away, nobody has to work out which
+    const way = picked?.message.choice.options[picked.index];
+    const toProject = way?.project ? { ids: [way.project], exact: true, question: picked.message.choice.ask || across.at(project.folder, way.say)?.question || way.say } : across.at(project.folder, text);
+    if (toProject) {
+      if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
+      const attachmentKey = attachments.capture(images);
+      routing.add(project.folder);
+      try {
+        projectStore.skipRouteQuestions(project.folder);
+        const said = String(text).trim();
+        if (!toProject.question && !attachmentKey) {
+          projectStore.appendMessage(project.folder, { role: 'user', text: said });
+          const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'answer', text: '想问「' + toProject.name + '」什么？在 @ 后面接着写就行。' });
+          send('coordinator:changed', { folder: project.folder });
+          return { created: null, hub: await projectHubView(project.folder), reply, state: appState() };
+        }
+        return await acrossTurn(project, said, { ...toProject, question: toProject.question || '请看看这些附件，里面是什么内容？' }, { attachmentKey,
+          answered: () => { if (way?.project) projectStore.answerChoice(project.folder, picked.message.id, picked.index); } });   // only once it was asked: until then the card can be pressed again
+      } finally { routing.delete(project.folder); }
+    }
     if (picked) {
       projectStore.answerChoice(project.folder, picked.message.id, picked.index);
       if (!picked.message.choice.options[picked.index].say.startsWith('/')) text = coordinatorChoice.words(picked.message.choice, picked.index);
@@ -4293,6 +4360,55 @@ function registerActions() {
     changed: folder => { send('floors:changed', { folder }); send('coordinator:changed', { folder }); tellPhone('work', null); },
   });
   // 停着的活为什么停、缺什么，给总管和各层的 AI 看
+  // ---- 项目之间互相问 (ask-across.js) ----
+  // Everything here only reads the other project. What it costs is counted for the project the person asked from.
+  const across = askAcross.make({
+    projects: () => settings.projects, removed: () => settings.removed.map(r => r.folder), exists: directoryExists, idOf: projectId, say: words => doing.say(words),
+    profile: folder => { const p = projectStore.get(folder); return { goal: p.brief?.goal || '', recent: p.messages.filter(m => m.role === 'user').slice(-3).map(m => m.text) }; },
+    facts: async (folder, question) => {
+      const { requests, overview } = await projectOverview(folder);
+      if (!overview) return null;
+      let view = [];
+      try { view = projectBrief(folder, requests, false, false, false)?.floors || []; } catch { view = []; }
+      const kept = building.floors.data.projects[folder]?.floors || [];
+      const floors = await Promise.all(kept.map(async (f, i) => {
+        const deliveries = { ...f.deliveries };
+        for (const id of (f.requests || []).slice(-3)) if (!deliveries[id]) { const text = await building.published(folder, f.id, id); if (text) deliveries[id] = { text }; }
+        return { id: f.id, level: view.find(v => v.id === f.id)?.level || i + 1, name: f.name, goal: f.goal, handoff: f.handoff, package: f.package, deliveries };
+      }));
+      return { floors,
+        context: projectStore.buildRollingContext(folder, { query: question, overview, projectFiles: listProjectFilesShallow(folder), gotchas: memory.matchGotchas(folder, question, { limit: 4 }), floors: view }),
+        standing: '软件查到的实情：' + await stopWork.standing(folder), stopped: await stopReasons.text(folder).catch(() => '') };
+    },
+    account: async (folder, question) => {
+      const { requests } = await projectOverview(folder);
+      return require('./neighborhood').briefAnswer([{ id: projectId(folder), folder, name: path.basename(folder), brief: projectBrief(folder, requests) }], true, question).reply;
+    },
+    ask: async (folder, prompt, { current, attachmentKey, read }) => {
+      const opts = { tier: 'fast', preferFast: true, vision: Boolean(attachmentKey && attachments.hasImages(attachmentKey)) };
+      const job = coordinatorJobFor(folder, [], opts);
+      if (!job) return null;
+      const got = await replyWithRelay(job, failed => coordinatorJobFor(folder, [failed], opts), async j => {
+        const result = await runAI(j.provider, prompt, { folder: current, purpose: path.basename(current) + ' · 问「' + path.basename(folder) + '」的总管',
+          ...chatReferenceOptions(attachmentKey, j.provider), model: j.model, ...(j.effort ? { effort: j.effort } : {}), secret: secretOf(j.provider), timeout: CHAT_MS, silence: 60000 })
+          .catch(error => { coordinator.noteRefusal(j, error); throw error; });
+        return read(result.tail);
+      });
+      return got && { value: got.value, by: providers.provider(got.job.provider).name };
+    },
+  });
+  // The answer (or the question which project is meant) goes into this project's conversation. said: the person's words are already in it.
+  async function acrossTurn(project, text, ask, { said = false, attachmentKey = null, tuned = [], answered = () => {} } = {}) {
+    const got = await across.turn(project.folder, { attachmentKey, ...ask });
+    if (doing.signal()?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true });
+    if (!said) projectStore.appendMessage(project.folder, { role: 'user', text, attachmentKey });
+    const words = got.choice ? { text: got.text, body: got.body, choice: got.choice } : spoken('', { reply: got.text, known: got.text });
+    const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'answer', ...words, ...(got.across ? { across: got.across } : {}), ...(tuned.length ? { tuningApplied: tuned } : {}) });
+    answered();
+    calmNotify(project.folder, 'coordinator_reply', '项目总管回复了你', reply.text.slice(0, 90));
+    send('coordinator:changed', { folder: project.folder });
+    return { created: null, hub: await projectHubView(project.folder), reply, state: appState() };
+  }
   const stopReasons = require('./stop-reasons').make({
     requests: async folder => openForRouting(folder, await callIn(folder, 'request.list', { all: true })), live: stopWork.live, held: id => heldWork.has(id),
     floorOf: (folder, id) => { const at = floorFor(folder, id); return realFloor(folder, at) || { id: at, name: '', template: 'build' }; },
@@ -4869,6 +4985,8 @@ function registerActions() {
   });
 
   async function processTurn(project, cleanText, images, floor, ref, attachmentKey, picked = false) {
+    // another project is named: no shortcut answers for it before someone has read the sentence (ask-across.js)
+    const elsewhere = picked ? [] : across.names(project.folder, cleanText);
     let waiting = null;   // { cards, total }: the person asks what waits for them, and the AI answers with these cards under it
     // 停 pressed: a step that swallowed the stopped run's error (a quick judgment, a guess by keywords) must not act on its own
     const stopIfAsked = () => { if (doing.signal()?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true }); };
@@ -4885,7 +5003,7 @@ function registerActions() {
       if (aside) return snoozeTurn(project, cleanText, aside, floor);
       // 「有什么要我处理的？」: the 待你处理 of this project, one card each with a recommendation, no AI needed (pending-cards.js)
       // Something has stopped there: the cards alone cannot say what it waits for, so the 总管 is asked, shown the ledger, and they hang under its answer.
-      if (!floor && pendingCards.isPendingAsk(cleanText)) {
+      if (!floor && !elsewhere.length && pendingCards.isPendingAsk(cleanText)) {
         const at = await pendingScopeOf(project.folder, cleanText);
         if (at.missing || ideas.pending(projectId(project.folder)) || !(await stopReasons.text(project.folder, { floor: at.floor?.id || null }).catch(() => ''))) return pendingTurn(project, cleanText);
         waiting = await pendingCardsOf(project.folder, at.floor || null);
@@ -4964,6 +5082,12 @@ function registerActions() {
     const withImages = Array.isArray(images) && images.length > 0;
     const quickTuning = attachmentKey ? { pureCommand: false, patch: {}, rules: [], memoryDecisions: [], descriptions: [] } : coordinator.parseTuning(cleanText);
     const intake = !floor && ideas.pending(projectId(project.folder));
+    if (intake && elsewhere.length && !withImages && coordinator.mayBeAsking(cleanText)) {   // the project card's own AI cannot ask over there
+      const heard = askAcross.parseRecognised(await quickAnswer(askAcross.recognisePrompt(across.others(project.folder), cleanText),
+        { folder: project.folder, purpose: project.name + ' · 听是不是在问别的项目', fallback: coordinatorJobFor(project.folder) }).catch(error => { if (error?.aborted) throw error; return null; }));
+      stopIfAsked();
+      if (heard) return acrossTurn(project, cleanText, { ids: heard.ids, all: heard.all, question: heard.question || cleanText }, { attachmentKey });
+    }
     if (intake && !quickTuning.pureCommand && !coordinator.statusQueryScope(cleanText)) {
       const selected=ref?.id ? ideas.card(ref.id,intake.scope,ref.version) : intake;
       const history = projectStore.get(project.folder).messages.filter(m => ['user','coordinator'].includes(m.role))
@@ -4986,7 +5110,14 @@ function registerActions() {
     if (!withImages && !waiting && !quickTuning.pureCommand && !coordinator.statusQueryScope(cleanText)) {
       const rooms = (settings.projects || []).map(folder=>({folder,name:path.basename(folder)}));
       doing.say('正在看这句话该谁来接');
-      const relayed = await districtInquiry(building.floors,rooms,cleanText,project.folder,building.reopen);
+      // a question that only uses such words is read by the 总管 below, and so is one about a project whose name two of them have
+      const wants = handover(cleanText), twice = elsewhere.some((p,i)=>elsewhere.findIndex(x=>x.name===p.name)!==i);
+      const relayed = !wants || twice || (wants === 'maybe' && coordinator.mayBeAsking(cleanText)) ? null
+        : await districtInquiry(building.floors,rooms,cleanText,project.folder,building.reopen,async ({source}) => {
+          if (source.folder === project.folder) return null;
+          const got = await across.turn(project.folder,{ids:[projectId(source.folder)],exact:true,question:cleanText}).catch(error=>{ if (error?.aborted) throw error; return null; });
+          return got?.across ? '我也当场问了一句。' + got.text : got?.text || null;
+        });
       // 灵感箱只归小区总管：和项目助手说的话不存成灵感卡（2026-11-29 用户定），照常当需求、补充或问题处理
       const result = relayed ? {reply:relayed} : null;
       if (result) {
@@ -5005,7 +5136,7 @@ function registerActions() {
     // An option picked answers the 总管's own question: the 总管 hears it, nobody asks 「补充还是新需求」 about it.
     // A sentence that may be a question goes to the 总管 too, and so does one the quick look below takes for talk (route 'talk').
     let route = null, splitEarly = null;
-    if (!picked && !waiting && !require('./design-chat').feedback(project.folder) && ((withImages && !coordinator.mayBeAsking(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
+    if (!picked && !waiting && !elsewhere.length && !require('./design-chat').feedback(project.folder) && ((withImages && !coordinator.mayBeAsking(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
       doing.say('正在判断这是补充还是新需求');
       // When the AI has to say whether this adds to an open request, how many things the sentence holds is asked at the same time
       // (two short runs side by side, not one after the other); its answer is only used if the sentence turns out to be new.
@@ -5138,6 +5269,7 @@ function registerActions() {
           rollingContext,
           userMessage: cleanText,
           proposeFirst: pState.pacing.proposeFirst,
+          others: across.directory(project.folder, cleanText),
         }) + '\n软件查到的实情：' + await stopWork.standing(project.folder) + (stopped ? '\n' + stopped : '') + (waiting ? '\n' + pendingCards.askNote(waiting) : '') + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
         // One run per message. When this AI cannot answer, the next coordinator answers the same message (replyWithRelay), and the person is told who did.
         doing.say('在想怎么回你');
@@ -5159,9 +5291,16 @@ function registerActions() {
     stopIfAsked();
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
     if (!decision && waiting) return pendingTurn(project, cleanText, { said: true });
+    // no AI to read it, but it asks and names another project: that project's own books answer
+    if (!decision && elsewhere.length && coordinator.mayBeAsking(cleanText)) return acrossTurn(project, cleanText,
+      { ids: elsewhere.map(p => p.id), all: new Set(elsewhere.map(p => p.name)).size > 1, question: cleanText, noAI: true }, { said: true, tuned: tuning.descriptions });
     if (!decision) {
       decision = coordinator.heuristicTriage({ text: cleanText, overview, proposeFirst: pState.pacing.proposeFirst });
       if (stopped && decision.action === 'answer') decision.reply += '\n停着的：\n' + await stopReasons.plain(project.folder);
+    }
+    if (decision.action === 'ask_project') {
+      const { ids, all, question } = decision.across;
+      return acrossTurn(project, cleanText, { ids, all, question: question || cleanText, attachmentKey }, { said: true, tuned: tuning.descriptions });
     }
     decision = await stopDecision(project.folder, cleanText, decision, floor, requests, stopped);
     // A pure question or a bare 「继续」 is answered, never written down as a new task; polite requests ("能不能帮我把按钮改成蓝色？")
@@ -5746,7 +5885,7 @@ async function missingModule({ request, folder, proposal }) {
     const want = modelChoices.steer(role, sort, ...rest);
     return want && leftHabit(role, sort, want.provider) ? null : want;
   } };
-  const { kind, ...dispatch } = outlineGaps.assign(module, { agents: agents(), level, tiers: writerTiers(), modelFor: providers.modelFor,
+  const { kind, ...dispatch } = outlineGaps.assign(module, { agents: agents(pinnedOn('write', 'review')), level, tiers: writerTiers(), modelFor: providers.modelFor,
     feasible: job => feasibleJob(job), ranking: providers.RANKING, roles: pinned, cells: scorecard?.cells, mode: settings.dispatchMode,
     quotas: liveQuota.forRouting(quota.LIVE), choices: habitsKept, fallback: by?.dispatch || planned[0].dispatch });
   // the AI the person turned the whole stage to on the outline page goes on with this one too (outline-dials.js follow)
@@ -6483,7 +6622,7 @@ app.whenReady().then(async () => {
     pickJob: ({ step, active = null, exclude = [] }) => {
       if (!step || step.role || step.fixed_dispatch || step.fixedDispatch || step.pinned) return null;
       if (step.action !== 'write' && step.action !== 'review') return null;
-      const available = agents().map(a => a.id);
+      const available = agents([step.provider]).map(a => a.id);
       if (!available.length) return null;
       const role = step.action === 'review' ? 'review' : 'write';
       const level = providers.levelForTask(role, step.level);

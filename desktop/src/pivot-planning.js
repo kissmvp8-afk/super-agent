@@ -59,7 +59,7 @@ async function judgePivot({ state, pivot, signal, floors, experts, settings, age
   const available = reviewAvailable || (()=>true);
   const choose=exclude=>require('./research-roles').selectJob('research',{settings,agents,available,cells,exclude});
   let job=choose([]),planner=job.provider;
-  const connected = agents().map(a => a.id);
+  const connected = agents([planner, ...(settings.critics || [])]).map(a => a.id);
   if (!planner || !connected.includes(planner)) throw new Error('请先连接负责规划的 AI，再判断研究方向');
   const eligible = connected.filter(available);
   const pick = available => selectCritic(planner, { preferred: settings.critics || [], available, fallback: critic });

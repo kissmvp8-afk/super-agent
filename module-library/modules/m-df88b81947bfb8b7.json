@@ -1,0 +1,24 @@
+{
+ "format": 1,
+ "name": "限并发批处理",
+ "summary": "限制同时运行的异步任务数，按输入顺序返回结果。首个失败会停止派发新任务，已启动的任务继续运行。",
+ "tags": [
+  "并发",
+  "批处理",
+  "JavaScript"
+ ],
+ "criteria": [
+  "并发数不超过指定正整数。",
+  "完成顺序不同仍返回原顺序，空输入返回空数组。"
+ ],
+ "files": {
+  "mapLimit.cjs": "J3VzZSBzdHJpY3QnOwptb2R1bGUuZXhwb3J0cyA9IGFzeW5jIGZ1bmN0aW9uIG1hcExpbWl0KGl0ZW1zLCBsaW1pdCwgd29yaykgewogIGlmICghTnVtYmVyLmlzU2FmZUludGVnZXIobGltaXQpIHx8IGxpbWl0IDwgMSkgdGhyb3cgUmFuZ2VFcnJvcign5bm25Y+R5pWw6aG75Li65q2j5pW05pWwJyk7CiAgY29uc3QgcmVzdWx0cyA9IFtdOwogIGxldCBuZXh0ID0gMDsKICBhc3luYyBmdW5jdGlvbiB3b3JrZXIoKSB7CiAgICB3aGlsZSAobmV4dCA8IGl0ZW1zLmxlbmd0aCkgewogICAgICBjb25zdCBpID0gbmV4dCsrOwogICAgICB0cnkgewogICAgICAgIHJlc3VsdHNbaV0gPSBhd2FpdCB3b3JrKGl0ZW1zW2ldLCBpKTsKICAgICAgfSBjYXRjaCAoZXJyb3IpIHsKICAgICAgICBuZXh0ID0gaXRlbXMubGVuZ3RoOwogICAgICAgIHRocm93IGVycm9yOwogICAgICB9CiAgICB9CiAgfQogIGF3YWl0IFByb21pc2UuYWxsKEFycmF5LmZyb20oeyBsZW5ndGg6IE1hdGgubWluKGxpbWl0LCBpdGVtcy5sZW5ndGgpIH0sIHdvcmtlcikpOwogIHJldHVybiByZXN1bHRzOwp9Owo=",
+  "README.md": "IyDpmZDlubblj5HmibnlpITnkIYKCumZkOWItuWQjOaXtui/kOihjOeahOW8guatpeS7u+WKoeaVsO+8jOaMiei+k+WFpemhuuW6j+i/lOWbnue7k+aenOOAgummluS4quWksei0peS8muWBnOatoua0vuWPkeaWsOS7u+WKoe+8jOW3suWQr+WKqOeahOS7u+WKoee7p+e7rei/kOihjOOAggoKTm9kZS5qcyDnpLrkvosKCn5+fmpzCmNvbnN0IG1hcExpbWl0ID0gcmVxdWlyZSgnLi9tYXBMaW1pdC5janMnKTsKbWFwTGltaXQoWzMsIDEsIDJdLCAyLCBhc3luYyBuID0+IG4gKiAyKS50aGVuKGNvbnNvbGUubG9nKTsKfn5+Cg=="
+ },
+ "id": "m-df88b81947bfb8b7",
+ "submission": {
+  "type": "module",
+  "problem": "限制同时运行的异步任务数，按输入顺序返回结果。首个失败会停止派发新任务，已启动的任务继续运行。",
+  "reproduction": "在模块目录运行 README 示例。并发数不超过指定正整数。完成顺序不同仍返回原顺序，空输入返回空数组。"
+ }
+}

@@ -58,6 +58,31 @@
     settingsBtn.addEventListener('click', () => { refreshStatus(); });
   }
 
+  const mac = document.getElementById('mac-diagnostics');
+  if (mac && typeof api.checkEnvironment === 'function') {
+    const button = document.getElementById('diagnostics-check');
+    const list = document.getElementById('diagnostics-results');
+    mac.hidden = false;
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      const row = text => {
+        const li = document.createElement('li');
+        li.textContent = text;
+        return li;
+      };
+      list.replaceChildren(row('正在检查 Python、Git、Node.js 和 npm…'));
+      try {
+        const checks = await api.checkEnvironment();
+        list.replaceChildren(...checks.map(({ name, version, ok, hint }) =>
+          row(name + (version ? ' ' + version : ' 未检测到可用版本') + (ok ? ' 可用' : '。' + hint))));
+      } catch {
+        list.replaceChildren(row('检查未完成，请重试。'));
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
   if (exportBtn) {
     exportBtn.addEventListener('click', async () => {
       exportBtn.disabled = true;

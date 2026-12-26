@@ -23,6 +23,9 @@ const { Workspace } = require('./workspace');
 const obsidian = require('./obsidian');
 const { Documents, isDocument, surveySize } = require('./documents');
 const floorMail = require('./floor-mail');
+const floorAsk = require('./floor-ask');
+const { FloorAsks } = floorAsk;
+const { leadKind } = require('./floor-talk');
 const { topicPlan, topicManager } = require('./research-topic');
 const paper = require('./paper');
 const paperRepro = require('./paper-repro');
@@ -48,9 +51,9 @@ const EARLY_MS = 15000, LATE_WAIT = 60000, WEB_WAIT = 180000;
 function relayOrder(ids, level) {
   if (level !== 'light') return ids;
   const { modelFor } = require('./providers'), { tierOf, rateOf, billingOf, pickQuickJob } = require('./costs');
-  // Hydrogen is named first by the person, whatever the price table says (since 2026-12-14 Haiku's minute is the cheaper one)
-  const heir = pickQuickJob.HANDOFF.deepseek;
-  const at = id => ({ id, tier: tierOf(id, modelFor(id, 'light')), paid: billingOf(id) === 'metered' ? 1 : 0, heir: id === heir ? 0 : 1,
+  // When no source is given, prefer the catalog's substitutes within the same tier and billing class.
+  const substitutes = new Set(Object.values(pickQuickJob.HANDOFF));
+  const at = id => ({ id, tier: tierOf(id, modelFor(id, 'light')), paid: billingOf(id) === 'metered' ? 1 : 0, heir: substitutes.has(id) ? 0 : 1,
     rate: rateOf(id, modelFor(id, 'light')) });
   return ids.map(at).sort((a, b) => a.tier - b.tier || a.paid - b.paid || a.heir - b.heir || a.rate - b.rate).map(x => x.id);
 }
@@ -89,7 +92,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null, tokensOf = null }) {
+function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null, tokensOf = null, quickJob = null }) {
   const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -135,7 +138,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   // Research and survey: astra (or whoever leads) decides, Gemini critiques (2026-11-27); another AI only when Gemini is not there or
   // cannot take work now. Never the author itself while another one is connected.
   const researchCritic = author => {
-    const have = (agents() || []).map(a => a?.id ?? a).filter(pid => typeof pid === 'string' && reviewAvailable(pid));
+    const have = (agents(settings.critics || []) || []).map(a => a?.id ?? a).filter(pid => typeof pid === 'string' && reviewAvailable(pid));
     const usual = require('./planning-review').selectCritic(author, { preferred: settings.critics, available: have, fallback: critic })?.critic || null;
     return usual && !settings.critics?.length ? shared(usual, 'review', have.filter(id => id !== author)) : usual;
   };
@@ -147,9 +150,9 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   const who = () => {
     // the writer of a writing floor: the planning AI, unless it cannot work now (out of quota, failed twice in a row); then the first
     // one that can (reviewAvailable), the same rule research and survey floors already follow
-    const have = agents().map(a => a.id);
-    const fit = have.filter(id => reviewAvailable(id));
     const plan = settings.roles.plan;
+    const have = agents(settings.pinnedRoles?.plan ? [plan] : []).map(a => a.id);
+    const fit = have.filter(id => reviewAvailable(id));
     const usual = plan && fit.includes(plan) ? plan : fit[0] || (plan && have.includes(plan) ? plan : have[0]) || null;
     const maker = usual && fit.includes(usual) && !settings.pinnedRoles?.plan ? shared(usual, 'plan', fit) : usual;
     return { maker, checker: maker ? critic(maker) : null };
@@ -258,11 +261,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const file=documents.get(id)?.field?.snapshotFile;
       try{if(file)seeds.push(...(JSON.parse(fs.readFileSync(file,'utf8')).papers||[]).slice(0,30));}catch{/* snapshot is best-effort */}
     }
-    try{
-      const room=path.join(folder,'资料室');
-      if(fs.existsSync(room))for(const n of fs.readdirSync(room).filter(n=>/\.bib$/i.test(n)).slice(0,5))
-        seeds.push(...require('./survey-sources').parseSeedBibtex(fs.readFileSync(path.join(room,n),'utf8').slice(0,200000)));
-    }catch{/* optional seed folder */}
+    seeds.push(...require('./survey-sources').personalSeeds(folder));
     return seeds.slice(0,60);
   };
   const externalFetch=(...args)=>{if(expertServices.offline?.())throw Error('当前处于离线模式');return fetcher(...args);};
@@ -323,6 +322,29 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       else if(!research.get(item.id) && !documents.get(item.id))await startFloor(folder,floors.floor(folder,t.to),item);
     }});
   const orders=new (require('./floor-orders').FloorOrders)({floors,offices,changed});
+  // 层与层之间轻量互问（floor-ask.js）
+  const asks=new FloorAsks({floors,quick:()=>quickJob?.() || null,
+    lead:(f,exclude)=>{try{return offices.job(leadKind(f.template),exclude,'talk');}catch{return null;}},
+    changed:folder=>send('floors:changed',{folder}),
+    records:async(folder,f)=>{
+      const out=[];
+      const codeOf=async(s,r)=>{ if(!r.change?.commit || !r.baseCommit)return null;
+        try{return await Workspace.for(workRoot,s.request).diffText(r.baseCommit,r.change.commit);}catch{return null;} };   // the working copy is gone
+      for(const id of f.requests) {
+        const s=f.template==='research'?research.get(id):documents.get(id);
+        if(s?.folder!==folder) continue;
+        out.push(...(f.template==='research'?await floorAsk.researchRecords(s,codeOf):floorAsk.documentRecords(s,manager.papers(s))));
+      }
+      return out;
+    },
+    run:async(job,prompt,{folder,request,signal,light,name})=>{
+      const result=await runAI(job.provider,prompt,{folder,request,mode:'plan',model:job.model,signal,secret:secretOf(job.provider),purpose:path.basename(folder)+' · '+name,
+        ...(light?{level:'light'}:job.effort?{effort:job.effort}:{})});
+      return typeof result==='string'?result:result?.output || result?.tail || '';
+    }});
+  const asking=run=>asks.wrap(run,(folder,source,evidence)=>{if(evidence)askedFacts(folder,source,evidence);});
+  // only what the research floor said about its own experiments is a 实验设定 of the paper
+  const askedFacts=(folder,source,evidence)=>paper.addAsked(evidence,asks.mine(folder,source).filter(a=>a.status==='done' && floors.floor(folder,a.to)?.template==='research'));
   const manager = {
     orders,
     powerForRound:(m,s,signal)=>platform.start(m,signal),
@@ -504,7 +526,9 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     },
     suggest: (folder,id,candidate) => office.suggest(folder,id,candidate).catch(()=>{}),
     deliver: (folder, req, messages) => floorMail.deliver({ floors, folder, request: req, messages, reopen,
-      brief: (folder, f) => [f.goal, briefFor(folder, f)].filter(Boolean).join('\n'), delivered: publishedOn }),
+      brief: (folder, f) => [f.goal, briefFor(folder, f)].filter(Boolean).join('\n'), delivered: publishedOn,
+      ask: (source, target, text) => { if (!asks.targets(folder, source).some(f => f.id === target.id)) return false;
+        asks.ask(folder, source, { floor: target.id, text }).catch(() => {}); return true; } }),
   };
   async function syncDocument(s, { explicit = false } = {}) {
     const vault = vaultOf(s.folder);
@@ -1331,7 +1355,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const evidence=paper.evidence(floors,folder,floors.floorOf(folder,id).id,research,options);
       for(const t of tickets.all(folder).filter(t=>t.status==='done'))
         for(const p of t.papers||[])if(!evidence.sources.includes(p.link))evidence.sources.push(p.link);
-      return evidence;
+      return askedFacts(folder,id,evidence);
     },
     who: (author,template,step,size) => {
       const levels = costs.fastLevels(settings.dispatchMode);
@@ -1346,8 +1370,8 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const checkerModel=checker?providers.modelFor(checker,levels.review):null;
       return {...w,model,checker,checkerModel};
     },
-    runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id),
-      ...(stageRefs && options?.activity?.request && !options.stageRefs ? { stageRefs: dir => stageRefs(options.activity.request,dir,options) } : {}) }),
+    runAI: asking((id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id),
+      ...(stageRefs && options?.activity?.request && !options.stageRefs ? { stageRefs: dir => stageRefs(options.activity.request,dir,options) } : {}) })),
     // 深度研究 before a survey's first comparison (deep-research.js): kept beside the floor's state and in the reading room.
     deepResearch: (researchInDepth || memberExtensionFolder) ? async (s, signal, onStage) => {
       if (expertServices.offline?.()) return { by: null, offline: true, tried: [] };   // 离线模式: nothing goes out
@@ -1521,16 +1545,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const linkCheck = await fp.verifyReportLinks(deep?.links || [], fetcher);
         signal.throwIfAborted();
         // Auto-load any personal Zotero/BibTeX seed files placed in <project>/资料室/
-        const seedPapers = [];
-        try {
-          const roomDir = path.join(s.folder, '资料室');
-          if (fs.existsSync(roomDir)) {
-            for (const entry of fs.readdirSync(roomDir).filter(n => /\.bib$/i.test(n)).slice(0, 5)) {
-              const bibText = fs.readFileSync(path.join(roomDir, entry), 'utf8').slice(0, 200000);
-              seedPapers.push(...surveySources.parseSeedBibtex(bibText));
-            }
-          }
-        } catch { /* optional seed folder */ }
+        const seedPapers = surveySources.personalSeeds(s.folder);
         // 边找边读 (2026-12-23, the person's choice): what the libraries return first is read at once; slower libraries and the AI web
         // search join the second half of the batch. Once that first half is read they get LATE_WAIT more, then the survey goes on.
         const target = Math.min(settings.surveyPapers, Math.max(fp.FIRST_BATCH, Math.min(searchPlan.limit, 12)));
@@ -2098,7 +2113,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     onExperience: (state, round) => recordLessons(state.folder, state.request, 'research', round?.title || state.goal, experienceMod.extractFromResearchRound(state, round)),
     dir: path.join(dataDir, 'research'),
     pollMs: Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) > 0 ? Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) : 20000,
-    runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
+    runAI: asking((id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) })),
     who: (author, step, size) => offices.roundJob(author, step, size),
     workspaceFor: request => Workspace.for(workRoot, request),
     discard: dir => Workspace.discard(dir),
@@ -2466,7 +2481,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     for (const i of building) {
       try { work[i.id] = (await backend().request('work.state', { folder, request: i.id }))?.messages || []; } catch { /* that request's notes stay out */ }
     }
-    return require('./backstage').collect({ floors: list, names, research: lines, docs, work });
+    return require('./backstage').collect({ floors: list, names, research: lines, docs, work, asks: asks.all(folder), aiName: id => { try { return providers.provider(id).name; } catch { return id; } } });
   }
   handle('floors:backstage', guard(async () => backstageOf(projectInfo()?.folder)));
   handle('floors:routine', guard(async (floor,action)=>{
@@ -2796,7 +2811,8 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       documents.create(p.folder, request, f.template, item.text);
     }
     let exportedZip = null, exportedReproZip = null;
-    if (['pdf', 'files', 'export-zip', 'export-repro-zip', 'sync', 'retry-pdf'].includes(action)) {
+    const artifacts = {};
+    if (['pdf', 'files', 'export-docx', 'export-bibtex', 'export-overleaf', 'export-zip', 'export-repro-zip', 'sync', 'retry-pdf'].includes(action)) {
       const current = documents.get(request)?.paper;
       if (current?.anonymous && current.bundle && current.bundle.anonymousVersion !== 2)
         throw new Error('这份旧版匿名稿需要重新核对身份。请在论文模板旁填好要隐去的姓名和机构，再点「切换模板重编」。');
@@ -2914,6 +2930,32 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       } : {};
       const state = await documents.rebuildPaper(p.folder, request, options);
       if (action === 'reformat' && vaultOf(p.folder)) await syncDelivery(state, true);
+    } else if (action === 'export-bibtex' && f.template === 'survey') {
+      const s = documents.get(request);
+      if (s?.folder !== p.folder || s.template !== 'survey' || !/^[\w-]{1,80}$/.test(request)) throw Error('调研文稿不属于当前项目');
+      const snapshot = path.join(dataDir, 'documents', request + '-调研快照.json');
+      if (s.field?.snapshotFile !== snapshot || !fs.existsSync(snapshot)) throw Error('请先完成文献检索，生成调研快照');
+      const { papers } = JSON.parse(fs.readFileSync(snapshot, 'utf8'));
+      const { cleanRecord, writeExport } = require('./research-design-export');
+      const rows = cleanRecord(academic.scrubber({ forExport: true })(papers), { extraSensitive: [s.folder] });
+      const bib = require('./bibtex').serializeBibtex(rows);
+      const name = 'zotero.bib';
+      const dir = writeExport(designExports, request, new Map([[name, bib]]));
+      artifacts.exportedBibtex = name;
+      await openArtifact(dir);
+    } else if (['export-docx', 'export-overleaf', 'export-bibtex'].includes(action)) {
+      const s = documents.get(request);
+      if (s?.folder !== p.folder || !s.paper || s.status !== 'done' || documents.running(request))
+        throw Error('请等当前项目的论文完成复核后再导出');
+      paperWork.refreshDisclosure(documents, s);
+      const [key, run] = {
+        'export-docx': ['exportedDocx', require('./paper-docx').exportDocx],
+        'export-overleaf': ['exportedOverleaf', require('./paper-overleaf').exportOverleaf],
+        'export-bibtex': ['exportedBibtex', require('./paper-export').exportBibtex],
+      }[action];
+      const output = await run(paperRoot, s);
+      artifacts[key] = output.name;
+      await openArtifact(action === 'export-bibtex' ? path.dirname(output.file) : output.file);
     } else if (action === 'export-zip') {
       const s = documents.get(request);
       paperWork.refreshDisclosure(documents, s);
@@ -2972,7 +3014,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       };
       currentDoc.disclosureOptions = { venues: disclosure.catalog.venues.map(v => [v.id, v.name]), categories: disclosure.labels };
     }
-    return { ...currentDoc, vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}),
+    return { ...currentDoc, ...artifacts, vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}),
       ...(exportedReproZip ? { exportedReproZip } : {}) };
   }
   // 并行过程卡的「先放下」：one web search of a survey ends, the others go on (the computer's card and the phone's)
@@ -2986,8 +3028,16 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   handle('floors:import-material', guard(async (input = {}) => {
     const folder = input.project === undefined ? project().folder : folderForProject?.(input.project);
     if (!folder) throw Error('找不到接收这份资料的项目');
-    const chosenPath = await pickMaterial?.(folder);
+    const chosenPath = await pickMaterial?.(folder, input.bibtex === true);
     if (!chosenPath) return { canceled: true };
+    let count;
+    if (input.bibtex === true) {
+      const stat = fs.lstatSync(chosenPath);
+      if (!/\.bib$/i.test(chosenPath) || !stat.isFile() || stat.size > require('./bibtex').MAX_BYTES)
+        throw Error('请选择不超过 2 MiB 的 .bib 文件');
+      count = require('./survey-sources').parseSeedBibtex(fs.readFileSync(chosenPath, 'utf8')).length;
+      if (!count) throw Error('未找到带标题的 BibTeX 文献');
+    }
     const saved = require('./floor-materials').importMaterial(folder, chosenPath);
     send('floors:changed', { folder });
     // a PDF nobody can read is said at once, not found out when the floor has nothing to go on
@@ -2997,7 +3047,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const why = await pdfText(fs.readFileSync(path.join(folder, ...saved.relPath.split('/')))).then(text => (text ? '' : 'scan'), error => error.unread || 'broken');
       if (why) note = '「' + saved.name + '」' + UNREAD[why] + (why === 'tool' ? '' : '。换一份能选中文字的，或把要点写在说明里');
     }
-    return { canceled: false, ...saved, ...(note ? { note } : {}) };
+    return { canceled: false, ...saved, ...(count ? { count } : {}), ...(note ? { note } : {}) };
   }));
   const req = request => { id(request); return request; };
   function pivotRequest(folder, request) {
@@ -3250,6 +3300,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     const more={...offices.view(f)};
     if(['survey','research','writing'].includes(f.template)) {
       more.tickets=tickets.view(folder,f);
+      more.asks=asks.view(folder,f);
       const order=f.orders?.[f.runnerOrder] || Object.values(f.orders||{}).findLast(o=>o.status==='waiting');
       const runner=tickets.runner(folder,f);
       if(order?.runner)more.runner={...order.runner,status:order.status==='working'?'working':'waiting',task:order.steps?.[0]?.action||order.problem||null};
@@ -3317,7 +3368,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
   const seriesOf = id => { const state = research.get(id); return state ? require('./research-report').mainSeries(state) : null; };
-  return { answerEthics, wakeProject, dropLane, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { published: publishedOn, answerEthics, wakeProject, dropLane, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, asks, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor, finalSummaries };

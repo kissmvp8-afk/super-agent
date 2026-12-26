@@ -38,7 +38,7 @@ test('each program is asked once for its list; Codex\'s own cache is read first'
   try {
     const ran = [];
     const outputs = { opencode: DEEPSEEK, agy: '', codex: CODEX };
-    const catalog = new ModelCatalog({ home, resolve: async command => ({ file: '/bin/' + command, path: '/bin', shell: false }),
+    const catalog = new ModelCatalog({ home, envFor: () => ({}), resolve: async command => ({ file: '/bin/' + command, path: '/bin', shell: false }),
       run: async (file, args) => { ran.push(path.basename(file) + ' ' + args.join(' ')); return outputs[path.basename(file)]; } });
     assert.equal((await catalog.choose('deepseek', 'deepseek/deepseek-v4-flash')).model, 'deepseek/deepseek-flash');
     await catalog.choose('deepseek', 'deepseek/deepseek-v4-pro');

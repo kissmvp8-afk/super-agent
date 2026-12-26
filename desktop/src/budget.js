@@ -6,7 +6,7 @@ const { writeStateJson } = require('./state-json');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { billingOf, rateOf } = require('./costs');
+const { billingOf, rateOf, tokenCost } = require('./costs');
 
 const MINUTE = 60000;
 const EXPOSURE = Symbol('exposure');
@@ -68,9 +68,18 @@ class MonthlyBudget {
     };
     for (const run of this.runs()) {
       if (!Number.isFinite(run.at) || !Number.isFinite(run.ms) || run.budgetId || billingOf(run.provider) !== 'metered' || run.at < start) continue;
+      if (Number.isFinite(run.tokenCost)) { if (run.at < next) count(run.tokenCost, run.project); continue; }
       count(overlap(run.at - run.ms, run.at) / MINUTE * rateOf(run.provider, run.model), run.project);
     }
     for (const c of this.data.charges) {
+      if (Number.isFinite(c.tokenCost)) {
+        if (c.ended >= start && c.ended < next) count(c.tokenCost, c.project);
+        continue;
+      }
+      if (c.reserve != null && c.ended == null && now < c.start + c.ms) {
+        reserved += c.reserve;
+        continue;
+      }
       const until = c.ended ?? (c.start + c.ms);
       count(overlap(c.start, Math.min(now, until)) / MINUTE * c.rate, c.project);
       if (c.ended == null) reserved += overlap(Math.max(c.start, now), until) / MINUTE * c.rate;
@@ -113,29 +122,30 @@ class MonthlyBudget {
     this.changed();
   }
 
-  begin(rate, ms, version, project = null) {
+  begin(rate, ms, version, project = null, reserve = null) {
     if (this.error) throw new Error(this.error);
     if (!Number.isFinite(rate) || rate < 0 || !Number.isFinite(ms) || ms <= 0) throw new Error('请先填写价格和最长运行时间');
-    if (version !== this.terms(maximum(rate, ms)).key) throw new Error('预算已变化，请重新确认这一次的费用');
+    if (version !== this.terms(reserve ?? maximum(rate, ms)).key) throw new Error('预算已变化，请重新确认这一次的费用');
     const id = randomUUID();
     const start = this.now();
     const charges = this.data.charges.filter(c => (c.ended ?? c.start + c.ms) > start - 62 * 86400000);
-    charges.push({ id, start, rate, ms, ended: null, ...(project ? {project} : {}) });
+    charges.push({ id, start, rate, ms, ended: null, ...(reserve != null ? { reserve } : {}), ...(project ? {project} : {}) });
     this.save({ ...this.data, charges });
     this.update();
     return id;
   }
 
-  finish(id, elapsedMs = null) {
+  finish(id, elapsedMs = null, amount = null) {
     const c = this.data.charges.find(item => item.id === id);
     if (!c || c.ended != null) return;
     const ended = Math.min(this.now(), c.start + c.ms, Number.isFinite(elapsedMs) && elapsedMs >= 0 ? c.start + elapsedMs : Infinity);
-    this.save({ ...this.data, charges: this.data.charges.map(item => item.id === id ? { ...item, ended } : item) });
+    this.save({ ...this.data, charges: this.data.charges.map(item => item.id === id ? { ...item, ended, ...(amount != null ? { tokenCost: amount } : {}) } : item) });
     this.update();
   }
 
   async runAI(id, prompt, options, { name, timeout, run, usage }) {
     const mode = options.mode || 'plan';
+    const prices = id === 'openai-compat' ? options.http?.prices : null;
     let charge = null;
     const checkCancelled = () => {
       if (!options.signal?.aborted) return;
@@ -145,15 +155,25 @@ class MonthlyBudget {
     checkCancelled();
     if (billingOf(id) === 'metered') {
       // Within the month's limit (or with none set) a metered AI works as before; only a call that could pass the limit waits for the user.
-      const rate = rateOf(id, options.model), terms = this.terms(maximum(rate, timeout));
+      const rate = rateOf(id, options.model);
+      // Estimate one input token per request byte for approval. Settle at the reported usage, never at this reservation.
+      let reserve = null;
+      if (prices) {
+        const { MAX_REQUEST, MAX_OUTPUT } = require('./transports/http-transport');
+        const { MAX_TURNS } = require('./transports/http-agent-loop');
+        const turns = ['write', 'review'].includes(mode) ? MAX_TURNS : 1;
+        const input = Math.max(prices.input, prices.cached ?? 0, prices.cacheWrite ?? 0);
+        reserve = Math.ceil(turns * (MAX_REQUEST * input + MAX_OUTPUT * prices.output) / 10000) / 100;
+      }
+      const terms = this.terms(reserve ?? maximum(rate, timeout));
       const folder = options.activity?.folder || options.folder;
       const project = folder ? require('./attention').projectId(folder) : null;
-      if (!terms.exceeds) charge = this.begin(rate, timeout, terms.key, project);
+      if (!terms.exceeds) charge = this.begin(rate, timeout, terms.key, project, reserve);
       else {
         const label = [options.purpose, name, options.model, '最长 ' + Number((timeout / MINUTE).toFixed(1)) + ' 分钟'].filter(Boolean).join(' · ');
         const waiting = options.approvalSignal && options.signal
           ? AbortSignal.any([options.approvalSignal, options.signal]) : options.approvalSignal || options.signal;
-        charge = await this.ask(label, rate, timeout, waiting, project);
+        charge = await this.ask(label, rate, timeout, waiting, project, reserve);
       }
       checkCancelled();
     }
@@ -165,25 +185,27 @@ class MonthlyBudget {
       ok = true;
       return result;
     } catch (error) { failure = error; throw error; } finally {
+      const tokens = result?.tokens ?? failure?.tokens ?? null;
+      const amount = tokenCost(tokens, prices);
       try {
         usage.record(id, options.model ?? null, mode, this.now() - started, ok, charge, {
-          tokens: result?.tokens ?? null, promptChars: typeof prompt === 'string' ? prompt.length : null,
+          tokens, tokenCost: amount, promptChars: typeof prompt === 'string' ? prompt.length : null,
           kind: purposeKind(options.purpose, options.activity?.folder || options.folder),
           detail: failure && !failure.aborted ? failure.detail : null,
           effort: result?.effort || options.effortRecord || null,
           request: options.request || options.activity?.request || null,
         });
-      } finally { if (charge) this.finish(charge); }
+      } finally { if (charge) this.finish(charge, null, amount); }
     }
   }
 
-  ask(label, rate, ms, signal, project = null) {
+  ask(label, rate, ms, signal, project = null, reserve = null) {
     if (this.error) return Promise.reject(new Error(this.error));
     if (signal?.aborted) return Promise.reject(new Error('已取消这次付费'));
     const id = randomUUID();
     return new Promise((resolve, reject) => {
       const cancel = () => this.answer(id, false);
-      this.pending.set(id, { id, label, rate, ms, project, amount: maximum(rate, ms), resolve, reject, signal, cancel });
+      this.pending.set(id, { id, label, rate, ms, project, reserve, amount: reserve ?? maximum(rate, ms), resolve, reject, signal, cancel });
       signal?.addEventListener('abort', cancel, { once: true });
       this.update();
     });
@@ -193,7 +215,7 @@ class MonthlyBudget {
     const p = this.pending.get(id);
     if (!p) throw new Error('这次付费请求已结束');
     // Synchronous check and reservation. A stale screen cannot approve different terms.
-    const charge = allow ? this.begin(p.rate, p.ms, version, p.project) : null;
+    const charge = allow ? this.begin(p.rate, p.ms, version, p.project, p.reserve) : null;
     this.pending.delete(id);
     p.signal?.removeEventListener('abort', p.cancel);
     if (allow) p.resolve(charge);

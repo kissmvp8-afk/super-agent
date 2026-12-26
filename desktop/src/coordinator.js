@@ -130,7 +130,7 @@ function isQuestion(text) {
 const ownWords = text => String(text || '').replace(/https?:\/\/\S+/gi, ' ').replace(/「[^」]*」|『[^』]*』|“[^”]*”|"[^"\n]*"/g, ' ');
 // Said outright: 「只回答我」, 「不要新开任务」. With no AI to read it, this is not written down as a task either (「进度怎么样？顺便把按钮改大」 is).
 const ASKS_OUTRIGHT_RE = /只(?:要|需要?|用|想)?(?:你)?(?:回答|告诉我|想知道)|(?:不要|别|不用|不必|无需)(?:再|给我)?(?:新开|新建|另开|另起|开新)/;
-const ASK_HINT_RE = /[？?]|什么|为何|为啥|怎么|怎样|如何|哪(?:里|儿|个|些|一|种|几)|谁|多少|第几|是否|有没有|[吗呢][，,。；;！!\s]|说说|讲讲|讲一下|解释|介绍一下|告诉我|回答|(?:不要|别|不用|不必|先不)[^，,。；;！!\n]{0,6}(?:改|动|做|开工)/;
+const ASK_HINT_RE = /[？?]|什么|为何|为啥|怎么|怎样|如何|哪(?:里|儿|个|些|一|种|几|天)|问(?:问|一下)|谁|多少|第几|是否|有没有|[吗呢][，,。；;！!\s]|说说|讲讲|讲一下|解释|介绍一下|告诉我|回答|(?:不要|别|不用|不必|先不)[^，,。；;！!\n]{0,6}(?:改|动|做|开工)/;
 function asksOutright(text) {
   return isQuestion(text) || ASKS_OUTRIGHT_RE.test(ownWords(text));
 }
@@ -535,12 +535,13 @@ function yesToRemember(text) {
   return YES_REMEMBER_RE.test(String(text || '').trim());
 }
 
-function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFirst }) {
+// others: the projects this one can ask (ask-across.js directory()); '' when there is none, and then nothing about asking is said.
+function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFirst, others = '' }) {
   return [
     `你是项目「${projectName}」的项目总管。\n${role('project')}`,
     featureGuide.guide(),
     role('answers'),
-    '替用户把输入精准分流为以下 6 种动作之一（只选最合适的一个）：',
+    '替用户把输入精准分流为以下 ' + (others ? 7 : 6) + ' 种动作之一（只选最合适的一个）：',
     '先看整段话最终想要什么，再选动作，不看它像不像问句、也不看它提没提到某个任务：想知道答案的就回答；想让东西变个样的，哪怕说得像在问，也是要动手；又问又要改的，先在话里答了，再按要改的那部分选动作。用户说了这次不改、不新开，就照办。',
     '1. "answer"：用户在问问题、查进度、聊方案思路、提意见或补充背景线索，还没有要求立刻新建或改任务——直接回答或陪着聊，不用强行建新任务。',
     '2. "route_existing"：用户是在追改、补充或反馈某个已有任务（见总览里带 [id] 的任务）——给出 target_request_id 和简明改动说明 instruction，不要重复新开任务。',
@@ -548,6 +549,10 @@ function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFi
     '4. "create_request"：用户给了 1 条清晰明确的独立新需求（包括用“能不能帮我…”这类礼貌问法提出的具体改动），且不需要先列清单确认——给出 request_text 与推荐 mode（一两处的小改动写 "fast"，会直接写一次查一次、不拟大纲；拿不准就写 "plan"）。',
     '5. "stop"：用户要你把正在做的事停下、暂停、先别做。只有写了这个动作软件才会真的去停；说的是其中一件就给 target_request_id，说的是全部就写 null。没写这个动作，就不要说已经停了。',
     '6. "resume"：用户要你把停着的事接着做。同样，说的是其中一件就给 target_request_id。',
+    others ? '7. "ask_project"：用户想知道的事在别的项目里（问那边的进度、结论、定下来的东西），软件会去请那个项目的总管当场回答，再把答案放到这段对话里。'
+      + '对照下面别的项目的名字、目标和最近在做的事，按意思认是哪个，说简称或没点名也算；ask_projects 填对得上的 id：只有一个对得上就只填它，几个都像就都填上（软件会让用户点一个，你别猜），听得出在问别的项目、却一个都对不上就填 []。'
+      + '用户本来就要同时问几个时 ask_all 写 true。ask_question 写成那边不看这段对话也能懂的一句问话。话里只说一句你去问谁，不要替那边回答。'
+      + '答案就在本项目的记录里、或只是拿别的项目举例时，照常选上面的动作；要那边动手改东西的不归这个动作，告诉用户到那个项目里说。\n别的项目：\n' + others : '',
     '不论 propose 还是 create_request，都要判断每件事交给哪类层（floor）：build 开发层（写代码、做软件和工具、改界面、修 bug），survey 调研层（查资料、读文献、比较方案、交带出处的结论），research 研究层（反复做实验、训练、调参、看数字），writing 写作层（论文、报告的章节、摘要）。一句话里有几件需要不同工作方式的事（包括用户没明说、但目标显然要几种工作方式才能完成的，比如「想发一篇论文」通常要先调研、再实验、再写作），用 "propose" 按先后顺序拆开，每条一个 floor；同一件事的几个功能点不拆。楼里没有的层会自动加，不用顾虑。',
     '要用户拿主意的事，一律出选择题（在话里画一个岔路 :::fork）而不是让用户自己组织语言：给 2 到 4 个具体选项，每个写清选了会怎样（多久、花什么、牺牲什么），标出你推荐哪个和理由；用户点一下就定。能用软件的某个本事解决的，把对应的 / 命令写在那一项的最后一格。无关紧要、事后能改的小事你按最合理的做法自己定，在回复里说一声定了什么，不出题。',
     proposeFirst ? '【重要】用户当前设置了「先列建议清单，等勾选确认再开工」，凡是涉及动工的任务一律优先用 "propose"！' : '',
@@ -556,7 +561,8 @@ function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFi
     // 先说话、后给动作（reply-draft.js）：话写在 JSON 外面，AI 一边写电脑和手机就一边显示
     replyDraft.replyFormat(COORD_START, 'JSON 里不要再写 reply'),
     JSON.stringify({
-      action: 'answer | route_existing | propose | create_request | stop | resume',
+      action: 'answer | route_existing | propose | create_request | stop | resume' + (others ? ' | ask_project' : ''),
+      ...(others ? { ask_projects: ['仅 ask_project 时填写项目 id'], ask_all: false, ask_question: '仅 ask_project 时填写，否则 null' } : {}),
       target_request_id: 'route_existing、stop、resume 时填写已有任务 id，否则 null',
       instruction: '仅 route_existing 时填写转交给该任务的修改说明，否则 null',
       request_text: '仅 create_request 时填写整理后的清晰需求文本，否则 null',
@@ -582,7 +588,7 @@ function parseCoordinatorOutput(output) {
     return null;
   }
   if (!parsed || typeof parsed !== 'object') return null;
-  const action = ['answer', 'route_existing', 'propose', 'create_request', 'stop', 'resume'].includes(parsed.action) ? parsed.action : 'answer';
+  const action = ['answer', 'route_existing', 'propose', 'create_request', 'stop', 'resume', 'ask_project'].includes(parsed.action) ? parsed.action : 'answer';
   // the words written before the JSON (reply-draft.js); an older answer (or a stand-in AI) still puts them in the JSON as reply
   const reply = replyDraft.replyOf(text, s)
     || (typeof parsed.reply === 'string' && parsed.reply.trim() ? parsed.reply.trim().slice(0, 2000) : '');
@@ -602,6 +608,8 @@ function parseCoordinatorOutput(output) {
   return {
     action,
     reply,
+    ...(action === 'ask_project' ? { across: { ids: (Array.isArray(parsed.ask_projects) ? parsed.ask_projects : [parsed.ask_projects]).filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()).slice(0, 8),
+      all: parsed.ask_all === true, question: typeof parsed.ask_question === 'string' ? parsed.ask_question.trim().slice(0, 2000) : '' } } : {}),
     targetRequestId: typeof parsed.target_request_id === 'string' && parsed.target_request_id.trim() ? parsed.target_request_id.trim() : null,
     instruction: typeof parsed.instruction === 'string' && parsed.instruction.trim() ? parsed.instruction.trim().slice(0, 500) : null,
     requestText: typeof parsed.request_text === 'string' && parsed.request_text.trim() ? parsed.request_text.trim().slice(0, 2000) : null,

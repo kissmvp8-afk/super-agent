@@ -349,3 +349,20 @@ test('the public library template checks shared roles and lists them in the inde
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('the published template index matches its assets and the client validates every download offline', async t => {
+  const root = path.resolve(__dirname, '../../module-library');
+  const { build } = await import('../../module-library/build-index.mjs');
+  const index = JSON.parse(fs.readFileSync(path.join(root, 'index.json'), 'utf8'));
+  assert.deepEqual(index, build(root));
+  const dir = temp('sa-official-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const catalog = new library.PublicCatalog(dir, { fetch: async url => {
+    assert.ok(url.startsWith(library.RAW));
+    return new Response(fs.readFileSync(path.join(root, url.slice(library.RAW.length))));
+  } });
+  assert.equal((await catalog.refresh()).refreshed, true);
+  for (const { id } of index.modules) assert.equal((await catalog.get(id)).id, id);
+  for (const { id } of index.roles) assert.equal((await catalog.getRole(id)).id, id);
+  for (const { id, name } of index.lessons) assert.equal((await catalog.getLesson(id)).text.split('\n')[0], '# ' + name);
+});

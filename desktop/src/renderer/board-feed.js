@@ -5,6 +5,10 @@
 //
 //   BoardFeed.live(floors, { tone?, swarmBadge?, token? })  ->  [{ id, name, template, tone, words, steps, token, handoffs, atWork? }]
 //   BoardFeed.steps(floor, swarmBadge?)                       ->  a floor's 步骤 for the board (null: nothing to draw)
+//   BoardFeed.lines(floor, swarmBadge?)                       ->  同时做着的几件（floor-lines.js），一件一排；只做着一件时 []
+//   BoardFeed.lineFloor(f, line)                               ->  只看其中一件：同一层，步骤换成这一件的（f 是 live 给的）
+//   BoardFeed.asSteps(f)                                        ->  一件当一步、它的步骤当这一步的细分（蛛网、手机的树用）；没有 lines 就是 f 自己
+//   BoardFeed.pick(lines, most, all?)                         ->  { shown, rest, spread }  放不下时先露哪几件
 //   BoardFeed.handoffs(floor)                                  ->  the 递单 this floor sent that are not done yet
 //   BoardFeed.tone(floor)                                      ->  'ask' | 'active' | 'done' | 'shell'
 ((root, factory) => {
@@ -37,7 +41,12 @@
   const HAND_LIVE = new Set(['asked', 'accepted', 'running']);
   const handoffs = f => (Array.isArray(f?.tickets) ? f.tickets : []).filter(t => t && t.from === f.id && t.to && t.to !== f.id && HAND_LIVE.has(t.status))
     .slice(-6).map(t => ({ id: String(t.id || ''), to: t.to, kind: t.kind || '', status: t.status, text: String(t.text || '').slice(0, 80), ...(t.why ? { why: String(t.why).slice(0, 80) } : {}),
-      ...(Number.isFinite(t.at) ? { at: t.at } : {}), ...(t.needsUser ? { needsUser: true } : {}) }));
+      ...(Number.isFinite(t.at) ? { at: t.at } : {}), ...(t.needsUser ? { needsUser: true } : {}) })).concat(asked(f));
+  // 层与层互问的一句（floor-ask.js）：问着的时候光点送过去，答了以后光点往回走，留十分钟
+  const ASKED_FOR = 10 * 60e3;
+  const asked = f => (Array.isArray(f?.asks) ? f.asks : []).filter(a => a && a.to && a.to !== f.id && (a.status === 'asking' || Date.now() - a.doneAt < ASKED_FOR))
+    .slice(-4).map(a => ({ id: String(a.id || ''), to: a.to, kind: 'ask', status: a.status === 'asking' ? 'running' : a.status, text: String(a.text || '').slice(0, 120),
+      ...(a.status !== 'asking' && a.answer ? { answer: String(a.answer).slice(0, 240) } : {}), ...(Number.isFinite(a.at) ? { at: a.at } : {}) }));
   // What the board's 步骤 card of a floor shows: only plain words and states (the board draws them as they are).
   function steps(f, swarmBadge = SWARM_WORDS) {
     const st = f && f.steps;
@@ -79,11 +88,50 @@
     for (const r of own ? [own] : rooms) for (const t of Array.isArray(r?.team) ? r.team : []) if (t && t.working && t.provider) return t.provider;
     return '';
   }
+  // 花费：几份加起来，同一家 AI 合成一段
+  function sumCost(list) {
+    const out = { runs: 0, tokens: 0, ms: 0, by: [] }, by = new Map();
+    for (const c of list) {
+      if (!c || !c.runs) continue;
+      out.runs += c.runs; out.tokens += c.tokens || 0; out.ms += c.ms || 0;
+      for (const b of c.by || []) { const x = by.get(b.ai) || { ai: b.ai, runs: 0, tokens: 0, ms: 0 }; x.runs += b.runs; x.tokens += b.tokens || 0; x.ms += b.ms || 0; by.set(b.ai, x); }
+    }
+    out.by = [...by.values()].sort((a, b) => (b.tokens - a.tokens) || (b.runs - a.runs)).slice(0, 6);
+    return out.runs ? out : null;
+  }
+  // ---- 同一层同时做着几件（2026-12-26 用户选「一个方向一排」「所有层，电脑和手机都改」）----
+  function lines(f, badge = SWARM_WORDS) {
+    const list = (Array.isArray(f?.lines) ? f.lines : []).map(l => ({ ...l, steps: steps({ steps: l.steps }, badge) })).filter(l => l.steps);
+    return list.length > 1 ? list : [];
+  }
+  const lineOf = (f, request) => f?.lines?.find(l => l.request === request) || f?.lines?.find(l => l.request === f.steps?.request) || f?.lines?.[0] || null;
+  function lineFloor(f, line) {
+    const own = line.steps.steps.find(s => s.state === 'doing' && s.run)?.run?.provider;
+    const { lines: all, atWork: busy, ...rest } = f, work = own || (line.request === f.steps?.request ? busy : '');
+    return { ...rest, steps: line.steps, line: line.request, ...(work ? { atWork: work } : {}) };
+  }
+  // 先露出来的几件：都放得下就全放；放不下时先挑等你的、卡住的、在做的，仍按原来的顺序摆
+  const RANK = { wait: 0, stuck: 1, doing: 2, paused: 3, rest: 4, todo: 5 };
+  function pick(list, most, all = false) {
+    if (all || list.length <= most) return { shown: list, rest: 0, spread: list.length > most };
+    const keep = new Set(list.map((l, i) => [l, RANK[l.state] ?? 4, i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).slice(0, most).map(x => x[0]));
+    return { shown: list.filter(l => keep.has(l)), rest: list.length - most, spread: false };
+  }
+  const allSteps = f => (f?.lines?.length ? f.lines.flatMap(l => l.steps.steps) : f?.steps?.steps || []);
+  const LINE_STATE = { paused: 'todo', rest: 'todo' };
+  function asSteps(f) {
+    if (!f?.lines?.length) return f;
+    const cost = sumCost(f.lines.map(l => l.steps.cost)), decisions = f.lines.flatMap(l => l.steps.decisions || []);
+    return { ...f, steps: { request: f.steps?.request || null, title: f.lines.length + (f.template === 'research' ? ' 个方向' : ' 件同时做'), lead: f.steps?.lead || '', about: [], swarm: '', swarmShort: '', swarmCards: [], swarmList: [],
+      ...(cost ? { cost } : {}), ...(decisions.length ? { decisions } : {}),
+      steps: f.lines.map(l => ({ name: l.title, state: LINE_STATE[l.state] || l.state, part: 'line:' + l.request, line: l.request, value: '', tag: '', who: '', progressLabel: '', facts: [], lane: 0, ...(l.best ? { best: true } : {}),
+        words: l.words, tree: l.steps.steps.map((s, i) => ({ key: s.part || String(i), label: s.name, state: s.state, ...(s.run?.ai ? { who: s.run.ai } : {}), detail: s.progressLabel || '', facts: s.facts })) })) } };
+  }
   const token = f => '@' + (f.level ? f.level + 'F' : '') + f.name;
   function live(floors, opts = {}) {
     const toneOf = opts.tone || tone, badge = opts.swarmBadge || SWARM_WORDS, tokenOf = opts.token || token;
     return (Array.isArray(floors) ? floors : []).filter(f => f && !f.virtual).slice().reverse().map(f => ({ id: f.id, name: (f.level ? f.level + 'F ' : '') + f.name, template: f.template,
-      tone: toneOf(f), words: word(f, toneOf(f)), steps: steps(f, badge), token: tokenOf(f) || '', handoffs: handoffs(f), ...(atWork(f) ? { atWork: atWork(f) } : {}) }));
+      tone: toneOf(f), words: word(f, toneOf(f)), steps: steps(f, badge), ...(lines(f, badge).length ? { lines: lines(f, badge) } : {}), token: tokenOf(f) || '', handoffs: handoffs(f), ...(atWork(f) ? { atWork: atWork(f) } : {}) }));
   }
-  return { live, steps, handoffs, tone, word, standing, stepWord, WORDS };
+  return { live, lines, pick, lineOf, lineFloor, asSteps, allSteps, sumCost, steps, handoffs, tone, word, standing, stepWord, WORDS };
 });
