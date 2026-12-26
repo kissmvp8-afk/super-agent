@@ -358,7 +358,7 @@ main.staged > .chat { background: var(--panel); }
 
 /* a pause: just the time, small and centred, no rule */
 #project-hub .talk-break { justify-content: center; margin: 22px 0 2px; letter-spacing: .06em; font-size: var(--fs-2xs); }
-#project-hub .talk-break::before, #project-hub .talk-break::after { display: none; }
+#project-hub .talk-break:not(.talk-new)::before, #project-hub .talk-break:not(.talk-new)::after { display: none; }   /* 「新消息」 keeps its wave */
 
 /* the progress report (进展简报): a card; its first sentence is the headline */
 .hub-msg.report.has-ava > .hub-msg-text, .hub-msg.report.has-ava > .rep-card { justify-self: stretch; }

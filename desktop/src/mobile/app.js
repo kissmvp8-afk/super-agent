@@ -239,6 +239,7 @@
     ask.placeholder = tab === 'board' && boardProject() ? '跟「' + boardProject().name + '」的总管说' : tab === 'works' ? '想改哪件，直接说' : '问进度，或说想改哪里';
     const into = $(PANES[tab]);
     if (tab === 'works') works.load();
+    if (tab === 'chat' && was !== tab) { chatLine.open('phone'); requestAnimationFrame(() => { if (tab === 'chat') drawChat(); }); }
     if (was === tab || quiet || calm()) {
       for (const id of Object.values(PANES)) $(id).hidden = id !== PANES[tab];
       if (tab === 'board') drawBoard();
@@ -307,6 +308,9 @@
   }
   const drawnTurns = new Map();   // turn id -> its node, so a redraw keeps what is already on the page (and its pictures still)
   function saveChat() { chat = chat.slice(-40); store.set('assistant', chat); }
+  // 「新消息」线 (renderer/new-line.js): above the first answer that came while you were on another page or away; the chat opens at it
+  const chatLine = window.NewLine.make({ scroller: $('chat-view'), showing: () => tab === 'chat' && !$('chat-view').hidden });
+  chatLine.open('phone');
   function drawChat() {
     const on = chat.length > 0 || thinking;
     $('chat-empty').hidden = on;
@@ -315,13 +319,15 @@
     $('new-chat').hidden = !on;
     const opens = window.TalkBreak.walker();   // a thin wavy line with the time above each new conversation (talk-break.js)
     const nodes = [];
-    const keep = new Set();
-    for (const m of chat) {
+    const keep = new Set(), opened = drawnTurns.size > 0;   // the first drawing is all old talk: none of it was just said
+    const newFrom = chatLine.plan(chat.map(m => ({ at: window.TalkBreak.timeOf(m), mine: m.role === 'me' })));
+    for (const [i, m] of chat.entries()) {
       const at = opens(m);
-      if (at) { const t = document.createElement('div'); t.innerHTML = window.TalkBreak.html(at); nodes.push(...t.childNodes); }
+      if (i === newFrom) nodes.push(chatLine.node('div', at));
+      else if (at) { const t = document.createElement('div'); t.innerHTML = window.TalkBreak.html(at); nodes.push(...t.childNodes); }
       const key = m.id + '|' + (m.choices || []).length + '|' + Boolean(m.founded);
       let n = drawnTurns.get(key);
-      if (!n) { n = chatTurn(m, Boolean(drawnTurns.size)); drawnTurns.set(key, n); }
+      if (!n) { n = chatTurn(m, opened); drawnTurns.set(key, n); }
       keep.add(key);
       nodes.push(n);
     }
@@ -336,17 +342,21 @@
     const sent = list.querySelector('[data-fresh="me"]');
     if (sent) {   // what you just said: it flies up out of the box into its place (sendFlight)
       delete sent.dataset.fresh;
+      chatLine.release();
       if (!calm() && launch) { sendFlight(sent, launch, oldTop, doingNode); launch = null; return; }
       view.scrollTo({ top: view.scrollHeight, behavior: 'instant' });
       return;
     }
     launch = null;
     glide(list, stood);
-    if (on && (list.childElementCount !== before || (newLast && atEnd))) requestAnimationFrame(() => {
+    if (!on) return;
+    if (list.childElementCount === before && !(newLast && atEnd) && !chatLine.pinned()) return chatLine.look();
+    requestAnimationFrame(() => {
       // an answer drawn as pictures is read from its top (the question just above it); anything else from the bottom
       const last = list.lastElementChild;
       const top = last && last.querySelector('.rb') && !thinking ? Math.max(0, last.offsetTop - parseFloat(getComputedStyle(view).paddingTop)) : view.scrollHeight;
-      view.scrollTo({ top, behavior: calm() ? 'instant' : 'smooth' });
+      view.scrollTo({ top: chatLine.pinned() ? chatLine.rest() : top, behavior: calm() ? 'instant' : 'smooth' });
+      chatLine.look();
     });
   }
   // what changed its place slides there (a 并行过程卡 that is over goes down to where it ended, the talk below it moves up)
@@ -511,7 +521,7 @@
     if (fresh && !V.get(key)) V.open(key, ctx).write(source, true); else V.show(key, source, ctx);
     return V.slot(key);
   }
-  function followChat() { const v = $('chat-view'); if (v.scrollHeight - v.scrollTop - v.clientHeight < 160) v.scrollTop = v.scrollHeight; }
+  function followChat() { const v = $('chat-view'); if (v.scrollHeight - v.scrollTop - v.clientHeight < 160) v.scrollTop = chatLine.rest(); }
   // 已发送给 记账小工具 · 1 楼 · 开发层 ›（2026-12-19 用户照截图要的）：纸飞机、项目名加粗，点一下去那个项目的白板（那一层）
   const PLANE = 'M21 3 10.2 13.8M21 3l-6.6 18-4.2-7.2L3 9.6z', CHEV = 'm9 6 6 6-6 6';
   function icon(d, cls) {
