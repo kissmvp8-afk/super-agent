@@ -1,0 +1,24 @@
+{
+ "format": 1,
+ "name": "按 ID 合并增量列表",
+ "summary": "按 id 整条替换记录并保留首次出现顺序，返回新数组。字符串和整数键分别匹配，记录对象仍与输入共享。",
+ "tags": [
+  "增量",
+  "去重",
+  "JavaScript"
+ ],
+ "criteria": [
+  "重复 id 采用最后一条记录，新增 id 追加到末尾。",
+  "缺失 id 时抛错，原数组不变。"
+ ],
+ "files": {
+  "mergeById.cjs": "J3VzZSBzdHJpY3QnOwptb2R1bGUuZXhwb3J0cyA9IGZ1bmN0aW9uIG1lcmdlQnlJZChjdXJyZW50LCBpbmNvbWluZykgewogIGNvbnN0IHJvd3MgPSBuZXcgTWFwKCk7CiAgZm9yIChjb25zdCBsaXN0IG9mIFtjdXJyZW50LCBpbmNvbWluZ10pIHsKICAgIGZvciAoY29uc3Qgcm93IG9mIGxpc3QpIHsKICAgICAgaWYgKCEodHlwZW9mIHJvdz8uaWQgPT09ICdzdHJpbmcnICYmIHJvdy5pZC50cmltKCkpICYmICFOdW1iZXIuaXNTYWZlSW50ZWdlcihyb3c/LmlkKSkgewogICAgICAgIHRocm93IFR5cGVFcnJvcign6K6w5b2V6aG75pyJ6Z2e56m65a2X56ym5Liy5oiW5pW05pWwIGlkJyk7CiAgICAgIH0KICAgICAgcm93cy5zZXQocm93LmlkLCByb3cpOwogICAgfQogIH0KICByZXR1cm4gWy4uLnJvd3MudmFsdWVzKCldOwp9Owo=",
+  "README.md": "IyDmjIkgSUQg5ZCI5bm25aKe6YeP5YiX6KGoCgrmjIkgaWQg5pW05p2h5pu/5o2i6K6w5b2V5bm25L+d55WZ6aaW5qyh5Ye6546w6aG65bqP77yM6L+U5Zue5paw5pWw57uE44CC5a2X56ym5Liy5ZKM5pW05pWw6ZSu5YiG5Yir5Yy56YWN77yM6K6w5b2V5a+56LGh5LuN5LiO6L6T5YWl5YWx5Lqr44CCCgpOb2RlLmpzIOekuuS+iwoKfn5+anMKY29uc3QgbWVyZ2VCeUlkID0gcmVxdWlyZSgnLi9tZXJnZUJ5SWQuY2pzJyk7Cm1lcmdlQnlJZChbe2lkOiAxLCB2OiAwfV0sIFt7aWQ6IDEsIHY6IDJ9LCB7aWQ6IDN9XSkKfn5+Cg=="
+ },
+ "id": "m-acfe55fdb5675fb1",
+ "submission": {
+  "type": "module",
+  "problem": "按 id 整条替换记录并保留首次出现顺序，返回新数组。字符串和整数键分别匹配，记录对象仍与输入共享。",
+  "reproduction": "在模块目录运行 README 示例。重复 id 采用最后一条记录，新增 id 追加到末尾。缺失 id 时抛错，原数组不变。"
+ }
+}

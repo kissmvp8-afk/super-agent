@@ -22,6 +22,7 @@
 | 从获胜轮次重跑消融 | [research-ablation.js](../../../desktop/src/research-ablation.js) 的 `startPlan / recordResult / summaryTable` 记录 A0、各变体、实测种子与缺组。[research.js](../../../desktop/src/research.js) 的 `startAblation` 从 `research:ablation-start` 启动，各变体复用同一基线与评估文件指纹，统计给出 Welch 区间、Holm 和 BH 校正。 |
 | 达标后自动对比（2026-12-22 用户定）：和已发表方法同场比、逐块去掉 | `research-ablation.js` 的 `autoOptions` 决定有没有得比：已发表方法来自路线图的 `comparators`（最多 2 篇，`knownOnly` 只留调研里真出现过的），部件最多 4 个；第 0 轮就达标时只比已发表的。`nextAction` 返回 `study` 直接接着跑；租的机器返回 `ask: 'paid'` 带 `study`，`rentalQuote` 一次报总次数和总上限，`approveRun` 按它授一份预算，不同意可直接交付。变体 `B1/B2` 是已发表方法，先跑。某个变体修不好或没按种子回报就 `skipVariant` 记下原因，不拦后面；开不起来记在 `state.study`，照常交付。研究页的 `ablationCard` 一个版本画一行。测试 [research-study.test.js](../../../desktop/test/research-study.test.js)。 |
 | 扩展领域协议 | [protocol-registry.js](../../../desktop/src/protocol-registry.js) 的 `register / get / matchGoal / list` 管理协议确认、测量、覆盖、论文事实和表单元数据。旧的 groups 与制动协议继续使用原有实测口径。 |
+| 机器学习基准评测 | [protocol-registry.js](../../../desktop/src/protocol-registry.js) 的 `confirmBenchmark` 固定 `ml-benchmark-v1` 的模型、数据集与评测种子，最多 160 种组合。每条 `trials` 用 `checkpoint / group / evaluationSeed` 标识组合，`observations` 按门槛键报告类型、数值、单位与统计口径。独立重复另核对 `trainingSeed` 与本轮种子。[research-cycles.js](../../../desktop/src/research-cycles.js) 按计划清单判齐，[paper-repro.js](../../../desktop/src/paper-repro.js) 脱敏后离线复算。 |
 | 门槛、实验清单、误差、种子与对照 | [research-protocol.js](../../../desktop/src/research-protocol.js) 的 `confirm`、`measure`、`manifest` 绑定事前协议与每次尝试，`compareAgainstBaseline` 计算基线比较。[research.js](../../../desktop/src/research.js) 的 `judge` 对照门槛，`best` 与 `handoff` 选出可交接的轮次。 |
 | 房间互相提醒、联合训练和全层综合 | [research-rooms.js](../../../desktop/src/research-rooms.js) 的 `record`、`context` 记配置变更与讨论；[research-offices.js](../../../desktop/src/research-offices.js) 的 `propose`、`decide`、`next`、`decided` 管联合方案，`synthesize` 汇总各方向，`receive` 在无门槛时回退到 `roadmap.optimization` 计算 `jointBase`。房间通信归该楼层的 `talk`，联合方案归 `joint`。 |
 | 多轮没有进展，要不要回调研层 | [research-cycles.js](../../../desktop/src/research-cycles.js) 的 `signal`、`cycles` 判方向停滞、分大循环（`completed` 同时覆盖线上跑完和线下人工录入 `r.record`）；[pivot-planning.js](../../../desktop/src/pivot-planning.js) 的 `judgePivot` 会审。[research.js](../../../desktop/src/research.js) 的 `decidePivot`、`resumePivot` 处理决定与交付后的续跑。机器离线或命令报错走技术故障恢复。 |
@@ -58,6 +59,7 @@
 从仓库根目录运行对应回归：
 
 ```sh
+node --test desktop/test/ml-benchmark-protocol.test.js desktop/test/research-cycles.test.js desktop/test/paper-repro.test.js
 node --test desktop/test/research-ablation-stats.test.js desktop/test/research-protocol-e2e.test.js
 node --test desktop/test/research.test.js desktop/test/research-cycles.test.js desktop/test/research-offices.test.js desktop/test/research-literature.test.js
 node --test desktop/test/scientific-engine.test.js desktop/test/training-storage.test.js desktop/test/research-preflight.test.js

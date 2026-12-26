@@ -1,0 +1,24 @@
+{
+ "format": 1,
+ "name": "CSV 文本导出",
+ "summary": "将二维标量数组转为 CSV，按需引用双引号、逗号与换行。仅做文本编码，表格软件打开前需另行处理不可信公式。",
+ "tags": [
+  "CSV",
+  "导出",
+  "JavaScript"
+ ],
+ "criteria": [
+  "含逗号的字段整体加引号，内部双引号翻倍。",
+  "行间使用 CRLF，空值留空，保留 0 和 false。"
+ ],
+ "files": {
+  "toCsv.cjs": "J3VzZSBzdHJpY3QnOwptb2R1bGUuZXhwb3J0cyA9IGZ1bmN0aW9uIHRvQ3N2KHJvd3MpIHsKICBmdW5jdGlvbiBjZWxsKHZhbHVlKSB7CiAgICBpZiAodmFsdWUgPT0gbnVsbCkgcmV0dXJuICcnOwogICAgaWYgKCFbJ3N0cmluZycsICdudW1iZXInLCAnYm9vbGVhbiddLmluY2x1ZGVzKHR5cGVvZiB2YWx1ZSkpIHRocm93IFR5cGVFcnJvcign6ZyA6KaB5qCH6YeP5Y2V5YWD5qC8Jyk7CiAgICBjb25zdCB0ZXh0ID0gU3RyaW5nKHZhbHVlKTsKICAgIHJldHVybiAvWyIsXHJcbl0vLnRlc3QodGV4dCkgPyAnIicgKyB0ZXh0LnJlcGxhY2VBbGwoJyInLCAnIiInKSArICciJyA6IHRleHQ7CiAgfQogIHJldHVybiByb3dzLm1hcChyb3cgPT4gcm93Lm1hcChjZWxsKS5qb2luKCcsJykpLmpvaW4oJ1xyXG4nKTsKfTsK",
+  "README.md": "IyBDU1Yg5paH5pys5a+85Ye6CgrlsIbkuoznu7TmoIfph4/mlbDnu4TovazkuLogQ1NW77yM5oyJ6ZyA5byV55So5Y+M5byV5Y+344CB6YCX5Y+35LiO5o2i6KGM44CC5LuF5YGa5paH5pys57yW56CB77yM6KGo5qC86L2v5Lu25omT5byA5YmN6ZyA5Y+m6KGM5aSE55CG5LiN5Y+v5L+h5YWs5byP44CCCgpOb2RlLmpzIOekuuS+iwoKfn5+anMKY29uc3QgdG9Dc3YgPSByZXF1aXJlKCcuL3RvQ3N2LmNqcycpOwp0b0NzdihbWyJhLGIiLCAwXSwgW251bGwsIGZhbHNlXV0pCn5+fgo="
+ },
+ "id": "m-c01dc55c15df3de9",
+ "submission": {
+  "type": "module",
+  "problem": "将二维标量数组转为 CSV，按需引用双引号、逗号与换行。仅做文本编码，表格软件打开前需另行处理不可信公式。",
+  "reproduction": "在模块目录运行 README 示例。含逗号的字段整体加引号，内部双引号翻倍。行间使用 CRLF，空值留空，保留 0 和 false。"
+ }
+}

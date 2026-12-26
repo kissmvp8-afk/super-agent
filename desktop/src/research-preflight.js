@@ -91,7 +91,7 @@ function validateMetricsContract(data, {
   const controls = require('./research-protocol').checkControls(data?.controls);
   if (!controls.ok) issues.push({ code: 'control-failed', message: '阳性或阴性对照未通过，整批实测无效：' + controls.failed.join('、') });
 
-  // 1. Confirmed protocol checks (tita-braking-v1 or groups)
+  // 1. Confirmed protocol checks
   if (protocol) {
     if (!Array.isArray(data?.trials) || data.trials.length === 0) {
       issues.push({

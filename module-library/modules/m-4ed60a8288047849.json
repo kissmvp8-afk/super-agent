@@ -1,0 +1,24 @@
+{
+ "format": 1,
+ "name": "合并同键并发请求",
+ "summary": "相同键共享正在执行的 Promise，结算后清除。键须包含影响读取结果的全部上下文。",
+ "tags": [
+  "异步",
+  "去重",
+  "JavaScript"
+ ],
+ "criteria": [
+  "同时读取同一键只调用一次加载函数。",
+  "不同键独立，失败后可重试，成功结果不缓存。"
+ ],
+ "files": {
+  "singleFlight.cjs": "J3VzZSBzdHJpY3QnOwptb2R1bGUuZXhwb3J0cyA9IGZ1bmN0aW9uIHNpbmdsZUZsaWdodChsb2FkKSB7CiAgY29uc3QgcGVuZGluZyA9IG5ldyBNYXAoKTsKICByZXR1cm4gZnVuY3Rpb24gZ2V0KGtleSkgewogICAgaWYgKCFwZW5kaW5nLmhhcyhrZXkpKSB7CiAgICAgIGNvbnN0IHRhc2sgPSBQcm9taXNlLnJlc29sdmUoKS50aGVuKCgpID0+IGxvYWQoa2V5KSkuZmluYWxseSgoKSA9PiBwZW5kaW5nLmRlbGV0ZShrZXkpKTsKICAgICAgcGVuZGluZy5zZXQoa2V5LCB0YXNrKTsKICAgIH0KICAgIHJldHVybiBwZW5kaW5nLmdldChrZXkpOwogIH07Cn07Cg==",
+  "README.md": "IyDlkIjlubblkIzplK7lubblj5Hor7fmsYIKCuebuOWQjOmUruWFseS6q+ato+WcqOaJp+ihjOeahCBQcm9taXNl77yM57uT566X5ZCO5riF6Zmk44CC6ZSu6aG75YyF5ZCr5b2x5ZON6K+75Y+W57uT5p6c55qE5YWo6YOo5LiK5LiL5paH44CCCgpOb2RlLmpzIOekuuS+iwoKfn5+anMKY29uc3Qgc2luZ2xlRmxpZ2h0ID0gcmVxdWlyZSgnLi9zaW5nbGVGbGlnaHQuY2pzJyk7CmNvbnN0IGdldCA9IHNpbmdsZUZsaWdodChhc3luYyBrZXkgPT4ga2V5LnRvVXBwZXJDYXNlKCkpOwpjb25zb2xlLmxvZyhnZXQoImEiKSA9PT0gZ2V0KCJhIikpOwp+fn4K"
+ },
+ "id": "m-4ed60a8288047849",
+ "submission": {
+  "type": "module",
+  "problem": "相同键共享正在执行的 Promise，结算后清除。键须包含影响读取结果的全部上下文。",
+  "reproduction": "在模块目录运行 README 示例。同时读取同一键只调用一次加载函数。不同键独立，失败后可重试，成功结果不缓存。"
+ }
+}

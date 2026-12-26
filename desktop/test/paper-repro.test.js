@@ -308,7 +308,7 @@ test('论文留存数字独立于研究冻结值，落盘前已有分歧也能�
   failure(dir, 'metrics', /paper.evidence metrics.winner.metrics.accuracy/);
 });
 
-test('两种固定协议逐次复算原始观测，计入失败、缺测、未跑与存活数', async t => {
+test('三种固定协议逐次复算原始观测，计入失败、缺测、未跑与存活数', async t => {
   const root = temp(t), folder = path.join(root, 'synthetic-project');
   const groups = protocol.confirm({ type: 'groups', groups: ['FixtureAuthor', 'low', 'error', 'missing', 'unrun'] });
   const motion = protocol.confirm({ checkpoints: ['sample-model'], trainingSeed: 7, evaluationSeed: 9,
@@ -316,8 +316,11 @@ test('两种固定协议逐次复算原始观测，计入失败、缺测、未�
   const observation = value => ({ loss: { type: 'measurement', value, unit: '' } });
   const samples = Array.from({ length: 600 }, (_, step) => ({ step, vx: 0, vy: 0, wz: 0, sampleId: 'synthetic-sample-marker' }));
   const trial = { checkpoint: 'sample-model', mode: 'D', initial: 1, trainingSeed: 7, evaluationSeed: 9, survived: true, taskPass: true, samples };
+  const benchmark = protocol.confirm({ type: 'ml-benchmark-v1', models: ['FixtureAuthor'], datasets: ['FixtureDataset'], evaluationSeeds: [0, 3, 7] });
   const sets = [[groups, [{ group: 'FixtureAuthor', observations: observation(0.2) }, { group: 'low', observations: observation(1) },
-    { group: 'error', exitCode: 1 }, { group: 'missing' }]], [motion, [trial, { ...trial, initial: 2, taskPass: false }, { ...trial, initial: 3, exitCode: 2 }]]];
+    { group: 'error', exitCode: 1 }, { group: 'missing' }]], [motion, [trial, { ...trial, initial: 2, taskPass: false }, { ...trial, initial: 3, exitCode: 2 }]],
+    [benchmark, [0, 3].map(evaluationSeed => ({ checkpoint: 'FixtureAuthor', group: 'FixtureDataset', evaluationSeed,
+      observations: observation(evaluationSeed ? 0.8 : 0.2) }))]];
   const rooms = [];
   for (const [i, [p, raw]] of sets.entries()) {
     const state = syntheticState(folder);
@@ -332,21 +335,22 @@ test('两种固定协议逐次复算原始观测，计入失败、缺测、未�
     rooms.push({ request: state.request, state, snapshot });
   }
   const s = document(rooms[0].state, true);
-  s.paper.authorNames = [...s.paper.authorNames, 'FixtureAuthor'];
+  s.paper.authorNames = [...s.paper.authorNames, 'FixtureAuthor', 'FixtureDataset'];
   s.paper.evidence = paper.evidence({ room: () => [{ template: 'research', name: '协议实验', floor: 'research' }],
     floor: () => ({ requests: rooms.map(r => r.request) }) }, folder, 'writing', { get: req => rooms.find(r => r.request === req).state });
   const zip = await repro.exportReproZip(root, s, rooms);
   const dir = path.join(root, 'verify');
   const entries = unzip(fs.readFileSync(zip.file), dir);
-  for (const bytes of entries.values()) assert.doesNotMatch(bytes.toString(), /synthetic-(?:sample|subject)-marker|FixtureAuthor/);
+  for (const bytes of entries.values()) assert.doesNotMatch(bytes.toString(), /synthetic-(?:sample|subject)-marker|FixtureAuthor|FixtureDataset/);
   const manifestFile = path.join(dir, 'repro-manifest.json'), manifest = JSON.parse(fs.readFileSync(manifestFile));
   const counts = manifest.expectedChecks.protocol;
   assert.deepEqual(counts['room-1'], { passed: 1, below: 1, error: 1, unrun: 1, missing: 1 });
   assert.deepEqual(counts['room-2'], { passed: 1, below: 1, error: 1, unrun: 17, missing: 0, survived: 2, taskPassed: 1 });
+  assert.deepEqual(counts['room-3'], { passed: 1, below: 1, error: 0, unrun: 1, missing: 0 });
   const rawRoom = JSON.parse(entries.get('rooms/room-2/trials-raw.json'));
   assert.equal(rawRoom[1].trials[0].trials[0].samples.length, 600);
   assert.deepEqual(rawRoom[1].splits.overlap, [{ a: 'train', b: 'test', count: 1 }]);
-  assert.equal(manifest.computeSummary.totalElapsedMs, 240000);
+  assert.equal(manifest.computeSummary.totalElapsedMs, 360000);
   verify(dir);
   counts['room-2'].survived = 3;
   fs.writeFileSync(manifestFile, JSON.stringify(manifest));

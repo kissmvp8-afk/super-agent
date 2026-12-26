@@ -105,17 +105,55 @@ function confirm(input) {
   };
   return { ...plan, id: digest(plan) };
 }
+function confirmBenchmark({ models, datasets, evaluationSeeds, trainingSeeds }) {
+  for (const labels of [models, datasets]) {
+    if (!Array.isArray(labels) || !labels.length || labels.length > 160 ||
+        !labels.every(token) || new Set(labels).size !== labels.length)
+      throw Error('请分别填写简短、不重复的模型和数据集标识');
+  }
+  if (!Array.isArray(evaluationSeeds) || !evaluationSeeds.length || models.length * datasets.length * evaluationSeeds.length > 160)
+    throw Error('请填写评测种子，模型、数据集与评测种子的组合总数不能超过 160');
+  // The list control returns strings. Normalize before checking uniqueness and hashing the frozen plan.
+  const seeds = evaluationSeeds.map(v => typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v);
+  if (!seeds.every(v => Number.isSafeInteger(v) && v >= 0) || new Set(seeds).size !== seeds.length)
+    throw Error('评测种子须为不重复的非负整数');
+  if (trainingSeeds !== undefined && (!Array.isArray(trainingSeeds) || !trainingSeeds.length || trainingSeeds.length > 5 ||
+      !trainingSeeds.every(Number.isSafeInteger) || new Set(trainingSeeds).size !== trainingSeeds.length))
+    throw Error('请核对预先指定的训练种子');
+  const plan = { type: 'ml-benchmark-v1', models: [...models], datasets: [...datasets], evaluationSeeds: seeds,
+    ...(trainingSeeds ? { trainingSeeds: [...trainingSeeds] } : {}), selection: 'first-valid' };
+  return { ...plan, id: digest(plan) };
+}
+
 const caseKey = ({ checkpoint, initial, mode }) => JSON.stringify([checkpoint, initial, mode]);
 function expected(protocol) {
   if (protocol.type === 'groups') return protocol.groups.map((checkpoint) => ({ checkpoint, initial: null, mode: null }));
+  // Reuse the register's case key. Training seeds are independent runs, never extra evaluation cases.
+  if (protocol.type === 'ml-benchmark-v1') return protocol.models.flatMap(checkpoint =>
+    protocol.datasets.flatMap(mode => protocol.evaluationSeeds.map(initial => ({ checkpoint, initial, mode }))));
   return protocol.checkpoints.flatMap((checkpoint) =>
     Array.from({ length: 10 }, (_, i) => ['D', 'S'].map((mode) => ({ checkpoint, initial: i + 1, mode }))).flat()
   );
 }
 function measure(protocol, raw, thresholds = [], runSeed) {
-  if (protocol.type === 'groups') {
-    const id = { checkpoint: token(raw?.group) ? raw.group : 'unknown', initial: null, mode: null, protocol: protocol.id };
-    if (!protocol.groups.includes(id.checkpoint)) return { ...id, status: 'missing', reason: '计划外实验组' };
+  if (protocol.type === 'groups' || protocol.type === 'ml-benchmark-v1') {
+    let id;
+    if (protocol.type === 'groups') {
+      id = { checkpoint: token(raw?.group) ? raw.group : 'unknown', initial: null, mode: null, protocol: protocol.id };
+      if (!protocol.groups.includes(id.checkpoint)) return { ...id, status: 'missing', reason: '计划外实验组' };
+    } else {
+      const checkpoint = token(raw?.checkpoint) ? raw.checkpoint : null;
+      const mode = token(raw?.group) ? raw.group : null;
+      const initial = Number.isSafeInteger(raw?.evaluationSeed) ? raw.evaluationSeed : null;
+      id = { checkpoint, initial, mode, protocol: protocol.id, evaluationSeed: initial };
+      if (!protocol.models.includes(checkpoint) || !protocol.datasets.includes(mode) || !protocol.evaluationSeeds.includes(initial))
+        return { ...id, status: 'missing', reason: '模型、数据集或评测种子与协议不一致' };
+      if (protocol.trainingSeeds) {
+        id.trainingSeed = Number.isSafeInteger(raw.trainingSeed) ? raw.trainingSeed : null;
+        if (!protocol.trainingSeeds.includes(id.trainingSeed) || id.trainingSeed !== runSeed)
+          return { ...id, status: 'missing', reason: '训练种子与本次运行不一致' };
+      }
+    }
     if (raw.exitCode != null && raw.exitCode !== 0) return { ...id, status: 'error', reason: '运行出错，未得到实测' };
     const metrics = {},
       decisions = [];
@@ -128,6 +166,8 @@ function measure(protocol, raw, thresholds = [], runSeed) {
     }
     if (!decisions.length || decisions.includes('unknown'))
       return { ...id, status: 'missing', reason: '单位、精度或指标定义不足' };
+    if (protocol.type === 'ml-benchmark-v1')
+      id.units = Object.fromEntries(thresholds.map(t => [t.key, raw.observations[t.key].unit]));
     return { ...id, status: decisions.includes('fail') ? 'below' : 'passed', metrics };
   }
   if (!raw || typeof raw !== 'object') return { protocol: protocol.id, status: 'missing', reason: '试验记录不是有效数据' };
@@ -248,12 +288,25 @@ function manifest(protocol, attempts) {
       .filter((a) => a.protocol !== protocol.id || !rows.some((r) => caseKey(r) === caseKey(a)))
       .map((a) => ({ checkpoint: a.checkpoint, mode: a.mode, initial: a.initial, attempt: a.attempt })),
     worst: Object.fromEntries(
-      (protocol.type === 'groups' ? [] : Object.keys(LIMITS)).map((k) => [
+      (protocol.type === 'tita-braking-v1' ? Object.keys(LIMITS) : []).map((k) => [
         k,
         measured.length ? Math.max(...measured.map((r) => r.metrics[k])) : null,
       ])
     ),
   };
+}
+
+function benchmarkFacts(reg) {
+  return reg.rows.flatMap(row => {
+    const selected = row.history.find(a => row.chosen != null && a.attempt === row.chosen);
+    if (!selected) return [];
+    const scope = '模型 ' + row.checkpoint + ' 在 ' + row.mode + ' 上，评测种子 ' + row.initial +
+      (selected.trainingSeed == null ? '' : '，训练种子 ' + selected.trainingSeed);
+    return Object.entries(selected.metrics).map(([key, value]) => [
+      scope + '，' + key + ' 实测为 ' + value + (selected.units?.[key] ? ' ' + selected.units[key] : ''),
+      { type: 'measurement', register: reg.protocol, request: reg.request, key, scope, attempt: row.chosen },
+    ]);
+  });
 }
 
 function brakingFacts(reg) {
@@ -329,6 +382,19 @@ function metadata(plugin) {
 register({ id: 'groups', label: '计划要测哪些组', matchGoal: () => true, confirm, expected, measure, manifest,
   runInstructions: '请在 trials 中逐组记录 group 和 observations，保留实测单位、统计口径与精度。',
   uiFields: [{ key: 'groups', label: '实验组（用逗号分开）', kind: 'list', hint: 'baseline, variant-a' }] });
+register({ id: 'ml-benchmark-v1', label: '机器学习基准评测',
+  matchGoal: goal => /机器学习|深度学习|模型评测|模型对比|分类模型|回归模型|图像分类|目标检测|基准评测|\b(?:ml|machine learning|benchmark|classification|regression|NLP|F1|AUC)\b/i.test(goal || ''),
+  description: '固定模型、数据集和评测种子的全部组合，按事前门槛逐项核验，保留首次有效实测。标识请用字母、数字、点、下划线或短横线。',
+  runInstructions: '对 models × datasets × evaluationSeeds 每种组合输出一条 trials。checkpoint 填模型标识，group 填数据集标识，evaluationSeed 填整数评测种子。若指定 trainingSeeds，每轮报告与顶层 seed 相同的 trainingSeed。observations 按门槛键记录 type=measurement、数值 value、unit、statistic 和有效小数位 decimals（未经舍入可省略），另在 metrics 报告汇总值。',
+  uiFields: [
+    { key: 'models', label: '模型（用逗号分开）', kind: 'list', hint: 'baseline, resnet18' },
+    { key: 'datasets', label: '数据集及划分（用逗号分开）', kind: 'list', hint: 'cifar10-test, cifar100-test' },
+    { key: 'evaluationSeeds', label: '评测种子（用逗号分开）', kind: 'list', hint: '0, 1, 2' },
+  ],
+  confirm: confirmBenchmark, expected, measure, manifest, paperFacts: benchmarkFacts,
+  paperSummary: reg => Object.entries(reg.checkpoints).map(([model, m]) =>
+    '模型 ' + model + ' · 数据集与评测种子组合共 ' + m.planned + ' 项，已测 ' + m.measured + ' 项，达标 ' + m.passed + ' 项'),
+});
 register({ id: 'tita-braking-v1', label: '刹车评测协议', matchGoal: goal => /tita|刹车|制动/i.test(String(goal || '')),
   runInstructions: '窗口为闭区间，步号从零起。trials 每例包含 checkpoint、initial、mode、trainingSeed、evaluationSeed、survived、taskPass 与 samples:[{step,vx,vy,wz}]。速度单位 m/s，角速度 rad/s，独立重复须报告本次实际训练种子。',
   description: '固定 10 对初态、D/S 两种模式，每条 600 步。每个检查点核对存活、任务通过与最差窗口 P、W、MAE。',

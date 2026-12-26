@@ -35,6 +35,14 @@ const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).joi
     : JSON.stringify(value);
 const sha256 = data => crypto.createHash('sha256').update(data).digest('hex');
 
+export function moduleId({ format, name, summary, tags, criteria, files }) {
+  return 'm-' + sha256(canonical({ format, name, summary, tags, criteria, files })).slice(0, 16);
+}
+
+export function roleId({ name, prompt, steps, summary }) {
+  return 'r-' + sha256(JSON.stringify({ ai: null, name, prompt, steps, summary })).slice(0, 16);
+}
+
 function fail(file, why) {
   throw new Error(file + ': ' + why);
 }
@@ -73,8 +81,7 @@ function check(name, raw) {
     const content = bytes.toString('utf8');
     for (const re of SECRETS) if (re.test(content)) fail(file, rel + ' still contains something that looks like a key or a password');
   }
-  const { format, name: title, summary, tags, criteria, files } = pkg;
-  const id = 'm-' + sha256(canonical({ format, name: title, summary, tags, criteria, files })).slice(0, 16);
+  const id = moduleId(pkg);
   if (pkg.id !== id || name !== id + '.json') fail(file, 'the id does not match the content');
   return { id, name: pkg.name, summary: pkg.summary, tags: pkg.tags, path: 'modules/' + name, sha256: sha256(raw) };
 }
@@ -97,7 +104,7 @@ function checkRole(name, raw, info) {
   }
   if (role.steps.some(s => s === 'act' || s === 'check') && role.steps.length !== 1) fail(file, 'an extra job (act or check) is its only step');
   // the same id as the app (desktop/src/custom-roles.js idOf)
-  const id = 'r-' + sha256(JSON.stringify({ ai: null, name: role.name, prompt: role.prompt, steps: role.steps, summary: role.summary })).slice(0, 16);
+  const id = roleId(role);
   if (role.id !== id || name !== id + '.json') fail(file, 'the id does not match the content');
   return { id, name: role.name, summary: role.summary, ...roleSearch({ ...role, submission: info }), steps: role.steps, path: 'roles/' + name, sha256: sha256(raw) };
 }

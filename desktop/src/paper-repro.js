@@ -18,7 +18,7 @@ const pick = (obj, keys) => Object.fromEntries(keys.filter(k => obj?.[k] != null
 const commitId = id => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id || '') ? id : null;
 const { summaryTable } = require('./research-ablation');
 const contractValues = {
-  type: ['groups', 'tita-braking-v1', 'measurement'], status: ['passed', 'below', 'error', 'unrun', 'missing',
+  type: ['groups', 'tita-braking-v1', 'ml-benchmark-v1', 'measurement'], status: ['passed', 'below', 'error', 'unrun', 'missing',
     'ok', 'done', 'running', 'pending', 'skipped', 'empty', 'truncated', 'unavailable-legacy', 'no-workspace', 'no-commit'],
   kind: ['local', 'ssh', 'slurm', 'track', 'stop'], direction: ['min', 'max'], selection: ['first-valid'],
   mode: ['D', 'S'], op: ['<=', '>='], unit: ['m/s', 'cm/s', 'rad/s', 'subject', 'sample', 'group'],
@@ -27,7 +27,8 @@ const contractValues = {
 function archiveCleaner(options) {
   const totals = new Map();
   const metricNames = new Map(), caseNames = new Map();
-  const labels = new Set((options.protocols || []).flatMap(p => p?.groups || p?.checkpoints || []));
+  const labels = new Set((options.protocols || []).flatMap(p =>
+    p?.type === 'ml-benchmark-v1' ? [...p.models, ...p.datasets] : p?.groups || p?.checkpoints || []));
   let serial = 0;
   for (const label of labels) {
     let alias;
@@ -52,12 +53,12 @@ function archiveCleaner(options) {
       // Preserve protocol discriminators even when a project or person has the same name.
       if (Object.hasOwn(contractValues, field) && contractValues[field].includes(value)) return value;
       const text = clean(value);
-      return text !== value && ['caseLabel', 'checkpoint', 'group'].includes(field) && caseNames.has(value) ? caseNames.get(value) : text;
+      return text !== value && ['caseLabel', 'checkpoint', 'group', 'mode'].includes(field) && caseNames.has(value) ? caseNames.get(value) : text;
     }
-    if (Array.isArray(value)) return value.map(item => tree(item, ['groups', 'checkpoints'].includes(field) ? 'caseLabel' : undefined));
+    if (Array.isArray(value)) return value.map(item => tree(item, ['groups', 'checkpoints', 'models', 'datasets'].includes(field) ? 'caseLabel' : undefined));
     if (!value || typeof value !== 'object') return value;
     const entries = Object.entries(value).map(([k, v]) => [
-      ['metrics', 'observations', 'precision', 'bounds', 'lo', 'hi'].includes(field) ? metricName(k) : k, tree(v, k),
+      ['metrics', 'observations', 'units', 'precision', 'bounds', 'lo', 'hi'].includes(field) ? metricName(k) : k, tree(v, k),
     ]);
     const out = Object.fromEntries(entries);
     if (Object.keys(out).length !== entries.length) throw Error('脱敏后的指标名称发生重名，请核对指标定义');
@@ -230,7 +231,7 @@ function trialRound(r, accepted, attemptId, readTrials, ablation, metric = null)
   const commit = r.trace?.commit || r.change?.commit;
   const latest = r.trace?.attempts?.at(-1) || r.run?.job?.token;
   const observations = (r.observations || []).map(row => ({
-    ...pick(row, ['protocol', 'checkpoint', 'initial', 'mode', 'trainingSeed', 'evaluationSeed', 'status', 'reason', 'survived', 'taskPass', 'windows', 'bounds']),
+    ...pick(row, ['protocol', 'checkpoint', 'initial', 'mode', 'trainingSeed', 'evaluationSeed', 'status', 'reason', 'survived', 'taskPass', 'windows', 'bounds', 'units']),
     ...(row.metrics ? { metrics: numbers(row.metrics) } : {}), attempt: attemptId(row.attempt),
   }));
   const attempts = [...new Set([...(r.trace?.attempts || []), ...(r.observations || []).map(row => row.attempt)].filter(Boolean))];
@@ -271,8 +272,11 @@ async function captureResearchRepro({ state, accepted, ws, machine, legacy = fal
     if (!id || id === state.protocol?.id || previous.has(id)) continue;
     if (r.protocol?.type) previous.set(id, r.protocol);
     else if (r.coverage?.rows) {
-      const cases = [...new Set(r.coverage.rows.map(row => row.checkpoint))];
-      previous.set(id, { id, type: r.coverage.type, [r.coverage.type === 'groups' ? 'groups' : 'checkpoints']: cases });
+      const labels = key => [...new Set(r.coverage.rows.map(row => row[key]))];
+      const type = r.coverage.type;
+      if (type === 'ml-benchmark-v1') {
+        previous.set(id, { id, type, models: labels('checkpoint'), datasets: labels('mode'), evaluationSeeds: labels('initial') });
+      } else previous.set(id, { id, type, [type === 'groups' ? 'groups' : 'checkpoints']: labels('checkpoint') });
     }
   }
   const previousProtocols = [...previous.values()];
