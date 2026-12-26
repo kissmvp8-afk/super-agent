@@ -1061,7 +1061,9 @@ function buildSurveySnapshot({ goal, topic, queries, counterQueries, papers, pla
     counterQueries,
     quality,
     deep: deep ? { by: deep.by, url: deep.url || '', linkCount: (deep.links || []).length } : null,
-    papers: (papers || []).map(p => ({ title: p.title, year: p.year, venue: p.venue, doi: p.doi || null, arxiv: p.arxiv || null, depth: p.depth, tier: (p.evidence || gradeEvidence(p)).tier, link: p.link,
+    papers: (papers || []).map(p => ({ title: p.title, year: p.year, venue: p.venue,
+      authors: p.authors, citeKey: p.citeKey, entryType: p.entryType, journal: p.journal, booktitle: p.booktitle,
+      publisher: p.publisher, volume: p.volume, number: p.number, pages: p.pages, doi: p.doi || null, arxiv: p.arxiv || null, depth: p.depth, tier: (p.evidence || gradeEvidence(p)).tier, link: p.link,
       ...(p.reading ? { reading: p.reading } : {}) })),
     platformItems: (platformItems || []).map(i => ({ kind: i.kind, source: i.source, title: i.title, link: i.link, tier: (i.evidence || gradeEvidence(i)).tier, license: i.license?.spdx || null })),
   };
@@ -1158,42 +1160,53 @@ async function fetchRepoReadme(ownerRepo, { fetcher = fetch, githubToken = null,
 
 // ---- Personal Seed Library / Zotero BibTeX Importer ------------------------------------------------------------------------
 function parseSeedBibtex(bibText = '') {
-  const raw = String(bibText || '');
+  const { parseBibtex, plain, publicUrl } = require('./bibtex');
+  const { doiOf } = require('./source-link');
   const entries = [];
-  const blockRe = /@(?:article|inproceedings|misc|incollection|proceedings|phdthesis|techreport)\s*\{\s*([^,\s]+)\s*,([\s\S]*?)\n\s*\}/gi;
-  let m;
-  while ((m = blockRe.exec(raw)) && entries.length < 50) {
-    const body = m[2];
-    const field = (name) => {
-      const fm = body.match(new RegExp('\\b' + name + '\\s*=\\s*(?:\\{([^{}]*(?:\\{[^{}]*\\}[^{}]*)*)\\}|"([^"]*)")', 'i'));
-      return clean((fm?.[1] ?? fm?.[2] ?? '').replace(/[{}]/g, ''), 400);
-    };
+  for (const { type, key, fields } of parseBibtex(bibText)) {
+    const field = name => clean(plain(fields[name]), 400);
     const title = field('title');
     if (!title) continue;
-    const doi = doiOf(field('doi') || field('url'));
+    const url = publicUrl(field('url'));
+    const doi = doiOf(field('doi') || url);
     const eprint = field('eprint');
-    const url = field('url');
-    const year = Number((field('year').match(/\d{4}/) || [])[0]) || null;
+    const year = Number((field('year') || field('date')).match(/\d{4}/)?.[0]) || null;
     entries.push({
-      kind: 'paper',
-      source: '个人文献种子',
-      seed: true,
-      foundational: true,
-      title,
-      authors: field('author').replace(/\s+and\s+/gi, '、'),
-      year,
-      venue: field('booktitle') || field('journal') || '个人导入文献',
-      doi,
-      arxiv: eprint || null,
+      kind: 'paper', source: '个人文献种子', seed: true, foundational: true,
+      citeKey: key, entryType: type, title, authors: field('author').replace(/\s+and\s+/gi, '、'), year,
+      venue: field('booktitle') || field('journal') || field('journaltitle') || '个人导入文献',
+      journal: field('journal') || field('journaltitle'), booktitle: field('booktitle'),
+      publisher: field('publisher'), volume: field('volume'), number: field('number'), pages: field('pages'),
+      doi, arxiv: eprint || null,
       link: url || (doi ? 'https://doi.org/' + doi : eprint ? 'https://arxiv.org/abs/' + eprint : ''),
-      abstract: field('abstract') || '',
-      found: ['个人文献库'],
+      abstract: field('abstract'), found: ['个人文献库'],
     });
+    if (entries.length === 50) break;
   }
   return entries;
 }
 
+function personalSeeds(folder) {
+  const { locate } = require('./vault-files');
+  let room, names;
+  try {
+    room = locate(folder, ['资料室']);
+    names = fs.readdirSync(room, { withFileTypes: true }).filter(entry => entry.isFile() && /\.bib$/i.test(entry.name))
+      .map(entry => entry.name).sort().slice(0, 5);
+  } catch { return []; } // Personal material is optional, including when the directory is inaccessible.
+  const seeds = [];
+  for (const name of names) {
+    try {
+      const file = locate(room, [name]), stat = fs.lstatSync(file);
+      if (stat.isFile() && stat.size <= require('./bibtex').MAX_BYTES)
+        seeds.push(...parseSeedBibtex(fs.readFileSync(file, 'utf8')));
+    } catch { /* a broken optional seed file must not hide the next library */ }
+  }
+  return seeds;
+}
+
 module.exports = {
+  personalSeeds,
   CONNECTORS,
   PROBE_TARGETS,
   TOP_VENUES,

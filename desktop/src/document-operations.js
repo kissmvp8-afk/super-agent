@@ -9,6 +9,9 @@ const documentOperations = {
   'checklist-evaluate': '报告清单检查',
   'checklist-update': '报告清单检查',
   'checklist-export': '导出报告清单',
+  'export-docx': '导出 Word 论文',
+  'export-bibtex': '导出 BibTeX 书目',
+  'export-overleaf': '生成 Overleaf 兼容包',
   'export-zip': '导出归档',
   'export-repro-zip': '导出可复现归档',
 };

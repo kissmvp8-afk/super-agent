@@ -258,11 +258,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const file=documents.get(id)?.field?.snapshotFile;
       try{if(file)seeds.push(...(JSON.parse(fs.readFileSync(file,'utf8')).papers||[]).slice(0,30));}catch{/* snapshot is best-effort */}
     }
-    try{
-      const room=path.join(folder,'资料室');
-      if(fs.existsSync(room))for(const n of fs.readdirSync(room).filter(n=>/\.bib$/i.test(n)).slice(0,5))
-        seeds.push(...require('./survey-sources').parseSeedBibtex(fs.readFileSync(path.join(room,n),'utf8').slice(0,200000)));
-    }catch{/* optional seed folder */}
+    seeds.push(...require('./survey-sources').personalSeeds(folder));
     return seeds.slice(0,60);
   };
   const externalFetch=(...args)=>{if(expertServices.offline?.())throw Error('当前处于离线模式');return fetcher(...args);};
@@ -1521,16 +1517,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const linkCheck = await fp.verifyReportLinks(deep?.links || [], fetcher);
         signal.throwIfAborted();
         // Auto-load any personal Zotero/BibTeX seed files placed in <project>/资料室/
-        const seedPapers = [];
-        try {
-          const roomDir = path.join(s.folder, '资料室');
-          if (fs.existsSync(roomDir)) {
-            for (const entry of fs.readdirSync(roomDir).filter(n => /\.bib$/i.test(n)).slice(0, 5)) {
-              const bibText = fs.readFileSync(path.join(roomDir, entry), 'utf8').slice(0, 200000);
-              seedPapers.push(...surveySources.parseSeedBibtex(bibText));
-            }
-          }
-        } catch { /* optional seed folder */ }
+        const seedPapers = surveySources.personalSeeds(s.folder);
         // 边找边读 (2026-12-23, the person's choice): what the libraries return first is read at once; slower libraries and the AI web
         // search join the second half of the batch. Once that first half is read they get LATE_WAIT more, then the survey goes on.
         const target = Math.min(settings.surveyPapers, Math.max(fp.FIRST_BATCH, Math.min(searchPlan.limit, 12)));
@@ -2796,7 +2783,8 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       documents.create(p.folder, request, f.template, item.text);
     }
     let exportedZip = null, exportedReproZip = null;
-    if (['pdf', 'files', 'export-zip', 'export-repro-zip', 'sync', 'retry-pdf'].includes(action)) {
+    const artifacts = {};
+    if (['pdf', 'files', 'export-docx', 'export-bibtex', 'export-overleaf', 'export-zip', 'export-repro-zip', 'sync', 'retry-pdf'].includes(action)) {
       const current = documents.get(request)?.paper;
       if (current?.anonymous && current.bundle && current.bundle.anonymousVersion !== 2)
         throw new Error('这份旧版匿名稿需要重新核对身份。请在论文模板旁填好要隐去的姓名和机构，再点「切换模板重编」。');
@@ -2914,6 +2902,32 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       } : {};
       const state = await documents.rebuildPaper(p.folder, request, options);
       if (action === 'reformat' && vaultOf(p.folder)) await syncDelivery(state, true);
+    } else if (action === 'export-bibtex' && f.template === 'survey') {
+      const s = documents.get(request);
+      if (s?.folder !== p.folder || s.template !== 'survey' || !/^[\w-]{1,80}$/.test(request)) throw Error('调研文稿不属于当前项目');
+      const snapshot = path.join(dataDir, 'documents', request + '-调研快照.json');
+      if (s.field?.snapshotFile !== snapshot || !fs.existsSync(snapshot)) throw Error('请先完成文献检索，生成调研快照');
+      const { papers } = JSON.parse(fs.readFileSync(snapshot, 'utf8'));
+      const { cleanRecord, writeExport } = require('./research-design-export');
+      const rows = cleanRecord(academic.scrubber({ forExport: true })(papers), { extraSensitive: [s.folder] });
+      const bib = require('./bibtex').serializeBibtex(rows);
+      const name = 'zotero.bib';
+      const dir = writeExport(designExports, request, new Map([[name, bib]]));
+      artifacts.exportedBibtex = name;
+      await openArtifact(dir);
+    } else if (['export-docx', 'export-overleaf', 'export-bibtex'].includes(action)) {
+      const s = documents.get(request);
+      if (s?.folder !== p.folder || !s.paper || s.status !== 'done' || documents.running(request))
+        throw Error('请等当前项目的论文完成复核后再导出');
+      paperWork.refreshDisclosure(documents, s);
+      const [key, run] = {
+        'export-docx': ['exportedDocx', require('./paper-docx').exportDocx],
+        'export-overleaf': ['exportedOverleaf', require('./paper-overleaf').exportOverleaf],
+        'export-bibtex': ['exportedBibtex', require('./paper-export').exportBibtex],
+      }[action];
+      const output = await run(paperRoot, s);
+      artifacts[key] = output.name;
+      await openArtifact(action === 'export-bibtex' ? path.dirname(output.file) : output.file);
     } else if (action === 'export-zip') {
       const s = documents.get(request);
       paperWork.refreshDisclosure(documents, s);
@@ -2972,7 +2986,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       };
       currentDoc.disclosureOptions = { venues: disclosure.catalog.venues.map(v => [v.id, v.name]), categories: disclosure.labels };
     }
-    return { ...currentDoc, vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}),
+    return { ...currentDoc, ...artifacts, vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}),
       ...(exportedReproZip ? { exportedReproZip } : {}) };
   }
   // 并行过程卡的「先放下」：one web search of a survey ends, the others go on (the computer's card and the phone's)
@@ -2986,8 +3000,16 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   handle('floors:import-material', guard(async (input = {}) => {
     const folder = input.project === undefined ? project().folder : folderForProject?.(input.project);
     if (!folder) throw Error('找不到接收这份资料的项目');
-    const chosenPath = await pickMaterial?.(folder);
+    const chosenPath = await pickMaterial?.(folder, input.bibtex === true);
     if (!chosenPath) return { canceled: true };
+    let count;
+    if (input.bibtex === true) {
+      const stat = fs.lstatSync(chosenPath);
+      if (!/\.bib$/i.test(chosenPath) || !stat.isFile() || stat.size > require('./bibtex').MAX_BYTES)
+        throw Error('请选择不超过 2 MiB 的 .bib 文件');
+      count = require('./survey-sources').parseSeedBibtex(fs.readFileSync(chosenPath, 'utf8')).length;
+      if (!count) throw Error('未找到带标题的 BibTeX 文献');
+    }
     const saved = require('./floor-materials').importMaterial(folder, chosenPath);
     send('floors:changed', { folder });
     // a PDF nobody can read is said at once, not found out when the floor has nothing to go on
@@ -2997,7 +3019,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const why = await pdfText(fs.readFileSync(path.join(folder, ...saved.relPath.split('/')))).then(text => (text ? '' : 'scan'), error => error.unread || 'broken');
       if (why) note = '「' + saved.name + '」' + UNREAD[why] + (why === 'tool' ? '' : '。换一份能选中文字的，或把要点写在说明里');
     }
-    return { canceled: false, ...saved, ...(note ? { note } : {}) };
+    return { canceled: false, ...saved, ...(count ? { count } : {}), ...(note ? { note } : {}) };
   }));
   const req = request => { id(request); return request; };
   function pivotRequest(folder, request) {

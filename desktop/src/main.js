@@ -1521,7 +1521,7 @@ function registerActions() {
     memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), work:workload, shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     folderForProject:id=>phoneActions.folderFor(id),
-    pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
+    pickMaterial:async (folder,bibtex)=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:bibtex?[{name:'Zotero BibTeX',extensions:['bib']}]:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
     stageRefs:(request,dir)=>attachments?attachments.stageInto(request,dir):'',
     attachRefs:(source,request)=>attachments?.attachFrom(source,request),
     officesFor: (folder, items, detailed) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true, true,

@@ -5,7 +5,7 @@
 //   · 调研与文献：/survey（含 new/frame/cite/depth/gemini）、/research
 //   · 立项与实验：/topic、/exp（含 seed/retry/ablation/mock-review/power/record/direction/joint/pivot/end）、/rerun、/machine
 //   · 写作与审稿：/paper（含 revise/format/blind/review/checklist/disclosure/evidence）、/rebuttal
-//   · 导出与同步：/export（含 brief/pdf/zip/repro/prisma/prereg/obsidian）、/report
+//   · 导出与同步：/export（含 brief/pdf/docx/bibtex/overleaf/zip/repro/prisma/prereg/obsidian）、/report
 //   · 模型与编排：/model、/effort、/swarm、/plan、/review、/stop、/resume、/snooze、/pr
 //     /swarm [N] [哪一步] 要做的事：N 个子代理同时干（默认 3，最多 6）；哪一步：多模块 / 分章 / 多方案 / 多种子；/swarm off 改回一件一件做
 //     /model /effort 可以细到某一步：「/model 模块2 opus」「/effort 第3章 检查 high」「/model 改配置 sol」（partWord）
@@ -88,8 +88,8 @@
 
     // ---- 导出与同步 (export) ----
     { name: 'export', kind: 'action', group: 'export', floors: ['writing', 'research', 'survey'], title: '导出与同步', hint: '/export repro',
-      keywords: '导出 同步 简报 pdf latex zip 可复现 匿名 prisma prereg 预注册 obsidian brief repro',
-      note: '按格式导出科研制品：brief 简报 · pdf · zip 投稿包 · repro 可复现包 · prisma · prereg 预注册 · obsidian' },
+      keywords: '导出 同步 简报 pdf word docx bib bibtex zotero overleaf latex zip 可复现 匿名 prisma prereg 预注册 obsidian brief repro',
+      note: '按格式导出科研制品：brief 简报 · pdf · docx · bibtex · overleaf · zip 投稿包 · repro 可复现包 · prisma · prereg 预注册 · obsidian' },
     { name: 'report', short: true, kind: 'action', group: 'export', go: true, title: '导出进展页', hint: '/report',
       keywords: '进展页 简报 html 汇报 brief',
       note: '主进程直接导出 HTML 研究进展页（电脑与手机端均可真实执行）' },

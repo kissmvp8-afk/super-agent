@@ -2888,7 +2888,21 @@
         shell.append(setup);
       }
 
-      if (d.exportedZip) showToast('已打包 Overleaf 压缩包：' + d.exportedZip);
+      if (d.template === 'survey') {
+        const actions = el('div', 'doc-actions');
+        actions.append(button('导入 Zotero 书目 (.bib)', 'secondary', async () => {
+          try {
+            const result = await api.importFloorMaterial({ bibtex: true });
+            if (!result.canceled) showToast('已保存到资料室，识别 ' + result.count + ' 条文献。下次检索时读取。');
+          } catch (error) { showToast(plainError(error)); }
+        }));
+        if (d.field?.snapshotFile) actions.append(docAct('导出检索书目 (.bib)', 'secondary', 'export-bibtex'));
+        shell.append(actions);
+      }
+      if (d.exportedDocx) showToast('已导出 Word 文稿 ' + d.exportedDocx);
+      if (d.exportedOverleaf) showToast('已生成 Overleaf 兼容包 ' + d.exportedOverleaf);
+      if (d.exportedBibtex) showToast('已导出 Zotero 书目 ' + d.exportedBibtex);
+      if (d.exportedZip) showToast('已打包投稿文件 ' + d.exportedZip);
       if (d.exportedReproZip) showToast('已导出可复现归档包 ' + d.exportedReproZip);
       if (d.paper) {
         if (d.reportingOptions) shell.append(window.PaperReporting.reporting(d,docAct));
@@ -3012,7 +3026,10 @@
           if (bundle.pdf) bActs.append(docAct(revising ? '预览上一版 PDF' : '预览 PDF', 'primary', 'pdf'));
           bActs.append(docAct(revising ? '打开上一版论文文件' : '打开论文文件', 'secondary', 'files'));
           if (!revising) {
-            bActs.append(docAct('导出 Overleaf 压缩包', 'secondary', 'export-zip'));
+            bActs.append(docAct('导出 Word (.docx)', 'secondary', 'export-docx'));
+            if (bundle.files?.includes('main.tex')) bActs.append(docAct('导出 Overleaf 兼容包', 'secondary', 'export-overleaf'));
+            if (bundle.files?.includes('main.bbl')) bActs.append(docAct('导出引用书目 (.bib)', 'secondary', 'export-bibtex'));
+            bActs.append(docAct('导出投稿 ZIP', 'secondary', 'export-zip'));
             bActs.append(docAct(d.paper.anonymous ? '导出匿名可复现包' : '导出可复现归档包', 'secondary', 'export-repro-zip'));
             if (bundle.reason) bActs.append(docAct('重新生成 PDF', 'link', 'retry-pdf'));
           }
