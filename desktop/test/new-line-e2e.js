@@ -103,6 +103,13 @@ async function desktop(work) {
     const back = await room();
     assert.equal(back.count, 1); assert.equal(back.next, 'c-away00000001');
     assert.ok(back.from >= 0 && back.from < back.height * .3 && back.gap > 200, 'they come back to the line, not to the end: ' + JSON.stringify(back));
+    // moved there by something else than the wheel (Tab to a button, a jump): a redraw does not pull it back
+    await page.locator('.hub-stream [data-id="c-away00000002"]').evaluate(n => n.scrollIntoView()); await page.waitForTimeout(200);
+    const moved = await page.locator('#chat-scroll').evaluate(n => n.scrollTop);
+    await app.evaluate(({ BrowserWindow }, folder) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('coordinator:changed', { folder }); }, A);
+    await page.locator('#composer, #input').first().evaluate(() => window.dispatchEvent(new Event('resize'))); await page.waitForTimeout(700);
+    assert.ok(Math.abs(await page.locator('#chat-scroll').evaluate(n => n.scrollTop) - moved) < 3, 'it stays where it was taken');
+    await page.locator('#chat-scroll').evaluate(n => { n.scrollTop -= 300; }); await page.waitForTimeout(200);
     await page.locator('#scroll-bottom').click(); await page.waitForTimeout(900);
     assert.ok((await room()).gap < 3, '回到底部 goes past the line');
     assert.deepEqual(errors, []);

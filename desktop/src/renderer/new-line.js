@@ -54,7 +54,7 @@
 
   function make({ scroller, showing, end = null, storage = window.localStorage }) {
     const book = marks(shelf(storage));
-    let scope = null, latest = 0, hold = false, drawn = '', next = '';
+    let scope = null, latest = 0, hold = false, placed = null, drawn = '', next = '';
     const bottom = () => (end ? end() : scroller.scrollHeight - scroller.clientHeight);
     const focused = () => !document.hidden && document.hasFocus() && showing();
     const atEnd = () => bottom() - scroller.scrollTop < NEAR;
@@ -87,8 +87,9 @@
     }
     // the line near the top, with a little of what was read before it still showing
     function rest() {
-      const n = hold && mark();
-      return n ? Math.max(0, Math.min(bottom(), topOf(n) - Math.min(72, scroller.clientHeight * .12))) : bottom();
+      const n = hold && mark(), top = n ? Math.max(0, Math.min(bottom(), topOf(n) - Math.min(72, scroller.clientHeight * .12))) : bottom();
+      placed = { top, there: false, tall: scroller.scrollHeight, high: scroller.clientHeight };
+      return top;
     }
     // the page is still settling (it was hidden, a picture or a font came in, the window changed its size): it stays at the line
     const sizes = new ResizeObserver(() => { if (pinned() && scroller.clientHeight) { scroller.scrollTop = rest(); look(); } });
@@ -102,7 +103,15 @@
     document.addEventListener('keydown', e => {
       if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '].includes(e.key) && !e.target.closest?.('input, textarea, [contenteditable]')) release();
     });
-    scroller.addEventListener('scroll', look, { passive: true });
+    // moved from the line by anything else (the scroll bar, Tab to a button further down, a jump): they are elsewhere now. A page that only
+    // changed its size did not move by itself.
+    scroller.addEventListener('scroll', () => {
+      if (placed && pinned()) {
+        if (Math.abs(scroller.scrollTop - placed.top) < 3) placed.there = true;
+        else if (placed.there && placed.tall === scroller.scrollHeight && placed.high === scroller.clientHeight) release();
+      }
+      look();
+    }, { passive: true });
     window.addEventListener('focus', look);
     document.addEventListener('visibilitychange', look);
     return { open, plan, node, pinned, rest, look: () => { settle(); look(); }, release };
