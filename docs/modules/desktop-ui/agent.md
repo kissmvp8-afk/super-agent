@@ -33,6 +33,14 @@
 | 颜色、字号、页面切换和重复播放的动效 | [tokens.css](../../../desktop/src/renderer/tokens.css)、[style.css](../../../desktop/src/renderer/style.css)、[water.css](../../../desktop/src/renderer/water.css)、[motion.css](../../../desktop/src/renderer/motion.css) | 两端共用 [redraw.js](../../../desktop/src/renderer/redraw.js) 的 `Settle.observe`，让重新渲染的元素保留动效状态。桌面跳过的流式面板在 [settle.js](../../../desktop/src/renderer/settle.js)。改办公室或小区时也查 [building.css](../../../desktop/src/renderer/building.css)、[neighborhood.css](../../../desktop/src/renderer/neighborhood.css) 和减少动态效果的分支。 |
 | 小窗选哪家 AI、试玩是否完成了点按步骤 | [browser-agent.js](../../../desktop/src/browser-agent.js) 的 `runTask` 接工具栏发出的任务。 | 预览里的试玩步骤走 [browser-trials.js](../../../desktop/src/browser-trials.js) 的 `inWindow`，步骤文字由 [trial-steps.js](../../../desktop/src/renderer/trial-steps.js) 生成。 |
 
+**同屏信息的显示位置**
+
+- [app.js](../../../desktop/src/renderer/app.js) 的 `renderSides` 只在窄屏浮层显示左栏内的关闭按钮。`placeDesignEntry` 在主区关闭且已有设计稿时显示聊天栏入口。主区打开时从版本墙进入。
+- [蜂群协作](../../../desktop/src/renderer/collaboration.js) 的 `detail` 将实时动态已有的记录标为 `co-stream-covered`。[图表切换](../../../desktop/src/renderer/swarm-figures.js) 时同步显示记录和顶栏计数。科研记录、评价和交接摘要始终保留。切换和刷新见 [collaboration-e2e.js](../../../desktop/test/collaboration-e2e.js)。
+- [聊天输入区](../../../desktop/src/renderer/chat-paper.css) 有楼层快捷签时隐藏 @ 工具钮。`renderMessages` 默认折叠需求清单，`showRequest` 从白板跳转时展开。[步骤卡](../../../desktop/src/renderer/answer-blocks.js) 的桌面端 `planCard` 和实时卡共用 `runFold`。同一需求的最新汇报默认展开。见 [live-steps-ui.test.js](../../../desktop/test/live-steps-ui.test.js)、[floor-steps-e2e.js](../../../desktop/test/floor-steps-e2e.js) 和 [floors-e2e.js](../../../desktop/test/floors-e2e.js)。
+- `isleNews` 按首页牌桌上的卡片 ID 去重。宽屏左栏打开时弹层默认折叠项目列表。[灵动岛](../../../desktop/src/renderer/isle.js) 仅在有多条暂停或停下任务时展开对应列表。见 [isle-go-on-e2e.js](../../../desktop/test/isle-go-on-e2e.js)。
+- 控制室打开时加载 AI 班底，目录点击只滚动，保留 `providerEdits`。额度窗口、刷新和用量明细由 [helpers-drawer.js](../../../desktop/src/renderer/helpers-drawer.js) 的 `renderProviderCosts` 画在花销区。见 [e2e.js](../../../desktop/test/e2e.js)。
+
 **定位例子**　两端研究曲线都不对，先查共用的 [research-charts.js](../../../desktop/src/renderer/research-charts.js)。只有桌面不对，则从 `openResearch` 跟到 `api.researchView` 检查收到的数据。手机也加载部分 renderer 脚本，替换共享文件或增加依赖时，同步核对 [phone.js](../../../desktop/src/phone.js) 的静态文件清单 `PAGE_FILES`。
 
 **定向验证**　从仓库根目录进入 `desktop`，使用 Node 24 和已安装的桌面依赖。Linux 真窗口测试通过 Xvfb 启动。

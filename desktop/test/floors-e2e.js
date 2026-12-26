@@ -310,6 +310,7 @@ async function main() {
     assert.match(await page.locator('#input').inputValue(), /^@\d+F研究层 $/);
     await page.locator('#input').fill(await page.locator('#input').inputValue() + '让 tita 在 1 米/秒下刹车距离小于 0.5 米');
     await page.locator('#send').click();
+    await page.locator('#request-list > summary').click();
     await page.locator('.message .text', { hasText: '1 米/秒下刹车距离' }).waitFor();
     await page.locator('.message button').first().click();
     await page.locator('.rs-ask .tag', { hasText: '实验路线图' }).waitFor({ timeout: 30000 });
@@ -552,6 +553,7 @@ async function main() {
       const goal = '做一个为数据库表保存条目的接口';
       await page.locator('#input').fill(goal);
       await page.locator('#send').click();
+      await page.locator('#request-list > summary').click();
       await page.locator('.message').filter({hasText:goal}).waitFor();
       while (await app.evaluate(() => globalThis.lateLists)) await page.waitForTimeout(200);
       await page.waitForTimeout(500);
@@ -613,6 +615,7 @@ async function main() {
     assert.deepEqual(intakeFloors.map(f=>f.template),['survey','research','writing']);
     await pickFloor('research');
     const nextGoal='接着做下一次距离评估';await page.locator('#input').fill(await page.locator('#input').inputValue()+nextGoal);await page.locator('#send').click();
+    await page.locator('#request-list > summary').click();
     await page.locator('.message .text',{hasText:nextGoal}).waitFor();
     const req=await page.evaluate(async goal=>(await window.superAgent.listRequests()).find(r=>r.text===goal),nextGoal);
     const live=await waitState(id=>window.superAgent.researchView(id),req.id,v=>v.ask?.kind==='roadmap');

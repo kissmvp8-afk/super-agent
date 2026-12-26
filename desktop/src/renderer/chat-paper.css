@@ -90,6 +90,7 @@
 @keyframes stop-in { from { opacity: 0; scale: .6; } to { opacity: 1; scale: 1; } }
 
 /* 交给谁 (the @ chips): a quiet tray along the top of the letter */
+#composer #mention-chips:not([hidden]) ~ .composer-row .composer-tools [data-insert="@"] { display: none; }
 #chat #composer .mention-chips { padding: 0 0 4px; }
 
 /* 总管在想: the line by the box reads in the serif, in a gold shimmer */

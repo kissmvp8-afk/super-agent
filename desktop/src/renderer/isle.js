@@ -321,7 +321,7 @@
     const sig = rows.length && rows.every(r => r.id) ? JSON.stringify(rows) : '';
     if (sig && box._sig === sig && box.children.length) return;   // asked again, nothing new: the rows stay
     box._sig = sig;
-    box.replaceChildren(...(rows.length ? [el('div', 'isle-sec', title)] : []), ...rows.map(r => {
+    box.replaceChildren(...(title && rows.length ? [el('div', 'isle-sec', title)] : []), ...rows.map(r => {
       const b = el('button', 'isle-row k-' + (r.stopping ? 'stopping' : r.kind || 'work') + (r.here ? ' here' : ''));
       b.type = 'button';
       const dot = el('span', 'isle-row-dot');
@@ -343,11 +343,11 @@
     }));
   }
   // what was told to stop and has not ended yet: the one thing about running work that no figure shows
-  const working = (box, rows) => section(box, '正在停下', rows);
+  const working = (box, rows) => section(box, '正在停下', rows.length > 1 ? rows : []);
   // what was told to stop and waits for 「继续」
-  const paused = (box, rows) => section(box, '停着的', rows);
+  const paused = (box, rows) => section(box, '停着的', rows.length > 1 ? rows : []);
   // every project with where it stands, the one open now first
-  const projects = (box, rows) => section(box, '全部项目', rows);
+  const projects = (box, rows) => section(box, '', rows);
 
   const api = { sync, show, say, flash, learned, held, heldCard, goButton, plain, askCard, wrongOf, openAsk, closeAsk, section, working, paused, projects, morph, FLASH_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

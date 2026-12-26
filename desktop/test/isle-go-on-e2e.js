@@ -82,15 +82,26 @@ async function run(browser, scheme) {
   await page.waitForFunction(() => !document.getElementById('isle').classList.contains('flaring'), null, { timeout: 15000 });
   await page.locator('.isle-held-name').click();
   await page.locator('#isle-paused .isle-row-line').nth(1).waitFor();
+  assert.equal(await page.locator('#isle-projects').isVisible(), false);
+  await page.locator('#isle-project-list summary').click();
+  await page.locator('#isle-projects').waitFor();
   await shot(page, '3-list', TOP);
   await page.locator('#isle-paused .isle-go').first().click();
   await page.waitForFunction(() => w.held.length === 1);
-  await page.locator('#isle-paused .isle-row-line').nth(1).waitFor({ state: 'detached' });
+  await page.locator('#isle-paused .isle-row-line').waitFor({ state: 'detached' });
+  assert.ok(await go.isVisible());
   assert.deepEqual(await calls(), [['r1', '/demo/a']]);
   await page.keyboard.press('Escape');
 
   // something broke: its button is in the sentence, in 待你处理, and a failed try opens the card with the reason
   await page.waitForFunction(() => !document.getElementById('isle').classList.contains('flaring'), null, { timeout: 15000 });
+  // A card already dealt on the home page needs no island prompt. Off the deck it still gets one.
+  await tell({ held: [], items: [halfway.item], cards: [halfway.card] });
+  await page.locator('.hs-deck [data-card="k2"]').waitFor();
+  assert.equal(await page.locator('#isle.flaring, #isle.has-ask').count(), 0);
+  await tell({ items: [], cards: [] });
+  await page.locator('.hs-deck [data-card="k2"]').waitFor({ state: 'detached' });
+  await page.locator('.hs-deck').evaluate(deck => { deck.hidden = true; });
   await tell({ held: [], items: [broke.item], cards: [broke.card], broken: true });
   await page.locator('.isle-undo', { hasText: '再试一次' }).waitFor();
   await shot(page, '4-broke', TOP);

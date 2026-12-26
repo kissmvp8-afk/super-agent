@@ -78,6 +78,9 @@ async function main() {
         ({ provider, name, queued: t + a * 1000, start: t + a * 1000, end: b ? t + b * 1000 : null, status,
           actions: [{ name: 'read', at: t + (a + 4) * 1000, count: 1 }] }));
     data.review = { ...swarm.view, status: 'running' };
+    data.checks = [{ name: '原始记录', detail: '保留研究记录' }];
+    paper.handoff = '保留交接摘要';
+    paper.tickets = [{ from: 'lab', to: 'paper', status: 'done', text: '核对高峰时段' }];
     paper.rooms.push({ id: 'p', done: true, text: '城市公交换乘效率与线路优化', collaboration: data });
     // the cards themselves come from the same place as in the app
     const cards = homeCards([{ id: 'city:p:left', kind: 'accepting', request: 'p', module: 1, floorName: '写作层', project: 'city' }],
@@ -102,6 +105,11 @@ async function main() {
     assert.equal(await page.locator('.sw-tabs').getByRole('button', { name: '实时动态' }).getAttribute('aria-pressed'), 'true');
     assert.ok(await page.locator('.cs-rail-svg').count() === 1);
     assert.ok(await page.locator('.cs-now').count() === 1);
+    assert.equal(await page.locator('.cs-now-pill.is-live:visible, .co-working-pill:visible').count(), 1);
+    assert.equal(await page.locator('.co-working-pill').isVisible(), false);
+    const facts = page.locator('.co-detail .co-fact:visible');
+    assert.doesNotMatch((await facts.allInnerTexts()).join(' '), /责任编辑|核对高峰时段/);
+    assert.match((await facts.allInnerTexts()).join(' '), /保留研究记录.*保留交接摘要/s);
     assert.ok(await page.locator('.cs-ev').count() >= 5, 'stream populates events');
     assert.ok(await page.locator('.cs-pcard').count() >= 1, 'pending review card rendered above 现在');
     await page.locator('.cs-pcard-toggle').first().click();
@@ -110,6 +118,8 @@ async function main() {
     assert.equal(await page.locator('.cs-ev.has-detail .cs-ev-btn').first().getAttribute('aria-expanded'), 'true');
     await capture('stream');
     await tab('任务关系');
+    assert.equal(await page.locator('.co-working-pill').isVisible(), true);
+    assert.match((await facts.allInnerTexts()).join(' '), /责任编辑.*核对高峰时段/s);
     assert.equal(await page.locator('.sw-node[role=button]').count(), 5);
     await page.locator('.sw-node[role=button]').nth(2).click();
     assert.match(await page.locator('.sw-info').innerText(), /可复现性/);

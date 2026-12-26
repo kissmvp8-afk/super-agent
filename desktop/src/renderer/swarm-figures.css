@@ -102,6 +102,8 @@
 
 /* ---- detail ---- */
 .co-detail { background: var(--sw-card); border-radius: var(--sw-r-l) 0 0 0; box-shadow: var(--sw-shadow); padding: 22px max(clamp(16px, 2.6vw, 36px), (100% - 840px) / 2) 48px; }
+div.co-stream-covered { display: contents; }
+.co-detail.co-stream-active :is(.co-working-pill, .co-stream-covered) { display: none; }
 .co-detail > .co-line:first-child .co-meta { font-size: var(--fs-xs); letter-spacing: .02em; }
 .co-detail h2 { font: 700 var(--sw-fs-h)/1.3 var(--sw-font); letter-spacing: -.015em; color: var(--sw-label); margin: 6px 0 8px; }
 .co-view .co-open { flex: none; font-size: var(--fs-s); font-weight: 600; border-radius: var(--r-pill); padding: 6px 14px; background: var(--sw-blue); color: #fff; }
