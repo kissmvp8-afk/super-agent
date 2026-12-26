@@ -92,7 +92,6 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
           kind: 'paper-proof',
           words: '论文「' + sec.title + '」有几句需要你核对放行',
           chapter: sec.title,
-          ...(Number.isInteger(d?.paper?.index) ? { chapterIndex: d.paper.index } : {}),
           identity: sec.proof.identity,
           issues: (sec.proof.results || []).filter(r => r.decision !== 'ALLOW').slice(0, 4)
             .map(r => (r.reason ? r.reason + '：' : '') + spelled(r.text, d.paper?.evidence).slice(0, 140)),
@@ -179,10 +178,9 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       if (runs.length) r.run = runs.at(-1);
     });
     if (board) {
-      const floorNames = Object.fromEntries(floors.map(x => [x.id, x.level + ' 楼 · ' + x.name]));
       rooms.forEach((room, i) => {
         const enrichedRaw = { ...raw[i], ...(room.run ? { run: room.run } : {}), ...(room.needs ? { needs: room.needs } : {}) };
-        room.collaboration = board(f, enrichedRaw, byId.get(room.id), track, now, { maxParallel, machineOf, throttled, adjustments, troubleOf, floorNames });
+        room.collaboration = board(f, enrichedRaw, byId.get(room.id), track, now, { maxParallel, machineOf, throttled, adjustments, troubleOf });
       });
     }
     let floorSwarm = steps?.swarmView ? { ...steps.swarmView, request: steps.request } : null;

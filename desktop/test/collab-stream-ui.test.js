@@ -198,9 +198,19 @@ function createDom({ reducedMotion = false } = {}) {
   };
 }
 
-function makeRichItem(overrides = {}) {
+const { homeCards } = require('../src/pending-cards');
+const plainOf = x => JSON.parse(JSON.stringify(x));
+// The real shape: what pending-cards.js makes for the home page and the island
+const acceptCard = homeCards([{ id: 'c1:req-1:0', kind: 'accepting', request: 'req-1', module: 0, floorName: '开发层', project: 'city' }],
+  [{ items: [{ id: 'req-1', text: '实现支付重试队列', view: null, modules: [{ index: 0, name: '队列引擎', state: 'accepting', criteria: 3, passed: 3 }],
+    decisions: [{ number: 1, module: 0, status: 'waiting', question: '队列引擎：断网重试对吗？', options: [{ label: '对', consequence: '验收这一条。' }, { label: '不对', consequence: '退回去改。' }], recommended: 0, why: '自动检查都通过了' }] }] }], { direct: true })[0];
+const roadCard = { id: 'city:r:road', kind: 'roadmap', request: 'req-1', module: null, where: '研究层', question: '按这份路线开始吗？', why: '', detail: '', recommended: 0,
+  options: [{ label: '按这份路线开始', consequence: '从基线做起。', act: { do: 'road' } }, { label: '先看路线图', consequence: '打开软件。', act: { do: 'open' } }] };
+
+function makeRichItem(overrides = {}, cards = [acceptCard]) {
   const now = new Date(2026, 11, 25, 14, 30).getTime();
   return {
+    cards,
     f: { id: 'dev', name: '开发层', level: 2, template: 'build', tickets: [] },
     room: { id: 'req-1', text: '实现支付重试队列' },
     state: 'wait',
@@ -216,35 +226,6 @@ function makeRichItem(overrides = {}) {
         { id: 'main', label: '主线', kind: 'main', status: 'wait', colorSlot: 0 },
         { id: 'module:0', label: '队列引擎', kind: 'module', provider: 'claude', model: 'sonnet', status: 'working', colorSlot: 1 },
         { id: 'search:codex', label: '指数退避最佳实践', kind: 'search', provider: 'codex', status: 'working', colorSlot: 2, canDrop: true, dropKey: 'ai:指数退避最佳实践' },
-      ],
-      pending: [
-        {
-          id: 'accept:req-1:0',
-          kind: 'accepting',
-          scope: 'room',
-          lane: 'module:0',
-          at: now - 3000,
-          actor: { provider: 'claude', model: 'sonnet' },
-          title: '验收模块：队列引擎',
-          summary: '已通过 3/3 自动检查，等待你确认改动',
-          checking: { done: 2, total: 3, label: '核查中 2/3' },
-          basis: {
-            text: '新增死信队列与退避计时器，核心单测全部通过。',
-            files: [
-              { path: 'src/queue/retry.js', added: 84, removed: 12 },
-              { path: 'test/retry.test.js', added: 42, removed: 0 },
-            ],
-            metrics: [{ label: '测试通过', value: '12 / 12', tone: 'ok' }],
-            issues: [],
-          },
-          actions: {
-            mode: 'approve-sendback',
-            undoable: true,
-            primary: { label: '通过', action: 'work-decide-all', payload: { request: 'req-1', module: 0 } },
-            sendBack: { label: '退回并留言', placeholder: '写一句修改要求', required: true, action: 'work-decide', payload: { request: 'req-1', module: 0, criterion: null, passed: false } },
-            openFallback: true,
-          },
-        },
       ],
       stream: [
         {
@@ -292,7 +273,7 @@ test('computeRailLayout calculates valid multi-lane tracks, branches, active nod
       { id: 'module:1', status: 'done', colorSlot: 2 },
     ],
     pending: [
-      { id: 'p1', lane: 'module:0', checking: { done: 1, total: 2 } },
+      { id: 'p1', lane: 'module:0' },
     ],
     events: [
       { id: 'e1', lane: 'module:0', state: 'working' },
@@ -313,7 +294,6 @@ test('computeRailLayout calculates valid multi-lane tracks, branches, active nod
   assert.equal(layout.pendingCurves[0].lane, 'module:0');
   assert.equal(layout.pendingCurves[0].xStart, layout.tracks[1].x);
   assert.equal(layout.pendingCurves[0].yEnd, 42);
-  assert.equal(layout.pendingCurves[0].checking, true);
   assert.match(layout.pendingCurves[0].d, /^M [\d.]+ 110 L/);
   assert.equal(layout.branches.length, 2);
   assert.equal(layout.branches.find(b => b.id === 'module:0').live, true);
@@ -366,18 +346,16 @@ test('deriveStreamData gracefully derives lanes, pending, stream, and workingCou
   assert.ok(d.workingCount >= 1);
   assert.ok(d.lanes.some(l => l.id === 'main'));
   assert.ok(d.lanes.some(l => l.kind === 'review'));
-  assert.ok(d.pending.length >= 2, 'derives both room.need and running review checking card');
-  assert.ok(d.pending.some(p => p.checking && p.checking.done === 1 && p.checking.total === 2));
+  assert.deepEqual(d.pending, [], 'nothing is guessed: only the shared cards wait for the person');
   assert.ok(d.stream.length >= 4, 'fuses history, review branches, steps, and active calls');
 
-  // Explicit empty pending stays empty when no running review is overlaid
   const quiet = CollabStream.deriveStreamData({
     f: { id: 'dev', name: '开发层' },
     room: { id: 'r2', done: true },
     state: 'done',
     steps: [],
     calls: [],
-    data: { workingCount: 0, lanes: [{ id: 'main', label: '开发层', kind: 'main', status: 'done', colorSlot: 0 }], pending: [], stream: [] },
+    data: { workingCount: 0, lanes: [{ id: 'main', label: '开发层', kind: 'main', status: 'done', colorSlot: 0 }], stream: [] },
   });
   assert.equal(quiet.pending.length, 0);
   assert.equal(quiet.stream.length, 0);
@@ -391,8 +369,7 @@ test('keyed in-place sync() preserves expanded review card, textarea draft, and 
 
   const view = env.window.CollabStream.mount(host, {
     who: a => a.provider || '',
-    open: () => {},
-    onAction: async () => {},
+    onPick: async () => 'done',
     notify: () => {},
   });
 
@@ -413,20 +390,17 @@ test('keyed in-place sync() preserves expanded review card, textarea draft, and 
   assert.equal(cardBefore.classList.contains('is-open'), true);
   assert.equal(toggleBtn.textContent, '关闭');
 
-  const sendBackBtn = cardBefore.querySelectorAll('.cs-actions button').find(b => b.textContent.includes('退回'));
-  sendBackBtn.click();
+  assert.equal(cardBefore.querySelector('.cs-pcard-title b').textContent, acceptCard.question);
+  assert.equal(cardBefore.dataset.lane, 'module:0', 'the card hangs on its own module');
+  cardBefore.querySelectorAll('.cs-choice')[1].click();
   const ta = cardBefore.querySelector('.cs-sendback-input');
-  assert.equal(cardBefore.querySelector('.cs-sendback').hidden, false);
+  assert.equal(cardBefore.classList.contains('is-asking'), true);
   ta.focus();
   ta.value = '请补充边界条件测试';
   ta.dispatchEvent({ type: 'input', bubbles: true });
 
-  // Live refresh arrives: checking advances 2/3 -> 3/3 and a brand new event ev-3 arrives at top
+  // Live refresh arrives: other words on the card, and a brand new event ev-3 at the top
   const item2 = makeRichItem({
-    pending: [{
-      ...item1.data.pending[0],
-      checking: { done: 3, total: 3, label: '核查中 3/3' },
-    }],
     stream: [
       {
         id: 'ev-3',
@@ -441,16 +415,16 @@ test('keyed in-place sync() preserves expanded review card, textarea draft, and 
       },
       ...item1.data.stream,
     ],
-  });
+  }, [{ ...acceptCard, where: '开发层 · 又查过一遍' }]);
   view.sync(item2);
   env.flushRaf();
 
   assert.equal(host.querySelector('.cs-pcard'), cardBefore, 'pending card DOM element is reused in place');
   assert.equal(cardBefore.classList.contains('is-open'), true, 'expanded review card stays open');
-  assert.equal(cardBefore.querySelector('.cs-sendback').hidden, false, 'send-back box stays open');
+  assert.equal(cardBefore.classList.contains('is-asking'), true, 'send-back box stays open');
   assert.equal(cardBefore.querySelector('.cs-sendback-input'), ta, 'textarea DOM node is untouched');
   assert.equal(ta.value, '请补充边界条件测试', 'user draft survives live refresh');
-  assert.match(cardBefore.querySelector('.cs-checking-label').textContent, /3\/3/, 'checking progress updates in place');
+  assert.match(cardBefore.querySelector('.cs-pcard-sum').textContent, /又查过一遍/, 'words update in place');
   assert.equal(host.querySelector('.cs-ev[data-event-id="ev-1"]'), existingEvRow, 'existing event row reused in place');
   assert.equal(existingEvRow.classList.contains('cs-ev-new'), false, 'existing event row does not replay entrance');
   assert.equal(host.querySelector('.cs-ev[data-event-id="ev-3"]').classList.contains('cs-ev-new'), true, 'new event row plays slide-in entrance');
@@ -459,122 +433,74 @@ test('keyed in-place sync() preserves expanded review card, textarea draft, and 
   view.stop();
 });
 
-test('inline approve / send-back undo toast cancellation, flush-on-stop, error rollback, non-undoable dispatch, and drop-lane', async () => {
+test('one click does it, a reason goes along, a refusal stays on the card, and 「先放下」 stops one lane', async () => {
   const env = createDom({ reducedMotion: true });
   const host = env.document.createElement('div');
   env.document.body.append(host);
-
-  const actions = [];
-  const notices = [];
-  let shouldFail = false;
+  const picks = [], dropped = [], notices = [];
+  let answer = async () => 'done';
   const view = env.window.CollabStream.mount(host, {
-    who: a => a.provider || '',
-    open: () => {},
-    undoMs: 5000,
-    onAction: async (action, payload, note) => {
-      if (shouldFail) throw new Error('网络暂不可用');
-      actions.push({ action, payload, note });
-    },
-    notify: msg => notices.push(msg),
+    onPick: (...args) => { picks.push(args); return answer(); },
+    onDrop: async (...args) => { dropped.push(args); },
+    notify: m => notices.push(m),
   });
-
-  const item = makeRichItem();
-  view.sync(item);
-  env.flushRaf();
-
-  // 1. Click '通过' -> optimistic hide + undo toast, then click '撤销' -> restored & zero IPC
-  const card = host.querySelector('.cs-pcard');
+  const tick = () => new Promise(r => setImmediate(r));
+  view.sync(makeRichItem());
+  const card = host.querySelector('.cs-pcard'), choices = () => card.querySelectorAll('.cs-choice');
   card.querySelector('.cs-pcard-toggle').click();
-  card.querySelector('.cs-btn-primary').click();
-  assert.equal(host.querySelectorAll('.cs-pcard').length, 0, 'card optimistically hidden during undo window');
-  assert.equal(host.querySelector('.cs-toast').hidden, false, 'undo toast shown');
-  assert.equal(actions.length, 0, 'IPC not dispatched during undo window');
+  assert.equal(choices().length, 2);
+  assert.match(choices()[0].textContent, /推荐/);
 
-  host.querySelector('.cs-toast-undo').click();
-  assert.equal(host.querySelectorAll('.cs-pcard').length, 1, 'card restored after undo');
-  assert.equal(host.querySelector('.cs-toast').hidden, true, 'toast hidden after undo');
-  assert.equal(actions.length, 0, 'undo cancelled commit completely');
+  // the recommended one: at once (the main process takes it only right after the click), once only, and busy meanwhile
+  let settle;
+  answer = () => new Promise(r => { settle = r; });
+  choices()[0].click();
+  assert.deepEqual(plainOf(picks), [[plainOf(acceptCard), 0, null]]);
+  assert.ok(choices().every(b => b.disabled) && card.classList.contains('is-busy'));
+  choices()[0].click();
+  assert.equal(picks.length, 1);
+  settle('done');
+  await tick();
+  assert.ok(choices().every(b => !b.disabled));
 
-  // 2. Send back with feedback -> undo restores draft comment AND re-opens composer
-  const restoredCard = host.querySelector('.cs-pcard');
-  const sbBtn = restoredCard.querySelectorAll('.cs-actions button').find(b => b.textContent.includes('退回'));
-  sbBtn.click();
-  const ta = restoredCard.querySelector('.cs-sendback-input');
-  // Required validation blocks empty send-back
-  restoredCard.querySelector('.cs-sendback .cs-btn-warn').click();
-  assert.equal(restoredCard.querySelector('.cs-sendback-err').hidden, false, 'required note shows validation error');
-  assert.equal(host.querySelector('.cs-toast').hidden, true);
+  // refused: the reason stays on the card
+  answer = async () => { throw new Error("Error invoking remote method 'card:act': Error: 这件事已经变了"); };
+  choices()[0].click();
+  await tick();
+  assert.equal(card.querySelector('.cs-sendback-err').textContent, '这件事已经变了');
 
-  ta.value = '缺少对照实验';
-  ta.dispatchEvent({ type: 'input', bubbles: true });
-  restoredCard.querySelector('.cs-sendback .cs-btn-warn').click();
-  assert.equal(host.querySelector('.cs-toast').hidden, false, 'send-back starts undo window');
-  assert.equal(actions.length, 0);
+  // sending back: a reason to tap, or their own words, never an empty one
+  answer = async () => 'done';
+  picks.length = 0;
+  choices()[1].click();
+  assert.equal(picks.length, 0, 'asks why first');
+  const send = card.querySelector('.cs-sendback .cs-btn-warn'), own = card.querySelector('.cs-sendback-input');
+  send.click();
+  assert.match(card.querySelector('.cs-sendback-err').textContent, /写一句/);
+  own.value = '断网时没有重试';
+  own.dispatchEvent({ type: 'input', bubbles: true });
+  own.dispatchEvent({ type: 'keydown', key: 'Enter', ctrlKey: true, bubbles: true });
+  await tick();
+  assert.deepEqual(picks.pop().slice(1), [1, '断网时没有重试']);
+  assert.equal(card.classList.contains('is-asking'), false);
+  choices()[1].click();
+  assert.equal(own.value, '', 'a sent draft does not come back');
+  card.querySelectorAll('.cs-reason')[0].click();
+  await tick();
+  assert.deepEqual(picks.pop().slice(1), [1, acceptCard.options[1].reasons[0]]);
 
-  host.querySelector('.cs-toast-undo').click();
-  const afterSbUndo = host.querySelector('.cs-pcard');
-  assert.equal(afterSbUndo.querySelector('.cs-sendback').hidden, false, 'send-back composer reopened on undo');
-  assert.equal(afterSbUndo.querySelector('.cs-sendback-input').value, '缺少对照实验', 'draft feedback restored on undo');
+  // the card is gone by the time it is refused: said in the capsule instead
+  answer = async () => { throw new Error('读不到项目'); };
+  choices()[0].click();
+  view.sync(makeRichItem({}, []));
+  await tick();
+  assert.deepEqual(notices, ['读不到项目']);
 
-  // 3. Inline drop-lane uses dropKey ('ai:指数退避最佳实践')
-  const dropBtn = host.querySelector('.cs-ev-drop');
-  assert.ok(dropBtn && !dropBtn.hidden, 'drop-lane button rendered on working droppable lane');
-  dropBtn.click();
-  await Promise.resolve();
-  assert.deepEqual(JSON.parse(JSON.stringify(actions.pop())), { action: 'drop-lane', payload: { request: 'req-1', lane: 'ai:指数退避最佳实践' }, note: '' });
-
-  // 4. Error rollback restores card and notifies user
-  shouldFail = true;
-  afterSbUndo.querySelector('.cs-btn-primary').click();
-  await view.flush();
-  assert.equal(host.querySelectorAll('.cs-pcard').length, 1, 'failed commit restores card');
-  assert.deepEqual(notices, ['网络暂不可用']);
-  shouldFail = false;
-
-  // 5. stop() flushes active pending commit so approvals are never silently dropped
-  host.querySelector('.cs-pcard .cs-btn-primary').click();
-  assert.equal(actions.length, 0);
-  await view.stop();
-  assert.equal(actions.length, 1, 'stop() flushed pending commit');
-  assert.equal(actions[0].action, 'work-decide-all');
-  assert.deepEqual(JSON.parse(JSON.stringify(actions[0].payload)), { request: 'req-1', module: 0 });
-});
-
-test('non-undoable card dispatches immediately without undo toast', async () => {
-  const env = createDom({ reducedMotion: true });
-  const host = env.document.createElement('div');
-  env.document.body.append(host);
-  const actions = [];
-  const view = env.window.CollabStream.mount(host, {
-    onAction: async (action, payload, note) => actions.push({ action, payload, note }),
-  });
-
-  const item = makeRichItem({
-    pending: [{
-      id: 'choice:1',
-      kind: 'choose',
-      scope: 'room',
-      lane: 'main',
-      title: '选择下一轮方向',
-      summary: '两套方案已准备好',
-      actions: {
-        mode: 'choices',
-        undoable: false,
-        choices: [
-          { label: '方案 A', detail: '更稳妥', recommended: true, action: 'research-choose', payload: { request: 'req-1', pick: 0 } },
-          { label: '停止研究', action: 'research-end', payload: { request: 'req-1' } },
-        ],
-        openFallback: false,
-      },
-    }],
-  });
-  view.sync(item);
-  host.querySelector('.cs-pcard-toggle').click();
-  host.querySelector('.cs-choice.is-rec').click();
-  assert.equal(host.querySelector('.cs-toast').hidden, true, 'non-undoable action does not fake undo toast');
-  await Promise.resolve();
-  assert.equal(actions.length, 1);
-  assert.deepEqual(JSON.parse(JSON.stringify(actions[0])), { action: 'research-choose', payload: { request: 'req-1', pick: 0 }, note: '' });
+  const drop = host.querySelector('.cs-ev-drop');
+  assert.equal(drop.hidden, false);
+  drop.click();
+  await tick();
+  assert.deepEqual(plainOf(dropped), [['req-1', 'ai:指数退避最佳实践']]);
   view.stop();
 });
 
@@ -619,14 +545,14 @@ test('Escape inside send-back input and expanded review card stops propagation w
 
   const card = host.querySelector('.cs-pcard');
   card.querySelector('.cs-pcard-toggle').click();
-  card.querySelectorAll('.cs-actions button').find(b => b.textContent.includes('退回')).click();
+  card.querySelectorAll('.cs-choice')[1].click();
   const ta = card.querySelector('.cs-sendback-input');
-  assert.equal(card.querySelector('.cs-sendback').hidden, false);
+  assert.equal(card.classList.contains('is-asking'), true);
 
   // First Escape closes send-back composer only
   const ev1 = ta.dispatchEvent({ type: 'keydown', key: 'Escape', bubbles: true });
   assert.equal(ev1.defaultPrevented, true);
-  assert.equal(card.querySelector('.cs-sendback').hidden, true);
+  assert.equal(card.classList.contains('is-asking'), false);
   assert.equal(card.classList.contains('is-open'), true, 'review card remains expanded after closing composer');
   assert.equal(boardClosed, false, 'parent board did not close');
 
@@ -643,88 +569,28 @@ test('Escape inside send-back input and expanded review card stops propagation w
   view.stop();
 });
 
-test('app.js wires all 25 allowlisted actions, guards board Escape, and index.html loads collab-stream.js before swarm-figures.js', () => {
-  const appSrc = read('renderer/app.js');
-  const html = read('renderer/index.html');
-  assert.ok(html.indexOf('src="collab-stream.js"') > 0);
-  assert.ok(html.indexOf('src="collab-stream.js"') < html.indexOf('src="swarm-figures.js"'));
-  assert.match(appSrc, /boardFull\?\.addEventListener\('keydown',\s*e => \{ if \(e\.key === 'Escape' && !e\.defaultPrevented\)/);
-  assert.match(appSrc, /onAction:\s*runCollabAction,\s*notify:\s*showToast/);
-  for (const act of CollabStream.ALLOW_ACTIONS) {
-    assert.ok(appSrc.includes("case '" + act + "':"), 'app.js runCollabAction handles ' + act);
-  }
-});
-
-test('supports hybrid open-only + sendBack (outline/roadmap) and approve-sendback with both sendBack and secondary (ticket needsDetail)', async () => {
-  const env = createDom({ reducedMotion: true });
-  const host = env.document.createElement('div');
-  env.document.body.append(host);
-  const actions = [];
-  const opened = [];
-  const view = env.window.CollabStream.mount(host, {
-    open: id => opened.push(id),
-    onAction: async (action, payload, note) => actions.push({ action, payload, note }),
-    undoMs: 0,
-  });
-
-  view.sync(makeRichItem({
-    pending: [
-      {
-        id: 'dev:ticket:t1',
-        kind: 'ticket',
-        scope: 'floor',
-        lane: 'main',
-        title: '来自「调研层」的递单',
-        summary: '需要补充说明后再做',
-        actions: {
-          mode: 'approve-sendback',
-          undoable: true,
-          primary: null,
-          secondary: { label: '不做', action: 'ticket-decide', payload: { floor: 'dev', ticket: 't1', approve: false } },
-          sendBack: { label: '补充说明并同意', placeholder: '补一句…', required: true, action: 'ticket-decide', payload: { floor: 'dev', ticket: 't1', approve: true } },
-          openFallback: true,
-        },
-      },
-      {
-        id: 'req-1:outline',
-        kind: 'outline',
-        scope: 'room',
-        lane: 'main',
-        title: '大纲写好了，等你确认开工',
-        summary: '可在任务页批准开工，或直接退回改大纲',
-        actions: {
-          mode: 'open-only',
-          undoable: false,
-          primary: null,
-          secondary: null,
-          sendBack: { label: '退回改大纲', placeholder: '告诉规划 AI…', required: true, action: 'outline-revise', payload: { request: 'req-1' } },
-          openFallback: true,
-        },
-      },
-    ],
-  }));
-
-  const cards = host.querySelectorAll('.cs-pcard');
-  assert.equal(cards.length, 2);
-
-  // Ticket card exposes BOTH '补充说明并同意' AND '不做'
-  cards[0].querySelector('.cs-pcard-toggle').click();
-  const ticketBtns = cards[0].querySelectorAll('.cs-actions button').map(b => b.textContent);
-  assert.ok(ticketBtns.includes('补充说明并同意'));
-  assert.ok(ticketBtns.includes('不做'));
-  cards[0].querySelectorAll('.cs-actions button').find(b => b.textContent === '不做').click();
-  await Promise.resolve();
-  assert.deepEqual(JSON.parse(JSON.stringify(actions.pop())), { action: 'ticket-decide', payload: { floor: 'dev', ticket: 't1', approve: false }, note: '' });
-
-  // Outline hybrid card exposes BOTH '退回改大纲' AND '打开处理 ↗'
-  cards[1].querySelector('.cs-pcard-toggle').click();
-  const outlineBtns = cards[1].querySelectorAll('.cs-actions button').map(b => b.textContent);
-  assert.ok(outlineBtns.includes('退回改大纲'));
-  assert.ok(outlineBtns.includes('打开处理 ↗'));
-  cards[1].querySelectorAll('.cs-actions button').find(b => b.textContent === '打开处理 ↗').click();
-  assert.deepEqual(opened, ['req-1']);
-
-  view.stop();
+test('the board uses the cards of the home page and the island, answered the same way', () => {
+  const app = read('renderer/app.js'), html = read('renderer/index.html');
+  assert.ok(html.indexOf('src="collab-stream.js"') > 0 && html.indexOf('src="collab-stream.js"') < html.indexOf('src="swarm-figures.js"'));
+  assert.match(app, /boardFull\?\.addEventListener\('keydown',\s*e => \{ if \(e\.key === 'Escape' && !e\.defaultPrevented\)/);
+  const from = app.indexOf('  function teamCards('), to = app.indexOf('  async function loadTeam(');
+  const make = new Function('projectsCache', 'state', 'district', 'heldWorks', 'decideHome', 'closeBoard',
+    app.slice(from, to) + '\nreturn { teamCards, pickTeamCard };');
+  const card = (id, request, project = 'city') => ({ id, request, project });
+  const district = {
+    here: [card('a', 'r1'), card('b', 'r2'), card('merged', 'r3'), card('ticket', null), card('money', null)],
+    cards: [card('elsewhere', 'r1', 'other')],
+    items: [{ id: 'a', floor: 'f1' }, { id: 'b', floor: 'f1' }, { id: 'merged', floor: 'f1', requests: ['r3', 'r1'] }, { id: 'ticket', floor: 'f1' }, { id: 'money' }],
+  };
+  let how = 'done', closed = 0;
+  const { teamCards, pickTeamCard } = make([{ folder: '/p', cityId: 'city' }], { project: { folder: '/p' } }, district,
+    () => [{ request: 'r2', name: '第二件' }], async () => how, () => { closed++; });
+  assert.deepEqual(teamCards('f1', 'r1').map(c => c.id), ['a', 'merged', 'ticket']);
+  assert.deepEqual(teamCards('f2', 'r9').map(c => c.id), []);
+  assert.deepEqual(teamCards('f1', 'r2').map(c => c.id), ['b', 'ticket', 'held:r2']);
+  assert.deepEqual(teamCards('f1', 'r2').at(-1).options[0].act, { do: 'go-on' });
+  return pickTeamCard(roadCard, 0).then(() => { assert.equal(closed, 0); how = 'open'; return pickTeamCard(roadCard, 1); })
+    .then(() => assert.equal(closed, 1, 'the page it opens is not left under the board'));
 });
 
 test('formatClock rejects epoch 0 and non-positive timestamps so undated events display —', () => {
@@ -751,25 +617,12 @@ test('removing cardA above cardB does NOT move cardB in DOM or blur its textarea
   env.document.body.append(host);
   const view = env.window.CollabStream.mount(host, {});
 
-  const cardA = {
-    id: 'card-a', kind: 'decision', scope: 'room', lane: 'main', title: '顶部卡片 A', summary: '待确认',
-    actions: { mode: 'open-only', undoable: false, openFallback: true },
-  };
-  const cardB = {
-    id: 'card-b', kind: 'accepting', scope: 'room', lane: 'module:0', title: '下方卡片 B', summary: '正在写退回意见',
-    actions: {
-      mode: 'approve-sendback', undoable: true,
-      primary: { label: '通过', action: 'work-decide-all', payload: { request: 'req-1', module: 0 } },
-      sendBack: { label: '退回并留言', placeholder: '写意见…', required: true, action: 'work-decide', payload: { request: 'req-1', module: 0, criterion: null, passed: false } },
-      openFallback: true,
-    },
-  };
-
-  view.sync(makeRichItem({ pending: [cardA, cardB] }));
+  const cardA = { ...roadCard, id: 'card-a' }, cardB = { ...acceptCard, id: 'card-b' };
+  view.sync(makeRichItem({}, [cardA, cardB]));
   const pendingList = host.querySelector('.cs-pending-list');
   const cardBEl = host.querySelector('.cs-pcard[data-pending-id="card-b"]');
   cardBEl.querySelector('.cs-pcard-toggle').click();
-  cardBEl.querySelectorAll('.cs-actions button').find(b => b.textContent.includes('退回')).click();
+  cardBEl.querySelectorAll('.cs-choice')[1].click();
   const ta = cardBEl.querySelector('.cs-sendback-input');
   ta.focus();
   ta.value = '继续输入中';
@@ -783,7 +636,7 @@ test('removing cardA above cardB does NOT move cardB in DOM or blur its textarea
     return origInsertBefore(node, ref);
   };
 
-  view.sync(makeRichItem({ pending: [cardB] }));
+  view.sync(makeRichItem({}, [cardB]));
 
   assert.equal(movedNodes.includes(cardBEl), false, 'cardB must not be moved by insertBefore when cardA disappears above it');
   assert.equal(host.querySelector('.cs-pcard[data-pending-id="card-b"]'), cardBEl);
@@ -791,46 +644,3 @@ test('removing cardA above cardB does NOT move cardB in DOM or blur its textarea
   assert.equal(ta.value, '继续输入中', 'draft text preserved');
   view.stop();
 });
-
-test('app.js runCollabAction work-decide resolves 1-based pending criterion via api.workState when criterion is null/0', async () => {
-  const appSrc = read('renderer/app.js');
-  const start = appSrc.indexOf('async function runCollabAction(');
-  const end = appSrc.indexOf('async function loadTeam(', start);
-  assert.ok(start > 0 && end > start);
-  const fnSrc = appSrc.slice(start, end);
-
-  const decideCalls = [];
-  let modules = [{
-    index: 0,
-    criteria: [
-      { index: 1, result: 'pass' },
-      { index: 2, result: 'pending' },
-    ],
-  }];
-  const api = {
-    workState: async () => ({ modules }),
-    decide: async (req, mod, crit, passed, reason) => { decideCalls.push({ req, mod, crit, passed, reason }); },
-  };
-  const runCollabAction = new Function('api', 'plainError', 'loadTeam', 'loadFloors', 'showToast', 'closeBoard', 'openById',
-    fnSrc + '\nreturn runCollabAction;')(api, e => e.message, async () => {}, async () => {}, () => {}, () => {}, () => {});
-
-  // Resolves criterion 2 (skipping already-passed criterion 1) when criterion is null or 0
-  await runCollabAction('work-decide', { request: 'req-1', module: 0, criterion: null, passed: false }, '请补单元测试');
-  assert.deepEqual(decideCalls.pop(), { req: 'req-1', mod: 0, crit: 2, passed: false, reason: '请补单元测试' });
-
-  await runCollabAction('work-decide', { request: 'req-1', module: 0, criterion: 0, passed: false }, '还是不行');
-  assert.deepEqual(decideCalls.pop(), { req: 'req-1', mod: 0, crit: 2, passed: false, reason: '还是不行' });
-
-  // Uses explicit valid 1-based criterion directly
-  await runCollabAction('work-decide', { request: 'req-1', module: 0, criterion: 3, passed: true }, '');
-  assert.deepEqual(decideCalls.pop(), { req: 'req-1', mod: 0, crit: 3, passed: true, reason: null });
-
-  // Rejects cleanly when no pending criterion remains
-  modules = [{ index: 0, criteria: [{ index: 1, result: 'pass' }] }];
-  await assert.rejects(
-    () => runCollabAction('work-decide', { request: 'req-1', module: 0, criterion: null, passed: false }, '重试'),
-    /这一条现在不需要你验收/,
-  );
-});
-
-

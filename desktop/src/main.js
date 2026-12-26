@@ -1526,21 +1526,13 @@ function registerActions() {
     officesFor: (folder, items, detailed) => {
       const busySlots = detailed ? new Set((building?.research?.machineStore?.list?.() || [])
         .flatMap(m => (m.slots || []).map(sl => sl.busy?.request).filter(Boolean))) : null;
-      const allTickets = detailed && building?.tickets?.all ? building.tickets.all(folder) : null;
-      const { publicTicket } = detailed ? require('./floor-tickets') : {};
       return projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true, true,
         detailed ? (f, raw, view, key, now, context) => {
           const history = require('./board-history').withTraining(boardHistory?.forRoom(folder, raw.id) || [], raw.research, now);
-          const tickets = ['survey', 'research', 'writing'].includes(f.template)
-            ? (allTickets
-              ? allTickets.filter(t => (t.to === f.id || t.from === f.id) && (t.from !== t.to || t.needsUser))
-                .map(t => ({ ...publicTicket(t), ...(t.paid ? { paid: true } : {}), ...(t.source ? { source: t.source } : {}) }))
-              : building?.tickets?.view ? building.tickets.view(folder, f) : (f.tickets || []))
-            : (f.tickets || []);
-          const waitingTicket = Boolean(allTickets?.some(t => t.source === raw.id && ['asked', 'accepted', 'running'].includes(t.status)));
+          const tickets = building?.tickets?.view(folder, f) || [];
           const hasRunningSlot = f.template === 'research' && Boolean(busySlots?.has(raw.id));
           return {
-            ...require('./collaboration').collaboration(f, raw, view, scorecard?.cells, key, now, { ...context, history, tickets, waitingTicket, hasRunningSlot }),
+            ...require('./collaboration').collaboration(f, raw, view, scorecard?.cells, key, now, { ...context, history, tickets, hasRunningSlot }),
             history,
             historyUnavailable: boardHistory?.unavailable,
           };
@@ -3723,16 +3715,6 @@ function registerActions() {
         budgetRatio,
         budgetExceeds,
       }) : null;
-      const boardView = board ? {
-        ...(Array.isArray(item.decisions) && item.decisions.length
-          ? { decisions: item.decisions.map(decisionCards.cardView).filter(Boolean).slice(0, 12) } : {}),
-        ...(Array.isArray(item.waitingModules) && item.waitingModules.length
-          ? { waitingModules: item.waitingModules.slice(0, 20).map(m => ({ index: m.index, name: String(m.name || '').slice(0, 60), state: m.state })) } : {}),
-        ...(item.outline ? { outline: { versions: Number(item.outline.versions) || 0, approved: Boolean(item.outline.approved),
-          ...(item.outline.review ? { review: item.outline.review } : {}) } } : {}),
-        ...(item.pr ? { pr: { state: item.pr.state || null, number: item.pr.number ?? null } } : {}),
-        ...(planning.has(item.id) ? { planningNow: true } : {}),
-      } : {};
       return {
         ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
         ...(item.outline?.at ? { outlinedAt: item.outline.at * 1000 } : {}),   // 过程卡 begins there (run-lanes.js)
@@ -3772,7 +3754,6 @@ function registerActions() {
           ...(s.spread ? { spread: true } : {}),
         })) } : {}),
         ...(tuningOf(item.id) ? { tuning: requestTuning.label(tuningOf(item.id)) } : {}),   // /model /effort /plan: 「写代码 · high」
-        ...boardView,
         ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0, activity: roomActivity }
           : roomActivity.length ? { activity: roomActivity } : {}),
       };
@@ -3835,7 +3816,10 @@ function registerActions() {
         error:p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null };
     }));
     // the home page's deck of cards (renderer/home-sky.js): what waits for you, each with options and the recommended one
-    return withDistrict ? { projects, removed: shelf.removed(), district: { ...district, cards: pendingCards.homeCards(district.items, raw, { direct: true }) } } : projects;
+    if (!withDistrict) return projects;
+    const cardsOf = items => pendingCards.homeCards(items, raw, { direct: true }), here = projects.find(p => p.current)?.cityId;
+    // here: the open project's own, for its 蜂群协作 board (collab-stream.js); the deck stops at the most pressing few of all projects
+    return { projects, removed: shelf.removed(), district: { ...district, cards: cardsOf(district.items), here: cardsOf(district.items.filter(i => i.project === here)) } };
   });
 
   // The person opened 待你处理 (or an entry of it): what they saw is marked, so notices leave and decisions show as seen.

@@ -2,19 +2,9 @@
 // Live multi-lane collaboration stream + inline review queue for 「蜂群协作」.
 // Exposes window.CollabStream in the renderer and pure layout/derivation helpers via module.exports for unit tests.
 (() => {
-  const DEFAULT_UNDO_MS = 4000;
   const MAX_LANES = 6;
   const MAX_EVENTS = 40;
-  const MAX_PENDING = 12;
   const SVG_NS = 'http://www.w3.org/2000/svg';
-
-  const ALLOW_ACTIONS = Object.freeze([
-    'work-answer', 'work-decide-all', 'work-decide', 'work-retry', 'work-go-on', 'work-halt',
-    'outline-revise', 'doc-confirm-evidence', 'doc-revise-section', 'doc-supply', 'doc-start',
-    'field-verdict', 'paper-left', 'review-choice', 'research-confirm', 'research-choose',
-    'research-end', 'research-retry', 'research-pivot', 'research-stop', 'research-joint',
-    'research-redo-synthesis', 'ticket-decide', 'floor-reopen', 'drop-lane',
-  ]);
 
   const TOOL_LABELS = {
     agent: '派生帮手', task: '委派任务', websearch: '联网检索', web_search: '联网检索', search: '检索',
@@ -219,111 +209,12 @@
       });
     }
 
-    // 2. Pending queue
-    let pending;
-    if (Array.isArray(data.pending)) {
-      pending = data.pending.slice(0, MAX_PENDING).map((card, i) => ({
-        ...card,
-        id: String(card.id || 'pending:' + i),
-        lane: String(card.lane || 'main'),
-        title: String(card.title || '待你处理'),
-        summary: String(card.summary || ''),
-        actions: card.actions || { mode: 'open-only', undoable: false, openFallback: true },
-      }));
-    } else {
-      pending = [];
-      const seenPending = new Set();
-      const pushPending = card => {
-        if (!card || seenPending.has(card.id) || pending.length >= MAX_PENDING) return;
-        seenPending.add(card.id);
-        pending.push(card);
-      };
-      if (room.need) {
-        const need = room.need;
-        const waitStep = steps.find(s => s.state === 'wait' || s.state === 'stuck');
-        pushPending({
-          id: 'fallback:need:' + (need.kind || 'wait') + ':' + (room.id || 'room'),
-          kind: need.kind || 'wait',
-          scope: 'room',
-          lane: 'main',
-          at: waitStep?.live?.updatedAt || null,
-          actor: waitStep?.live?.who ? { provider: waitStep.live.who } : null,
-          title: waitStep?.name || (need.kind === 'stuck' ? '任务受阻，等你处理' : '等待你的决定'),
-          summary: need.words || item?.summary || '需要你查看并决定下一步。',
-          checking: null,
-          basis: (waitStep?.live?.basis || data.plan?.lead) ? { text: waitStep?.live?.basis || data.plan?.lead } : null,
-          actions: { mode: 'open-only', undoable: false, openFallback: true },
-        });
-      }
-      if (!pending.length) {
-        for (const [idx, s] of steps.entries()) {
-          if (s.state !== 'wait' && s.state !== 'stuck') continue;
-          pushPending({
-            id: 'fallback:step:' + (s.part || idx) + ':' + (room.id || 'room'),
-            kind: s.state === 'stuck' ? 'stuck' : 'wait',
-            scope: 'room',
-            lane: 'main',
-            at: s.live?.updatedAt || null,
-            actor: s.live?.who ? { provider: s.live.who } : (s.run?.ai ? { provider: s.run.ai, model: s.run.model } : null),
-            title: s.name,
-            summary: s.live?.step || s.progressLabel || item?.summary || (s.state === 'stuck' ? '步骤受阻，请查看原因' : '等你确认后继续推进'),
-            checking: null,
-            basis: s.live?.basis ? { text: s.live.basis } : null,
-            actions: { mode: 'open-only', undoable: false, openFallback: true },
-          });
-        }
-      }
-      for (const t of (floor.tickets || [])) {
-        if (!t.needsUser || t.to !== floor.id) continue;
-        pushPending({
-          id: 'fallback:ticket:' + (t.id || t.text),
-          kind: 'ticket',
-          scope: 'floor',
-          lane: 'main',
-          at: t.at || null,
-          actor: null,
-          title: '楼层递单待确认',
-          summary: t.text || '需要确认是否交给本层办理。',
-          checking: null,
-          basis: null,
-          actions: {
-            mode: 'approve-sendback',
-            undoable: true,
-            primary: { label: '同意交给本层', action: 'ticket-decide', payload: { floor: floor.id, ticket: t.id, approve: true } },
-            secondary: { label: '暂不办理', action: 'ticket-decide', payload: { floor: floor.id, ticket: t.id, approve: false } },
-            sendBack: null,
-            openFallback: true,
-          },
-        });
-      }
-    }
-    // Live paperReviews overlay (applied in floor-actions after collaboration() runs)
-    if (data.review?.status === 'running' && data.review.branches?.length
-      && !pending.some(p => p.kind === 'review' || p.checking) && pending.length < MAX_PENDING) {
-      const done = data.review.branches.filter(b => b.status === 'returned').length;
-      const total = data.review.branches.length;
-      const activeIdx = Math.max(0, data.review.branches.findIndex(b => b.status === 'working'));
-      const activeBranch = data.review.branches[activeIdx];
-      pending.push({
-        id: 'fallback:review:' + (room.id || 'room'),
-        kind: 'review',
-        scope: 'room',
-        lane: activeBranch ? 'seat:' + activeIdx : 'main',
-        at: null,
-        actor: activeBranch?.provider ? { provider: activeBranch.provider, model: activeBranch.model } : null,
-        title: '专家团审稿核查',
-        summary: done + ' / ' + total + ' 位专家已交回意见，全部汇总后供你复核。',
-        checking: { done, total, label: '核查中 ' + done + '/' + total },
-        basis: {
-          text: data.review.branches.map(b => b.name + '（' + (STATE_BADGE[b.status] || '排队中') + '）').join(' · '),
-          metrics: [
-            { label: '已交回', value: done + ' / ' + total, tone: done === total ? 'ok' : 'warn' },
-            { label: '执行中', value: String(data.review.branches.filter(b => b.status === 'working').length), tone: 'ok' },
-          ],
-        },
-        actions: { mode: 'open-only', undoable: false, openFallback: true },
-      });
-    }
+    // 2. What waits for the person: app.js hands over the cards of this task, the same ones as on the home page and the island
+    const pending = (item?.cards || []).map(c => ({
+      id: String(c.id), question: c.question || '待你处理', where: c.where || '', detail: c.detail || '', why: c.why || '',
+      options: c.options || [], recommended: c.recommended ?? null, card: c,
+      lane: Number.isInteger(c.module) && lanes.some(l => l.id === 'module:' + c.module) ? 'module:' + c.module : 'main',
+    }));
 
     // 3. Stream events
     let stream;
@@ -592,7 +483,6 @@
         xStart: track.x,
         xEnd,
         yEnd: yCard,
-        checking: Boolean(card.checking),
         d,
       });
     }
@@ -664,6 +554,8 @@
     const s = String(v);
     if (node.getAttribute(k) !== s) node.setAttribute(k, s);
   }
+
+  const plain = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
   function setText(node, text) {
     const s = text == null ? '' : String(text);
@@ -738,18 +630,16 @@
     for (const text of issues.slice(0, 6)) list.append(el('li', '', text));
   }
 
-  function mount(host, { who, open, onAction, notify, undoMs = DEFAULT_UNDO_MS } = {}) {
+  function mount(host, { who, onPick, onDrop, notify } = {}) {
     const calm = () => typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches;
     const uiState = {
       expandedPending: new Set(),
       expandedEvents: new Set(),
-      openSendBack: new Set(),
+      asking: new Map(),   // card id -> the option whose reason is being asked
       drafts: new Map(),
       seenEventIds: new Set(),
       initialized: false,
-      hiddenPendingIds: new Set(),
       submittingIds: new Set(),
-      pendingCommit: null,
     };
 
     const root = el('div', 'cs-root');
@@ -800,21 +690,7 @@
     col.append(pendingSec, nowBar, eventsSec);
     stage.append(railWrap, col);
 
-    // Scoped sticky bottom undo toast
-    const toast = el('div', 'cs-toast');
-    toast.setAttribute('role', 'status');
-    toast.setAttribute('aria-live', 'polite');
-    toast.hidden = true;
-    const toastRow = el('div', 'cs-toast-row');
-    const toastText = el('span', 'cs-toast-text', '');
-    const toastUndo = el('button', 'cs-toast-undo', '撤销');
-    toastUndo.type = 'button';
-    const toastBar = el('span', 'cs-toast-bar');
-    toastBar.setAttribute('aria-hidden', 'true');
-    toastRow.append(toastText, toastUndo);
-    toast.append(toastRow, toastBar);
-
-    root.append(stage, toast);
+    root.append(stage);
     host.replaceChildren(root);
 
     const pendingMap = new Map();
@@ -870,7 +746,7 @@
       const totalHeight = Math.max(120, Math.round(stageRect.height || stage.offsetHeight || 220));
       const nowY = measureRelY(nowBar, stageRect) ?? 52;
 
-      const visiblePending = currentDerived.pending.filter(c => !uiState.hiddenPendingIds.has(c.id));
+      const visiblePending = currentDerived.pending;
       const pendingY = new Map();
       visiblePending.forEach((c, i) => {
         const entry = pendingMap.get(c.id);
@@ -928,7 +804,7 @@
       // Pending upward dashed curves
       for (const pc of layout.pendingCurves) {
         upsert('pcurve:' + pc.id, gPending, 'path',
-          'cs-rail-pending ' + laneTone(pc.colorSlot) + (pc.checking ? ' is-checking' : ''),
+          'cs-rail-pending ' + laneTone(pc.colorSlot),
           { d: pc.d });
         upsert('pdot:' + pc.id, gPending, 'circle',
           'cs-rail-pdot ' + laneTone(pc.colorSlot),
@@ -957,452 +833,182 @@
       }
     }
 
-    function showUndoToast(commit) {
-      setText(toastText, commit.label);
-      toast.hidden = false;
-      toastBar.style.transition = 'none';
-      toastBar.style.transform = 'scaleX(1)';
-      if (!calm()) {
-        void toastBar.offsetWidth;
-        toastBar.style.transition = 'transform ' + commit.durationMs + 'ms linear';
-        toastBar.style.transform = 'scaleX(0)';
-      }
-    }
-
-    function hideUndoToast() {
-      toast.hidden = true;
-      toastBar.style.transition = 'none';
-      toastBar.style.transform = 'scaleX(0)';
-    }
-
-    async function executeCommit(commit) {
-      if (!commit) return;
-      uiState.submittingIds.add(commit.id);
-      try {
-        if (typeof onAction === 'function') {
-          await onAction(commit.action, commit.payload || {}, commit.note || '');
-        }
-        uiState.drafts.delete(commit.id);
-        uiState.openSendBack.delete(commit.id);
-        uiState.expandedPending.delete(commit.id);
-        uiState.hiddenPendingIds.delete(commit.id);
-      } catch (err) {
-        uiState.hiddenPendingIds.delete(commit.id);
-        if (commit.wasExpanded) uiState.expandedPending.add(commit.id);
-        if (commit.wasSendBack) uiState.openSendBack.add(commit.id);
-        if (commit.draftBefore) uiState.drafts.set(commit.id, commit.draftBefore);
-        if (typeof notify === 'function') notify(err?.message || String(err));
-      } finally {
-        uiState.submittingIds.delete(commit.id);
-        if (!disposed && currentItem) sync(currentItem);
-      }
-    }
-
-    function flush() {
-      const commit = uiState.pendingCommit;
-      if (!commit) return null;
-      clearTimeout(commit.timer);
-      uiState.pendingCommit = null;
-      hideUndoToast();
-      return executeCommit(commit);
-    }
-
-    function cancelUndo() {
-      const commit = uiState.pendingCommit;
-      if (!commit) return;
-      clearTimeout(commit.timer);
-      uiState.pendingCommit = null;
-      hideUndoToast();
-      uiState.hiddenPendingIds.delete(commit.id);
-      if (commit.wasExpanded) uiState.expandedPending.add(commit.id);
-      if (commit.draftBefore != null && commit.wasSendBack) {
-        uiState.drafts.set(commit.id, commit.draftBefore);
-        uiState.expandedPending.add(commit.id);
-        uiState.openSendBack.add(commit.id);
-      }
-      if (currentItem) sync(currentItem);
-    }
-
-    toastUndo.addEventListener('click', cancelUndo);
-
-    function dispatchCardAction(card, spec, note, wasSendBack = false) {
-      if (!spec || !spec.action) return;
-      if (!ALLOW_ACTIONS.includes(spec.action)) {
-        notify?.('暂不支持该操作');
-        return;
-      }
-      if (uiState.submittingIds.has(card.id)) return;
-      const undoable = Boolean(card.actions?.undoable) && undoMs > 0;
-      const label = (spec.label || '已提交') + ' · ' + card.title;
-      const draftBefore = uiState.drafts.get(card.id) || '';
-      const wasExpanded = uiState.expandedPending.has(card.id);
-
-      if (undoable) {
-        // Flush any previous queued undo commit so user intent is never dropped
-        if (uiState.pendingCommit) void flush();
-        uiState.hiddenPendingIds.add(card.id);
-        const commit = {
-          id: card.id,
-          card,
-          label,
-          action: spec.action,
-          payload: spec.payload || {},
-          note: note || '',
-          draftBefore,
-          wasExpanded,
-          wasSendBack,
-          durationMs: undoMs,
-          timer: 0,
-        };
-        commit.timer = setTimeout(() => {
-          if (uiState.pendingCommit === commit) {
-            uiState.pendingCommit = null;
-            hideUndoToast();
-            void executeCommit(commit);
-          }
-        }, undoMs);
-        uiState.pendingCommit = commit;
-        showUndoToast(commit);
-        if (currentItem) sync(currentItem);
-      } else {
-        void executeCommit({
-          id: card.id,
-          card,
-          label,
-          action: spec.action,
-          payload: spec.payload || {},
-          note: note || '',
-          draftBefore,
-          wasExpanded,
-          wasSendBack,
-        });
-      }
-    }
-
+    // One thing that waits for the person: the same card as on the home page and the island (pending-cards.js), done with one click.
+    // 「审核」 unfolds it; an option that needs a reason asks for it here (a chip, or their own words), and a refusal stays on the card.
     function createPendingNode(card) {
       const cardEl = el('article', 'cs-pcard');
       cardEl.dataset.pendingId = card.id;
 
       const head = el('div', 'cs-pcard-head');
       const pip = el('i', 'cs-pip');
-      const avatar = el('span', 'cs-avatar');
       const titleWrap = el('div', 'cs-pcard-title');
       const titleEl = el('b', '');
       const sumEl = el('span', 'cs-pcard-sum');
       titleWrap.append(titleEl, sumEl);
-
-      const right = el('div', 'cs-pcard-right');
-      const checkingBox = el('span', 'cs-checking');
-      const checkingLabel = el('span', 'cs-checking-label');
-      const checkingTrack = el('span', 'cs-checking-track');
-      const checkingFill = el('i', 'cs-checking-fill');
-      checkingTrack.append(checkingFill);
-      checkingBox.append(checkingLabel, checkingTrack);
-      checkingBox.hidden = true;
-
       const toggleBtn = el('button', 'cs-pcard-toggle');
       toggleBtn.type = 'button';
-      right.append(checkingBox, toggleBtn);
-      head.append(pip, avatar, titleWrap, right);
+      head.append(pip, titleWrap, toggleBtn);
 
       const reviewWrap = el('div', 'cs-review-wrap');
       const reviewBody = el('div', 'cs-review-body');
       const reviewInner = el('div', 'cs-review-inner');
-
-      const basisText = el('p', 'cs-basis-text');
-      const basisFiles = el('div', 'cs-files');
-      const basisMetrics = el('div', 'cs-metrics');
-      const basisIssues = el('ul', 'cs-issues');
-      const actionsRow = el('div', 'cs-actions');
+      const detailText = el('p', 'cs-basis-text');
       const choicesRow = el('div', 'cs-choices');
+      const whyText = el('p', 'cs-why');
 
+      const reasonWrap = el('div', 'cs-reason-wrap');
+      const reasonBody = el('div', 'cs-reason-body');
       const sendBackBox = el('div', 'cs-sendback');
-      sendBackBox.hidden = true;
+      const sendBackAsk = el('p', 'cs-sendback-ask');
+      const reasonChips = el('div', 'cs-reasons');
       const sendBackInput = el('textarea', 'cs-sendback-input');
       sendBackInput.rows = 2;
-      const sendBackErr = el('p', 'cs-sendback-err');
-      sendBackErr.hidden = true;
+      sendBackInput.placeholder = '或者自己写一句…';
       const sendBackFoot = el('div', 'cs-sendback-foot');
-      const sendBackHint = el('span', 'cs-sendback-hint', '⌘/Ctrl + 回车发送 · Esc 取消');
       const sendBackCancel = el('button', 'cs-btn cs-btn-ghost', '取消');
       sendBackCancel.type = 'button';
-      const sendBackSubmit = el('button', 'cs-btn cs-btn-warn', '确认退回');
+      const sendBackSubmit = el('button', 'cs-btn cs-btn-warn', '发送');
       sendBackSubmit.type = 'button';
-      sendBackFoot.append(sendBackHint, sendBackCancel, sendBackSubmit);
-      sendBackBox.append(sendBackInput, sendBackErr, sendBackFoot);
+      sendBackFoot.append(el('span', 'cs-sendback-hint', '⌘/Ctrl + 回车发送 · Esc 取消'), sendBackCancel, sendBackSubmit);
+      sendBackBox.append(sendBackAsk, reasonChips, sendBackInput, sendBackFoot);
+      reasonBody.append(sendBackBox);
+      reasonWrap.append(reasonBody);
 
-      reviewInner.append(basisText, basisFiles, basisMetrics, basisIssues, choicesRow, actionsRow, sendBackBox);
+      const errorText = el('p', 'cs-sendback-err');
+      errorText.setAttribute('role', 'alert');
+      errorText.hidden = true;
+
+      reviewInner.append(detailText, choicesRow, whyText, reasonWrap, errorText);
       reviewBody.append(reviewInner);
       reviewWrap.append(reviewBody);
       cardEl.append(head, reviewWrap);
 
-      const entry = {
-        el: cardEl,
-        head,
-        pip,
-        avatar,
-        titleEl,
-        sumEl,
-        checkingBox,
-        checkingLabel,
-        checkingFill,
-        toggleBtn,
-        reviewWrap,
-        reviewBody,
-        basisText,
-        basisFiles,
-        basisMetrics,
-        basisIssues,
-        choicesRow,
-        actionsRow,
-        sendBackBox,
-        sendBackInput,
-        sendBackErr,
-        sendBackCancel,
-        sendBackSubmit,
-        card,
-        actionSig: '',
-        basisSig: '',
-      };
+      const entry = { el: cardEl, head, titleEl, sumEl, toggleBtn, reviewBody, detailText, choicesRow, whyText,
+        reasonBody, reasonWrap, sendBackAsk, reasonChips, sendBackInput, sendBackSubmit, errorText, card, sig: '' };
 
       const setOpen = yes => {
         if (yes) uiState.expandedPending.add(entry.card.id);
-        else {
-          uiState.expandedPending.delete(entry.card.id);
-          uiState.openSendBack.delete(entry.card.id);
-        }
+        else { uiState.expandedPending.delete(entry.card.id); uiState.asking.delete(entry.card.id); }
         syncPendingOpen(entry);
         scheduleRail();
+      };
+      const stopAsking = () => { uiState.asking.delete(entry.card.id); syncPendingOpen(entry); scheduleRail(); };
+      const send = () => {
+        const words = sendBackInput.value.trim();
+        if (!words) { showError(entry, '点一个原因，或者写一句再发送'); sendBackInput.focus(); return; }
+        pick(entry, uiState.asking.get(entry.card.id), words);
       };
 
       toggleBtn.addEventListener('click', () => setOpen(!uiState.expandedPending.has(entry.card.id)));
       reviewWrap.addEventListener('transitionend', () => scheduleRail());
-
-      sendBackInput.addEventListener('input', () => {
-        uiState.drafts.set(entry.card.id, sendBackInput.value);
-        if (!sendBackErr.hidden) sendBackErr.hidden = true;
-      });
-
-      const doSendBack = () => {
-        const sb = entry.card.actions?.sendBack;
-        if (!sb) return;
-        const note = sendBackInput.value.trim();
-        if (sb.required && !note) {
-          setText(sendBackErr, '请先写一句说明再退回');
-          sendBackErr.hidden = false;
-          sendBackInput.focus();
-          return;
-        }
-        sendBackErr.hidden = true;
-        dispatchCardAction(entry.card, sb, note, true);
-      };
-
-      sendBackSubmit.addEventListener('click', doSendBack);
-      sendBackCancel.addEventListener('click', () => {
-        uiState.openSendBack.delete(entry.card.id);
-        syncPendingOpen(entry);
-        scheduleRail();
-      });
-
+      sendBackInput.addEventListener('input', () => { uiState.drafts.set(entry.card.id, sendBackInput.value); showError(entry, ''); });
+      sendBackSubmit.addEventListener('click', send);
+      sendBackCancel.addEventListener('click', stopAsking);
       sendBackInput.addEventListener('keydown', e => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          uiState.openSendBack.delete(entry.card.id);
-          syncPendingOpen(entry);
-          toggleBtn.focus();
-          scheduleRail();
-        } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-          e.preventDefault();
-          e.stopPropagation();
-          doSendBack();
-        }
+        if (!(e.metaKey || e.ctrlKey) || e.key !== 'Enter') return;
+        e.preventDefault();
+        e.stopPropagation();
+        send();
       });
-
+      // Escape closes the innermost thing only, never the whole board
       cardEl.addEventListener('keydown', e => {
-        if (e.key !== 'Escape') return;
-        if (uiState.openSendBack.has(entry.card.id)) {
-          e.preventDefault();
-          e.stopPropagation();
-          uiState.openSendBack.delete(entry.card.id);
-          syncPendingOpen(entry);
-          toggleBtn.focus();
-          scheduleRail();
-        } else if (uiState.expandedPending.has(entry.card.id)) {
-          e.preventDefault();
-          e.stopPropagation();
-          setOpen(false);
-          toggleBtn.focus();
-        }
+        if (e.key !== 'Escape' || !uiState.expandedPending.has(entry.card.id)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (uiState.asking.has(entry.card.id)) stopAsking();
+        else setOpen(false);
+        toggleBtn.focus();
       });
-
       return entry;
     }
 
-    function syncPendingOpen(entry) {
-      const openCard = uiState.expandedPending.has(entry.card.id);
-      const openSb = openCard && uiState.openSendBack.has(entry.card.id) && Boolean(entry.card.actions?.sendBack);
-      entry.el.classList.toggle('is-open', openCard);
-      entry.toggleBtn.setAttribute('aria-expanded', String(openCard));
-      const collapsedLabel = entry.card.actions?.mode === 'approve-sendback' ? '审核' : '查看';
-      setText(entry.toggleBtn, openCard ? '关闭' : collapsedLabel);
-      entry.sendBackBox.hidden = !openSb;
-      if (openSb) {
-        const draft = uiState.drafts.get(entry.card.id);
-        if (draft !== undefined && entry.sendBackInput.value !== draft && document.activeElement !== entry.sendBackInput) {
-          entry.sendBackInput.value = draft;
-        }
+    function showError(entry, text) {
+      setText(entry.errorText, text);
+      entry.errorText.hidden = !text;
+      scheduleRail();
+    }
+
+    // At once, with no "undo" wait: the main process only takes an answer right after a real click (card-actions.js)
+    async function pick(entry, i, reason) {
+      const card = entry.card;
+      if (uiState.submittingIds.has(card.id)) return;
+      uiState.submittingIds.add(card.id);
+      showError(entry, '');
+      if (currentItem) sync(currentItem);
+      let wrong = '';
+      try {
+        const how = await onPick(card.card, i, reason);
+        if (how === 'done') { uiState.drafts.delete(card.id); uiState.asking.delete(card.id); entry.sendBackInput.value = ''; }
+      } catch (error) {
+        wrong = plain(error);
       }
+      uiState.submittingIds.delete(card.id);
+      if (disposed) { if (wrong) notify?.(wrong); return; }
+      if (currentItem) sync(currentItem);
+      if (!wrong) return;
+      if (pendingMap.has(card.id)) showError(pendingMap.get(card.id), wrong);
+      else notify?.(wrong);
+    }
+
+    function syncPendingOpen(entry) {
+      const id = entry.card.id, openCard = uiState.expandedPending.has(id), option = entry.card.options[uiState.asking.get(id)];
+      const asking = openCard && Boolean(option);
+      entry.el.classList.toggle('is-open', openCard);
+      entry.el.classList.toggle('is-asking', asking);
+      entry.reviewBody.inert = !openCard;
+      entry.reasonBody.inert = !asking;
+      entry.toggleBtn.setAttribute('aria-expanded', String(openCard));
+      setText(entry.toggleBtn, openCard ? '关闭' : '审核');
+      if (!asking) return;
+      setText(entry.sendBackAsk, option.label + '：哪里不行？');
+      const draft = uiState.drafts.get(id) || '';
+      if (entry.sendBackInput.value !== draft && document.activeElement !== entry.sendBackInput) entry.sendBackInput.value = draft;
     }
 
     function syncPendingCard(entry, card, laneSlot) {
       entry.card = card;
-      const cls = 'cs-pcard ' + laneTone(laneSlot)
-        + (uiState.expandedPending.has(card.id) ? ' is-open' : '')
-        + (card.checking ? ' is-checking' : '');
-      if (entry.el.className !== cls) entry.el.className = cls;
-      entry.el.dataset.lane = card.lane || 'main';
-
-      renderAvatar(entry.avatar, card.actor, Boolean(card.checking));
-      setText(entry.titleEl, card.title);
-      setText(entry.sumEl, card.summary);
-
-      if (card.checking) {
-        entry.checkingBox.hidden = false;
-        const done = Math.max(0, Number(card.checking.done) || 0);
-        const total = Math.max(1, Number(card.checking.total) || 1);
-        setText(entry.checkingLabel, card.checking.label || ('核查中 ' + done + '/' + total));
-        entry.checkingFill.style.width = Math.min(100, Math.round((done / total) * 100)) + '%';
-      } else {
-        entry.checkingBox.hidden = true;
-      }
-
-      const basisSig = JSON.stringify(card.basis || null);
-      if (entry.basisSig !== basisSig) {
-        entry.basisSig = basisSig;
-        const basis = card.basis || null;
-        if (basis?.text) { entry.basisText.hidden = false; setText(entry.basisText, basis.text); }
-        else { entry.basisText.hidden = true; setText(entry.basisText, ''); }
-        renderDiffFiles(entry.basisFiles, basis?.files);
-        renderMetrics(entry.basisMetrics, basis?.metrics);
-        renderIssues(entry.basisIssues, basis?.issues);
-      }
-
-      const actions = card.actions || { mode: 'open-only', undoable: false, openFallback: true };
       const busy = uiState.submittingIds.has(card.id);
-      const actionSig = JSON.stringify([actions, busy]);
-      if (entry.actionSig !== actionSig) {
-        entry.actionSig = actionSig;
-        entry.choicesRow.replaceChildren();
-        entry.actionsRow.replaceChildren();
-        const mode = actions.mode || 'open-only';
+      const cls = 'cs-pcard ' + laneTone(laneSlot) + (busy ? ' is-busy' : '');
+      if (entry.cls !== cls) { entry.cls = cls; entry.el.className = cls; }
+      entry.el.dataset.lane = card.lane;
+      setText(entry.titleEl, card.question);
+      setText(entry.sumEl, card.where);
+      entry.sumEl.hidden = !card.where;
+      setText(entry.detailText, card.detail);
+      entry.detailText.hidden = !card.detail;
+      setText(entry.whyText, card.why);
+      entry.whyText.hidden = !card.why;
 
-        if (mode === 'choices' && Array.isArray(actions.choices) && actions.choices.length) {
-          entry.choicesRow.hidden = false;
-          for (const choice of actions.choices) {
-            const b = el('button', 'cs-btn cs-choice' + (choice.recommended ? ' is-rec' : ''));
-            b.type = 'button';
-            b.disabled = busy;
-            b.append(el('span', 'cs-choice-label', choice.label || '选择'));
-            if (choice.detail) b.append(el('span', 'cs-choice-detail', choice.detail));
-            b.addEventListener('click', () => dispatchCardAction(entry.card, choice, null, false));
-            entry.choicesRow.append(b);
-          }
-        } else {
-          entry.choicesRow.hidden = true;
-        }
-
-        if (mode === 'approve-sendback') {
-          if (actions.primary) {
-            const pBtn = el('button', 'cs-btn cs-btn-primary', actions.primary.label || '通过');
-            pBtn.type = 'button';
-            pBtn.disabled = busy;
-            pBtn.addEventListener('click', () => dispatchCardAction(entry.card, actions.primary, null, false));
-            entry.actionsRow.append(pBtn);
-          }
-          if (actions.sendBack) {
-            const sbBtn = el('button', 'cs-btn cs-btn-secondary', actions.sendBack.label || '退回并留言');
-            sbBtn.type = 'button';
-            sbBtn.disabled = busy;
-            sbBtn.addEventListener('click', () => {
-              const nextOpen = !uiState.openSendBack.has(entry.card.id);
-              if (nextOpen) {
-                uiState.expandedPending.add(entry.card.id);
-                uiState.openSendBack.add(entry.card.id);
-              } else {
-                uiState.openSendBack.delete(entry.card.id);
-              }
-              syncPendingOpen(entry);
-              if (nextOpen) entry.sendBackInput.focus();
-              scheduleRail();
-            });
-            entry.actionsRow.append(sbBtn);
-          }
-          if (actions.secondary) {
-            const sBtn = el('button', 'cs-btn cs-btn-secondary', actions.secondary.label || '暂不');
-            sBtn.type = 'button';
-            sBtn.disabled = busy;
-            sBtn.addEventListener('click', () => dispatchCardAction(entry.card, actions.secondary, null, false));
-            entry.actionsRow.append(sBtn);
-          }
-        } else if (mode === 'choices') {
-          if (actions.sendBack) {
-            const sbBtn = el('button', 'cs-btn cs-btn-secondary', actions.sendBack.label || '自定义意见');
-            sbBtn.type = 'button';
-            sbBtn.disabled = busy;
-            sbBtn.addEventListener('click', () => {
-              const nextOpen = !uiState.openSendBack.has(entry.card.id);
-              if (nextOpen) {
-                uiState.expandedPending.add(entry.card.id);
-                uiState.openSendBack.add(entry.card.id);
-              } else {
-                uiState.openSendBack.delete(entry.card.id);
-              }
-              syncPendingOpen(entry);
-              if (nextOpen) entry.sendBackInput.focus();
-              scheduleRail();
-            });
-            entry.actionsRow.append(sbBtn);
-          }
-        } else {
-          if (actions.sendBack) {
-            const sbBtn = el('button', 'cs-btn cs-btn-secondary', actions.sendBack.label || '退回并留言');
-            sbBtn.type = 'button';
-            sbBtn.disabled = busy;
-            sbBtn.addEventListener('click', () => {
-              const nextOpen = !uiState.openSendBack.has(entry.card.id);
-              if (nextOpen) {
-                uiState.expandedPending.add(entry.card.id);
-                uiState.openSendBack.add(entry.card.id);
-              } else {
-                uiState.openSendBack.delete(entry.card.id);
-              }
-              syncPendingOpen(entry);
-              if (nextOpen) entry.sendBackInput.focus();
-              scheduleRail();
-            });
-            entry.actionsRow.append(sbBtn);
-          } else {
-            const note = el('span', 'cs-open-note', '此项需在任务页核对完整内容后处理');
-            entry.actionsRow.append(note);
-          }
-        }
-
-        if (actions.openFallback && typeof open === 'function' && currentItem?.room?.id) {
-          const openCls = mode === 'open-only' ? 'cs-btn cs-btn-primary' : 'cs-btn cs-btn-link';
-          const oBtn = el('button', openCls, '打开处理 ↗');
-          oBtn.type = 'button';
-          oBtn.addEventListener('click', () => open(currentItem.room.id));
-          entry.actionsRow.append(oBtn);
-        }
-
-        if (actions.sendBack) {
-          entry.sendBackInput.placeholder = actions.sendBack.placeholder || '写一句退回说明或修改要求…';
-          setText(entry.sendBackSubmit, actions.sendBack.label || '确认退回');
-          entry.sendBackSubmit.disabled = busy;
-        }
+      const sig = JSON.stringify([card.options, card.recommended, busy]);
+      if (entry.sig !== sig) {
+        entry.sig = sig;
+        entry.choicesRow.replaceChildren(...card.options.map((o, i) => {
+          const b = el('button', 'cs-btn cs-choice' + (i === card.recommended ? ' is-rec' : ''));
+          b.type = 'button';
+          b.disabled = busy;
+          const name = el('span', 'cs-choice-label', o.label);
+          if (i === card.recommended) name.append(el('em', 'cs-rec', '推荐'));
+          b.append(name);
+          if (o.consequence) b.append(el('span', 'cs-choice-detail', o.consequence));
+          b.addEventListener('click', () => {
+            if (!o.act?.why) { pick(entry, i); return; }
+            uiState.asking.set(entry.card.id, i);
+            syncPendingOpen(entry);
+            entry.sendBackInput.focus();
+            scheduleRail();
+          });
+          return b;
+        }));
+        const reasons = card.options.find(o => o.reasons?.length)?.reasons || [];
+        entry.reasonChips.replaceChildren(...reasons.map(r => {
+          const b = el('button', 'cs-btn cs-btn-secondary cs-reason', r);
+          b.type = 'button';
+          b.disabled = busy;
+          b.addEventListener('click', () => pick(entry, uiState.asking.get(entry.card.id), r));
+          return b;
+        }));
+        entry.sendBackSubmit.disabled = busy;
       }
-
       syncPendingOpen(entry);
     }
 
@@ -1471,10 +1077,10 @@
       dropBtn.addEventListener('click', e => {
         e.stopPropagation();
         const laneId = entry.dropLaneId;
-        if (!laneId || !currentItem?.room?.id || typeof onAction !== 'function') return;
+        if (!laneId || !currentItem?.room?.id) return;
         dropBtn.disabled = true;
-        Promise.resolve(onAction('drop-lane', { request: currentItem.room.id, lane: laneId }, ''))
-          .catch(err => notify?.(err?.message || String(err)))
+        Promise.resolve(onDrop(currentItem.room.id, laneId))
+          .catch(err => notify?.(plain(err)))
           .finally(() => { dropBtn.disabled = false; });
       });
 
@@ -1575,16 +1181,8 @@
       currentDerived = derived;
       const laneById = new Map(derived.lanes.map(l => [l.id, l]));
 
-      // Clean hiddenPendingIds for cards no longer in backend pending list (unless active undo toast owns it)
-      const incomingPendingIds = new Set(derived.pending.map(c => c.id));
-      for (const hid of [...uiState.hiddenPendingIds]) {
-        if (!incomingPendingIds.has(hid) && uiState.pendingCommit?.id !== hid) {
-          uiState.hiddenPendingIds.delete(hid);
-        }
-      }
-
       // 1. Keyed pending reconciliation (prune removed cards FIRST so surviving cards never move & blur focused inputs)
-      const visiblePending = derived.pending.filter(c => !uiState.hiddenPendingIds.has(c.id));
+      const visiblePending = derived.pending;
       pendingCount.hidden = visiblePending.length === 0;
       setText(pendingCount, String(visiblePending.length));
       pendingEmpty.hidden = visiblePending.length > 0;
@@ -1648,7 +1246,7 @@
         }
         const laneObj = laneById.get(ev.lane) || derived.lanes[0];
         const canDrop = Boolean(laneObj?.canDrop && laneObj.status === 'working'
-          && ev.state === 'working' && !dropClaimed.has(laneObj.id) && typeof onAction === 'function');
+          && ev.state === 'working' && !dropClaimed.has(laneObj.id) && typeof onDrop === 'function');
         if (canDrop) dropClaimed.add(laneObj.id);
         syncEventRow(entry, ev, laneObj, canDrop);
         const expectedNext = prevEventEl ? prevEventEl.nextElementSibling : eventsList.firstElementChild;
@@ -1663,16 +1261,14 @@
     }
 
     function stop() {
-      const flushed = flush();
       disposed = true;
       clearInterval(clockTimer);
       if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
       rafId = 0;
       ro?.disconnect?.();
-      return flushed;
     }
 
-    return { sync, stop, flush, state: uiState, redrawRail: drawRail };
+    return { sync, stop, state: uiState, redrawRail: drawRail };
   }
 
   const api = {
@@ -1683,8 +1279,6 @@
     formatElapsed,
     laneTone,
     badgeTone,
-    DEFAULT_UNDO_MS,
-    ALLOW_ACTIONS,
   };
   if (typeof module !== 'undefined') module.exports = api;
   if (typeof window !== 'undefined') window.CollabStream = api;

@@ -972,7 +972,7 @@
     p.append(share);
   }
 
-  function create({ who, open, samples, onAction, notify }) {
+  function create({ who, open, samples, onPick, onDrop, notify }) {
     let state = {};
     function stop() {
       clearInterval(state.timer);
@@ -986,7 +986,7 @@
         info(p, '实时动态未就绪', '可切换「任务关系」或「执行回放」查看进度。');
         return null;
       }
-      const view = window.CollabStream.mount(p, { who, open, onAction, notify });
+      const view = window.CollabStream.mount(p, { who, open, onPick, onDrop, notify });
       state.streamView = view;
       view.sync(item);
       return next => {

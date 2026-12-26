@@ -36,8 +36,8 @@
     b.addEventListener('click', click);
     return b;
   }
-  function mount(host, { nameOf, open, rate, samples, onAction, notify }) {
-    let folder, floors, threads, automatic, selected, filter = 'all', signature, shown, pillAt;
+  function mount(host, { nameOf, open, rate, samples, cards = () => [], onPick, onDrop, notify }) {
+    let folder, floors, threads, automatic, selected, filter = 'all', signature, waiting, shown, pillAt;
     const folds = new Set();
     const calm = () => typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches;
     const who = a => a.machine ? '训练机' : [a.provider ? nameOf(a.provider) || a.provider : '本机', a.model].filter(Boolean).join(' · ');
@@ -49,7 +49,7 @@
       }
       return Math.max(activeBranches, item.calls.length, item.state === 'doing' ? 1 : 0);
     };
-    const figures = window.SwarmFigures.create({ who, open, samples, onAction, notify });
+    const figures = window.SwarmFigures.create({ who, open, samples, onPick, onDrop, notify });
     const badge = state => {
       const n = el('span', 'co-badge co-' + state);
       n.append(el('i', 'co-dot'), states[state]);
@@ -265,6 +265,7 @@
         if (picked) detail(picked, panel);
       }
       const figureHost = existingFigure && stays ? existingFigure : panel.querySelector('.co-figure');
+      if (picked) waiting = JSON.stringify(picked.cards = cards(picked.f.id, picked.room.id));
       if (picked) figures.show(figureHost, picked, floors);
       else {
         figures.stop();
@@ -295,6 +296,11 @@
     }
     return {
       stop: figures.stop,
+      // what waits for the person changed; the tasks themselves did not
+      refresh() {
+        const f = floors?.find(x => x.rooms?.some(r => r.id === selected));
+        if (f && JSON.stringify(cards(f.id, selected)) !== waiting) draw();
+      },
       update(project, levels, messages, personal) {
         if (project !== folder) { figures.stop(); folder = project; filter = 'all'; selected = null; signature = null; shown = undefined; pillAt = null; folds.clear(); host.replaceChildren(); }
         floors = levels; threads = messages; automatic = personal;
