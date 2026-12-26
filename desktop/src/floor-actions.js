@@ -1,4 +1,5 @@
 'use strict';
+const cloud = require('./cloud-drivers');
 // The page's actions for the floors of a building and for research floors (docs/desktop-floors-research.md). Kept out of main.js:
 // main.js passes what it already has (its handle(), the backend, settings, the AI runner) and calls register() once.
 //
@@ -94,7 +95,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
-  machineStore.savedToken=id=>credentials?.has('autodl-'+id)===true;
+  machineStore.savedToken=(id,m)=>credentials?.has(cloud.slot(m))===true;
   const machines = new Machines({store:machineStore});
   const rooms = require('./research-rooms');
   const offices = new (require('./research-offices').ResearchOffices)({floors,settings,agents,available:reviewAvailable,grades,quotas,work,critic,runAI,secretOf,shadow,
@@ -271,7 +272,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const vault=vaultOf(folder);
       if(vault && await allowWrite(folder,vault))files.write(vault,['Super Agent',obsidian.noteName(path.basename(folder)),'实验日志','模型.md'],'## 模型\n'+table,{managed:true});
     }});
-  const platform=new (require('./machine-platform').MachinePlatform)({store:machineStore,machines,keys:credentials,notify,offline:()=>expertServices.offline?.(),
+  const platform=new (require('./machine-platform').MachinePlatform)({store:machineStore,machines,keys:credentials,notify,fetcher,offline:()=>expertServices.offline?.(),
     protectedModels:async mid=>!Object.values(floors.data.projects).some(p=>
       (p.models||[]).some(r=>r.machine===mid && !r.archived && !r.superseded && ['best','latest'].includes(r.kind) && !r.path) ||
       p.floors.some(f=>f.template==='research' && f.requests.some(id=>{const s=research.get(id),r=s?.rounds.at(-1);
@@ -3142,7 +3143,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     },
     'machine-power':async(folder,input)=>{
       const m=machineStore.get(id(input.machine));if(!m || typeof input.on!=='boolean') throw Error('请求格式不对');
-      if(m.platform!=='autodl')throw Error('请在训练机网页上手动开关机');
+      if(!cloud.managed(m))throw Error('请在训练机网页上手动开关机');
       if(!input.on){await platform.off(m,true);return {ok:true};}
       const waiting=floors.data.projects[folder]?.floors.flatMap(f=>f.requests).map(r=>research.get(r)).filter(s=>s?.machine===m.id && s.ask?.kind==='paid') || [];
       if(m.power==='on' || m.power==='starting')return {ok:true,power:m.power};
@@ -3155,9 +3156,9 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     const m=machineStore.get(id(machine));if(!m || !Array.isArray(slots))throw Error('请检查训练机和槽位');
     return machineStore.setSlots(m.id,await machines.partitions(m,slots,confirmExternal));}));
   handle('machines:token',guard(async({machine,token})=>{
-    const m=machineStore.get(id(machine));if(m?.platform!=='autodl')throw Error('请选择 AutoDL Pro 实例');
+    const m=machineStore.get(id(machine));if(!cloud.managed(m))throw Error('请选择云平台实例');
     if(!await confirmExternal('允许把这台训练机的开发者令牌保存到系统钥匙串？',m.name))return {saved:false};
-    credentials.set('autodl-'+m.id,token);return {saved:true};}));
+    credentials.set(cloud.slot(m),token);return {saved:true};}));
   handle('models:folder',guard(async(input={})=>{const dir=await pickFolder();if(dir){settings.setModelStore(dir,false,input.mode);drive.binding=null;}return settings.modelStore;}));
   handle('models:authorize',guard(async(input={})=>{
     if(input.clientId){

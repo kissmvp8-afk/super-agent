@@ -1,4 +1,5 @@
 'use strict';
+const cloud = require('./cloud-drivers');
 const ablations = require('./research-ablation');
 const registry = require('./protocol-registry');
 const { isDeepStrictEqual } = require('node:util');
@@ -486,7 +487,7 @@ function paidWords(state, r, machine) {
     parts.push('独立种子已验证 ' + independentSeedCount(r) + '/' + state.roadmap.targetSeeds + '，本次复现种子 ' + replicationPlan(state, r).nextSeed);
   if (r.comparison) parts.push((comparison.shortPilot(state, r) ? '短程初筛' : '正式比较') + '，本次训练量 ' + state.roadmap.optimization.budgetKey + ' = ' + comparison.runBudget(state, r));
   if (cap) parts.push('最多跑 ' + cap + ' 小时' + (price !== null ? '（约 ¥' + (Math.ceil(cap * price * 100) / 100) + '）' : '') + '就自动停下');
-  if(machine?.platform==='autodl') parts.push('批准后会自动开机，开机就开始计费');
+  if(cloud.managed(machine)) parts.push('批准后会自动开机，开机就开始计费');
   const others=machine?.slots?.map(s=>s.busy).filter(b=>b && b.request!==state.request) || [];
   if(others.length) parts.push('这台机器还有 '+others.map(b=>b.direction || b.request).join('、')+' 在跑，重叠时间按槽位平分，预计本轮分摊约 ¥'+((hours || cap)*price/(others.length+1)).toFixed(2));
   if (price === null) parts.push('价格没填，花费估不出来');
@@ -2457,7 +2458,7 @@ class Research extends FloorRuns {
           r.approvedRun = null;
           this.save(state);
         }
-        if(machine.platform==='autodl'){this.machines.store?.ledger.begin(machine,state.request);machine=await this.manager.powerForRound(machine,state,signal);}
+        if(cloud.managed(machine)){this.machines.store?.ledger.begin(machine,state.request);machine=await this.manager.powerForRound(machine,state,signal);}
         let train=state.roadmap.train;
         const base = state.jointBase || state.cycleResume || state.resume;
         if (base) {
@@ -3076,7 +3077,7 @@ class Research extends FloorRuns {
     r.run.phase = null;
     r.step = 'analyze';
     this._log(state, { who: 'machine', step: 'run', text: '跑完了，取回了指标' });
-    if (machine.paid && machine.platform!=='autodl' && !this._envelopeOk(state, this.machineStore.get(state.machine)))
+    if (machine.paid && !cloud.managed(machine) && !this._envelopeOk(state, this.machineStore.get(state.machine)))
       this.remind('训练跑完了', '「' + machine.name + '」是租的训练机，不用的话记得关机，免得空转花钱。');
   }
 

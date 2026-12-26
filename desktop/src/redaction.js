@@ -3,6 +3,8 @@
 const DROP = [/^\.env(\..*)?$/i, /\.(pem|key|p12|pfx|keystore|jks|crt|cer)$/i, /^id_(rsa|dsa|ecdsa|ed25519)/i, /\.(sqlite3?|db)$/i,
   /^\.(npmrc|pypirc|netrc|git-credentials)$/i, /credential/i, /secret/i];
 const RULES = [
+  { kind: '云平台令牌', re: /\b(?:rpa_[\w-]{12,}|(?:runpod|vast(?:ai)?|autodl)[_-]?(?:api[_-]?key|token)["']?\s*[:=]\s*["']?[A-Za-z0-9._-]{8,})/gi,
+    with: () => '[已隐藏的密钥]', blocking: true },
   { kind: '私钥', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
     might: s => s.includes('PRIVATE KEY-----'), with: () => '[已隐藏的私钥]', blocking: true },
   { kind: '密钥', re: /\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g,
@@ -124,7 +126,7 @@ function lessonText(value, limit = 600) {
 function archiveRules() {
   return [
     { kind: '远程主机', re: /(\bssh(?:[ \t]+-(?:[piloFJ][ \t]*[^\s"'|;&]+|(?![piloFJ])[A-Za-z]+))*[ \t]+)(?:[\w.-]+@)?(?!-)[\w.-]+(?::\d+)?/gi, replacement: '$1[REMOTE_HOST]' },
-    { kind: '远程主机', re: /\b(?:[\w.-]+@)?(?:[a-z0-9-]+\.)+(?:local|internal|lan|corp|autodl\.com|seetacloud\.com)\b(?::\d+)?/gi, replacement: '[REMOTE_HOST]' },
+    { kind: '远程主机', re: /\b(?:[\w.-]+@)?(?:[a-z0-9-]+\.)+(?:local|internal|lan|corp|autodl\.com|seetacloud\.com|runpod\.(?:io|net)|vast\.ai)\b(?::\d+)?/gi, replacement: '[REMOTE_HOST]' },
     { kind: '环境变量凭据', re: /\b((?:[A-Z][A-Z0-9_]{0,40})?(?:TOKEN|SECRET|API_?KEY|ACCESS_?KEY|PASS(?:WD|WORD)?|PWD|CREDENTIALS?|AUTH))([ \t]*=[ \t]*)(?!\[REDACTED\](?=$|[\s"'\x60;|&,}]|\\[nrt"\\]))[^\s"'\x60;|&,}]{4,}/g, replacement: '$1$2[REDACTED]' },
     { kind: '授权头', re: /\b(Bearer|Basic)[ \t]+[A-Za-z0-9._~+/=-]{12,}/gi, replacement: '$1 [REDACTED]' },
     { kind: '本地路径', re: /(?<=["'])(?:file:\/\/|\/(?:Users|home|root|private|mnt|Volumes|tmp|var|workspace|scratch|data|opt|srv|media)\/|[A-Za-z]:[\\/])[^"'\r\n]*(?=["'])/gi, replacement: '[LOCAL_PATH]' },
