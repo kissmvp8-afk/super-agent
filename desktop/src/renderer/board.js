@@ -600,12 +600,12 @@
       let d = tb - ta; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
       // along the floors' own orbit, the short way round; a second thread sits a little flatter so the two never lie on each other
       const k = 1 + 0.08 * (h % 4), sweep = d > 0 ? 1 : 0;
-      const ask = p.list.some(t => t.needsUser), run = p.list.some(t => t.status === 'running');
+      const ask = p.list.some(t => t.needsUser), run = p.list.some(t => t.status === 'running'), back = p.list.every(t => t.answer);
       edges.push({ d: 'M' + ax + ' ' + ay + ' A' + (r1 * WEB.rx * k).toFixed(1) + ' ' + (r1 * WEB.ry * k).toFixed(1) + ' 0 0 ' + sweep + ' ' + bx + ' ' + by,
-        state: ask ? 'wait' : run ? 'doing' : 'todo', hand: true, n: p.list.length, delay: h, ends: [ax, ay, bx, by], fl: p.from + ' ' + p.to,
+        state: ask ? 'wait' : run ? 'doing' : 'todo', hand: true, ...(back ? { back: true } : {}), n: p.list.length, delay: h, ends: [ax, ay, bx, by], fl: p.from + ' ' + p.to,
         from: p.from, to: 'f:' + p.to,
         // what the two floors are passing each other, for the card that comes up on hover
-        talk: { from: a.floor.name, to: b.floor.name, items: p.list.map(t => ({ text: t.text || '', kind: t.kind || '', status: t.status || '', ...(t.why ? { why: t.why } : {}), ...(t.needsUser ? { needsUser: true } : {}) })) } });
+        talk: { from: a.floor.name, to: b.floor.name, items: p.list.map(t => ({ text: t.text || '', kind: t.kind || '', status: t.status || '', ...(t.why ? { why: t.why } : {}), ...(t.answer ? { answer: t.answer } : {}), ...(t.needsUser ? { needsUser: true } : {}) })) } });
       h++;
     }
     const all = list.flatMap(f => f.steps.steps);
@@ -967,7 +967,7 @@
         path.setAttribute('d', curve(e));
         if (e.to) path.dataset.to = e.to;
         if (e.fl) path.dataset.fl = e.fl;
-        path.setAttribute('class', 'wb-edge ' + e.state + (e.thin ? ' thin' : '') + (e.trunk ? ' trunk' : '') + (e.swarm ? ' swarm' : '') + (e.live ? ' live' : '') + (e.sub ? ' sub' : '') + (e.best ? ' best' : '') + (e.rail ? ' rail' : '') + (e.hand ? ' hand' : '') + (e.zone ? ' zone z' + (e.depth || 0) : '') + (e.twig ? ' twig' : ''));
+        path.setAttribute('class', 'wb-edge ' + e.state + (e.thin ? ' thin' : '') + (e.trunk ? ' trunk' : '') + (e.swarm ? ' swarm' : '') + (e.live ? ' live' : '') + (e.sub ? ' sub' : '') + (e.best ? ' best' : '') + (e.rail ? ' rail' : '') + (e.back ? ' back' : '') + (e.hand ? ' hand' : '') + (e.zone ? ' zone z' + (e.depth || 0) : '') + (e.twig ? ' twig' : ''));
         let hit = null;
         if (e.hand) {   // 递单: a dotted route under it, a comet of light that draws itself on top and a bead carried along; its length counted as 1 so the CSS can draw it
           const track = path.cloneNode();
@@ -985,7 +985,7 @@
             for (const [o, a] of [[0, 0], [0.5, 0.7], [1, 1]]) { const st = document.createElementNS(NS, 'stop'); st.setAttribute('offset', String(o)); st.style.setProperty('--a', String(a)); g.append(st); }
             svg.append(g);
             path.style.stroke = 'url(#' + gid + ')';
-            const bead = el('span', 'wb-hand-bead ' + e.state);   // the message itself, carried from one floor to the other
+            const bead = el('span', 'wb-hand-bead ' + e.state + (e.back ? ' back' : ''));   // the message itself, carried from one floor to the other
             bead.style.offsetPath = "path('" + curve(e) + "')";
             bead.style.setProperty('--d', String(e.delay || 0));
             if (e.fl) bead.dataset.fl = e.fl;
@@ -997,7 +997,7 @@
             if (!Array.isArray(e.ends)) break;
             const c = document.createElementNS(NS, 'circle');
             c.setAttribute('cx', String(e.ends[end * 2])); c.setAttribute('cy', String(e.ends[end * 2 + 1])); c.setAttribute('r', end ? '4.5' : '3.5');
-            c.setAttribute('class', 'wb-hand-end ' + (end ? 'to ' : 'from ') + e.state);
+            c.setAttribute('class', 'wb-hand-end ' + (end ? 'to ' : 'from ') + e.state + (e.back ? ' back' : ''));
             c.style.setProperty('--d', String(e.delay || 0));
             svg.append(c);
           }
@@ -1069,8 +1069,8 @@
     }
     // 递单线悬停（2026-12-18 用户：「鼠标移上去要显示层与层之间在交流什么信息」）：一张玻璃小卡跟着鼠标，
     // 上面是 问的那层 → 办的那层，下面一单一行：什么单（数据 / 文献 / 实验 / 核对）、说了什么、为什么、办到哪了；这条线停下来亮着，别的线淡下去
-    const HAND_KIND = { data: '要数据', literature: '查文献', experiment: '跑实验', check: '核对' };
-    const HAND_STATE = { asked: '刚递过去', accepted: '接了', running: '在办' };
+    const HAND_KIND = { data: '要数据', literature: '查文献', experiment: '跑实验', check: '核对', ask: '问一句' };
+    const HAND_STATE = { asked: '刚递过去', accepted: '接了', running: '在办', done: '答了', none: '记录里没有', failed: '没答上' };
     let handTip = null;
     function handHover(hit, talk, line) {
       const show = ev => {
@@ -1082,9 +1082,10 @@
         for (const t of talk.items.slice(0, 4)) {
           const row = el('div', 'wb-hand-tip-row' + (t.needsUser ? ' wait' : t.status === 'running' ? ' run' : ''));
           const top = el('div', 'wb-hand-tip-top');
-          top.append(el('span', 'wb-hand-tip-kind', HAND_KIND[t.kind] || '递单'), el('span', 'wb-hand-tip-state', t.needsUser ? '等你点头' : HAND_STATE[t.status] || ''));
+          top.append(el('span', 'wb-hand-tip-kind', HAND_KIND[t.kind] || '递单'), el('span', 'wb-hand-tip-state', t.needsUser ? '等你点头' : (t.kind === 'ask' && t.status === 'running' ? '在翻记录' : HAND_STATE[t.status]) || ''));
           row.append(top, el('div', 'wb-hand-tip-text', t.text));
           if (t.why) row.append(el('div', 'wb-hand-tip-why', t.why));
+          if (t.answer) row.append(el('div', 'wb-hand-tip-answer', t.answer));
           handTip.append(row);
         }
         if (talk.items.length > 4) handTip.append(el('div', 'wb-hand-tip-more', '还有 ' + (talk.items.length - 4) + ' 单'));

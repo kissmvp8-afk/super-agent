@@ -57,7 +57,7 @@ function tell(floors, folder, request, text) {
   return true;
 }
 
-async function deliver({ floors, folder, request, messages, reopen, brief, delivered = async () => null }) {
+async function deliver({ floors, folder, request, messages, reopen, brief, delivered = async () => null, ask = null }) {
   const from = floors.floorOf(folder, request);
   for (const m of messages) {
     if (m.kind === 'answer' && m.floor === '小区总管') {
@@ -134,6 +134,7 @@ async function deliver({ floors, folder, request, messages, reopen, brief, deliv
       leave(floors, from, key, '「' + target.name + '」' + (result.needsApproval ? '的补充已交给用户确认。' : '已收到补充需求。'));
       continue;
     }
+    if (ask?.(request, target, m.text)) continue;   // 调研、研究、写作三层之间由 AI 翻完整记录来答（floor-ask.js）
     const tokens = tokenize(m.text);
     const room = floors.room(folder, null).find(f => f.floor === target.id);
     const lines = [room?.text, room?.package && JSON.stringify(room.package), brief(folder, target)].filter(Boolean)

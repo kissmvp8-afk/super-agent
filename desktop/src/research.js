@@ -1927,7 +1927,7 @@ class Research extends FloorRuns {
             this.save(state);
           }
           return this.runAI(pid,prompt+extra,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name,round:round?.n,attempt},stage,
-            purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:usedModel,rootRequest,
+            purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:usedModel,rootRequest,asks:{},
             ...(effectiveLevel?{level:effectiveLevel}:{}),...(usedEffort?{effort:usedEffort}:{}),...(exclude.length?{excludeProviders:exclude}:{})})
             // A reading step (路线图、复核、结论、挑毛病) that hands back no marked report did not do the step: the next AI takes over, as on
             // the survey and writing floors. The change step edits files, so a half-done edit is not handed to another AI.

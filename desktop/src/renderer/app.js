@@ -1457,7 +1457,7 @@
     stageItems = seen.items; lastItems = seen.items; itemsFolder = folder;
     backstage.seq++;
     backstage.folder = folder; backstage.threads = seen.threads; backstage.open = new Set();
-    backstage.sig = JSON.stringify(seen.threads.map(t => [t.id, t.lines.length, t.at]));
+    backstage.sig = JSON.stringify(seen.threads.map(t => [t.id, t.lines.length, t.at, t.state]));
     renderMain();
     renderHeader();
     seenNow = true;
@@ -2277,7 +2277,7 @@
     try { threads = await api.backstage() || []; } catch { return; }
     if (seq !== backstage.seq || folder !== state.project?.folder) return;
     if (backstage.folder !== folder) backstage.open = new Set();
-    const sig = JSON.stringify(threads.map(t => [t.id, t.lines.length, t.at]));
+    const sig = JSON.stringify(threads.map(t => [t.id, t.lines.length, t.at, t.state]));
     const same = backstage.folder === folder && sig === backstage.sig;
     backstage.folder = folder; backstage.threads = threads; backstage.sig = sig;
     if (!same) { renderProjectHub(); teamSoon(); }
@@ -2291,8 +2291,8 @@
     line.type = 'button';
     line.setAttribute('aria-expanded', String(open));
     line.title = window.Room.floorLabel(f) + ' · ' + t.title;
-    const what = { lines: '聊了 ' + t.lines.length + ' 句', checks: '复核意见', panel: '审稿意见', modules: '互相留言 ' + t.lines.length + ' 条' }[t.kind] || t.lines.length + ' 条';
-    line.append(el('span', 'room-bs-tag', '幕后'), el('span', 'room-bs-floor t-' + (f.template || 'build'), f.level ? f.level + 'F' : f.name),
+    const what = { lines: '聊了 ' + t.lines.length + ' 句', checks: '复核意见', panel: '审稿意见', modules: '互相留言 ' + t.lines.length + ' 条', ask: t.state }[t.kind] || t.lines.length + ' 条';
+    line.append(el('span', 'room-bs-tag', t.kind === 'ask' ? '互问' : '幕后'), el('span', 'room-bs-floor t-' + (f.template || 'build'), f.level ? f.level + 'F' : f.name),
       el('span', 'room-bs-title', t.title), el('span', 'room-bs-count', what), el('span', 'room-bs-chev'));
     line.addEventListener('click', () => {
       const was = backstage.open.has(t.id);

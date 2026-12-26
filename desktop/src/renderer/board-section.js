@@ -163,10 +163,10 @@
     for (const p of pairs.values()) {
       const a = at.get(p.from), b = at.get(p.to), ax = a.x + a.w + 5, bx = b.x + b.w + 5, off = 16 * (h % 3), ay = a.y + a.h / 2 + off, by = b.y + b.h / 2 - off;
       const sx = cx + W / 2 + T.shaft + off, r = 12, dn = by > ay ? 1 : -1;
-      const ask = p.list.some(t => t.needsUser), run = p.list.some(t => t.status === 'running');
+      const ask = p.list.some(t => t.needsUser), run = p.list.some(t => t.status === 'running'), back = p.list.every(t => t.answer);
       edges.push({ d: 'M' + ax + ' ' + ay + ' H' + (sx - r) + ' Q' + sx + ' ' + ay + ' ' + sx + ' ' + (ay + r * dn) + ' V' + (by - r * dn) + ' Q' + sx + ' ' + by + ' ' + (sx - r) + ' ' + by + ' H' + bx,
-        state: ask ? 'wait' : run ? 'doing' : 'todo', hand: true, n: p.list.length, delay: h, ends: [ax, ay, bx, by], fl: p.from + ' ' + p.to, from: p.from, to: 'f:' + p.to,
-        talk: { from: names.get(p.from), to: names.get(p.to), items: p.list.map(t => ({ text: t.text || '', kind: t.kind || '', status: t.status || '', ...(t.why ? { why: t.why } : {}), ...(t.needsUser ? { needsUser: true } : {}) })) } });
+        state: ask ? 'wait' : run ? 'doing' : 'todo', hand: true, ...(back ? { back: true } : {}), n: p.list.length, delay: h, ends: [ax, ay, bx, by], fl: p.from + ' ' + p.to, from: p.from, to: 'f:' + p.to,
+        talk: { from: names.get(p.from), to: names.get(p.to), items: p.list.map(t => ({ text: t.text || '', kind: t.kind || '', status: t.status || '', ...(t.why ? { why: t.why } : {}), ...(t.answer ? { answer: t.answer } : {}), ...(t.needsUser ? { needsUser: true } : {}) })) } });
       h++;
     }
     const all = withSteps.flatMap(f => f.steps.steps), topped = storeys.every(s => s.state === 'done');
