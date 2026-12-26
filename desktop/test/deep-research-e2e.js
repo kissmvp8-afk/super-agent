@@ -220,10 +220,6 @@ async function main() {
     // 3. On it goes: the comparison is drafted around the new angle and reviewed.
     await page.locator('#attention-button').click().catch(() => {});
     await openMap();
-    // (2026-12-15) the main area's 白板 reads across: done steps past three stack into 「+N」, a click fans them out
-    const pile = page.locator('#board-full .stage-map .wb-node.k-pile', { hasText: '判断值不值得做 · 你决定继续' });
-    await pile.or(leaf('判断值不值得做 · 你决定继续')).first().waitFor({ timeout: 60000 });
-    if (await pile.count()) await pile.first().click();
     await leaf('判断值不值得做 · 你决定继续').waitFor({ timeout: 60000 });
     await page.locator('#board-full .stage-map .wb-node.k-leaf.done[aria-label^="比较方案"]').waitFor({ timeout: 60000 });
     await shot('3-按新角度继续');

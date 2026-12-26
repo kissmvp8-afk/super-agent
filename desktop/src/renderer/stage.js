@@ -10,8 +10,6 @@
 // research:view、work:state、floors:document 的 peek（只读，不会新建文档）。上面这些纯函数在 test/stage.test.js 里测。
 (function () {
   const VIEWS = {
-    // 2026-12-15 用户：「这个白板应该是放在最显眼的位置的」：有层在干活就先看导图（board.js mapOnly，app.js ctx.drawMap）
-    map: { label: '白板', template: 'build', fc: 'var(--gold, var(--accent))' },
     lab: { label: '实验曲线', template: 'research', fc: 'var(--accent)' },
     paper: { label: '稿件', template: 'writing', fc: 'var(--pool-1)' },
     design: { label: '版本墙', template: 'build', fc: 'var(--accent)' },
@@ -257,13 +255,11 @@
       hide.addEventListener('click', () => choose(null));
       head.replaceChildren(who, title, sub, tabs, ...((ctx.headExtras && ctx.headExtras()) || []), hide);
       if (list.length < 2) tabs.hidden = true;
-      // (2026-12-17) with tabs, a title that only repeats the lit tab (「白板」 over 「白板 | 实验曲线」) goes; a floor's own name stays
+      // (2026-12-17) with tabs, a title that only repeats the lit tab (「版本墙」 over 「实验曲线 | 版本墙」) goes; a floor's own name stays
       else if (!f) { title.hidden = true; who.hidden = true; }
       sub.hidden = !sub.textContent;
     }
     function subline(v) {
-      // the 白板 says its numbers itself, big, at its top (board.js): no second, smaller count here (2026-12-17)
-      if (v.id === 'map') return '';
       if (v.id === 'lab' && data.lab) {
         const n = data.lab.length, running = data.lab.filter(l => l.live).length, asks = data.lab.filter(l => l.ask).length;
         return n + ' 条实验线' + (running ? '，' + running + ' 条在跑' : '') + (asks ? '，' + asks + ' 条等你定' : '');
@@ -297,9 +293,6 @@
       if (!snap || current() !== v) return;
       drawHead();
       body.classList.toggle('dw-body', v.id === 'design');
-      body.classList.toggle('map-body', v.id === 'map');
-      host.classList.toggle('on-map', v.id === 'map');
-      if (v.id === 'map') { ctx.drawMap && ctx.drawMap(body); return; }
       if (v.id !== 'design') body._dwClean?.();
       if (v.id === 'lab') lab.draw(body, data.lab || [], force);
       else if (v.id === 'design') {

@@ -149,11 +149,6 @@
     show(ui.outlineBar, Boolean(latest) && !approved && !s.running);
     if (latest && services.adoptedVersion !== latest.version) { adopted.clear(); services.adoptedVersion = latest.version; }
     // (2026-12-02) no 挑毛病 button: say it in the box below (「请 Gemini 挑毛病」), the one button under it does what the words say
-    show(ui.outlineCritique, false);
-    show(ui.criticChange, false);   // (2026-12-01) one button: with several AIs it opens the picker, defaults ticked
-    ui.outlineCritique.textContent = services.agentList.length > 1 ? '请 AI 挑毛病（可选）'
-      : '请 ' + defaultCritics().map(id => nameOf(id).replace(/（.*）/, '')).join('、') + ' 挑毛病（可选）';
-    renderCriticPicker();
     renderAdopted();
     show(ui.workStatus, Boolean(services.workState));
     if (services.workState) renderWork(); else renderOffice();
@@ -839,29 +834,7 @@
   const moduleKind = m => m.done ? 'done' : m.state === 'accepting' ? 'accepting' : m.state === 'failed' ? 'failed' : m.working ? 'working' : 'todo';
   const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: 'var(--ai-antigravity, #4285f4)', deepseek: 'var(--ai-deepseek, #7c5cff)', kimi: 'var(--ai-kimi, #5b6b8a)', grok: '#5a554e', glm: 'var(--ai-glm, #2e6fd8)' };
   const SVG = 'http://www.w3.org/2000/svg';
-  function birdPicture() {
-    const pic = document.createElementNS(SVG, 'svg');
-    pic.setAttribute('viewBox', '0 0 32 24');
-    pic.setAttribute('class', 'bird-pic');
-    pic.setAttribute('aria-hidden', 'true');
-    const add = (tag, attrs) => {
-      const e = document.createElementNS(SVG, tag);
-      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-      pic.append(e);
-      return e;
-    };
-    add('polygon', { points: '9,15 2,11 4,18', class: 'bird-body' });
-    add('ellipse', { cx: '15', cy: '15', rx: '8', ry: '5.5', class: 'bird-body' });
-    add('circle', { cx: '22.5', cy: '10.5', r: '4', class: 'bird-body' });
-    add('polygon', { points: '26,9.5 31,11 26,12.5', class: 'bird-beak' });
-    add('circle', { cx: '23.5', cy: '9.6', r: '0.9', class: 'bird-eye' });
-    add('path', { d: 'M12 14 Q8 3 18 5 Q17 10 15 14 Z', class: 'bird-wing' });
-    add('line', { x1: '13', y1: '20', x2: '12', y2: '23.5', class: 'bird-leg' });
-    add('line', { x1: '17', y1: '20', x2: '18', y2: '23.5', class: 'bird-leg' });
-    return pic;
-  }
-  // Claude, ChatGPT (Codex) and Antigravity (Gemini) are drawn as little pixel figures that act out a routine while they work
-  // (mascots.js); the other AIs keep the bird.
+  // Every AI is drawn as a little pixel figure that acts out a routine while it works (mascots.js).
   const mascotPicture = provider => window.Mascots.picture(provider);
   // ---- the meeting room while the request is planned (building.js): the planning AI, the critics, the experts, the project assistant ----
   // While the request is being planned it is one meeting room (on the planning card); once the work starts, the building sits on the
@@ -1910,39 +1883,14 @@
     return ['请按下面这些采纳的建议修改大纲：', ...[...adopted.values()].map((w, i) => (i + 1) + '. ' + w), ...(own ? ['', '另外：' + own] : [])].join('\n');
   }
 
-  function renderCriticPicker() {
-    show(ui.criticPicker, services.pickingCritics);
-    if (!services.pickingCritics) { ui.criticPicker.replaceChildren(); return; }
-    if (!services.criticChoice) services.criticChoice = new Set(defaultCritics());
-    const boxes = services.agentList.map(a => {
-      const label = el('label', 'critic-choice' + (services.criticChoice.has(a.id) ? ' on' : ''));
-      label.dataset.id = a.id;
-      const box = document.createElement('input');
-      box.type = 'checkbox';
-      box.checked = services.criticChoice.has(a.id);
-      box.addEventListener('change', () => { if (box.checked) services.criticChoice.add(a.id); else services.criticChoice.delete(a.id); renderCriticPicker(); });
-      label.append(box, el('span', null, a.name + (a.id === services.outlineState.planner ? '（写大纲的）' : '')));
-      return label;
-    });
-    const go = button('开始挑毛病（' + services.criticChoice.size + ' 家）', 'primary small', () => runCritics([...services.criticChoice]));
-    go.disabled = services.criticChoice.size === 0;
-    const row = el('div', 'critic-row');
-    row.append(...boxes);
-    const actions = el('div', 'actions');
-    actions.append(button('取消', 'secondary small', () => { services.pickingCritics = false; renderOutline(); }), go);
-    ui.criticPicker.replaceChildren(el('div', 'tag', '请哪些 AI 挑毛病？可以选几家，它们同时看，各自列出建议'), row, actions);
-  }
-
   // Who gives a second opinion by default: every connected AI except the one that wrote the outline (or, with only one AI, that one).
   function defaultCritics() {
-    if (services.criticChoice && services.criticChoice.size) return [...services.criticChoice];
     if (autoCritics(services.outlineState.planner).length) return autoCritics(services.outlineState.planner);
     const others = services.agentList.map(a => a.id).filter(id => id !== services.outlineState.planner);
     return others.length ? others : services.outlineState.reviewer ? [services.outlineState.reviewer] : [];
   }
 
   async function runCritics(ids) {
-    services.pickingCritics = false;
     ui.outlineError.textContent = '';
     ui.outlineLog.textContent = '';
     services.outlineState = { ...services.outlineState, running: true };
@@ -2298,10 +2246,6 @@
   ui.outlineNote.addEventListener('keydown', event => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !ui.outlineRevise.hidden) { event.preventDefault(); outlineGo(); }
   });
-  ui.outlineCritique.addEventListener('click', () => {
-    if (services.agentList.length > 1) { services.pickingCritics = true; renderOutline(); } else runCritics(defaultCritics());
-  });
-  ui.criticChange.addEventListener('click', () => { services.pickingCritics = true; renderOutline(); });
   ui.outlineCancel.addEventListener('click', () => api.cancelPlanner(services.current.id));
   ui.outlineLogToggle.addEventListener('click', () => {
     ui.outlineLog.hidden = !ui.outlineLog.hidden;

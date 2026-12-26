@@ -57,7 +57,6 @@ window.createQuickPalette = function ({ ui, el, glide, closeAttention, buildItem
     glide(ui.palette, false);
   }
 
-  if (ui.paletteButton) ui.paletteButton.addEventListener('click', openPalette);
   if (ui.paletteClose) ui.paletteClose.addEventListener('click', closePalette);
   if (ui.palette) ui.palette.addEventListener('click', event => { if (event.target === ui.palette) closePalette(); });
   if (ui.paletteInput) {

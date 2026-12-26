@@ -27,14 +27,14 @@
     box-shadow var(--motion-base) var(--ease), filter var(--motion-fast) var(--ease), transform var(--motion-base) var(--ease),
     scale var(--motion-base) var(--ease-spring), translate var(--motion-base) var(--ease), background-size var(--motion-base) var(--ease);
 }
-button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, .card, .branch, .project-item, .decision-link, .message, .composer, .critic-choice, .role-chip, .step-chip, .team-draft, .opinion-list .adopt, .opinion-list .suggestion, .assistant-link, .assistant-hint, .assistant-send, .assistant-form, .nav-item, .project-open, .home-nudge, .hub-tab, .hands-item, .repo-pill, .repo-row, .dial-option, input, select, textarea {
+button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, .card, .branch, .project-item, .decision-link, .message, .composer, .role-chip, .step-chip, .team-draft, .opinion-list .adopt, .opinion-list .suggestion, .assistant-link, .assistant-hint, .assistant-send, .assistant-form, .nav-item, .project-open, .home-nudge, .hub-tab, .repo-pill, .repo-row, .dial-option, input, select, textarea {
   transition: var(--t-feedback), opacity var(--motion-base) var(--ease);
 }
 /* a press sinks at once and springs back when let go */
-:is(button, .chip, .ring, .choice, .critic-choice, .role-chip, .step-chip):not(:disabled):active {
+:is(button, .chip, .ring, .choice, .role-chip, .step-chip):not(:disabled):active {
   scale: .97; transition-duration: var(--motion-press); transition-timing-function: var(--ease-out); }
 /* wide row buttons sink subtly so full-width list items feel crisp instead of squishy */
-:is(.nav-item, .project-open, .hands-item, .repo-row, .assistant-link, .rs-round-head):not(:disabled):active {
+:is(.nav-item, .project-open, .repo-row, .assistant-link, .rs-round-head):not(:disabled):active {
   scale: .988; transition-duration: var(--motion-press); transition-timing-function: var(--ease-out); }
 /* keyboard focus arrives smoothly instead of snapping harshly */
 :is(button, a, input, select, textarea, [tabindex]):focus-visible {
@@ -105,16 +105,13 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 @starting-style { .palette { opacity: 0; } .palette .palette-panel { opacity: 0; translate: 0 -8px; scale: .985; } }
 .palette[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 .palette[hidden] .palette-panel { opacity: 0; translate: 0 -6px; scale: .99; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
-.attention-pop, .hands-menu, .repo-picker {
+.attention-pop, .repo-picker {
   transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-fast) var(--ease-out), scale var(--motion-fast) var(--ease-out), display var(--motion-fast) allow-discrete; }
-.hands-menu { transform-origin: top right; }
 @starting-style {
   .attention-pop { opacity: 0; translate: 0 -4px; }
-  .hands-menu { opacity: 0; translate: 0 -4px; scale: .98; }
   .repo-picker { opacity: 0; translate: 0 6px; }
 }
 .attention-pop[hidden] { opacity: 0; translate: 0 -4px; transition-timing-function: var(--ease-in); }
-.hands-menu[hidden] { opacity: 0; translate: 0 -4px; scale: .98; transition-timing-function: var(--ease-in); }
 .repo-picker[hidden] { opacity: 0; translate: 0 6px; transition-timing-function: var(--ease-in); }
 
 /* the parts of a page that come and go (the elements the app shows and hides): a card fades in place; a line, a form or a fold
@@ -129,11 +126,11 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 :is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log)[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
-:is(#connect-hint, #work-closing, #npm-missing, #critic-picker, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { overflow: clip; overflow-clip-margin: 6px;
+:is(#connect-hint, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { overflow: clip; overflow-clip-margin: 6px;
   transition: var(--t-feedback), height var(--motion-base) var(--ease), padding-block var(--motion-base) var(--ease), margin-block var(--motion-base) var(--ease),
     opacity var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
-@starting-style { :is(#connect-hint, #work-closing, #npm-missing, #critic-picker, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { height: 0; padding-block: 0; margin-block: 0; opacity: 0; } }
-:is(#connect-hint, #work-closing, #npm-missing, #critic-picker, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input)[hidden] { height: 0; padding-block: 0; margin-block: 0; opacity: 0; transition-timing-function: var(--ease-in); }
+@starting-style { :is(#connect-hint, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { height: 0; padding-block: 0; margin-block: 0; opacity: 0; } }
+:is(#connect-hint, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input)[hidden] { height: 0; padding-block: 0; margin-block: 0; opacity: 0; transition-timing-function: var(--ease-in); }
 
 /* folds (「更多细节」 and the like) open to their height and close the same way */
 details::details-content { height: 0; overflow: clip; opacity: 0;
@@ -157,7 +154,6 @@ details[open]::details-content { height: auto; opacity: 1; }
    keep CSS entrances off bubbles, so settle.js cannot restart or finish their motion during a redraw. */
 .home-hero > * { animation: arrive var(--motion-slow) var(--ease-out) both; }
 .home-hero > p { animation-delay: calc(var(--stagger) * 1); }
-.home-hero > .city-host { animation-delay: calc(var(--stagger) * 2); }
 .home-hero > .idea-pill { animation-delay: calc(var(--stagger) * 3); }
 .home-hero > .home-nudge { animation-delay: calc(var(--stagger) * 4); }
 /* the composer and its suggestions follow the hero up (2026-12-11) */
@@ -219,13 +215,9 @@ details[open]::details-content { height: auto; opacity: 1; }
 @keyframes ripple { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--todo-line) 50%, transparent); }
   100% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--todo-line) 0%, transparent); } }
 @keyframes shimmer { from { background-position: -260px 0; } to { background-position: calc(100% + 260px) 0; } }
-@keyframes flap { from { transform: rotate(8deg) scaleY(.6); } to { transform: rotate(-22deg) scaleY(1.1); } }
-@keyframes hop { 0%, 70%, 100% { transform: translateY(0); } 80% { transform: translateY(-3px); } }
 .branch.working .leaf { animation: ripple var(--motion-tide) var(--ease-out) infinite; }
 .chip.working { animation: breathe var(--motion-tide) var(--ease-flow) infinite; }
 .running::after { animation: shimmer var(--motion-tide) var(--ease-flow) infinite; }
-.bird.active .bird-wing { animation: flap calc(var(--motion-tide) / 6) var(--ease-flow) infinite alternate; }
-.bird.active .bird-pic:not(.mascot) { animation: hop calc(var(--motion-tide) * .75) var(--ease-flow) infinite; }
 /* ---- 6. the AI 助手 drawer and the team cards keep their own looks, on the shared clock ----------------------------- */
 .role-chip, .step-chip { transition-property: background-color, border-color, color, box-shadow, transform, scale; }
 

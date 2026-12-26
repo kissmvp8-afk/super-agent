@@ -256,19 +256,14 @@
 .hs .hs-sub { margin: 0; font-size: var(--fs-m); line-height: 1.7; color: var(--hs-ink-soft); }
 .hs-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px; pointer-events: auto; }
 .hs-tools:empty { display: none; }
-.hs-tools .city-host { width: auto; margin: 0; }
-.hs-tools .city-mini-stage { display: contents; }
-.hs-tools .city-mini, .hs-tools .city-street { display: none !important; }
-.hs-tools :is(.city-preview, .idea-pill, .home-nudge) { margin: 0; border: 1px solid color-mix(in srgb, #fff 48%, transparent); border-radius: var(--r-pill);
+.hs-tools :is(.idea-pill, .home-nudge) { margin: 0; border: 1px solid color-mix(in srgb, #fff 48%, transparent); border-radius: var(--r-pill);
   background: color-mix(in srgb, var(--panel) 68%, transparent); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); color: var(--text);
   padding: 6px 14px; font-size: var(--fs-xs); box-shadow: var(--rim), 0 6px 18px -8px rgba(0, 0, 0, .28);
   transition: translate var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease); }
-.hs-tools :is(.city-preview, .idea-pill, .home-nudge):hover { translate: 0 -1px;
+.hs-tools :is(.idea-pill, .home-nudge):hover { translate: 0 -1px;
   background: color-mix(in srgb, var(--panel) 84%, transparent);
   border-color: color-mix(in srgb, var(--gold) 55%, transparent);
   box-shadow: var(--rim), var(--shadow-2); }
-.hs-tools .city-preview { position: static; inset: auto; width: auto; height: auto; display: inline-flex; align-items: center; }
-.hs-tools .city-preview .city-caption { position: static; font-size: var(--fs-xs); color: inherit; }
 
 /* ---- the deck: what waits for you, dealt out on the street -------------------------------------------------------- */
 .hs-table { position: absolute; left: 0; right: 0; bottom: var(--foot, 140px); z-index: 7; height: 0; }

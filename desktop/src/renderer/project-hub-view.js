@@ -7,7 +7,7 @@
     syncStage, professionalOffer, el, undoX, plainError, mendNow, folderOfCard, link, markSeen, openAttention,
     goOnWith, decideOnBoard, loadProjects, goTo, runAutopilotPlan, runPlanner, answerNode, designContext, button,
     openGithub, showToast, renderAutopilot, loadFloors, prepCard, landedChip, choiceCard, roomRecords, pinButton,
-    renderComposerQueue, pendingCoordinatorBubbles, roomHistoryFor, loadOlderRoom, roomFoldNode, roomFloorNode,
+    pendingCoordinatorBubbles, roomHistoryFor, loadOlderRoom, roomFoldNode, roomFloorNode,
     renderRoomSide, projectsSoon } = services;
 
   // ---- Phase 1: Project Overview (attention buckets) & Project Coordinator Hub (standing brief, bounded memory, pacing) ----
@@ -82,7 +82,6 @@
     loadRepoStrip();
     if (!services.state.project || !api.projectHub) {
       projectHub = null;
-      renderProjectOverview();
       renderProjectHub();
       return;
     }
@@ -92,7 +91,6 @@
       if (folder !== services.state.project?.folder || hub && hub.folder !== folder) return;
       if (skipUnchanged && projectHub && JSON.stringify(hub) === JSON.stringify(projectHub)) return;
       if (takeHub(folder, hub)) syncStage();
-      renderProjectOverview();
       renderProjectHub();
     } catch { /* non-blocking */ }
   }
@@ -106,11 +104,6 @@
     // An unrelated chat refresh must not invalidate a curve/manuscript fetch already in flight.
     professionalOffer('professional-offer-chat', projectHub?.professional?.pending);
     return designChanged && Boolean(hadDesign || services.designData.length || services.designIssue || /设计|海报|标志|画册|界面/.test(services.state.project?.name || ''));
-  }
-
-  // What waits for the person is in one place, 待你处理 in the header; here only the project button's dot.
-  function renderProjectOverview() {
-    if (ui.projectOverview) { show(ui.projectOverview, false); ui.projectOverview.replaceChildren(); }
   }
 
   // Only what the person set by saying it in the input box, each with × to undo; nothing to set here by hand.
@@ -149,7 +142,6 @@
     try {
       projectHub = await api.unsnoozeRequest(id);
       hubNote = '拿回来了。';
-      renderProjectOverview();
       renderProjectHub();
     } catch (error) {
       hubError = plainError(error);
@@ -163,7 +155,6 @@
     try {
       projectHub = await api.saveProjectPacing(patch);
       hubNote = '改好了。';
-      renderProjectOverview();
       renderProjectHub();
     } catch (error) {
       hubError = plainError(error);
@@ -524,7 +515,6 @@
     const msgs = (projectHub && projectHub.messages) || [];
     // Full-height conversation with the Project Assistant directly above the composer; hidden only when empty (on chat tab)
     // or while talking directly to a picked floor.
-    renderComposerQueue();
     const pend = pendingCoordinatorBubbles();   // said but not answered yet (插话)
     const floorSaid = services.state.project && projectHub && !services.atHome ? roomFloorEntries() : [];
     if (projectHub && !msgs.length && !pend.length && !floorSaid.length) window.TalkIn?.freshIds('hub:' + projectHub.folder, []);

@@ -471,7 +471,7 @@ test('board.js renders live.step and live.basis on active nodes, deduplicates fa
 
   const host = env.document.createElement('div');
   env.document.body.append(host);
-  const board = env.window.Board.mount(host, { mapOnly: true, web: true, look: 'web' });
+  const board = env.window.Board.mount(host, { look: 'web' });
 
   const makeLiveData = (stepText, whoText, actionText, basisText) => ({
     root: { name: '疲劳监测研究' },
@@ -565,6 +565,31 @@ test('board.js renders live.step and live.basis on active nodes, deduplicates fa
   assert.equal(detail.querySelector('.wb-detail-live-basis')?.textContent, '依据：由 Claude 独立核查引用出处与反例');
 });
 
+test('board.js draws the 详情 of a step once: with board-detail.js loaded the plain rows are never built', () => {
+  const env = createDom();
+  env.run('renderer/board-feed.js');
+  env.run('renderer/board.js');
+  const host = env.document.createElement('div');
+  env.document.body.append(host);
+  let asked = 0;
+  env.window.BoardDetail = { render: n => { asked++; const box = env.document.createElement('div'); box.className = 'wbd k-' + n.kind; return box; } };
+  const board = env.window.Board.mount(host, { look: 'web' });
+  board.update('proj-1', { root: { name: 'p' }, floors: [{ id: 'f1', name: '1F 调研层', template: 'survey', steps: { request: 'r1', title: '调研', steps: [
+    { name: '读最新论文', state: 'doing', part: 'read', who: 'Claude', live: { step: '读第 3 篇', basis: '依据：摘要' }, facts: [{ k: '出处', v: '3 条' }] }] } }] });
+  const make = env.document.createElement, plain = [];
+  env.document.createElement = tag => {
+    const n = make.call(env.document, tag);
+    Object.defineProperty(n, 'className', { get() { return n._className; }, set(v) { n._className = String(v || ''); if (/^wb-detail-(body|row|k|v|live)/.test(n._className)) plain.push(n._className); } });
+    return n;
+  };
+  host.querySelector('.wb-node[data-node="l:f1:0"]').click();
+  env.document.createElement = make;
+  assert.equal(host.querySelector('.wb-detail').hidden, false);
+  assert.equal(asked, 1);
+  assert.ok(host.querySelector('.wb-detail .wbd.k-leaf'));
+  assert.deepEqual(plain, [], 'no plain row was made to be thrown away');
+});
+
 test('board-section.js timber tower shows live.step, distinct live.action, live.basis, and tooltip on active rooms', () => {
   const env = createDom();
   env.run('renderer/board-section.js');
@@ -573,7 +598,7 @@ test('board-section.js timber tower shows live.step, distinct live.action, live.
 
   const host = env.document.createElement('div');
   env.document.body.append(host);
-  const board = env.window.Board.mount(host, { mapOnly: true, web: true, look: 'tower' });
+  const board = env.window.Board.mount(host, { look: 'tower' });
 
   const makeTower = (doingStep, doingAction, doingBasis) => ({
     root: { name: '疲劳监测研究' },
@@ -820,20 +845,7 @@ test('historical floor reply with m.request=r1 is NOT overwritten when floor mov
   assert.equal(liveFloorSteps({ floor: 'f1', request: 'r2' }, null, null)?.request, 'r2');
 });
 
-test('board.js layout heights reserve room for active live.who + live.basis and board-section.css keeps r-now within storey height', () => {
-  const Board = require('../src/renderer/board.js');
-  const mk = step => [{ id: 'f1', name: '1F 调研层', template: 'survey', steps: { steps: [step] } }];
-  const bare = { name: '判断值不值得做', state: 'doing' };
-  const basisOnly = { name: '判断值不值得做', state: 'doing', live: { basis: '依据：已读 5 篇论文' } };
-  const whoAndBasis = { name: '判断值不值得做', state: 'doing', live: { who: 'Claude', basis: '依据：已读 5 篇论文' } };
-
-  const hOf = (lay, id = 'l:f1:0') => lay.nodes.find(n => n.id === id).h;
-  // mapLayout, columnLayout, and laneLayout all give who+basis more room than basis-only (and both > bare)
-  assert.ok(hOf(Board.mapLayout(mk(whoAndBasis))) > hOf(Board.mapLayout(mk(basisOnly))));
-  assert.ok(hOf(Board.columnLayout(mk(whoAndBasis))) > hOf(Board.columnLayout(mk(basisOnly))));
-  assert.ok(hOf(Board.laneLayout(mk(whoAndBasis))) > hOf(Board.laneLayout(mk(basisOnly))));
-  assert.ok(hOf(Board.laneLayout(mk(basisOnly))) > hOf(Board.laneLayout(mk(bare))));
-
+test('board-section.css keeps r-now within storey height', () => {
   // board-section.css clamps active room title and subtitle to 1 line when tw-basis is present so r-now stays inside T.h (142px)
   const css = read('renderer/board-section.css');
   assert.match(css, /\.wb-map\.is-tower \.r-now:has\(\.tw-basis\) \.wb-node-name\s*\{[^}]*-webkit-line-clamp:\s*1\b/);

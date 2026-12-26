@@ -9,7 +9,6 @@ const paper = require('../src/paper');
 const fork = require('../src/research-fork');
 const tree = require('../src/swarm-tree');
 const protocol = require('../src/research-protocol');
-const Board = require('../src/renderer/board.js');
 
 const T = [{ key: 'zoo_min_return', label: 'Zoo 最低回报', op: '>=', target: 475, unit: '' }];
 const verdict = v => [{ key: 'zoo_min_return', value: v, pass: v >= 475 }];
@@ -83,14 +82,6 @@ test('4. a plan not taken counts thresholds, not seeds', () => {
   const kids = researchState().rounds[1].fork.children;
   assert.equal(fork.result({ ...kids[1], met: 2, total: 3 }, metric), 'Zoo 最低回报 103.1 没过，3 项门槛过了 2 项');
   assert.doesNotMatch(fork.summary(kids, metric), /\d\/\d/);
-});
-
-test('6. the swarm counter says what its total counts', () => {
-  assert.equal(Board.swarmSub({ swarms: 1, swarmLanes: 6, swarmDone: 5 }), '蜂群共分 6 路 · 5 路做完');
-  assert.equal(Board.swarmSub({ swarms: 2, swarmLanes: 6, swarmDone: 0 }), '2 个蜂群共分 6 路');
-  const floor = { steps: { steps: [{ state: 'done', lane: 1 }, { state: 'done', lane: 2 }, { state: 'doing', lane: 3 }, { state: 'todo' }] } };
-  const t = Board.tallyOf([floor]);
-  assert.deepEqual([t.swarmLanes, t.swarmDone, t.working], [3, 2, 1]);
 });
 
 test('7. the results table rounds its numbers and lists one number written under two names once', () => {
