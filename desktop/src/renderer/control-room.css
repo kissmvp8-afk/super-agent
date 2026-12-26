@@ -139,7 +139,7 @@
 .permit-pips i { width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line); }
 .permit-pips i.on { background: var(--gold); box-shadow: none; }
 .permit-same { margin: 0; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-xs); line-height: 1.7; color: var(--muted); }
-.permit-same .link { margin-left: 8px; font-size: inherit; }
+.permit-same .link { font-size: inherit; }
 .permit-past { padding-top: 12px; }
 .permit-log { list-style: none; margin: 8px 0 0; padding: 0; max-height: 260px; overflow-y: auto; font-size: var(--fs-xs); color: var(--muted); }
 .permit-log li { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; padding: 5px 0; }
