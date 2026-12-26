@@ -584,7 +584,11 @@
       head.prepend(back);
     }
 
-    const nodes = [head, pacingChips(projectHub)];
+    // Keep the actual summary under the pointer when the coordinator refreshes mid-click.
+    const currentHead = ui.projectHub.querySelector('.hub-head');
+    const key = JSON.stringify([projectHub.folder, hubTab, services.roomFoldMode]);
+    head.dataset.key = key;
+    const nodes = [currentHead?.dataset.key === key ? currentHead : head, pacingChips(projectHub)];
     if (hubError) nodes.push(el('div', 'error', hubError));
     if (hubNote) nodes.push(el('div', 'note', hubNote));
 

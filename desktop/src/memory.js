@@ -228,6 +228,10 @@ class Memory {
   }
 
   // Portable lessons safe to share across sibling buildings: only lessons explicitly portable AND verified at least twice.
+  teamLessons(folder) {
+    return this.portableGotchas(folder).map(({ text }) => ({ kind: 'lesson', text }));
+  }
+
   portableGotchas(folder) {
     return this.listGotchas(folder).filter(g => g.portable && (g.count || 1) >= 2);
   }

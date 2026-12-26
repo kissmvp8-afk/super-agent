@@ -1300,8 +1300,8 @@ class PhoneLink {
     const scoped = async (action, ...args) => {
       const folder = await folderOf();
       if (!folder) return action(...args);
-      // Ledger operations check ownership in Python. These three live outside that ledger.
-      if ([a.shot, a.stopWork, a.mergePr].includes(action) && a.ownsRequest && !(await a.ownsRequest(folder, args[0]))) throw new PhoneLinkError(404, '这个项目里找不到这条需求');
+      // Ledger operations check ownership in Python. These actions live outside that ledger.
+      if ([a.shot, a.stopWork].includes(action) && a.ownsRequest && !(await a.ownsRequest(folder, args[0]))) throw new PhoneLinkError(404, '这个项目里找不到这条需求');
       return action(...args, folder);
     };
     switch (name) {
@@ -1562,12 +1562,13 @@ class PhoneLink {
         const folder = await folderOf(), id = request();
         if (!folder || !a.researchRoom) throw new PhoneLinkError(404, '找不到这个项目的实验');
         if (name === 'research-choice') {
+          if (b.option === 'pay') throw new PhoneLinkError(403, '付费请在电脑上确认');
           if (!this.allowStart) throw new PhoneLinkError(403, '继续实验请在电脑上确认');
           if (typeof b.version !== 'string' || !/^[a-f0-9]{64}$/.test(b.version)) throw new PhoneLinkError(400, '请选择这一轮的方案');
           const note = typeof b.note === 'string' ? b.note.trim() : '';
           if (note.length > 1200 || (b.option === 'own' && !note)) throw new PhoneLinkError(400, '请写下想怎么试（最多 1200 字）');
           // 「再试一次」 after the round got stuck (a line of material may come with it), 「按我说的试」 or 「到此为止」
-          await a.answerResearch(folder, id, b.version, b.option === 'pay' ? 'pay' : b.option === 'end' ? 'end' : b.option === 'retry' ? { retry: note } : b.option === 'own' ? { own: note } : index('option'));
+          await a.answerResearch(folder, id, b.version, b.option === 'end' ? 'end' : b.option === 'retry' ? { retry: note } : b.option === 'own' ? { own: note } : index('option'));
         }
         return a.researchRoom(folder, id);
       }
@@ -1605,6 +1606,7 @@ class PhoneLink {
         return documentView(d);
       }
       case 'research-joint': case 'stop-joint': case 'ticket-decide': case 'machine-power': case 'fetch-model': case 'redo-synthesis': {
+        if (name === 'machine-power' && b.on === true) throw new PhoneLinkError(403, '开机请在电脑上确认');
         const fields={'research-joint':['floor','joint'],'stop-joint':['floor','joint'],'ticket-decide':['floor','ticket'],'machine-power':['machine'],'fetch-model':['request'],'redo-synthesis':['floor']}[name];
         if(fields.some(k=>typeof b[k]!=='string' || !/^[\w-]{1,120}$/.test(b[k])) ||
           (['research-joint','ticket-decide'].includes(name) && typeof b.approve!=='boolean') ||
@@ -1768,14 +1770,8 @@ class PhoneLink {
         if (b.choice !== 0 && !(reason && reason.trim())) throw new PhoneLinkError(400, '请说一句哪里不对');
         return workView(await scoped(a.answer, request(), b.card, b.choice, reason));
       }
-      case 'merge': {   // 「合并」 on the phone: its own confirm card asked first (like the start approval)
-        if (!this.allowStart) throw new PhoneLinkError(403, '合并请在电脑上确认');
-        if (typeof a.mergePr !== 'function') throw new PhoneLinkError(404, '不支持的操作');
-        const id = request();
-        const out = await scoped(a.mergePr, id);
-        this.notify('work', id);
-        return { merged: Boolean(out && out.merged), synced: Boolean(out && out.synced), words: out && out.words ? String(out.words).slice(0, 300) : null };
-      }
+      case 'merge':
+        throw new PhoneLinkError(403, '合并请在电脑上确认');
       case 'swarm': {
         if (!this.allowStart) throw new PhoneLinkError(403, '调整并行路数请在电脑上操作');
         if (typeof a.setSwarm !== 'function') throw new PhoneLinkError(404, '不支持的操作');

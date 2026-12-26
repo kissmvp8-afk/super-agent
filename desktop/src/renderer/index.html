@@ -454,6 +454,17 @@
       </label>
       <button id="phone-remote-go" class="secondary small" hidden></button>
     </section>
+    <details id="team-settings">
+      <summary>飞书审批与团队私有库</summary>
+      <p class="note">飞书需先登录 lark-cli。填写本人的 Open ID 后，所有项目的单次审批会发给此人。高风险操作只能在电脑确认。留空关闭。</p>
+      <label>飞书 Open ID <input id="team-owner" placeholder="ou_…" autocomplete="off"></label>
+      <p id="team-project" class="note"></p>
+      <label>团队名 <input id="team-name" maxlength="48" autocomplete="off"></label>
+      <p class="note">同一台电脑上加入同名团队的项目可互相参考已追加的条目。匹配内容会进入项目的 AI 上下文。留空退出，历史条目保留。</p>
+      <button class="secondary small" id="team-save">保存协作设置</button>
+      <p id="team-status" class="note" role="status"></p>
+      <div id="team-list"></div>
+    </details>
     <section class="phone-devices">
       <h3>已连上的手机</h3>
       <ol id="phone-list" class="phone-list"></ol>

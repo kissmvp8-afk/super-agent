@@ -1350,7 +1350,7 @@ read answer
       'surveyFramingOptions', 'surveyFramingUpdate', 'surveyExportPrisma', 'surveyVerifySource',
       'activateFloor', 'addAttachments', 'addFloors', 'addServer', 'checkServer', 'listServers', 'onServersChanged', 'removeServer', 'revokeServer', 'stopServerJob', 'adoptRole', 'answerBudget', 'answerDecision', 'answerRecommended', 'appUpdateStatus', 'backstage',
       'applyWork', 'approveOutline', 'askAnswer', 'askReady', 'arenaAdopt', 'arenaStart', 'askAssistant', 'assistantAct', 'assistantPrep', 'attentionSeen',
-      'cardAct',
+      'cardAct', 'collaborationView', 'saveCollaboration', 'appendTeam',
       'authorizeModelDrive', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkAppUpdate', 'checkMachine', 'checkQuota', 'chooseProject',
       'chooseProviders', 'cleaning', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'diagnosticsStatus',
       'designAdd', 'designAttachments', 'designChoose', 'designImage', 'designList', 'designPin',

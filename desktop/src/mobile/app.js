@@ -860,7 +860,7 @@
     if (a.do === 'choose') return settle(card, () => chooseRound(c, i));
     // 'open': what the computer's page would open
     if (c.kind === 'outline' && c.request) return startFlow(c);
-    if (c.kind === 'merge' && c.request) return mergeFlow(c);
+    if (c.kind === 'merge' && c.request) return toast('合并请在电脑上确认');
     closeDecide();
     toast('这件要在电脑上看，或者直接跟我说你的决定');
     openBoardAt(c.project, cardFloor(c));
@@ -941,14 +941,6 @@
     catch (error) { toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message); }
     refresh();
   }
-  async function mergeFlow(c) {
-    const answer = await confirmSheet({ title: '合并这次改动？', words: c.question + '\n\n合并会改动 GitHub 上的主线，合并后电脑上同步。', yes: '合并', no: '先不' });
-    if (!answer.ok) return;
-    try { const r = await api('merge', { project: c.project, request: c.request }, { keep: false }); toast(r.merged ? '合并好了' : r.words || '没能合并'); }
-    catch (error) { toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message); }
-    refresh();
-  }
-
   // ---- 白板: one project's tree at a time, left and right for the others ----------------------------------------------------
   // The order: waiting for you, then working, then the rest (archived and unreachable folders left out).
   let boardAt = store.get('boardAt', null);   // the project on show (its id)

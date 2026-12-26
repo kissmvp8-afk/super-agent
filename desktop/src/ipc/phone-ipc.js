@@ -6,7 +6,7 @@ function register(services) {
     answerParts, decisionLog, callIn, experimentCard, goAhead, answerExperiment, outlineFor, planningProgress,
     startWords, approveWith, phoneDecides, reportDiff, coordinatorJobFor, githubOf, attachReports, startWith,
     stopPressed, goOn, answerCard, sayHeldReports, projectMessages, roomPageView, routeChoice, HANDS_OFF,
-    setRequestSwarm, pointFeedback, mergeWith, runOutline, PhoneLink, app, Tailnet, TAILSCALE_LOGIN, shell } = services;
+    setRequestSwarm, pointFeedback, runOutline, PhoneLink, app, Tailnet, TAILSCALE_LOGIN, shell } = services;
 
   // ---- the phone link (phone.js, docs/mobile.md): the same actions as the page above, with the phone's own confirm in place of the
   // native dialogs. Off until the user first asks for a QR code; then on at every start while a phone is paired.
@@ -257,7 +257,6 @@ function register(services) {
       return ideaAction('confirm', null, {id:card.id,version:card.status === 'grown' ? services.ideas.cards[card.id].accepted : card.version}, {repo});
     },
     githubView: async () => ({ ...(await services.github.view()), repoDefault: services.settings.githubRepo }),
-    mergePr: async request => mergeWith(request, async () => true),
     reviseOutline: async (request, note, folder) => {
       send('phone:changed', { kind: 'outline', request });
       try {

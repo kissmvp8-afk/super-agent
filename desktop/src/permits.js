@@ -52,6 +52,9 @@ const LEARNABLE = Object.freeze({
 const KINDS = Object.freeze({ hours: '先做 2 小时', request: '这条需求做完为止', project: '这个项目 7 天内',
   routine: '例行任务（到点开工，只开合并请求）' });
 
+function redline(name) { return Object.hasOwn(RED, name); }
+function remoteAllowed(name) { return Object.hasOwn(LEARNABLE, name) && !redline(name); }
+
 function category(name) {
   if (!Object.prototype.hasOwnProperty.call(RED, name) && !Object.prototype.hasOwnProperty.call(LEARNABLE, name)) {
     throw new Error('unknown category');
@@ -211,7 +214,14 @@ class PermitStore {
   }
 
   // The user answered a native question. Returns {learned: the new rule} when this made a habit clear.
-  record(cat, folder, request, approved, words) {
+  record(cat, folder, request, approved, words, via = 'page') {
+    if (via === 'phone' || via === 'feishu') {
+      if (!remoteAllowed(cat) || !isText(folder)) throw new Error('请在电脑上确认');
+      // A remote answer covers only this prompt. It cannot create a standing permission.
+      this.note({ category: cat, folder, request, decision: approved ? 'approved' : 'denied', words, via });
+      this.save();
+      return { learned: null };
+    }
     category(cat);
     if (!isText(folder)) throw new Error('refused');
     const key = this.streakKey(cat, folder);
@@ -288,8 +298,8 @@ class PermitStore {
   }
 
   // ---- the record -----------------------------------------------------------------------------------------------------------
-  note({ category: cat, folder, request, decision, words }) {
-    this.data.log.push({ at: this.now(), category: cat, folder: folder || null, request: request || null, decision,
+  note({ category: cat, folder, request, decision, words, via }) {
+    this.data.log.push({ at: this.now(), ...(via ? { via } : {}), category: cat, folder: folder || null, request: request || null, decision,
       words: String(words || '').slice(0, 200) });
     if (this.data.log.length > LOG_MAX) this.data.log = this.data.log.slice(-LOG_MAX);
   }
@@ -311,4 +321,4 @@ class PermitStore {
   }
 }
 
-module.exports = { PermitStore, RED, LEARNABLE, KINDS, LEARN_AFTER, RULE_IDLE_DAYS, HOURS_MS, PROJECT_MS };
+module.exports = { redline, remoteAllowed, PermitStore, RED, LEARNABLE, KINDS, LEARN_AFTER, RULE_IDLE_DAYS, HOURS_MS, PROJECT_MS };

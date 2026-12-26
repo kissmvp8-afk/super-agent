@@ -208,6 +208,7 @@ const planningProgress = new PlanningProgress({
 });
 const planning = new Map();     // request id (or request id + NUL + AI id, for a second opinion) -> AbortController of the AI running for it
 let worker = null;              // the requests being worked on (worker.js), each with its modules side by side
+let teamScope = null, feishuBridge = null;
 let permits = null;             // what the user approved, their habits and the quota throttle (permits.js)
 let phone = null;               // the phone link (phone.js, docs/mobile.md): off until the user first connects a phone
 let tailnet = null;             // 在外面也能用: the app's own Tailscale node giving the phone link a public https address (tailnet.js)
@@ -627,10 +628,22 @@ function cardPushSoon() {
 // 对话框里的权限请求 (chat-ask.js): every question that needs the person's yes is a card above the chat box, answered only after
 // a real click or key there (input-event below); before the page has mounted the card it is the native dialog, as before.
 const decisionLog = require('./decision-log').create({ file: path.join(app.getPath('userData'), 'decisions.json') });   // 决定账本·项目这一级
-const chatAsk = require('./chat-ask').create({ dialog, getWindow: () => window, send: (c, p) => send(c, p), onChange: () => { tellPhone('asks', null); deskIsle?.refresh(); },
+const chatAsk = require('./chat-ask').create({ dialog, getWindow: () => window, send: (c, p) => send(c, p), onChange: items => { feishuBridge?.sync(items); tellPhone('asks', null); deskIsle?.refresh(); },
   onDesk: () => Boolean(deskIsle?.showing()),   // the capsule on the desktop asks it there
   onAnswer: (view, index, via) => { const p = projectInfo(); if (p && decisionLog.add(p.folder, view, index, via)) send('floors:changed', { folder: p.folder }); } });
 const askDialog = chatAsk.dialog;
+function startFeishu() {
+  feishuBridge?.stop();
+  feishuBridge = null;
+  if (!settings.feishuOwner || process.env.SUPER_AGENT_OFFLINE === '1') return;
+  const bridge = require('./feishu-bridge').createBridge({ owner: settings.feishuOwner, ask: chatAsk });
+  feishuBridge = bridge;
+  const root = app.isPackaged ? process.resourcesPath : repositoryRoot();
+  bridge.run(path.join(root, 'integrations', 'feishu', 'channel.ts')).catch(() => {
+    bridge.stop();
+    if (bridge === feishuBridge) send('ai:notice', { words: '飞书通道不可用，请检查 lark-cli。' });
+  });
+}
 
 function send(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
@@ -808,6 +821,37 @@ function scheduleNotes(request) {
 function registerActions() {
   handle('app:state', async () => appState());
   // 对话框里的权限请求 (chat-ask.js): the page's dock says it is mounted, and answers the one question the main process is waiting on
+  function collaborationView() {
+    const project = projectInfo(), folder = project?.folder, team = settings.teamFor(folder);
+    const entries = team ? teamScope.list(folder) : [];
+    const candidates = [];
+    if (team) {
+      const { entry } = require('./team-scope');
+      for (const source of [...memory.teamLessons(folder), ...building.experts.teamProfiles()]) {
+        try {
+          const item = entry(source);
+          const id = require('node:crypto').createHash('sha256').update(JSON.stringify(item)).digest('hex');
+          if (!entries.some(saved => saved.id === id)) candidates.push({ ...item, id });
+        } catch { /* never offer an item that failed sanitisation */ }
+      }
+    }
+    return { project: project?.id || '', name: project?.name || '', team, owner: settings.feishuOwner, entries, candidates };
+  }
+  handle('collaboration:view', collaborationView);
+  handle('collaboration:save', ({ project, team, owner }) => {
+    if (!chatAsk.touched() || project !== (projectInfo()?.id || '')) throw new Error('请重新打开设置并确认项目');
+    const changed = owner !== settings.feishuOwner;
+    settings.setCollaboration(projectInfo()?.folder, team, owner);
+    if (changed) startFeishu();
+    return collaborationView();
+  });
+  handle('collaboration:append', ({ project, team, id }) => {
+    const view = collaborationView();
+    const item = view.candidates.find(candidate => candidate.id === id);
+    if (!chatAsk.touched() || !item || project !== view.project || team !== view.team) throw new Error('请重新确认团队与条目');
+    teamScope.append(projectInfo().folder, item);
+    return collaborationView();
+  });
   handle('ask:ready', async () => {
     setTimeout(() => shareOffers?.resume().catch(() => {}), 4000).unref?.();   // a share card nobody answered before the app closed
     return chatAsk.ready(window && !window.isDestroyed() ? window.webContents.id : null);
@@ -1117,7 +1161,7 @@ function registerActions() {
     stopPressed, goOn, answerCard, get troubles() { return troubles; }, sayHeldReports, projectMessages,
     roomPageView, routeChoice, get launchSuggestions() { return launchSuggestions; }, HANDS_OFF, setRequestSwarm,
     pointFeedback, get works() { return works; }, get artifacts() { return artifacts; },
-    get github() { return github; }, mergeWith, runOutline, get phone() { return phone; },
+    get github() { return github; }, runOutline, get phone() { return phone; },
     set phone(value) { phone = value; }, PhoneLink, app, get tailnet() { return tailnet; },
     set tailnet(value) { tailnet = value; }, Tailnet, get PHONE_PORT() { return PHONE_PORT; }, TAILSCALE_LOGIN,
     shell
@@ -1557,12 +1601,12 @@ function registerActions() {
     if (decision.ask) {
       const lines = files.slice(0, 15).map(f => words[f.status] + '  ' + f.path);
       const answer = await askDialog.showMessageBox(window, {
-        type: risk.level === 'redline' ? 'warning' : 'question', buttons: ['放进去', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+        permitCategory: category, fileCount: files.length, type: risk.level === 'redline' ? 'warning' : 'question', buttons: ['放进去', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
         message: '把做好的东西放进「' + project.name + '」文件夹？',
         detail: '安全分级：' + risk.summary + '\n\n会改动 ' + files.length + ' 个文件：\n' + lines.join('\n') + (files.length > 15 ? '\n……' : '') +
           '\n\n被替换或删除的原文件会先备份到软件自己的文件夹里。' + (risk.level === 'redline' ? '\n\n命中高风险红线，这类操作每次都会问你。' : ''),
       });
-      learned = permits.record(category, project.folder, request, answer.response === 0, what).learned;
+      learned = permits.record(category, project.folder, request, answer.response === 0, what, answer.via).learned;
       if (learned) memoryPage.allowed(learned);
       if (answer.response !== 0) return { applied: false };
     } else {
@@ -3695,6 +3739,8 @@ app.whenReady().then(async () => {
   setTimeout(followShares, 90 * 1000).unref();
   setInterval(followShares, 30 * 60 * 1000).unref();
   permits = new PermitStore(path.join(app.getPath('userData'), 'permits.json'));
+  teamScope = new (require('./team-scope').TeamScope)(app.getPath('userData'), folder => settings.teamFor(folder));
+  startFeishu();
   notifier = new Notifier({
     Notification,
     isFocused: () => Boolean(window && !window.isDestroyed() && window.isFocused()),
@@ -3791,7 +3837,7 @@ app.whenReady().then(async () => {
         currentFolder: folder,
         query: moduleQuery || query,
         projects: settings ? settings.projects : [],
-        lessonsFor: f => guildLessons(f),
+        lessonsFor: f => guildLessons(f), team: teamScope,
         localLibrary,
       });
       return base + guild;
@@ -3943,6 +3989,7 @@ app.whenReady().then(async () => {
   });
 });
 
+app.on('will-quit', () => feishuBridge?.stop());
 app.on('window-all-closed', () => app.quit());
 // macOS, a click on the Dock icon: the system brings a minimized window back only when no other window shows, and the capsule on the
 // desktop (desk-isle.js) is one

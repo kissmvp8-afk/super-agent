@@ -20,6 +20,7 @@
 // 返回值和原生的一样（{ response, checkboxChecked }），调用方不用改。
 
 const crypto = require('node:crypto');
+const { redline, remoteAllowed } = require('./permits');
 
 const MIN_SHOWN_MS = 350;      // 卡片出现后多久才接受回答
 const INPUT_FRESH_MS = 3000;   // 回答前多久之内要有真人输入
@@ -61,9 +62,10 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     const id = crypto.randomBytes(12).toString('hex');
     const cancelId = Number.isInteger(opts.cancelId) && opts.cancelId >= 0 && opts.cancelId < buttons.length ? opts.cancelId : buttons.length - 1;
     const defaultId = Number.isInteger(opts.defaultId) && opts.defaultId >= 0 && opts.defaultId < buttons.length ? opts.defaultId : cancelId;
-    const red = opts.redline === true || opts.type === 'warning';
+    const red = opts.redline === true || opts.type === 'warning' || redline(opts.category) || redline(opts.permitCategory);
     const at = now();
-    const view = { id, at, message: clip(opts.message, 400), detail: clip(opts.detail), buttons, defaultId, cancelId,
+    const category = opts.permitCategory || opts.category;
+    const view = { id, at, ...(Number.isSafeInteger(opts.fileCount) ? { summary: '涉及 ' + opts.fileCount + ' 个文件。' } : {}), ...(category ? { category } : {}), message: clip(opts.message, 400), detail: clip(opts.detail), buttons, defaultId, cancelId,
       level: red ? 'red' : opts.type === 'info' ? 'info' : 'ask', ...(opts.share ? { share: shareView(opts.share) } : {}) };
     return new Promise(resolve => {
       pending.set(id, { view, resolve, cancelId, red, createdAt: at });
@@ -99,14 +101,15 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
       if (!picked.length) throw new Error('先勾上要分享的');
       extra = { picked: [...new Set(picked)], ...(always === true && p.view.share.always ? { always: true } : {}) };   // 以后默认分享: only with a yes, only when the card offered it
     }
-    if (via === 'phone') {
-      if (p.red) throw new Error('这件事只能在电脑上确认');
+    if (via === 'phone' || via === 'feishu') {
+      if (p.red || (via === 'feishu' && (!remoteAllowed(p.view.category) || p.view.share))) throw new Error('这件事只能在电脑上确认');
     } else {
       const t = now(), at = lastInput[via === 'desk' ? 'desk' : 'page'];
       if (t - p.createdAt < MIN_SHOWN_MS || at < p.createdAt + MIN_SHOWN_MS || t - at > INPUT_FRESH_MS) throw new Error('请直接点卡片上的按钮');
     }
     const w = win();
     try { w?.flashFrame?.(false); } catch {}
+    if ((via === 'phone' || via === 'feishu') && p.view.category) extra.via = via;
     const ok = settle(id, index, extra);
     if (ok) try { onAnswer(p.view, index, via); } catch {}   // 决定账本（decision-log.js）: only a real answer, never a cancel
     return ok;

@@ -64,6 +64,7 @@
       "node_modules/node-pty/**"
     ],
     "extraResources": [
+      { "from": "../integrations/feishu", "to": "integrations/feishu", "filter": ["channel.ts", "LICENSE"] },
       {
         "from": "gemini-extension",
         "to": "gemini-extension",
@@ -106,6 +107,7 @@
       ],
       "artifactName": "SuperAgent-Setup-${version}.${ext}",
       "extraResources": [
+      { "from": "../integrations/feishu", "to": "integrations/feishu", "filter": ["channel.ts", "LICENSE"] },
         {
           "from": "build/runtimes",
           "to": "runtimes"

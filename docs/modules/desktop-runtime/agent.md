@@ -32,3 +32,6 @@ node --test desktop/test/architecture.test.js desktop/test/diagnostics.test.js
 ### IPC 注册与主进程拆分
 - `desktop/src/main.js` 组装服务。所有渲染请求经 `desktop/src/ipc/registry.js` 验证发送窗口、就绪状态和错误出口。服务商、手机和大纲路由分别在同目录的 `providers-ipc.js`、`phone-ipc.js`、`work-outline-ipc.js`，可变状态用访问器读取。
 - 验证 `cd desktop && node --test test/ipc-registry.test.js test/architecture.test.js`，再跑 `npm test`。
+
+### 飞书审批
+`desktop/src/feishu-bridge.js` 直接装入随应用打包的 `integrations/feishu/channel.ts`。先在本机配置 lark-cli 的机器人消息和事件权限，保持一个监听进程，填入本人的 Open ID 才启用，清空即停。只发分类、文件数和选项，不发文件清单。十分钟内匹配答复人、消息和未决问题。主进程 `chat-ask.js` 与 `permits.js` 拒绝远程答复删除、越界写、付费、密钥及不可逆操作，授权不累积学习。验证 `node --test integrations/feishu/channel.test.ts` 和 `cd desktop && node --test test/feishu-bridge.test.js test/architecture.test.js`。

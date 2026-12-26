@@ -717,7 +717,7 @@ test('point feedback exposes only visible anchors and checks the delivered versi
   } finally { await t.cleanup(); }
 });
 
-test('a project on GitHub: the phone sees its pull request (never a folder), and 合并 goes through its own confirm', async () => {
+test('a project on GitHub: the phone sees its pull request (never a folder), and only the desktop can merge', async () => {
   const t = await setup();
   const merged = [];
   Object.assign(t.actions, {
@@ -734,8 +734,8 @@ test('a project on GitHub: the phone sees its pull request (never a folder), and
       pr: { state: 'open', number: 3, url: 'https://github.com/mvp/shop/pull/3', files: [{ status: 'M', path: 'index.html' }], count: 1, error: null, synced: true } });
     assert.ok(!work.text.includes('/Users/'), 'never a folder');
     assert.deepEqual((await t.call('POST', '/api/state', { token, body: {} })).json.github, { login: 'mvp', repoDefault: true });
-    assert.deepEqual((await t.call('POST', '/api/merge', { token, body: { request: 'r1' } })).json, { merged: true, synced: true, words: null });
-    assert.deepEqual(merged, ['r1']);
+    assert.equal((await t.call('POST', '/api/merge', { token, body: { request: 'r1' } })).status, 403);
+    assert.deepEqual(merged, []);
     const { requestView } = require('../src/phone');
     const view = requestView({ id: 'r1', text: 't', work: { applied: true, finished: true, done: 1, total: 1 }, pr: { state: 'open', number: 3 } });
     assert.deepEqual([view.stage, view.need && view.need.kind], ['merge', 'merge']);
@@ -883,9 +883,9 @@ test('a neighborhood link keeps its project for previews and decisions; a mismat
     const call = (name, body) => t.call('POST', '/api/' + name, { token, body: { project: id, request: 'two', ...body } });
     assert.equal((await call('outline')).status, 200);
     assert.equal((await call('stop', { project: projectId(a) })).status, 404);
-    assert.equal((await call('merge', { request: 'one' })).status, 404);
-    assert.equal((await call('merge')).json.merged, true);
-    assert.deepEqual(t.actions.log, [['merge','two',b]]);
+    assert.equal((await call('merge', { request: 'one' })).status, 403);
+    assert.equal((await call('merge')).status, 403);
+    assert.deepEqual(t.actions.log, []);
   } finally { await t.cleanup(); }
 });
 

@@ -2,6 +2,47 @@
 // 控制室里的「手机」（docs/mobile.md）：一次性配对二维码和同一次配对的短配对码（给手机主屏幕打开、扫不了码时输入）、Tailscale 公网开关与已连接手机管理。
 
 window.createPhoneDrawer = function ({ ui, api, plainError, onPhoneSync }) {
+  const field = id => document.getElementById('team-' + id);
+  function showTeam(view, message = '') {
+    field('owner').value = view.owner;
+    field('name').value = view.team;
+    field('name').disabled = !view.project;
+    field('project').textContent = view.name ? '当前项目 · ' + view.name : '请先打开项目，再加入团队。';
+    field('status').textContent = message;
+    const list = field('list');
+    list.replaceChildren();
+    field('save').onclick = () => updateTeam(api.saveCollaboration({
+      project: view.project, team: field('name').value.trim(), owner: field('owner').value.trim(),
+    }), '已保存');
+    if (!view.team) return;
+    for (const [title, items, offer] of [['团队已收录', view.entries, false], ['可追加的经验和专家标准', view.candidates, true]]) {
+      const head = document.createElement('h4');
+      head.textContent = title + ' · ' + items.length;
+      list.append(head);
+      for (const item of items) {
+        const detail = document.createElement('details'), label = document.createElement('summary');
+        label.textContent = item.kind === 'expert' ? item.name : item.text.slice(0, 40);
+        const body = document.createElement('p');
+        body.textContent = item.kind === 'expert' ? item.checks.join('。') : item.text;
+        detail.append(label, body);
+        if (offer) {
+          const add = document.createElement('button');
+          add.className = 'secondary small';
+          add.textContent = '追加到「' + view.team + '」，不可撤回';
+          add.onclick = () => updateTeam(api.appendTeam({ project: view.project, team: view.team, id: item.id }), '已追加');
+          detail.append(add);
+        }
+        list.append(detail);
+      }
+    }
+  }
+  async function updateTeam(result, message) {
+    try { showTeam(await result, message); }
+    catch (error) { field('status').textContent = plainError(error); }
+  }
+  field('settings').addEventListener('toggle', () => {
+    if (field('settings').open) updateTeam(api.collaborationView());
+  });
   const role = document.getElementById('phone-role');
   role.addEventListener('change', newPhoneCode);
   let generation = 0;
@@ -101,5 +142,5 @@ window.createPhoneDrawer = function ({ ui, api, plainError, onPhoneSync }) {
     await onPhoneSync(message);
   });
 
-  return { loadPhone: newPhoneCode, stopPhone: () => clearTimeout(phoneTimer) };
+  return { loadPhone: newPhoneCode, stopPhone: () => { clearTimeout(phoneTimer); field('settings').open = false; } };
 };
