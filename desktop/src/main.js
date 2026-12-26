@@ -1500,12 +1500,29 @@ function registerActions() {
     pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
     stageRefs:(request,dir)=>attachments?attachments.stageInto(request,dir):'',
     attachRefs:(source,request)=>attachments?.attachFrom(source,request),
-    officesFor: (folder, items, detailed) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true, true,
-      detailed ? (f, raw, view, key, now, context) => ({
-        ...require('./collaboration').collaboration(f, raw, view, scorecard?.cells, key, now, context),
-        history: require('./board-history').withTraining(boardHistory?.forRoom(folder, raw.id) || [], raw.research, now),
-        historyUnavailable: boardHistory?.unavailable,
-      }) : null).floors,
+    officesFor: (folder, items, detailed) => {
+      const busySlots = detailed ? new Set((building?.research?.machineStore?.list?.() || [])
+        .flatMap(m => (m.slots || []).map(sl => sl.busy?.request).filter(Boolean))) : null;
+      const allTickets = detailed && building?.tickets?.all ? building.tickets.all(folder) : null;
+      const { publicTicket } = detailed ? require('./floor-tickets') : {};
+      return projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true, true,
+        detailed ? (f, raw, view, key, now, context) => {
+          const history = require('./board-history').withTraining(boardHistory?.forRoom(folder, raw.id) || [], raw.research, now);
+          const tickets = ['survey', 'research', 'writing'].includes(f.template)
+            ? (allTickets
+              ? allTickets.filter(t => (t.to === f.id || t.from === f.id) && (t.from !== t.to || t.needsUser))
+                .map(t => ({ ...publicTicket(t), ...(t.paid ? { paid: true } : {}), ...(t.source ? { source: t.source } : {}) }))
+              : building?.tickets?.view ? building.tickets.view(folder, f) : (f.tickets || []))
+            : (f.tickets || []);
+          const waitingTicket = Boolean(allTickets?.some(t => t.source === raw.id && ['asked', 'accepted', 'running'].includes(t.status)));
+          const hasRunningSlot = f.template === 'research' && Boolean(busySlots?.has(raw.id));
+          return {
+            ...require('./collaboration').collaboration(f, raw, view, scorecard?.cells, key, now, { ...context, history, tickets, waitingTicket, hasRunningSlot }),
+            history,
+            historyUnavailable: boardHistory?.unavailable,
+          };
+        } : null).floors;
+    },
     inventoryAssets: folder=>github?.link(folder)?.assets || [],
     inventoryGithub: async folder=>{
       if(process.env.SUPER_AGENT_OFFLINE==='1' || !github)return {};
@@ -3622,13 +3639,35 @@ function registerActions() {
         budgetRatio,
         budgetExceeds,
       }) : null;
+      const boardView = board ? {
+        ...(Array.isArray(item.decisions) && item.decisions.length
+          ? { decisions: item.decisions.map(decisionCards.cardView).filter(Boolean).slice(0, 12) } : {}),
+        ...(Array.isArray(item.waitingModules) && item.waitingModules.length
+          ? { waitingModules: item.waitingModules.slice(0, 20).map(m => ({ index: m.index, name: String(m.name || '').slice(0, 60), state: m.state })) } : {}),
+        ...(item.outline ? { outline: { versions: Number(item.outline.versions) || 0, approved: Boolean(item.outline.approved),
+          ...(item.outline.review ? { review: item.outline.review } : {}) } } : {}),
+        ...(item.pr ? { pr: { state: item.pr.state || null, number: item.pr.number ?? null } } : {}),
+        ...(planning.has(item.id) ? { planningNow: true } : {}),
+      } : {};
       return {
         ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
         ...(item.outline?.at ? { outlinedAt: item.outline.at * 1000 } : {}),   // 过程卡 begins there (run-lanes.js)
         startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
         ...(sw ? { swarm: sw, ...(swarmStore.scope(item.id) ? { swarmScope: swarmStore.scope(item.id) } : {}) } : {}),   // sent with /swarm N (floor-steps.js / swarm-view.js)
         ...(Array.isArray(item.modules) && item.modules.length ? { modules: item.modules.slice(0, 200).map(m => ({ index: m.index, name: String(m.name || '').slice(0, 60), state: m.state,
-          ...Object.fromEntries(['log', 'log_before', 'beside', 'after', 'criteria', 'passed', 'wrote'].filter(k => m[k] !== undefined).map(k => [k, m[k]])) })) } : {}),   // 并行过程卡 (run-lanes.js)
+          ...Object.fromEntries(['log', 'log_before', 'beside', 'after', 'criteria', 'passed', 'wrote'].filter(k => m[k] !== undefined).map(k => [k, m[k]])),
+          ...(board ? {
+            ...(Array.isArray(m.files) ? { files: m.files.slice(0, 8) } : {}),
+            ...(Array.isArray(m.problems) ? { problems: m.problems.slice(0, 6).map(p => String(p || '').slice(0, 160)) } : {}),
+            ...(m.checked && typeof m.checked === 'object' ? { checked: { outcome: m.checked.outcome || null, summary: String(m.checked.summary || '').slice(0, 200) } } : {}),
+            ...(Number.isInteger(m.round) ? { round: m.round } : {}),
+            ...(m.writer ? { writer: String(m.writer).slice(0, 40) } : {}),
+            ...(m.reviewer ? { reviewer: String(m.reviewer).slice(0, 40) } : {}),
+            ...(m.write_run && typeof m.write_run === 'object' ? { write_run: m.write_run } : {}),
+            ...(m.check_run && typeof m.check_run === 'object' ? { check_run: m.check_run } : {}),
+            ...(Number.isFinite(m.took) ? { took: m.took } : {}),
+            ...(m.what ? { what: String(m.what).slice(0, 200) } : {}),
+          } : {}) })) } : {}),   // 并行过程卡 (run-lanes.js)
         ...(Array.isArray(item.decided) && item.decided.length ? { decided: item.decided.slice(0, 8) } : {}),   // 决定史: cards already answered (floor-steps.js decisionsOf)
         ...(swUsage ? { swarmUsage: swUsage } : {}),
         ...((sp => (sp ? { spentAI: sp } : {}))(aiSpentOf(item.id))),   // 花费: every AI run of this request (usage.js), drawn as a ring on its floor
@@ -3649,6 +3688,7 @@ function registerActions() {
           ...(s.spread ? { spread: true } : {}),
         })) } : {}),
         ...(tuningOf(item.id) ? { tuning: requestTuning.label(tuningOf(item.id)) } : {}),   // /model /effort /plan: 「写代码 · high」
+        ...boardView,
         ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0, activity: roomActivity }
           : roomActivity.length ? { activity: roomActivity } : {}),
       };

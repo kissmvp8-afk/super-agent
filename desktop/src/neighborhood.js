@@ -84,6 +84,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
           kind: 'paper-proof',
           words: '论文「' + sec.title + '」有几句需要你核对放行',
           chapter: sec.title,
+          ...(Number.isInteger(d?.paper?.index) ? { chapterIndex: d.paper.index } : {}),
           identity: sec.proof.identity,
           issues: (sec.proof.results || []).filter(r => r.decision !== 'ALLOW').slice(0, 4)
             .map(r => (r.reason ? r.reason + '：' : '') + spelled(r.text, d.paper?.evidence).slice(0, 140)),
@@ -154,9 +155,6 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       if (v?.workerSteps?.length) r.workerSteps = v.workerSteps;
       if (v?.activity?.length) r.activity = v.activity;
     }
-    if (board) rooms.forEach((room, i) => {
-      room.collaboration = board(f, raw[i], byId.get(room.id), track, now, { maxParallel, machineOf, throttled, adjustments });
-    });
     const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw,
       maxParallel, machineOf, throttled, adjustments, troubleOf, ...(track ? { key: track + '\n' + f.id, now } : {}) });
     // 过程卡 (run-lanes.js): every request that has begun has one in the chat room, whether done several ways at once or a step at a time; the
@@ -173,6 +171,13 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       if (runs.length) r.run = runs.at(-1);
       if (runs.length > 1) r.ranBefore = runs.slice(-6, -1);
     });
+    if (board) {
+      const floorNames = Object.fromEntries(floors.map(x => [x.id, x.level + ' 楼 · ' + x.name]));
+      rooms.forEach((room, i) => {
+        const enrichedRaw = { ...raw[i], ...(room.run ? { run: room.run } : {}), ...(room.needs ? { needs: room.needs } : {}) };
+        room.collaboration = board(f, enrichedRaw, byId.get(room.id), track, now, { maxParallel, machineOf, throttled, adjustments, troubleOf, floorNames });
+      });
+    }
     let floorSwarm = steps?.swarmView ? { ...steps.swarmView, request: steps.request } : null;
     if (!floorSwarm && f.state !== 'shell') {
       const swRoom = raw.find(r => r.swarm && r.running) || raw.find(r => r.swarm && !r.done) || raw.find(r => r.swarm);

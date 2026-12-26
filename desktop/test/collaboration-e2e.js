@@ -18,6 +18,7 @@ async function main() {
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
     await page.setContent('<html lang="zh-CN"><body>' + html.match(/<svg class="ico-sprite"[\s\S]*?<\/svg>/)[0] + html.match(/<section id="board-full"[\s\S]*?<\/section>/)[0] + '</body></html>');
     for (const name of ['style', 'tokens', 'board', 'step-flow', 'board-float', 'swarm-figures', 'icons']) await page.addStyleTag({ path: path.join(root, name + '.css') });
+    await page.addScriptTag({ path: path.join(root, 'collab-stream.js') });
     await page.addScriptTag({ path: path.join(root, 'swarm-figures.js') });
     await page.addScriptTag({ path: path.join(root, 'collaboration.js') });
     await page.evaluate(() => {
@@ -29,12 +30,15 @@ async function main() {
       document.querySelector('#board-hint').textContent = '离线演示 · 点任务查看步骤、分工和交接';
       const host = document.querySelector('#board-collaboration');
       host.hidden = false;
+      window.acted = [];
       const others = [['codex', 'gpt-6.2-sol', 27, 32, 37, 15, 18, 21], ['claude', 'sonnet', 22, 32, 21, 17, 21, 50],
         ['antigravity', 'gemini-4-neon-high', 12, 14, 14, 9, 10, 14], ['deepseek', 'default', 7, 14, 9, 5, 9, 8]]
         .map(([provider, model, positive, votes, seconds, passed, checks, price]) =>
           ({ provider, model, positive, votes, ms: seconds * votes * 1000, checks, passed, runs: votes, cents: price * votes, kind: 'coder', sources: 3 }));
       window.board = window.Collaboration.mount(host, { samples: async () => ({ mine: [], others, count: 3 }),
-        open: id => { window.opened = id; }, nameOf: id => ({ deepseek: 'DeepSeek', claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' })[id] });
+        open: id => { window.opened = id; },
+        onAction: async (action, payload, note) => { window.acted.push({ action, payload, note }); },
+        nameOf: id => ({ deepseek: 'DeepSeek', claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' })[id] });
     });
     const { seats } = compose([], '公交线路优化与换乘时间');
     let now = new Date(2026, 1, 3, 10, 24).getTime();
@@ -86,6 +90,18 @@ async function main() {
       await page.locator('#board-full').screenshot({ path: path.join(process.env.SUPER_AGENT_E2E_SHOTS, name + '.png') });
     };
     const tab = label => page.locator('.sw-tabs').getByRole('button', { name: label }).click();
+    // Default 1st tab is 实时动态: verify pending queue, live divider, SVG rail, and inline expansion
+    assert.equal(await page.locator('.sw-tabs').getByRole('button', { name: '实时动态' }).getAttribute('aria-pressed'), 'true');
+    assert.ok(await page.locator('.cs-rail-svg').count() === 1);
+    assert.ok(await page.locator('.cs-now').count() === 1);
+    assert.ok(await page.locator('.cs-ev').count() >= 5, 'stream populates events');
+    assert.ok(await page.locator('.cs-pcard').count() >= 1, 'pending review card rendered above 现在');
+    await page.locator('.cs-pcard-toggle').first().click();
+    assert.equal(await page.locator('.cs-pcard-toggle').first().getAttribute('aria-expanded'), 'true');
+    await page.locator('.cs-ev.has-detail .cs-ev-btn').first().click();
+    assert.equal(await page.locator('.cs-ev.has-detail .cs-ev-btn').first().getAttribute('aria-expanded'), 'true');
+    await capture('stream');
+    await tab('任务关系');
     assert.equal(await page.locator('.sw-node[role=button]').count(), 5);
     await page.locator('.sw-node[role=button]').nth(2).click();
     assert.match(await page.locator('.sw-info').innerText(), /可复现性/);
@@ -120,7 +136,7 @@ async function main() {
     for (const [width, colorScheme] of [[1260, 'light'], [760, 'dark'], [390, 'light']]) {
       await page.setViewportSize({ width, height: 840 });
       await page.emulateMedia({ colorScheme });
-      for (const label of ['执行回放', '证据追溯', '模型体验', '任务关系']) {
+      for (const label of ['实时动态', '执行回放', '证据追溯', '模型体验', '任务关系']) {
         await tab(label);
         assert.ok(await page.locator('.co-detail').evaluate(n => n.scrollWidth <= n.clientWidth + 1), label + width);
       }
@@ -136,7 +152,41 @@ async function main() {
     assert.equal(await page.locator('.sw-node[role=button][aria-pressed=true]').getAttribute('data-key'), '3', 'a refresh keeps the chosen branch');
     assert.match(await page.locator('.co-detail').innerText(), /已汇总意见/);
     assert.equal(await page.locator('.co-row').count(), 7);
+    // Verify inline pending review approve/send-back + undo + flush on project switch
+    data.pending = [{
+      id: 'e2e:proof:1',
+      kind: 'paper-proof',
+      scope: 'room',
+      lane: 'main',
+      title: '核对「实验结果」证据',
+      summary: '早高峰数据已核对，等待放行或退回重写',
+      basis: {
+        text: '新增两处统计表修正。',
+        files: [{ path: 'paper/results.tex', added: 24, removed: 6 }],
+        metrics: [{ label: '已核查章节', value: '2 / 3', tone: 'ok' }],
+      },
+      actions: {
+        mode: 'approve-sendback',
+        undoable: true,
+        primary: { label: '核对放行', action: 'doc-confirm-evidence', payload: { request: 'p', identity: 'demo' } },
+        sendBack: { label: '退回重写', placeholder: '写一句修改意见…', required: true, action: 'doc-revise-section', payload: { request: 'p', index: 1 } },
+        openFallback: true,
+      },
+    }];
+    await render();
+    await page.setViewportSize({ width: 1260, height: 840 });
+    await tab('实时动态');
+    await page.locator('.cs-pcard-toggle').first().click();
+    assert.ok(await page.locator('.cs-diff-bar').count() === 1, 'diff bar rendered inside inline review card');
+    await page.locator('.cs-btn-primary').first().click();
+    await page.locator('.cs-toast:not([hidden])').waitFor();
+    await page.locator('.cs-toast-undo').click();
+    assert.equal(await page.locator('.cs-pcard').count(), 1, 'undo restored pending card');
+    assert.equal(await page.evaluate(() => window.acted.length), 0, 'undo cancelled commit');
+    await page.locator('.cs-btn-primary').first().click();
+    await page.locator('.cs-toast:not([hidden])').waitFor();
     await page.evaluate(() => window.board.update('other', [], [], false));
+    assert.equal(await page.evaluate(() => window.acted.length), 1, 'project switch flushed pending undo commit');
     assert.doesNotMatch(await page.locator('.co-view').innerText(), /城市公交/);
     assert.deepEqual(errors, []);
     console.log('collaboration e2e: ok');

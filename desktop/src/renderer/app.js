@@ -1940,17 +1940,129 @@
   }
   $('board-notes')?.addEventListener('click', () => setBoardLook('tower'));
   $('board-web')?.addEventListener('click', () => setBoardLook('web'));
+  async function runCollabAction(action, payload = {}, note = '') {
+    const p = payload && typeof payload === 'object' ? payload : {};
+    const text = typeof note === 'string' ? note.trim() : '';
+    try {
+      switch (action) {
+        case 'work-answer':
+          await api.answerDecision(p.request, p.card, p.choice ?? 0, (p.choice ?? 0) > 0 ? (text || p.reason || '') : null);
+          break;
+        case 'work-decide-all':
+          await api.decideAll(p.request, p.module ?? null);
+          break;
+        case 'work-decide': {
+          const modIdx = p.module ?? 0;
+          let crit = Number.isInteger(p.criterion) && p.criterion >= 1 ? p.criterion : null;
+          if (crit == null) {
+            const ws = await api.workState(p.request);
+            const mod = ws?.modules?.find(m => m.index === modIdx);
+            crit = mod?.criteria?.find(c => c.result === 'pending')?.index ?? null;
+          }
+          if (!Number.isInteger(crit) || crit < 1) throw new Error('这一条现在不需要你验收');
+          await api.decide(p.request, modIdx, crit, p.passed === true, text || p.reason || null);
+          break;
+        }
+        case 'work-retry':
+          await api.retryModule(p.request, p.module ?? 0, text || p.note || '', null);
+          break;
+        case 'work-go-on': {
+          const r = await api.goOnRequest(p.request, p.folder ?? null);
+          if (r?.asks) { closeBoard(); void openById(p.request); }
+          else if (r && !r.did && r.text) throw new Error(r.text);
+          break;
+        }
+        case 'work-halt':
+          await api.haltRequest(p.request);
+          break;
+        case 'outline-revise': {
+          const rev = text || p.note || '';
+          await api.runPlanner(p.request, 'revise', rev, null, null, rev);
+          break;
+        }
+        case 'doc-confirm-evidence':
+          await api.floorDocument(p.request, 'confirm-evidence', { identity: p.identity });
+          break;
+        case 'doc-revise-section':
+          await api.floorDocument(p.request, 'revise-section', { index: p.index, note: text || p.note || '' });
+          break;
+        case 'doc-supply':
+          await api.floorDocument(p.request, 'supply', { note: text || p.note || '' });
+          break;
+        case 'doc-start':
+          await api.floorDocument(p.request, 'start');
+          break;
+        case 'field-verdict':
+          await api.fieldVerdict({ request: p.request, ...(p.requests ? { requests: p.requests } : {}), go: p.go === true });
+          break;
+        case 'paper-left':
+          await api.paperLeft({ request: p.request, go: p.go === true });
+          break;
+        case 'review-choice':
+          await api.reviewChoice({ request: p.request, item: p.item, side: p.side });
+          break;
+        case 'research-confirm':
+          await api.researchConfirm(p.request, p.patch || {});
+          break;
+        case 'research-choose':
+          if (Number.isInteger(p.pick)) await api.researchChoose(p.request, p.pick);
+          else await api.researchChoose(p.request, { title: p.title || '你的方案', what: text || p.what || '' });
+          break;
+        case 'research-end':
+          await api.researchEnd(p.request);
+          break;
+        case 'research-retry': {
+          const t = text || p.note || '';
+          const input = (t || p.regenRoadmap) ? { ...(t ? { note: t } : {}), ...(p.regenRoadmap ? { regenRoadmap: true } : {}) } : null;
+          await api.researchRetry(p.request, input);
+          break;
+        }
+        case 'research-pivot':
+          await api.researchPivot({ request: p.request, pivot: p.pivot, approve: p.approve === true });
+          break;
+        case 'research-stop':
+          await api.researchStop(p.request);
+          break;
+        case 'research-joint':
+          await api.researchJoint({ floor: p.floor, joint: p.joint, approve: p.approve === true });
+          break;
+        case 'research-redo-synthesis': {
+          const r = await api.redoSynthesis({ floor: p.floor });
+          showToast(r?.ok ? '综合写好了，已交给上一层' : '综合还没写成，稍后可以再试');
+          break;
+        }
+        case 'ticket-decide': {
+          const res = await api.ticketDecide({ floor: p.floor, ticket: p.ticket, approve: p.approve === true, ...(text || p.detail ? { detail: text || p.detail } : {}) });
+          showToast(!p.approve ? '好，这张递单不做了' : res?.needsConfirmation ? '补充好了，执行员拟好步骤后再请你确认一次' : '好，交给这一层去做');
+          break;
+        }
+        case 'floor-reopen':
+          await api.resolveFloorReopen(p.floor, p.approve === true, p.ticket);
+          break;
+        case 'drop-lane':
+          await api.dropLane(p.request, p.lane);
+          break;
+        default:
+          throw new Error('不支持的操作：' + action);
+      }
+    } catch (error) {
+      throw new Error(plainError(error));
+    }
+    await Promise.allSettled([loadTeam(), loadFloors()]);
+  }
   async function loadTeam() {
     const folder = state.project?.folder, seq = ++teamSeq;
     if (!folder || !showTeam) return;
     const host = $('board-collaboration');
     if (teamFolder !== folder) {
+      teamView?.stop();
       teamFolder = folder;
       teamView = null;
       host.replaceChildren(el('p', 'co-meta', '正在读取任务分工…'));
     }
     if (!teamView) teamView = window.Collaboration.mount(host, {
       nameOf, samples: api.modelSamples, open: id => { closeBoard(); void openById(id); },
+      onAction: runCollabAction, notify: showToast,
       rate: async (request, key, vote) => {
         try { await api.rateResearch(request, key, vote); }
         catch (error) { showToast(plainError(error)); }
@@ -2021,7 +2133,7 @@
   $('board-out')?.addEventListener('click', () => stageBoard?.zoomBy(1 / 1.2));
   $('board-zoom')?.addEventListener('click', () => stageBoard?.zoomTo(1));
   $('board-fit')?.addEventListener('click', () => stageBoard?.fit());
-  boardFull?.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); closeBoard(); } });
+  boardFull?.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); closeBoard(); } });
   // the side panel's 白板 (stage.js 'map' view): the one board, moved into the panel when that view is up
   let stageBoard = null, stageMapNode = null;
   function stageMapHost() {
@@ -2066,7 +2178,7 @@
     return { floors, live: window.BoardFeed.live(floors, { tone: floorNavTone, swarmBadge: sv => window.FloorSteps?.swarmBadge?.(sv) || '', token: f => window.Room?.floorToken?.(f) || '' }) };
   }
   function renderBoard() {
-    if ((!state.project || (showTeam && teamFolder !== state.project.folder)) && boardFull && !boardFull.hidden) { showTeam = false; teamSeq++; fabSet(false); boardFull.hidden = true; stageMapNode?.remove(); boardHome = null; }
+    if ((!state.project || (showTeam && teamFolder !== state.project.folder)) && boardFull && !boardFull.hidden) { showTeam = false; teamView?.stop(); teamSeq++; fabSet(false); boardFull.hidden = true; stageMapNode?.remove(); boardHome = null; }
     if (boardFab && !state.project) boardFab.hidden = true;
     if (!window.Board || !state.project) return;
     stageMapHost();
@@ -3760,6 +3872,7 @@
   api.onPatrolChanged((_items,v) => {
     if (v.revised) loadProjects();
     else { district = {...district,patrolAt:v.at}; neighborhood.update(projectsCache,district); }
+    teamChanged();
   });
   api.onBudgetWarning(words => window.Isle.say($('isle'), { text: words, tone: 'coin', keep: true, onOpen: openCosts }));
   const budgetNeeds = v => JSON.stringify([v?.error,v?.reached,v?.pending]);
@@ -3767,7 +3880,7 @@
   api.onBudgetChanged(v => {
     const needs = budgetNeeds(v);
     state.budget = v; renderBudget(); riverChanged();
-    if (needs !== lastBudgetNotice) { lastBudgetNotice = needs; loadProjects(); }
+    if (needs !== lastBudgetNotice) { lastBudgetNotice = needs; loadProjects(); teamChanged(); }
   });
   function renderCleaning() {
     const v = state.cleaner;
@@ -7810,6 +7923,7 @@
 
   if (api.onTroubles) api.onTroubles(message => {
     if (state) state.troubles = message.troubles;
+    teamChanged(message);
     if (!current || current.id !== message.request) return;
     if (researchOpen) researchView?.refresh();
     else if (!documentOpen) loadOutline();

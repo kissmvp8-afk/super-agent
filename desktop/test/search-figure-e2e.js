@@ -89,6 +89,7 @@ async function main() {
     await page.locator('.rn-lane').nth(2).waitFor({ timeout: 40000 });
     await page.locator('#board-fab').click();
     await page.locator('#board-team').click();
+    await page.locator('.sw-tabs').getByRole('button', { name: '任务关系' }).click();
     const at = state => page.locator('.sw-node[role=button][data-state=' + state + ']');
     await page.waitForFunction(() => document.querySelectorAll('.sw-node[role=button][data-state=working]').length === 3, null, { timeout: 8000 });
     await page.locator('.sw-chart').evaluate(n => {
