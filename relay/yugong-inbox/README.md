@@ -77,3 +77,5 @@ Cloudflare KV 里只有：每把钥匙 / 每个网络地址 / 全站当天的投
 | `INBOX` | KV 绑定 | 计数、防重放、PR 对应的钥匙 |
 
 限额在 `worker.js` 的 `LIMITS`。
+
+体验投稿默认关闭。为 Worker 单独绑定名为 EXPERIENCE 的 KV 命名空间，用 wrangler secret put EXPERIENCE_SALT 设置独立随机盐。POST /experience 使用独立签名钥匙，按来源替换快照，60 天过期。GET /leaderboard 仅返回 3 个及以上不同安装来源的分组。来源数按安装钥匙统计，不保证是不同自然人。可在公共库安装 workflows/leaderboard.yml，将仓库变量 COMMUNITY_URL 设为此 HTTPS 读取地址。只发布汇总，不能发布 KV 导出。

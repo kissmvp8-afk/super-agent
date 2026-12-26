@@ -35,3 +35,6 @@ node --test module-library/test/*.test.mjs
 node --test desktop/test/experience.test.js desktop/test/district-maintenance.test.js desktop/test/library.test.js
 python3 -m unittest tests.test_knowledge tests.test_knowledge_layout
 ```
+
+## 社区体验
+[Inbox.config](../../../desktop/src/yugong-inbox.js) 依次使用环境变量 SUPER_AGENT_INBOX 与 SUPER_AGENT_INBOX_BOT、用户数据目录 yugong.json、[内置配置](../../../desktop/src/data/yugong-defaults.json)、关闭。每层都要同时配置 url 与 bot，错误配置停用。白板的[模型体验](../../../desktop/src/renderer/swarm-figures.js) 手动刷新或确认分享。独立签名、去重与 3 来源门槛见 [Worker](../../../relay/yugong-inbox/experience.js)，部署见[说明](../../../relay/yugong-inbox/README.md)。[汇总缓存](../../../desktop/src/model-samples.js) 只供比较，60 天过期，不进入个人评分与派活。运行 [community-leaderboard.test.js](../../../desktop/test/community-leaderboard.test.js) 和 [构建检查](../../../module-library/build-leaderboard.mjs) 的 --check。

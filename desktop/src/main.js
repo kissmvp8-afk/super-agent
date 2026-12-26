@@ -1826,8 +1826,17 @@ function registerActions() {
     } else if (action === 'clear') {
       const result = await dialog.showMessageBox(window, { type: 'question', message: '清除所有已导入的汇总？本机评价将保留。', buttons: ['取消', '清除'], cancelId: 0 });
       if (result.response === 1) modelSamples.save([]);
-    } else if (action !== 'view') throw Error('refused');
-    return modelSamples.compare(mine);
+    } else if (action === 'contribute') {
+      const { rows } = modelSamples.export(mine);
+      const site = yugongInbox().where();
+      if (!site) throw Error('未配置社区投稿口');
+      const result = await dialog.showMessageBox(window, { type: 'question', message: '自愿分享本机的 ' + rows.length + ' 组模型体验？',
+        detail: site.url + ' 将收到任务类别、模型、评价数、复核数、调用数、耗时和估算费用。独立投稿钥匙用于去重，不发送项目内容或同伴数据。',
+        buttons: ['取消','分享'], defaultId: 0, cancelId: 0 });
+      if (result.response === 1 && site.url === yugongInbox().where()?.url) await yugongInbox().experience(rows);
+    } else if (!['view','community'].includes(action)) throw Error('refused');
+    return { ...modelSamples.compare(mine), enabled:yugongInbox().ready(),
+      community:await modelSamples.community(yugongInbox(),action === 'community') };
   });
 
   handle('role:set', async (roleId, providerId) => {
