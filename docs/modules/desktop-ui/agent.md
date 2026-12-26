@@ -41,7 +41,7 @@ node --test test/chat-attachments.test.js
 node --test test/project-intake.test.js
 xvfb-run -a node test/idea-intake-e2e.js
 xvfb-run -a node test/chat-attachments-e2e.js
-node --test test/building-jobs.test.js test/thread-links.test.js test/talk-break.test.js
+node --test test/building-jobs.test.js test/thread-links.test.js test/talk-break.test.js test/new-line.test.js
 node --test test/talk-in.test.js test/talk-queue.test.js
 xvfb-run -a node test/talk-in-e2e.js
 node --test test/isle.test.js

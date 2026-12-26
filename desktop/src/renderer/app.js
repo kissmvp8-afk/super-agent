@@ -680,6 +680,7 @@
         const node = ui.projectHub.querySelector('[data-id="' + CSS.escape(id) + '"]');
         if (!node) { showToast('这句已不在最近的对话里，图钉上的文字仍保留着。'); return; }
         designJump = {folder, id, until: performance.now() + window.Motion.ms('slow', 3)};
+        roomLine.release();
         node.scrollIntoView({block: 'center'});node.classList.remove('dw-highlight');void node.offsetWidth;node.classList.add('dw-highlight');
       }, open: ref => { if (state.project?.folder === folder) openDesign(ref); },
     };
@@ -770,6 +771,7 @@
       if (Number.isInteger(it.module)) jumpToModule(it.module);
       if (it.kind === 'project-card') {
         const card = [...ui.projectHub.querySelectorAll('.project-intake')].at(-1);
+        if (card) roomLine.release();
         card?.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'instant' : 'smooth' });
         if (card) window.Motion.animate(card, [{ scale: 1 }, { scale: 1.015 }, { scale: 1 }], { duration: 'slow', easing: 'out' });
       }
@@ -935,7 +937,10 @@
     return Math.max(0, last.offsetTop + last.offsetHeight + (parseFloat(getComputedStyle(list).paddingBottom) || 0) - list.clientHeight);
   }
   const atHomeEnd = () => homeEnd() - helperUi.thread.scrollTop < 140;
-  function followHome() { if (atHomeEnd()) helperUi.thread.scrollTop = homeEnd(); }
+  // 「新消息」线 (new-line.js): above the first thing said since the person last looked; the page opens at it
+  const homeLine = window.NewLine.make({ scroller: helperUi.thread, showing: () => (atHome || !state.project) && helperUi.thread.offsetParent !== null, end: homeEnd });
+  homeLine.open('home');
+  function followHome() { if (atHomeEnd()) helperUi.thread.scrollTop = homeLine.rest(); }
   const homeMet = new Set(talk.map(m => m.id));   // answers here before: drawn at once; one that just came whole is written out
   function homeAnswer(m) {
     const V = window.AnswerView, key = 'home:' + m.id, source = m.body || m.text;
@@ -1064,18 +1069,25 @@
     const queued = homeQueue ? homeQueue.waiting() : [];
     const before = window.TalkIn?.snap(helperUi.thread);
     const scrollTop = helperUi.thread.scrollTop;
-    const follow = atHomeEnd() || talk.some(m => m.role === 'me' && !before?.has(m.id)) || queued.some(e => !before?.has(e.id));
+    const mine = Boolean(helperUi.thread.childElementCount) && (talk.some(m => m.role === 'me' && !before?.has(m.id)) || queued.some(e => !before?.has(e.id)));
+    if (mine) homeLine.release();   // they said something: the page goes with their words
+    const follow = atHomeEnd() || mine;
     const on = talk.length > 0 || thinking || queued.length > 0;
     show(helperUi.clear, (atHome || !state.project) && talk.length > 0);
     show(helperUi.hints, !on);
     if ($('repo-take')) show($('repo-take'), !on);
     if (ui.home.classList.contains('talking') !== on) { ui.home.classList.toggle('talking', on); homeSky?.place(); }
     const opens = window.TalkBreak.walker();   // a thin wavy line with the time above each new conversation (talk-break.js)
-    window.AnswerView.swap(helperUi.thread, [...talk.flatMap(m => { const at = opens(m), li = talkTurn(m); return at ? [window.TalkBreak.node(at, 'li'), li] : [li]; }),
+    const newFrom = homeLine.plan(talk.map(m => ({ at: window.TalkBreak.timeOf(m), mine: m.role === 'me' })));
+    window.AnswerView.swap(helperUi.thread, [...talk.flatMap((m, i) => {
+      const at = opens(m), li = talkTurn(m);
+      return i === newFrom ? [homeLine.node('li', at), li] : at ? [window.TalkBreak.node(at, 'li'), li] : [li];
+    }),
       ...(thinking && homeDoing ? [homeDoingTurn()] : []), ...queued.map(queuedTurn)]);
     // One scroll and one animation; an incoming reply leaves someone reading older messages in place.
-    if (follow) helperUi.thread.scrollTo({ top: homeEnd(), behavior: window.TalkIn || reducedMotion() ? 'instant' : 'smooth' });
+    if (follow || homeLine.pinned()) helperUi.thread.scrollTo({ top: homeLine.rest(), behavior: window.TalkIn || reducedMotion() ? 'instant' : 'smooth' });
     else helperUi.thread.scrollTop = scrollTop;
+    homeLine.look();
     window.TalkIn?.play(helperUi.thread, before, 'home');
   }
   function talkTurn(m) {   // one thing said on the home page
@@ -1382,6 +1394,7 @@
     closeOver(); room.close();
     renderMain();
     renderHeader();
+    homeLine.open('home');
     drawTalk();
     renderRepoStrip();
     if (skyMissed) { const missed = skyMissed; skyMissed = null; homeSky.update(missed); }
@@ -1770,8 +1783,8 @@
     syncChatEmpty();
     // A new message is brought into view (gliding, unless the system asks for less motion); a redraw leaves the reader where
     // they were, even when they scrolled up to read an older one.
-    if (firstDraw) scrollChatScroll(true);
-    else if (arrived && follow) scrollChatScroll(Boolean(window.TalkIn));
+    if (firstDraw) scrollChatScroll(true, true);
+    else if (arrived && follow) scrollChatScroll(Boolean(window.TalkIn), true);
     else ui.chatScroll.scrollTop = scrollTop;
     window.TalkIn?.play(ui.messages, before, 'chat:' + (state.project?.folder || '') + ':' + (selectedFloor || ''), [hubStream()], ui.chatScroll);
   }
@@ -2467,7 +2480,7 @@
     const act = async fn => { try { await fn(); await loadFloors(); } catch (error) { showToast(plainError(error)); } };
     return { isFolded: pin === undefined ? stale || (said > when && window.RunCard.folded(run, said)) : !pin,
       fold: yes => { runPinned.set(key, !yes); renderProjectHub(); window.AnswerView.refresh(); }, stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
-      ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true) };
+      ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true, true) };
   }
   // 你这句补进了哪一层的哪条任务（main.js landedAt）：点一下打开那条任务
   function landedChip(to) {
@@ -8174,7 +8187,7 @@
   let answerFollow = true, answerTop = 0;
   function followAnswer(node) {
     const list = node.closest('.room-side-list') || (node.closest('.hub-stream') && (ui.chatScroll || $('chat-scroll')));
-    if (list && (list === ui.chatScroll ? answerFollow : list.scrollHeight - list.scrollTop - list.clientHeight < 160)) list.scrollTop = list.scrollHeight;
+    if (list && (list === ui.chatScroll ? answerFollow : list.scrollHeight - list.scrollTop - list.clientHeight < 160)) list.scrollTop = list === ui.chatScroll ? roomLine.rest() : list.scrollHeight;
   }
   ui.chatScroll?.addEventListener('scroll', () => {
     const s = ui.chatScroll, gap = s.scrollHeight - s.scrollTop - s.clientHeight;
@@ -8503,11 +8516,19 @@
     }
   }
 
-  function scrollChatScroll(instant = false) {
+  // 「新消息」线 (new-line.js): above the first thing said here since the person last looked; the room opens at it
+  // var: renderProjectHub may run before this line on start-up
+  var roomLine = window.NewLine.make({ scroller: ui.chatScroll,
+    showing: () => !atHome && hubTab === 'chat' && ui.projectHub.offsetParent !== null });
+  // atLine: the room itself moves on, so it stops at that line while the person has not moved; without it (they sent something, they
+  // pressed 回到底部) it goes all the way
+  function scrollChatScroll(instant = false, atLine = false) {
     const scroller = ui.chatScroll || $('chat-scroll') || ui.messages;
     if (!scroller) return;
-    if (instant || reducedMotion()) scroller.scrollTop = scroller.scrollHeight;
-    else scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+    if (!atLine) roomLine.release();
+    const top = atLine ? roomLine.rest() : scroller.scrollHeight;
+    if (instant || reducedMotion()) scroller.scrollTop = top;
+    else scroller.scrollTo({ top, behavior: 'smooth' });
     requestAnimationFrame(syncScrollBottom);
   }
 
@@ -9052,6 +9073,7 @@
       const oldStream = ui.projectHub.querySelector('.hub-stream');
       const before = window.TalkIn?.snap([ui.messages, oldStream]);   // where each bubble stood (talk-in.js)
       const scrollTop = ui.chatScroll.scrollTop, follow = nearChatBottom(ui.chatScroll);
+      if (!lastHubKey.startsWith(projectHub.folder + ':')) roomLine.open('room:' + projectHub.folder);
       const stream = el('div', 'hub-stream');
       const history = roomHistoryFor();
       if (history.loaded ? history.hasMore : projectHub.room?.hasMore) {
@@ -9069,15 +9091,21 @@
         // (2026-12-11, like the chat apps people use every day) the same speaker saying several things in a row is one group:
         // face and name on the first, the rest tuck under it; a new speaker, a card or a few minutes' pause starts a new group
         let last = null;
+        const shown = window.RoomFold ? window.RoomFold.fold(room, roomFoldMode) : room;
+        const newFrom = roomLine.plan(shown.map(e => (e.fold ? { at: e.fold.from, to: e.fold.to, quiet: !e.fold.said && !e.fold.handoffs }
+          : { at: e.coord ? e.at : window.TalkBreak.timeOf(e), mine: (e.coord || e.said)?.role === 'user', quiet: Boolean(e.backstage) })));
+        const lineAbove = (i, at) => {   // the 「新消息」 line, the time of a new conversation, or both in one
+          if (i !== newFrom && !at) return;
+          stream.append(i === newFrom ? roomLine.node('div', at) : window.TalkBreak.node(at));
+          last = null;
+        };
         // 主线瘦身（room-fold.js，2026-12-16 参考 t3code）：同一层连着说的过程话、递单、幕后折成一行，它最后那句留着
-        for (const e of window.RoomFold ? window.RoomFold.fold(room, roomFoldMode) : room) {
+        for (const [i, e] of shown.entries()) {
           if (e.fold) {
-            const at = opens({ at: e.fold.from });
-            if (at) stream.append(window.TalkBreak.node(at));
+            lineAbove(i, opens({ at: e.fold.from }));
             stream.append(roomFoldNode(e.fold)); last = null; continue;
           }
-          const at = opens(e.coord || { at: e.at });
-          if (at) { stream.append(window.TalkBreak.node(at)); last = null; }
+          lineAbove(i, opens(e.coord || { at: e.at }));
           const node = e.coord ? renderCoordinatorMessage(e.coord) : roomFloorNode(e);
           const who = e.coord ? (e.coord.role === 'user' ? 'user' : e.coord.role === 'coordinator' ? 'coord' : null)
             : e.said ? (e.said.role === 'user' ? 'user' : 'floor:' + e.floor.id) : null;
@@ -9114,15 +9142,18 @@
         const isFirst = !lastHubKey || !lastHubKey.startsWith(folder + ':');
         lastHubKey = hubKey;
         const sent = pend.some(n => !before?.has(n.dataset.id));
-        if (isFirst || follow || sent) scrollChatScroll(isFirst || Boolean(window.TalkIn));
+        if (sent && !isFirst) roomLine.release();
+        if (isFirst || follow || sent || roomLine.pinned()) scrollChatScroll(isFirst || Boolean(window.TalkIn), true);
         else ui.chatScroll.scrollTop = scrollTop;
-      } else ui.chatScroll.scrollTop = scrollTop;
+      } else ui.chatScroll.scrollTop = roomLine.pinned() ? roomLine.rest() : scrollTop;
+      roomLine.look();
       // Finish the redraw before the next paint; a delayed frame could scroll a different project or flash an unanimated bubble.
       window.TalkIn?.play(stream, before, 'hub:' + folder, [ui.messages], ui.chatScroll);
       const focusedDesignMessage = window.DesignWall?.focusTarget(designJump, folder, performance.now());
       if (focusedDesignMessage) {
         const target = stream.querySelector('[data-id="' + CSS.escape(focusedDesignMessage) + '"]');
         target?.classList.add('dw-highlight');
+        roomLine.release();
         target?.scrollIntoView({block: 'center'});
       }
       return;

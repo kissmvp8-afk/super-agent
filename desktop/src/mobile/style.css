@@ -227,7 +227,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .doing { align-self: stretch; }
 /* the time above a new conversation: just the words, centred and quiet (no wavy line on the phone) */
 .stream .talk-break { justify-content: center; margin: 6px 0 -4px; font-size: 12px; letter-spacing: 0; }
-.stream .talk-break::before, .stream .talk-break::after { display: none; }
+.stream .talk-break:not(.talk-new)::before, .stream .talk-break:not(.talk-new)::after { display: none; }   /* 「新消息」 keeps its wave */
 .doing-from { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .doing-draft { overflow-wrap: anywhere; font-size: 16px; line-height: 1.6; margin-bottom: 10px; }
 /* an answer that draws (answer-view.js, the same as on the computer): its pictures are for a finger */

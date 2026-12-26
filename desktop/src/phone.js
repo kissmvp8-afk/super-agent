@@ -48,7 +48,7 @@ const PAGE_FILES = new Map([
   '../renderer/motion.js',   // the shared motion times and curves for scripts (Web Animations), read from the page's tokens
   '../attachment-types.js', '../renderer/video-frames.js', '../renderer/chat-attachments.js',   // 照片、文件、录屏（2026-12-23）：和电脑同一份；录屏在手机上截好画面再传
   '../renderer/chat-surface.css',   // shared, static conversation backdrop; theme/accessibility settings come from each page
-  '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
+  '../renderer/talk-break.js', '../renderer/talk-break.css', '../renderer/new-line.js',   // the wavy line with the time between conversations
   '../renderer/trouble-figure.js', '../renderer/trouble-figure.css',   // 出错的「断线」图
   '../renderer/report-blocks.js', '../renderer/report-blocks.css', '../renderer/quota-river.js', '../renderer/quota-river.css',   // 图文汇报：小区总管的数字画成图（district-blocks.js 算的）
   '../renderer/work-steps.js', '../renderer/work-steps.css',   // 总管的工作步骤：做完一步打勾留一行，答完收成「用了 N 步」

@@ -14,3 +14,15 @@
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='6' viewBox='0 0 16 6'%3E%3Cpath d='M0 3 Q4 .6 8 3 T16 3' fill='none' stroke='black' stroke-width='1.1'/%3E%3C/svg%3E") repeat-x left center / 16px 6px;
 }
 .talk-break > span { flex: none; }
+
+/* 「新消息」（new-line.js）：同一条波浪线，换成强调色；第一次出现时从中间向两边画开 */
+.talk-break.talk-new { color: var(--accent, #7a2633); }
+.talk-break.talk-new::before, .talk-break.talk-new::after { background: color-mix(in srgb, var(--accent, #7a2633) 72%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .talk-new.fresh::before { animation: talk-new-left var(--motion-slow, 420ms) var(--ease-out, ease-out) both; }
+  .talk-new.fresh::after { animation: talk-new-right var(--motion-slow, 420ms) var(--ease-out, ease-out) both; }
+  .talk-new.fresh > span { animation: talk-new-word var(--motion-base, 240ms) var(--ease-out, ease-out) both; }
+}
+@keyframes talk-new-left { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0); } }
+@keyframes talk-new-right { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes talk-new-word { from { opacity: 0; scale: .92; } to { opacity: 1; scale: 1; } }
