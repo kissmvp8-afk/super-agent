@@ -7,17 +7,19 @@ const { chromium } = require('playwright');
 const { reviewSwarm } = require('../src/review-swarm');
 const { compose } = require('../src/paper-review-panel');
 const { collaboration } = require('../src/collaboration');
+const { homeCards } = require('../src/pending-cards');
 
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    const page = await browser.newPage({ reducedMotion: 'reduce', deviceScaleFactor: process.env.SUPER_AGENT_E2E_SHOTS ? 2 : 1 });
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     const root = path.join(__dirname, '../src/renderer');
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
     await page.setContent('<html lang="zh-CN"><body>' + html.match(/<svg class="ico-sprite"[\s\S]*?<\/svg>/)[0] + html.match(/<section id="board-full"[\s\S]*?<\/section>/)[0] + '</body></html>');
     for (const name of ['style', 'tokens', 'board', 'step-flow', 'board-float', 'swarm-figures', 'icons']) await page.addStyleTag({ path: path.join(root, name + '.css') });
+    await page.addScriptTag({ path: path.join(root, 'collab-stream.js') });
     await page.addScriptTag({ path: path.join(root, 'swarm-figures.js') });
     await page.addScriptTag({ path: path.join(root, 'collaboration.js') });
     await page.evaluate(() => {
@@ -29,12 +31,16 @@ async function main() {
       document.querySelector('#board-hint').textContent = '离线演示 · 点任务查看步骤、分工和交接';
       const host = document.querySelector('#board-collaboration');
       host.hidden = false;
+      window.acted = [];
       const others = [['codex', 'gpt-6.2-sol', 27, 32, 37, 15, 18, 21], ['claude', 'sonnet', 22, 32, 21, 17, 21, 50],
         ['antigravity', 'gemini-4-neon-high', 12, 14, 14, 9, 10, 14], ['deepseek', 'default', 7, 14, 9, 5, 9, 8]]
         .map(([provider, model, positive, votes, seconds, passed, checks, price]) =>
           ({ provider, model, positive, votes, ms: seconds * votes * 1000, checks, passed, runs: votes, cents: price * votes, kind: 'coder', sources: 3 }));
       window.board = window.Collaboration.mount(host, { samples: async () => ({ mine: [], others, count: 3 }),
-        open: id => { window.opened = id; }, nameOf: id => ({ deepseek: 'DeepSeek', claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' })[id] });
+        open: id => { window.opened = id; },
+        cards: (floor, request) => (window.waiting || []).filter(c => c.request === request),
+        onPick: async (card, i, reason) => { window.acted.push([card.id, i, reason ?? null]); if (window.refuse) throw new Error(window.refuse); window.waiting = window.waiting.filter(c => c !== card); window.board.refresh(); return 'done'; },
+        nameOf: id => ({ deepseek: 'DeepSeek', claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' })[id] });
     });
     const { seats } = compose([], '公交线路优化与换乘时间');
     let now = new Date(2026, 1, 3, 10, 24).getTime();
@@ -73,6 +79,12 @@ async function main() {
           actions: [{ name: 'read', at: t + (a + 4) * 1000, count: 1 }] }));
     data.review = { ...swarm.view, status: 'running' };
     paper.rooms.push({ id: 'p', done: true, text: '城市公交换乘效率与线路优化', collaboration: data });
+    // the cards themselves come from the same place as in the app
+    const cards = homeCards([{ id: 'city:p:left', kind: 'accepting', request: 'p', module: 1, floorName: '写作层', project: 'city' }],
+      [{ items: [{ id: 'p', text: '城市公交换乘效率与线路优化', modules: [{ index: 1, name: '实验结果', state: 'accepting' }],
+        decisions: [{ number: 1, module: 1, status: 'waiting', question: '「实验结果」的数字和原文对得上吗？', why: '两处统计表都核对过了',
+          options: [{ label: '对得上，放行', consequence: '这几句保留，接着往下写。' }, { label: '不对，退回去改', consequence: '带着你的原因重写这一章。' }], recommended: 0 }] }] }], { direct: true });
+    await page.evaluate(list => { window.waiting = list; }, cards);
     const render = () => page.evaluate(floors => window.board.update('demo', floors, [], false), [paper, lab]);
     await render();
     await page.setViewportSize({ width: 1420, height: 1040 });
@@ -86,6 +98,18 @@ async function main() {
       await page.locator('#board-full').screenshot({ path: path.join(process.env.SUPER_AGENT_E2E_SHOTS, name + '.png') });
     };
     const tab = label => page.locator('.sw-tabs').getByRole('button', { name: label }).click();
+    // Default 1st tab is 实时动态: verify pending queue, live divider, SVG rail, and inline expansion
+    assert.equal(await page.locator('.sw-tabs').getByRole('button', { name: '实时动态' }).getAttribute('aria-pressed'), 'true');
+    assert.ok(await page.locator('.cs-rail-svg').count() === 1);
+    assert.ok(await page.locator('.cs-now').count() === 1);
+    assert.ok(await page.locator('.cs-ev').count() >= 5, 'stream populates events');
+    assert.ok(await page.locator('.cs-pcard').count() >= 1, 'pending review card rendered above 现在');
+    await page.locator('.cs-pcard-toggle').first().click();
+    assert.equal(await page.locator('.cs-pcard-toggle').first().getAttribute('aria-expanded'), 'true');
+    await page.locator('.cs-ev.has-detail .cs-ev-btn').first().click();
+    assert.equal(await page.locator('.cs-ev.has-detail .cs-ev-btn').first().getAttribute('aria-expanded'), 'true');
+    await capture('stream');
+    await tab('任务关系');
     assert.equal(await page.locator('.sw-node[role=button]').count(), 5);
     await page.locator('.sw-node[role=button]').nth(2).click();
     assert.match(await page.locator('.sw-info').innerText(), /可复现性/);
@@ -120,8 +144,9 @@ async function main() {
     for (const [width, colorScheme] of [[1260, 'light'], [760, 'dark'], [390, 'light']]) {
       await page.setViewportSize({ width, height: 840 });
       await page.emulateMedia({ colorScheme });
-      for (const label of ['执行回放', '证据追溯', '模型体验', '任务关系']) {
+      for (const label of ['实时动态', '执行回放', '证据追溯', '模型体验', '任务关系']) {
         await tab(label);
+        if (label === '实时动态') { await page.locator('.cs-pcard-toggle').first().click(); await capture('stream-' + width); }
         assert.ok(await page.locator('.co-detail').evaluate(n => n.scrollWidth <= n.clientWidth + 1), label + width);
       }
       if (process.env.SUPER_AGENT_E2E_SHOTS)
@@ -136,6 +161,24 @@ async function main() {
     assert.equal(await page.locator('.sw-node[role=button][aria-pressed=true]').getAttribute('data-key'), '3', 'a refresh keeps the chosen branch');
     assert.match(await page.locator('.co-detail').innerText(), /已汇总意见/);
     assert.equal(await page.locator('.co-row').count(), 7);
+    // What waits for the person: done in place with one click; a refusal and a half-written reason stay on the card
+    await page.setViewportSize({ width: 1260, height: 840 });
+    await tab('实时动态');
+    await page.locator('.cs-pcard-toggle').first().click();
+    await render();
+    assert.equal(await page.locator('.cs-pcard.is-open').count(), 1, 'still unfolded after a refresh');
+    await page.locator('.cs-choice').nth(1).click();
+    await page.locator('.cs-sendback-input').fill('周末的数据没写');
+    await capture('send-back');
+    await page.evaluate(() => { window.refuse = '这件事已经变了'; });
+    await page.locator('.cs-sendback .cs-btn-warn').click();
+    await page.getByText('这件事已经变了').waitFor();
+    assert.equal(await page.locator('.cs-sendback-input').inputValue(), '周末的数据没写');
+    await page.evaluate(() => { window.refuse = ''; });
+    await page.locator('.cs-reason').first().click();
+    await page.locator('.cs-pcard').waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate(() => window.acted.map(a => a.slice(1))), [[1, '周末的数据没写'], [1, cards[0].options[1].reasons[0]]]);
+    assert.ok(await page.locator('.cs-pending-empty').isVisible());
     await page.evaluate(() => window.board.update('other', [], [], false));
     assert.doesNotMatch(await page.locator('.co-view').innerText(), /城市公交/);
     assert.deepEqual(errors, []);

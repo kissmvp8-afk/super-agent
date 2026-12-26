@@ -5,11 +5,12 @@
 // instead of being redrawn; only a new view or a new task plays the entrance. The 任务关系 figure stays the same
 // elements all along (map's update): a branch coming back is seen to come back.
 (() => {
-  const labels = { map: '任务关系', replay: '执行回放', claims: '证据追溯', models: '模型体验' };
+  const labels = { stream: '实时动态', map: '任务关系', replay: '执行回放', claims: '证据追溯', models: '模型体验' };
   const words = { done: '完成', returned: '已交回', working: '执行中', doing: '执行中', failed: '未交回', stuck: '受阻',
     wait: '等你处理', todo: '待开始', queued: '排队', cancelled: '已取消', unknown: '未回报', waiting: '待汇总', pending: '等回单' };
   const palette = { returned: 'green', done: 'green', failed: 'red', stuck: 'red', cancelled: 'red', wait: 'gold', working: 'blue', doing: 'blue' };
   const glyphs = {
+    stream: 'M5 4v16 M12 8v12 M19 5v10 M5 9h7 M12 13h7',
     map: 'M3 9h6v6H3z M15 3h6v6h-6z M15 15h6v6h-6z M9 12h3V6h3 M12 12v6h3',
     replay: 'M4 6v5h5 M4 11a8.4 8.4 0 1 1 1.5 6 M12 8v5l3 2',
     claims: 'M5 3h10l4 4v5M5 3v18h7 M9 8h4 M9 12h2 M20 17a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M19 20l3 3',
@@ -971,19 +972,35 @@
     p.append(share);
   }
 
-  function create({ who, open, samples }) {
+  function create({ who, open, samples, onPick, onDrop, notify }) {
     let state = {};
     function stop() {
       clearInterval(state.timer);
       state.face?.(false);
       state.playing = false;
+      state.streamView?.stop?.();
+      state.streamView = null;
+    }
+    function stream(p, item) {
+      if (!window.CollabStream?.mount) {
+        info(p, '实时动态未就绪', '可切换「任务关系」或「执行回放」查看进度。');
+        return null;
+      }
+      const view = window.CollabStream.mount(p, { who, open, onPick, onDrop, notify });
+      state.streamView = view;
+      view.sync(item);
+      return next => {
+        if (!p.isConnected || state.streamView !== view) return false;
+        view.sync(next);
+        return true;
+      };
     }
     // The same task in the same place is told what is new; anything else is drawn afresh.
     function show(parent, item, floors) {
       state.resume = state.playing;
       if (state.id === item.room.id && state.host === parent && parent.firstChild) return state.renew(item, floors);
       stop();
-      if (state.id !== item.room.id) state = { id: item.room.id, tab: 'map', stop, pills: state.pills || {} };
+      if (state.id !== item.room.id) state = { id: item.room.id, tab: 'stream', stop, pills: state.pills || {} };
       state.pills ||= {};
       const panel = html('div', 'sw');
       parent.replaceChildren(panel);
@@ -991,7 +1008,7 @@
       state.figure = null;
       state.renew = (next, levels) => {
         item = next; floors = levels;
-        if (state.tab === 'map' && state.figure?.(item)) { body.classList.remove('sw-enter'); return; }
+        if ((state.tab === 'stream' || state.tab === 'map') && state.figure?.(item)) { body.classList.remove('sw-enter'); return; }
         draw();
       };
       const tabs = segmented(Object.entries(labels).map(([id, label]) => [id, label, id]), state.tab, id => {
@@ -1009,7 +1026,7 @@
         state.seen = scenery;
         body.replaceChildren();
         body.classList.toggle('sw-enter', fresh && !calm());
-        state.figure = state.tab === 'map' ? map(body, item, state, who) : null;
+        state.figure = state.tab === 'stream' ? stream(body, item) : state.tab === 'map' ? map(body, item, state, who) : null;
         if (state.tab === 'replay') replay(body, item, state, who);
         if (state.tab === 'claims') claims(body, item, state, draw, open, floors);
         if (state.tab === 'models') models(body, state, draw, who, samples);

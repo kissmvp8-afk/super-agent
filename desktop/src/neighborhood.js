@@ -162,9 +162,6 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       if (v?.workerSteps?.length) r.workerSteps = v.workerSteps;
       if (v?.activity?.length) r.activity = v.activity;
     }
-    if (board) rooms.forEach((room, i) => {
-      room.collaboration = board(f, raw[i], byId.get(room.id), track, now, { maxParallel, machineOf, throttled, adjustments });
-    });
     const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw,
       maxParallel, machineOf, throttled, adjustments, troubleOf, ...(track ? { key: track + '\n' + f.id, now } : {}) });
     // 过程卡 (run-lanes.js): every request that has begun has one, whether done several ways at once or a step at a time. The page shows it
@@ -180,6 +177,12 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
         endedAt: d ? (r.done && d.doneAt) || d.updatedAt : s ? (r.done && s.doneAt) || s.updatedAt : v?.finishedAt || v?.at }, listed, on);
       if (runs.length) r.run = runs.at(-1);
     });
+    if (board) {
+      rooms.forEach((room, i) => {
+        const enrichedRaw = { ...raw[i], ...(room.run ? { run: room.run } : {}), ...(room.needs ? { needs: room.needs } : {}) };
+        room.collaboration = board(f, enrichedRaw, byId.get(room.id), track, now, { maxParallel, machineOf, throttled, adjustments, troubleOf });
+      });
+    }
     let floorSwarm = steps?.swarmView ? { ...steps.swarmView, request: steps.request } : null;
     if (!floorSwarm && f.state !== 'shell') {
       const swRoom = raw.find(r => r.swarm && r.running) || raw.find(r => r.swarm && !r.done) || raw.find(r => r.swarm);
