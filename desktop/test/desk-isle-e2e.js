@@ -62,7 +62,7 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
     const answered = () => JSON.stringify(new ProjectStore(path.join(data, 'projects-coord.json')).get(project).messages.map(m => m.choiceAnswered ?? null));
     for (let i = 0; i < 100 && !answered().includes('1'); i++) await page.waitForTimeout(100);
     assert.match(answered(), /1/, 'the option is ticked in the conversation');
-    await desk.waitForFunction(() => document.getElementById('isle-ask').hidden);   // its window may already be away, where nothing fades
+    await desk.waitForFunction(() => document.getElementById('isle-ask').hidden, null, { polling: 100 });   // by the clock: its window may already be away, where no frame is drawn
     // nothing going on: nothing on the desktop
     await tell({ items: [], waits: 0, card: null });
     await until(s => !s?.visible, 'an idle app leaves the desktop alone');
@@ -121,7 +121,7 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
     if (shots) await desk.screenshot({ path: path.join(shots, 'desk-permit.png'), omitBackground: true });
     await yes.click();
     assert.equal((await page.evaluate(() => window.__widened)).folder, null, 'the tap widened the rule');
-    await desk.waitForFunction(() => document.getElementById('isle-ask').hidden);
+    await desk.waitForFunction(() => document.getElementById('isle-ask').hidden, null, { polling: 100 });
     await page.locator('#ask-dock .ask-card').waitFor({ state: 'detached' });   // answered once, everywhere
 
     // back in the app, or turned off in the settings: gone
