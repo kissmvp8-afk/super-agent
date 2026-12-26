@@ -137,6 +137,11 @@ const DESKTOP = path.resolve(__dirname, '..');
     assert.equal(await page.locator('#nav-works.on').count(), 0);
     assert.deepEqual(errors, []);
     console.log('works e2e: ok');
+  } catch (error) {
+    // why a cover never came is only in the app's own log
+    const logs = fs.readdirSync(data, { recursive: true }).filter(n => String(n).endsWith('diagnostics.jsonl'));
+    for (const n of logs) console.error(fs.readFileSync(path.join(data, String(n)), 'utf8').split('\n').filter(l => l.includes('"works"')).slice(-10).join('\n'));
+    throw error;
   } finally {
     if (recorder) { const ended = new Promise(done => recorder.once('close', done)); recorder.stdin.end('q'); await ended; }
     await app.close().catch(() => {});

@@ -100,7 +100,9 @@ let input = ''; process.stdin.on('data', d => { input += d; }).on('end', () => {
     assert.deepEqual(kinds(at), ['coordinator', 'answer'], 'two runs: one that heard it, one that answered');
     assert.equal(runs().at(-1).said, '一月号哪天发出？');
     // the line stands between who speaks and what is said, starts where the words start, and stays inside the conversation
-    const [head, line, words, room] = await Promise.all([last.locator('.hub-msg-head'), last.locator('.asked-across'), last.locator('.hub-msg-text'), hub].map(l => l.boundingBox()));
+    // measured in one go inside the page: the conversation may be redrawn between two separate measurements
+    const [head, line, words, room] = await last.evaluate(li => [li.querySelector('.hub-msg-head'), li.querySelector('.asked-across'), li.querySelector('.hub-msg-text'), li.closest('.hub-stream')]
+      .map(n => { const { x, y, width, height } = n.getBoundingClientRect(); return { x, y, width, height }; }));
     assert.ok(head.y + head.height <= line.y + 1 && line.y + line.height <= words.y + 1, JSON.stringify({ head, line, words }));
     assert.ok(Math.abs(line.x - words.x) < 4 && line.x + line.width <= room.x + room.width && line.height < 34, JSON.stringify({ line, words, room }));
     await shoot('1-asked');

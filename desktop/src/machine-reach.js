@@ -1,4 +1,5 @@
 'use strict';
+const cloud = require('./cloud-drivers');
 // 训练机现在连不连得上（2026-12-25 实测：路线图停在等确认，其实服务器也用不了，总管不知道，也就没说）。
 // Asked only while an answer about a stopped experiment is being written (stop-reasons.js): one short ssh to each machine it could run
 // on, at most SHORT ms, remembered for a while. Nothing is started, changed or paid for there. AutoDL machines are switched on when a
@@ -24,7 +25,7 @@ function make({ list, exec, sshArgs, wordsOf, now = Date.now, short = SHORT }) {
     if (state?.roadmap?.collection === 'manual') return '';   // measured by hand: no machine in it
     const all = list(), own = state?.machine ? all.filter(m => m.id === state.machine) : all;
     if (!all.length) return '还没有添加训练机或服务器，确认了也没有地方跑';
-    const told = await Promise.all(own.filter(m => m.kind === 'ssh' && m.platform !== 'autodl').slice(0, MOST).map(async m => ({ name: m.name, words: await ask(m) })));
+    const told = await Promise.all(own.filter(m => m.kind === 'ssh' && !cloud.managed(m)).slice(0, MOST).map(async m => ({ name: m.name, words: await ask(m) })));
     const down = told.filter(t => t.words);
     if (!down.length) return '';
     return '刚试过，' + down.map(t => '「' + t.name + '」现在连不上：' + t.words).join('；') + (state?.machine ? '。恢复之前跑不了训练' : '。选它跑训练之前要先恢复');

@@ -209,7 +209,7 @@ const ANSWERS = [
   },
   {
     marker: 'OUTLINE_JSON',
-    source: 'main.js',
+    source: 'ipc/work-outline-ipc.js',
     token: "'<<<OUTLINE_JSON",
     legacy: true,
   },

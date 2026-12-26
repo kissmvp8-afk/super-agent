@@ -5,7 +5,7 @@ const { randomUUID } = require('node:crypto');
 
 // Publish a complete snapshot in the store's existing directory. Each writer owns its
 // staging file. Readers see the last completed rename, even when another writer fails.
-function writeStateJson(file, value, indent) {
+function writeStateJson(file, value, indent, { exclusive = false } = {}) {
   const content = JSON.stringify(value, null, indent);
   const staged = path.join(path.dirname(file), '.super-agent-' + randomUUID() + '.tmp');
   const fd = fs.openSync(staged, 'wx', 0o600);
@@ -15,7 +15,11 @@ function writeStateJson(file, value, indent) {
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(staged, file);
+    if (exclusive) {
+      // Publish exactly once. Unlike rename, link fails if another writer already owns the name.
+      fs.linkSync(staged, file);
+      fs.unlinkSync(staged);
+    } else fs.renameSync(staged, file);
   } catch (error) {
     try { fs.unlinkSync(staged); } catch { /* preserve the original storage error */ }
     throw error;

@@ -1,0 +1,38 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+const { Inbox,config } = require('../src/yugong-inbox');
+const { Samples,leaderboard } = require('../src/model-samples');
+test('independent contribution key, replacement, three-source publication and isolated cache', async t => {
+  const {handle} = await import('../../relay/yugong-inbox/worker.js');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'community-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const data=new Map(), kv={get:async k=>data.get(k)||null,put:async(k,v)=>data.set(k,v),
+    list:async({prefix})=>({keys:[...data.keys()].filter(name=>name.startsWith(prefix)).map(name=>({name})),list_complete:true})};
+  let now=Date.now();
+  const env={SUPER_AGENT_INBOX:'https://example.org',SUPER_AGENT_INBOX_BOT:'test[bot]'};
+  const opts={env,now:()=>now,fetch:(url,opts)=>handle(new Request(url,opts),{EXPERIENCE:kv,EXPERIENCE_SALT:'test'},now)};
+  const clients=[1,2,3].map(n=>new Inbox(path.join(dir,n+'.json'),opts));
+  const sample={provider:'claude',model:'sonnet',kind:'coder',votes:3,positive:2,checks:1,passed:1,runs:1,ms:500,cents:2,folder:'private-path'};
+  const a=clients[0];
+  await a.experience([sample]);
+  await assert.rejects(a.experience([sample]));
+  now++;
+  await a.experience([{...sample,positive:1}]);
+  await clients[1].experience([sample]);
+  assert.deepEqual((await a.leaderboard()).rows,[]);
+  await clients[2].experience([sample]);
+  const b=await a.leaderboard();
+  assert.equal(b.rows[0].sources,3);
+  assert.equal(b.rows[0].positive,5);
+  assert.ok(!JSON.stringify([...data]).includes('private-path'));
+  assert.ok(!fs.existsSync(a.file));
+  const store=new Samples(path.join(dir,'local.json'));
+  assert.deepEqual(await store.community(a,true),b.rows);
+  assert.deepEqual(await store.community(null,false),b.rows);
+  assert.deepEqual(store.peers,[]);
+  b.rows[0].sources=2;
+  assert.throws(()=>leaderboard(b,store.day()));
+  assert.equal(config({},null,{url:env.SUPER_AGENT_INBOX,bot:env.SUPER_AGENT_INBOX_BOT}).url,env.SUPER_AGENT_INBOX);
+});

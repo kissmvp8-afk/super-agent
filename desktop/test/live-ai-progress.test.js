@@ -427,7 +427,7 @@ test('Improvement #1: ProjectStore.buildRollingContext surfaces floor live sub-s
     assert.doesNotMatch(ctx, /f-shell|待建层/);
     assert.ok(ctx.indexOf('f-survey') < ctx.indexOf('f-done'), 'active floors rank ahead of finished floors');
     assert.match(ctx, /:::steps <标题> floor=<楼层id> request=<任务id>/);
-    const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+    const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'core', 'engine.js'), 'utf8');
     assert.match(mainSrc, /projectBrief\(project\.folder,\s*requests,\s*false,\s*false,\s*false\)[\s\S]{0,300}buildRollingContext\(project\.folder,[\s\S]{0,300}\bfloors\b/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -767,8 +767,8 @@ test('Improvement #5: floor replies persist active request ID across FloorStore 
     assert.equal(floor.chat[2].request, undefined);
 
     // Verify main.js floorTurn binds active view?.steps?.request on floor reply saves.
-    const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
-    assert.match(mainSrc, /const replyRequest = request \|\| view\?\.steps\?\.request \|\| null;\s*\n\s*const floorReply = building\.floors\.say\(folder,\s*f\.id,\s*\{[^\n]*request:\s*replyRequest\s*\}\)/);
+    const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'core', 'engine.js'), 'utf8');
+    assert.match(mainSrc, /const replyRequest = request \|\| view\?\.steps\?\.request \|\| null;\s*\n\s*const floorReply = services\.building\.floors\.say\(folder,\s*f\.id,\s*\{[^\n]*request:\s*replyRequest\s*\}\)/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -776,7 +776,7 @@ test('Improvement #5: floor replies persist active request ID across FloorStore 
 
 test('Audit regressions: sawActivityStep guard, multi-chapter survey paper routing, sanitized act.name fallback, ~/ home paths, and resolved machine name/host filtering', () => {
   // 1) main.js runAIOnce guards onProgress doing.fromLine with sawActivityStep once structured onStep arrives
-  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'core', 'ai-runner.js'), 'utf8');
   assert.match(mainSrc, /let sawActivityStep = false;[\s\S]{0,1500}onStep:\s*event => \{[\s\S]{0,160}sawActivityStep = true;\s*\n\s*activityBuf = '';[\s\S]{0,600}onProgress:\s*chunk => \{[\s\S]{0,160}if \(id !== 'claude' && !sawActivityStep\)/);
 
   // 2) Multi-chapter survey paper routes to writingStepLive and never leaks chapter title / leaf title

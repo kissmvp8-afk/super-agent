@@ -144,7 +144,12 @@ test('the whole manual loop: roadmap says manual, each round waits for a batch, 
     assert.equal(fs.readFileSync(path.join(root, 'research', r0.record.path), 'utf8'), '编号,满意度,等待时间\nP1,3,30\nP2,3.5,26\nP3,3,28\n');
     assert.deepEqual(r0.verdict.map(t => t.pass), [false, false]);
     assert.equal(r0.statisticsByMetric.satisfaction.uniqueSeeds, 3);   // the critique counts the three patients
-    engine.record('q1', { kind: 'survey', text: '编号,满意度,等待时间\nP4,4.5,12\nP5,4.2,15\nP6,4.8,10\n' });
+    engine.record('q1', { kind: 'survey', text: '编号,满意度,等待时间\nP4,4.5,12\nP5,4.2,15\nP6,4.8,10\n' }, { waitForOwner: true });
+    const beforeRestart = prompts.length;
+    await engine.restore(project, 'q1', { projectAvailable: true, jointRunning: false });
+    assert.equal(prompts.length, beforeRestart);
+    assert.equal(engine.get('q1').status, 'stopped');
+    assert.equal(engine.get('q1').rounds.at(-1).step, 'analyze');
     await engine.start('q1');
     v = engine.view('q1');
     assert.equal(v.status, 'done', JSON.stringify(v.ask));

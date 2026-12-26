@@ -68,7 +68,8 @@ from .local_score import follow_models, preserve_labels, rescore
 from .local_work import WorkLedger
 from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger, rules as outline_rules
 
-MAX_LINE = 4 * 1024 * 1024   # above what one AI answer may be (model_reply.MAX_OUTPUT)
+MAX_LINE = 4 * 1024 * 1024
+MAX_MEMBER_LINE = 7 * 1024 * 1024   # a 5 MiB member upload in base64, with its envelope
 # The desktop writes the integer correlation ID before any potentially large params.
 _FRAME_ID = r'^\s*\{\s*"id"\s*:\s*(-?(?:0|[1-9][0-9]{0,15}))\s*,'
 MAX_NOTE = 8000      # what the user adds when asking for a revision, with the suggestions they adopted
@@ -85,6 +86,9 @@ def handle(channel, request):
     try:
         if method == 'hello':
             result = {'version': __version__, 'data_dir': str(channel.data_dir)}
+        elif method == 'member.quarantine':
+            from .asset_quarantine import member_upload
+            result = member_upload(channel.data_dir, params)
         elif method == 'status':
             result = channel.status()
         elif method == 'request.submit':
@@ -448,7 +452,11 @@ def serve(channel, stdin, stdout):
         line = stdin.readline(MAX_LINE + 1)
         if not line:
             return 0
-        if len(line) > MAX_LINE:
+        # Only the canonical local upload frame may span the ordinary protocol limit.
+        large = len(line) > MAX_LINE and re.match(_FRAME_ID + r'\s*"method"\s*:\s*"member\.quarantine"\s*,', line)
+        if large and not line.endswith('\n'):
+            line += stdin.readline(MAX_MEMBER_LINE + 1 - len(line))
+        if len(line) > (MAX_MEMBER_LINE if large else MAX_LINE):
             header = re.match(_FRAME_ID, line)
             reply = {'id': int(header[1]) if header else None, 'error': {'message': '内容太长了'}}
             while line and not line.endswith('\n'):   # discard the rest of the over-long line
@@ -457,7 +465,10 @@ def serve(channel, stdin, stdout):
             continue
         else:
             try:
-                reply = handle(channel, json.loads(line))
+                request = json.loads(line)
+                if large and request.get('method') != 'member.quarantine':
+                    raise ValueError('invalid upload envelope')
+                reply = handle(channel, request)
             except ValueError:
                 reply = {'id': None, 'error': {'message': '请求格式不对'}}
         stdout.write(json.dumps(reply, ensure_ascii=False) + '\n')

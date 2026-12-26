@@ -233,6 +233,14 @@ class Experts {
     p.blocked = Object.keys(ledger.blocks || {}).length;
     return p;
   }
+  teamProfiles() {
+    // Never include handwritten vault notes, private tastes, prompts or project history.
+    return this.ids().flatMap(id => {
+      const base = this.data.profiles[id] || SEEDS.find(s => s.id === id);
+      if (!base?.checks?.length) return [];
+      return [{ kind: 'expert', name: base.name, checks: base.checks.map(c => c.text) }];
+    });
+  }
   ids() {
     return [...new Set([...SEEDS.map((s) => s.id), ...Object.keys(this.data.profiles)])];
   }
