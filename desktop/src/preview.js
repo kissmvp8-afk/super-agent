@@ -33,6 +33,7 @@ function allowsNavigation(contents, url) {
   try { return new URL(url).origin === previewOrigins.get(contents); } catch { return false; }
 }
 const SETTLE_MS = 600;
+const SHOT_TIMEOUT_MS = 5000;
 
 // Find a static HTML entry page if the folder has one (even when package.json is present, an index.html without a build step can still be checked).
 function detectHtmlEntry(folder, files = []) {
@@ -94,6 +95,13 @@ function startStaticServer(folder) {
 }
 
 // Capture screenshots and runtime health using Electron's offscreen BrowserWindow (isolated partition, external hosts blocked).
+// A hidden window on a busy computer may never answer: without a limit, whoever waits for the picture waits for good.
+async function pictureOf(win, limit = SHOT_TIMEOUT_MS) {
+  let timer;
+  try {
+    return await Promise.race([win.webContents.capturePage(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('截图超时')), limit); })]);
+  } finally { clearTimeout(timer); }
+}
 async function captureWithElectron(folder, entry, { BrowserWindow, session }, exercise = null) {
   const srv = await startStaticServer(folder);
   const partition = 'sa-preview-' + crypto.randomBytes(6).toString('hex');
@@ -146,11 +154,11 @@ async function captureWithElectron(folder, entry, { BrowserWindow, session }, ex
       { code: '(' + require('./preview-points').measure.toString() + ')()' },
     ]).catch(() => []);
     const desktopPoints = await measure();
-    const desktopPng = (await win.webContents.capturePage()).toPNG();
+    const desktopPng = (await pictureOf(win)).toPNG();
     win.setContentSize(MOBILE_SIZE.width, MOBILE_SIZE.height);
     await new Promise(r => setTimeout(r, 300));
     const mobilePoints = await measure();
-    const mobilePng = (await win.webContents.capturePage()).toPNG();
+    const mobilePng = (await pictureOf(win)).toPNG();
     return { captured: true, entry, title: probe.title, blank: Boolean(probe.blank), errors, desktopPng, mobilePng, points: { desktop: desktopPoints, mobile: mobilePoints } };
   } catch (error) {
     return { captured: true, entry, title: '', blank: false, errors: errors.length ? errors : [String(error.message || error).slice(0, 200)], desktopPng: null, mobilePng: null };
@@ -282,4 +290,4 @@ class ArtifactStore {
   }
 }
 
-module.exports = { ArtifactStore, detectHtmlEntry, startStaticServer, captureWithElectron, allowsNavigation };
+module.exports = { ArtifactStore, detectHtmlEntry, startStaticServer, captureWithElectron, pictureOf, allowsNavigation };
