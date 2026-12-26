@@ -1524,12 +1524,21 @@ function registerActions() {
     pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
     stageRefs:(request,dir)=>attachments?attachments.stageInto(request,dir):'',
     attachRefs:(source,request)=>attachments?.attachFrom(source,request),
-    officesFor: (folder, items, detailed) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true, true,
-      detailed ? (f, raw, view, key, now, context) => ({
-        ...require('./collaboration').collaboration(f, raw, view, scorecard?.cells, key, now, context),
-        history: require('./board-history').withTraining(boardHistory?.forRoom(folder, raw.id) || [], raw.research, now),
-        historyUnavailable: boardHistory?.unavailable,
-      }) : null).floors,
+    officesFor: (folder, items, detailed) => {
+      const busySlots = detailed ? new Set((building?.research?.machineStore?.list?.() || [])
+        .flatMap(m => (m.slots || []).map(sl => sl.busy?.request).filter(Boolean))) : null;
+      return projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true, true,
+        detailed ? (f, raw, view, key, now, context) => {
+          const history = require('./board-history').withTraining(boardHistory?.forRoom(folder, raw.id) || [], raw.research, now);
+          const tickets = building?.tickets?.view(folder, f) || [];
+          const hasRunningSlot = f.template === 'research' && Boolean(busySlots?.has(raw.id));
+          return {
+            ...require('./collaboration').collaboration(f, raw, view, scorecard?.cells, key, now, { ...context, history, tickets, hasRunningSlot }),
+            history,
+            historyUnavailable: boardHistory?.unavailable,
+          };
+        } : null).floors;
+    },
     inventoryAssets: folder=>github?.link(folder)?.assets || [],
     inventoryGithub: async folder=>{
       if(process.env.SUPER_AGENT_OFFLINE==='1' || !github)return {};
@@ -3714,7 +3723,19 @@ function registerActions() {
         startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
         ...(sw ? { swarm: sw, ...(swarmStore.scope(item.id) ? { swarmScope: swarmStore.scope(item.id) } : {}) } : {}),   // sent with /swarm N (floor-steps.js / swarm-view.js)
         ...(Array.isArray(item.modules) && item.modules.length ? { modules: item.modules.slice(0, 200).map(m => ({ index: m.index, name: String(m.name || '').slice(0, 60), state: m.state,
-          ...Object.fromEntries(['log', 'log_before', 'beside', 'after', 'criteria', 'passed', 'wrote'].filter(k => m[k] !== undefined).map(k => [k, m[k]])) })) } : {}),   // 并行过程卡 (run-lanes.js)
+          ...Object.fromEntries(['log', 'log_before', 'beside', 'after', 'criteria', 'passed', 'wrote'].filter(k => m[k] !== undefined).map(k => [k, m[k]])),
+          ...(board ? {
+            ...(Array.isArray(m.files) ? { files: m.files.slice(0, 8) } : {}),
+            ...(Array.isArray(m.problems) ? { problems: m.problems.slice(0, 6).map(p => String(p || '').slice(0, 160)) } : {}),
+            ...(m.checked && typeof m.checked === 'object' ? { checked: { outcome: m.checked.outcome || null, summary: String(m.checked.summary || '').slice(0, 200) } } : {}),
+            ...(Number.isInteger(m.round) ? { round: m.round } : {}),
+            ...(m.writer ? { writer: String(m.writer).slice(0, 40) } : {}),
+            ...(m.reviewer ? { reviewer: String(m.reviewer).slice(0, 40) } : {}),
+            ...(m.write_run && typeof m.write_run === 'object' ? { write_run: m.write_run } : {}),
+            ...(m.check_run && typeof m.check_run === 'object' ? { check_run: m.check_run } : {}),
+            ...(Number.isFinite(m.took) ? { took: m.took } : {}),
+            ...(m.what ? { what: String(m.what).slice(0, 200) } : {}),
+          } : {}) })) } : {}),   // 并行过程卡 (run-lanes.js)
         ...(Array.isArray(item.decided) && item.decided.length ? { decided: item.decided.slice(0, 8) } : {}),   // 决定史: cards already answered (floor-steps.js decisionsOf)
         ...(swUsage ? { swarmUsage: swUsage } : {}),
         ...((sp => (sp ? { spentAI: sp } : {}))(aiSpentOf(item.id))),   // 花费: every AI run of this request (usage.js), drawn as a ring on its floor
@@ -3798,7 +3819,10 @@ function registerActions() {
         error:p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null };
     }));
     // the home page's deck of cards (renderer/home-sky.js): what waits for you, each with options and the recommended one
-    return withDistrict ? { projects, removed: shelf.removed(), district: { ...district, cards: pendingCards.homeCards(district.items, raw, { direct: true }) } } : projects;
+    if (!withDistrict) return projects;
+    const cardsOf = items => pendingCards.homeCards(items, raw, { direct: true }), here = projects.find(p => p.current)?.cityId;
+    // here: the open project's own, for its 蜂群协作 board (collab-stream.js); the deck stops at the most pressing few of all projects
+    return { projects, removed: shelf.removed(), district: { ...district, cards: cardsOf(district.items), here: cardsOf(district.items.filter(i => i.project === here)) } };
   });
 
   // The person opened 待你处理 (or an entry of it): what they saw is marked, so notices leave and decisions show as seen.

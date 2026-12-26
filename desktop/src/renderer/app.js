@@ -1696,7 +1696,7 @@
       district = result.district;
       removedProjects = result.removed || [];
       if (projectHub?.messages?.some(x => x.needs)) renderProjectHub();   // a card answered elsewhere folds
-      renderProjects(result.projects); ui.projectsError.textContent = ''; window.WorksPage.refresh();
+      renderProjects(result.projects); ui.projectsError.textContent = ''; window.WorksPage.refresh(); teamView?.refresh();
     }
     catch (error) { ui.projectsError.textContent = plainError(error); }
   }
@@ -1952,17 +1952,38 @@
   }
   $('board-notes')?.addEventListener('click', () => setBoardLook('tower'));
   $('board-web')?.addEventListener('click', () => setBoardLook('web'));
+  // What waits for the person on one task of the 蜂群协作 board: the same cards as the home page and the island (pending-cards.js), answered the same way
+  function teamCards(floor, request) {
+    const city = projectsCache.find(p => p.folder === state.project?.folder)?.cityId;
+    if (!city) return [];
+    const mine = (district.here || []).filter(c => {
+      if (c.project !== city) return false;
+      const it = district.items.find(x => x.id === c.id);
+      return c.request ? c.request === request || it?.requests?.includes(request) : Boolean(it?.floor) && it.floor === floor;
+    });
+    const stopped = heldWorks().filter(x => x.request === request).map(x => ({ id: 'held:' + request, kind: 'held', request, project: city, question: '这件停着，要接着做吗？', where: x.name,
+      options: [{ label: '继续', consequence: '从停下的地方接着做。', act: { do: 'go-on' } }], recommended: 0, why: '' }));
+    return [...mine, ...stopped];
+  }
+  async function pickTeamCard(c, i, reason) {
+    const how = await decideHome(c, i, reason);
+    if (how === 'open') closeBoard();
+    return how;
+  }
   async function loadTeam() {
     const folder = state.project?.folder, seq = ++teamSeq;
     if (!folder || !showTeam) return;
     const host = $('board-collaboration');
     if (teamFolder !== folder) {
+      teamView?.stop();
       teamFolder = folder;
       teamView = null;
       host.replaceChildren(el('p', 'co-meta', '正在读取任务分工…'));
     }
     if (!teamView) teamView = window.Collaboration.mount(host, {
       nameOf, samples: api.modelSamples, open: id => { closeBoard(); void openById(id); },
+      cards: teamCards, onPick: pickTeamCard, notify: showToast,
+      onDrop: async (request, lane) => { await api.dropLane(request, lane); await loadTeam(); },
       rate: async (request, key, vote) => {
         try { await api.rateResearch(request, key, vote); }
         catch (error) { showToast(plainError(error)); }
@@ -2033,7 +2054,7 @@
   $('board-out')?.addEventListener('click', () => stageBoard?.zoomBy(1 / 1.2));
   $('board-zoom')?.addEventListener('click', () => stageBoard?.zoomTo(1));
   $('board-fit')?.addEventListener('click', () => stageBoard?.fit());
-  boardFull?.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); closeBoard(); } });
+  boardFull?.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); closeBoard(); } });
   // the side panel's 白板 (stage.js 'map' view): the one board, moved into the panel when that view is up
   let stageBoard = null, stageMapNode = null;
   function stageMapHost() {
@@ -2078,7 +2099,7 @@
     return { floors, live: window.BoardFeed.live(floors, { tone: floorNavTone, swarmBadge: sv => window.FloorSteps?.swarmBadge?.(sv) || '', token: f => window.Room?.floorToken?.(f) || '' }) };
   }
   function renderBoard() {
-    if ((!state.project || (showTeam && teamFolder !== state.project.folder)) && boardFull && !boardFull.hidden) { showTeam = false; teamSeq++; fabSet(false); boardFull.hidden = true; stageMapNode?.remove(); boardHome = null; }
+    if ((!state.project || (showTeam && teamFolder !== state.project.folder)) && boardFull && !boardFull.hidden) { showTeam = false; teamView?.stop(); teamSeq++; fabSet(false); boardFull.hidden = true; stageMapNode?.remove(); boardHome = null; }
     if (boardFab && !state.project) boardFab.hidden = true;
     if (!window.Board || !state.project) return;
     stageMapHost();
@@ -3754,6 +3775,7 @@
   api.onPatrolChanged((_items,v) => {
     if (v.revised) loadProjects();
     else { district = {...district,patrolAt:v.at}; neighborhood.update(projectsCache,district); }
+    teamChanged();
   });
   api.onBudgetWarning(words => window.Isle.say($('isle'), { text: words, tone: 'coin', keep: true, onOpen: openCosts }));
   const budgetNeeds = v => JSON.stringify([v?.error,v?.reached,v?.pending]);
@@ -3761,7 +3783,7 @@
   api.onBudgetChanged(v => {
     const needs = budgetNeeds(v);
     state.budget = v; renderBudget(); riverChanged();
-    if (needs !== lastBudgetNotice) { lastBudgetNotice = needs; loadProjects(); }
+    if (needs !== lastBudgetNotice) { lastBudgetNotice = needs; loadProjects(); teamChanged(); }
   });
   function renderCleaning() {
     const v = state.cleaner;
@@ -7804,6 +7826,7 @@
 
   if (api.onTroubles) api.onTroubles(message => {
     if (state) state.troubles = message.troubles;
+    teamChanged(message);
     if (!current || current.id !== message.request) return;
     if (researchOpen) researchView?.refresh();
     else if (!documentOpen) loadOutline();

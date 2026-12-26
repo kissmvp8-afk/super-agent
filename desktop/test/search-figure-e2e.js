@@ -89,6 +89,7 @@ async function main() {
     await (async () => { for (let i = 0; i < 130; i++) { if (await page.evaluate(async () => (await window.superAgent.listFloors()).floors.some(f => f.rooms.some(r => r.run?.lanes.length >= 3)))) return; await page.waitForTimeout(300); } throw Error('the lanes never came'); })();
     await page.locator('#board-fab').click();
     await page.locator('#board-team').click();
+    await page.locator('.sw-tabs').getByRole('button', { name: '任务关系' }).click();
     const at = state => page.locator('.sw-node[role=button][data-state=' + state + ']');
     await page.waitForFunction(() => document.querySelectorAll('.sw-node[role=button][data-state=working]').length === 3, null, { timeout: 8000 });
     await page.locator('.sw-chart').evaluate(n => {

@@ -36,12 +36,20 @@
     b.addEventListener('click', click);
     return b;
   }
-  function mount(host, { nameOf, open, rate, samples }) {
-    let folder, floors, threads, automatic, selected, filter = 'all', signature, shown, pillAt;
+  function mount(host, { nameOf, open, rate, samples, cards = () => [], onPick, onDrop, notify }) {
+    let folder, floors, threads, automatic, selected, filter = 'all', signature, waiting, shown, pillAt;
     const folds = new Set();
     const calm = () => typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches;
     const who = a => a.machine ? '训练机' : [a.provider ? nameOf(a.provider) || a.provider : '本机', a.model].filter(Boolean).join(' · ');
-    const figures = window.SwarmFigures.create({ who, open, samples });
+    const workingOf = item => {
+      const branches = dataBranches(item.data);
+      const activeBranches = branches.filter(a => a.status === 'working').length;
+      if (Number.isInteger(item.data.workingCount) && item.data.workingCount >= 0) {
+        return Math.max(item.data.workingCount, item.data.review?.status === 'running' ? activeBranches : 0);
+      }
+      return Math.max(activeBranches, item.calls.length, item.state === 'doing' ? 1 : 0);
+    };
+    const figures = window.SwarmFigures.create({ who, open, samples, onPick, onDrop, notify });
     const badge = state => {
       const n = el('span', 'co-badge co-' + state);
       n.append(el('i', 'co-dot'), states[state]);
@@ -70,14 +78,39 @@
     }
     function detail(item, panel) {
       const { room, title, f, data, plan, steps, calls, state, summary } = item;
-      const head = el('div', 'co-line');
+      const working = workingOf(item);
+      const head = el('div', 'co-line co-head-bar');
       head.append(el('span', 'co-meta', [f.level + 'F ' + f.name, plan?.title].filter(Boolean).join('  /  ')));
-      if (f.state !== 'shell') head.append(button('co-open', state === 'wait' || state === 'stuck' ? '去处理 ↗' : '打开任务 ↗', 'open', () => open(room.id)));
+      const headActions = el('div', 'co-head-actions');
+      if (working > 0) {
+        const live = el('span', 'co-working-pill co-doing');
+        live.append(el('i', 'co-dot'), working + ' 执行中');
+        headActions.append(live);
+      }
+      if (f.state !== 'shell') headActions.append(button('co-open', state === 'wait' || state === 'stuck' ? '去处理 ↗' : '打开任务 ↗', 'open', () => open(room.id)));
+      if (headActions.childNodes.length) head.append(headActions);
       panel.append(head, el('h2', '', title));
       const lead = el('div', 'co-lead');
       lead.dataset.state = state;
       lead.append(badge(state), el('span', '', data.waiting || room.need?.words || (data.waitingSlot || calls.length || data.review?.status === 'running' ? summary : room.done ? room.summary || summary : plan?.lead || summary)));
       panel.append(lead);
+      if (steps.length) {
+        const list = el('ol', 'co-steps co-stage-strip');
+        list.setAttribute('aria-label', '执行阶段');
+        const current = steps.find(s => s.state !== 'done');
+        steps.forEach((s, i) => {
+          const status = data.waiting && s === current ? 'pending' : s.state;
+          const line = el('li', 'co-' + status);
+          const text = s.progressLabel && !s.progressLabel.includes(s.name) ? s.name + ' · ' + s.progressLabel : s.name;
+          const elapsed = Number.isFinite(s.took) ? Math.ceil(s.took / 1000) + ' 秒' : '';
+          line.title = [text, states[status], elapsed, s.output && [who(s.output), s.output.detail].filter(Boolean).join(' ｜ ')].filter(Boolean).join(' · ');
+          line.append(el('span', 'co-num', status === 'done' ? '✓' : i + 1), el('span', 'co-stage-name', text));
+          if (status !== 'todo' && status !== 'done') line.append(el('small', '', states[status] + (elapsed ? ' · ' + elapsed : '')));
+          else if (elapsed) line.append(el('small', '', elapsed));
+          list.append(line);
+        });
+        panel.append(list);
+      }
       panel.append(el('div', 'co-figure'));   // the figure is drawn once the panel stands (draw)
       const section = text => panel.append(el('h3', '', text));
       const facts = (name, value, warn = false) => {
@@ -101,22 +134,6 @@
       if (calls.length && data.review?.status !== 'running') {
         section('正在执行 · ' + calls.length);
         for (const a of calls) facts(a.task, who(a) + (a.startedAt ? ' · ' + new Date(a.startedAt).toLocaleTimeString('zh-CN') + ' 开始' : ''));
-      }
-      if (steps.length) {
-        section('执行步骤');
-        const list = el('ol', 'co-steps');
-        const current = steps.find(s => s.state !== 'done');
-        steps.forEach((s, i) => {
-          const status = data.waiting && s === current ? 'pending' : s.state;
-          const line = el('li', 'co-' + status);
-          const text = s.progressLabel && !s.progressLabel.includes(s.name) ? s.name + ' · ' + s.progressLabel : s.name;
-          const elapsed = Number.isFinite(s.took) ? ' · ' + Math.ceil(s.took / 1000) + ' 秒' : '';
-          const description = el('span', '', text);
-          if (s.output) description.append(el('span', 'co-meta', [who(s.output), s.output.detail].filter(Boolean).join(' ｜ ')));
-          line.append(el('span', 'co-num', status === 'done' ? '✓' : i + 1), description, el('small', '', states[status] + elapsed));
-          list.append(line);
-        });
-        panel.append(list);
       }
       if (data.order) {
         const o = data.order;
@@ -228,7 +245,8 @@
         }
       }
       // The same task again: its panel and its figure stay where they are, so what moves in the figure goes on moving.
-      const stays = same && picked && host.querySelector('.co-detail:has(> .co-figure)');
+      const existingFigure = host.querySelector('.co-detail > .co-figure');
+      const stays = same && picked && existingFigure ? existingFigure.parentElement : null;
       const panel = stays || el('div', 'co-detail');
       const active = host.contains(document.activeElement) && document.activeElement.dataset.focus;
       const openIds = new Set([...host.querySelectorAll('details[open]')].map(n => n.dataset.thread));
@@ -236,7 +254,7 @@
       if (stays) {
         host.querySelector('.co-filters').replaceWith(bar);
         host.querySelector('.co-rooms').replaceWith(nav);
-        const next = el('div'), figure = panel.querySelector(':scope > .co-figure');
+        const next = el('div'), figure = existingFigure;
         detail(picked, next);
         const words = [...next.children], at = words.findIndex(n => n.classList.contains('co-figure'));
         for (const n of [...panel.children]) if (n !== figure) n.remove();
@@ -246,7 +264,9 @@
         host.replaceChildren(bar, nav, panel);
         if (picked) detail(picked, panel);
       }
-      if (picked) figures.show(panel.querySelector(':scope > .co-figure'), picked, floors);
+      const figureHost = existingFigure && stays ? existingFigure : panel.querySelector('.co-figure');
+      if (picked) waiting = JSON.stringify(picked.cards = cards(picked.f.id, picked.room.id));
+      if (picked) figures.show(figureHost, picked, floors);
       else {
         figures.stop();
         panel.append(el('p', 'co-meta', tasks.length ? '目前没有这类任务。选择「全部」查看其他进度。' : '创建课题或给楼层分配任务后，这里会显示每条任务的步骤和分工。'));
@@ -276,8 +296,13 @@
     }
     return {
       stop: figures.stop,
+      // what waits for the person changed; the tasks themselves did not
+      refresh() {
+        const f = floors?.find(x => x.rooms?.some(r => r.id === selected));
+        if (f && JSON.stringify(cards(f.id, selected)) !== waiting) draw();
+      },
       update(project, levels, messages, personal) {
-        if (project !== folder) { folder = project; filter = 'all'; selected = null; signature = null; shown = undefined; pillAt = null; folds.clear(); host.replaceChildren(); }
+        if (project !== folder) { figures.stop(); folder = project; filter = 'all'; selected = null; signature = null; shown = undefined; pillAt = null; folds.clear(); host.replaceChildren(); }
         floors = levels; threads = messages; automatic = personal;
         const next = JSON.stringify([levels.map(f => [f.id, f.name, f.level, f.state, f.rooms, f.tickets, f.handoff]), messages, personal]);
         if (next !== signature) { signature = next; draw(); }

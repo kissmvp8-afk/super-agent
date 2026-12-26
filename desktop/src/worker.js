@@ -230,7 +230,7 @@ class Worker {
         ...(this.helperOrders ? {helper_orders:this.helperOrders(helpers)} : {}), ...(this.finalCheck ? {final:true} : {}),
         ...(this.onNewModule ? {extend:true, asking:[...(this.asking.get(request) || [])]} : {})});
       if (step.action === 'write' || step.action === 'review') {
-        active.steps.set(step.step, {name:step.name, module:step.module, provider:step.provider, model:step.model ?? null, level:step.level ?? null, kind:step.action});
+        active.steps.set(step.step, {name:step.name, module:step.module, provider:step.provider, model:step.model ?? null, level:step.level ?? null, kind:step.action, startedAt: Date.now()});
       } else if (step.action === 'final') {   // reserved here, so another request sees this provider as busy
         active.final = {round:step.round, provider:step.provider, model:step.model ?? null};
       } else if (step.action === 'busy' && skip.length) {
@@ -510,7 +510,7 @@ class Worker {
         ...(step.role ? {} : { part: 'module:' + step.module + (step.action === 'write' ? '' : ':check') }),
         serverPart: 'module:' + step.module + ':' + (step.role || step.action),   // whose server tasks and answers these are (server-tools.js scopeOf)
         onExecuted: () => { executed=true; },
-        onStart: () => { const cur = active.steps.get(step.step); if (cur) cur.lastActivity = Date.now(); },
+        onStart: () => { const cur = active.steps.get(step.step); if (cur) { const now = Date.now(); cur.startedAt ??= now; cur.lastActivity = now; } },
         onServerState: state => {   // put down until a server is done or the person answers: shown on the step
           const cur = active.steps.get(step.step);
           if (!cur) return;
@@ -614,6 +614,7 @@ class Worker {
         if (step.action === 'write') (active.moduleWriters ??= new Map()).set(step.module, runProvider);
         const liveStep = active.steps.get(step.step);
         if (liveStep) {
+          liveStep.startedAt ??= Date.now();
           liveStep.provider = runProvider;
           liveStep.model = actualModel;
           liveStep.level = effectiveLevel ?? null;
