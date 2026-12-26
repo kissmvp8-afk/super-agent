@@ -665,7 +665,10 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : mode === 'search' ? '这一家没有自带的联网搜索' : '这一家暂时不能用来写代码或检查');
-  let args = argsFor(id, mode, model, effort, resume);
+  // 沿用纯文字模式关闭内置命令及用户工具，只装这一轮的只读工具。带附件时保留原来的读附件能力。
+  const lookupText = servers?.lookup && !stageRefs && TEXT[id];
+  let args = argsFor(id, lookupText ? 'text' : mode, model, effort, resume);
+  if (lookupText && id === 'claude') args.splice(args.indexOf('--mcp-config'), 2);
   // onText: what the program writes (stdout only), as it writes it. Claude is asked for its text piece by piece for that.
   const live = typeof onText === 'function';
   if (live && id === 'claude' && args.includes('--verbose')) args.splice(args.indexOf('--verbose') + 1, 0, '--include-partial-messages');
@@ -678,7 +681,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
     args = id === 'codex' ? [args[0], ...expanded, ...args.slice(1)] : [...expanded, ...args];
   }
   // The person's own servers (server-bridge.js): one more MCP server for this run, for a program that takes one; the others go without.
-  const wired = servers && !browserArgs && mode !== 'text' && mode !== 'search' ? serverBridge.wiring(id, servers, env) : null;
+  const wired = servers && !browserArgs && (mode !== 'text' || servers.lookup) && mode !== 'search' ? serverBridge.wiring(id, servers, env) : null;
   if (wired && servers.act && mode === 'plan' && id === 'claude') args[args.indexOf('--permission-mode') + 1] = 'default';   // plan mode keeps it from acting; its folder is empty and nothing else is allowed
   if (wired?.front) args = [args[0], ...wired.front, ...args.slice(1)];
   // web: this read-only run may look things up online and open pages (web-access.js); search mode carries its switches itself
@@ -732,7 +735,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       fs.writeFileSync(path.join(dir,'agent.yaml'), 'version: 1\nagent:\n  name: cleaner\n  system_prompt_path: ./system.md\n  tools: []\n  subagents: {}\n');
       fs.writeFileSync(path.join(dir,'system.md'), '只整理输入的文字，按要求返回结果。');
     }
-    if (live && LIVE[id] && mode === 'plan' && !resume && !notLive.has(id + ' ' + where.file)) {
+    if (!lookupText && live && LIVE[id] && mode === 'plan' && !resume && !notLive.has(id + ' ' + where.file)) {
       const said = await liveChat({ id, where, dir, childEnv, platform, prompt: id === 'antigravity' ? finalPrompt + '\n\n' + NO_COMMANDS : finalPrompt,
         model: OPENCODE_PREFIX[id] ? args[args.indexOf('-m') + 1] : modelWithEffort(id, model, effort), effort: sentEffort.sent, limit, silence, signal, onText, onStep, onExecuted, onProgress, rest, more: wired?.front });
       if (said) return { output: said.answer, tail: said.answer.slice(-SEND_TAIL), model: modelWithEffort(id, model, effort) ?? null, effort: sentEffort,

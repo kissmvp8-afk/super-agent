@@ -6,6 +6,7 @@
 
 | 用户说的功能 | 维护入口和功能单元 |
 | --- | --- |
+| “上周我定的报告格式是什么”“登录写在哪个文件里” | [processTurn](../../../desktop/src/core/engine.js) 在项目总管的 [replyWithRelay](../../../desktop/src/provider-relay.js) 外创建 [forTurn](../../../desktop/src/coordinator-lookup.js)，保留滚动摘要作目录。只有这条入口提供 [项目查询](../../../desktop/src/project-lookup.js)，小区总管和 [跨项目提问](../../../desktop/src/ask-across.js) 尚未接入。 |
 | “三条线进展怎么样”“今晚排得下吗” | [coordinator.js](../../../desktop/src/coordinator.js) 和 [floor-talk.js](../../../desktop/src/floor-talk.js) 共用 [roles/answers.md](../../../desktop/src/roles/answers.md)：话里可以夹图块，边写边显示。岔路 `:::fork` 就是选择题（`answerParts.choice`）。读法与例子见 [answer-parts.test.js](../../../desktop/test/answer-parts.test.js)。 |
 | “我的项目都怎么样了”，小区改名 | 桌面 `assistant:ask` 和手机首页共用 [phone.js](../../../desktop/src/phone.js) 的 `askAssistant`。[neighborhood.js](../../../desktop/src/neighborhood.js) 的 `buildingBrief` 汇总一栋楼，[attention.js](../../../desktop/src/attention.js) 的 `districtReport` 汇总各楼的进度、待办和花费，按需要你拍板、有风险（`RISK_KINDS`：失败、卡住、巡检、清洁工）、正常推进分组，最后给一条建议。改名从 [main.js](../../../desktop/src/main.js) 的 `district:set-name` 到 [settings.js](../../../desktop/src/settings.js) 的 `setDistrictName`。 |
 | “记个想法，下次接着聊”，确认建楼或加到已有项目 | [idea-guide.js](../../../desktop/src/idea-guide.js) 的 `prompt / parse` 让 AI 理解上下文（小区总管的角色设定在 [roles/district.md](../../../desktop/src/roles/district.md)，由 [roles.js](../../../desktop/src/roles.js) 的 `role` 读入；改口吻和做事方式只改这个文件，输出字段的规矩仍在 `prompt`），`apply` 校验并保存结构化事实，`missing` 检查交接条件。[idea-inbox.js](../../../desktop/src/idea-inbox.js) 的 `IdeaInbox.turn` 保存对话，`act` 处理确认和归档。[idea-actions.js](../../../desktop/src/idea-actions.js) 的 `planter` 才把已定背景交到目标项目。桌面入口是 `ideas:card`，两端共用 [idea-box.js](../../../desktop/src/renderer/idea-box.js)。 |
@@ -45,6 +46,7 @@
 **定向验证。** 从仓库根目录按改动选择。
 
 ```sh
+node --test desktop/test/project-lookup.test.js
 node --test desktop/test/project-coordinator.test.js desktop/test/request-split.test.js desktop/test/request-scope.test.js desktop/test/request-snooze.test.js
 node --test desktop/test/idea-inbox.test.js desktop/test/neighborhood.test.js desktop/test/pending-cards.test.js desktop/test/card-push.test.js desktop/test/decision-cards.test.js
 node --test desktop/test/project-intake.test.js desktop/test/phone.test.js
@@ -53,5 +55,9 @@ cd desktop && xvfb-run -a node test/idea-intake-e2e.js
 ```
 
 项目卡由用户点确认按钮交给规划。`apply` 根据用户原话和上轮提议核对确认字段与数字，并按真实缺项修正交接文案。`IdeaInbox.turn` 在空回复、解析或校验失败后，以主力模型重试一次。[字段与引文](../../../desktop/src/idea-guide.js) · [整理与重试](../../../desktop/src/idea-inbox.js) · [项目卡回归](../../../desktop/test/project-intake.test.js)
+
+**项目总管翻资料**　模型自行决定是否调用 `project_list`、`project_find`、`project_read`。用 `path` 选目录或记录，`query` 找原文，有 `next` 就用它作下一页的 `offset`。一次用户提问合计最多查 24 次。换家重新授权，不沿用上家的资料。进度通过当轮捕获的 [doing](../../../desktop/src/doing.js) 报给原来那一行。模型读到的内容仅作证据，查后只能回答或列建议。原文参与当轮数字核对，不另存进聊天。
+
+[project-records.js](../../../desktop/src/project-records.js) 经项目已有模块读任务、楼层、归档聊天、决定和记忆。[project-files.js](../../../desktop/src/project-files.js) 从绑定的项目根目录逐段检查，不跟随链接，按 [github.js](../../../desktop/src/github.js) 的 `looksSecret` 排除密钥。工具没有切换项目的参数，也没有增加手机成员或团队共享入口。
 
 **总管上下文的各层实时进度**　[main.js](../../../desktop/src/main.js) 的 `coordinatorTurn` 将轻量 `projectBrief(folder, requests, false, false, false).floors` 传入 [project-store.js](../../../desktop/src/project-store.js) 的 `buildRollingContext`，在有楼层步骤时追加「各楼层当前步骤与实时判断」段落及 `:::steps <标题> floor=<楼层id> request=<任务id>` 绑定提示（未传 `floors` 时输出不变）。测试见 [live-ai-progress.test.js](../../../desktop/test/live-ai-progress.test.js)。

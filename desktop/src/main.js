@@ -2053,7 +2053,7 @@ function registerActions() {
       try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
       for (const e of entries) {
         if (out.length >= limit) break;
-        if (e.name.startsWith('.') || skip.has(e.name) || e.isSymbolicLink()) continue;
+        if (e.name.startsWith('.') || skip.has(e.name) || e.isSymbolicLink() || !require('./project-files').allowed(e.name)) continue;
         const full = path.join(dir, e.name);
         const rel = path.relative(folder, full);
         if (e.isDirectory()) walk(full, depth + 1);
@@ -2847,7 +2847,7 @@ function registerActions() {
     coordinatorJobFor, acrossTurn, handover, districtInquiry, floorFor, floorTemplate, requestSplit,
     get attachments() { return attachments; }, get worker() { return worker; },
     get habitStore() { return habitStore; }, projectOverview, agents, standInTold, providers, coordRunning,
-    projectBrief, teamRules, listProjectFilesShallow, get memory() { return memory; }, guideExperts, stopWork,
+    projectBrief, teamRules, listProjectFilesShallow, decisionLog, get memory() { return memory; }, guideExperts, stopWork,
     replyWithRelay, runAI, chatReferenceOptions, secretOf, CHAT_MS, standInWords, stopDecision, spoken, calmNotify,
     floorTalk, serverless, quickFloorJob, routineWork, floorLevel, get prState() { return prState; }, realFloor,
     requestScope, requireBackend, swarmPending, get swarmStore() { return swarmStore; }, noteQuotaStart, swarmSay
