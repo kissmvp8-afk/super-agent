@@ -75,7 +75,7 @@ let input = ''; process.stdin.on('data', d => { input += d; }).on('end', () => {
         await page.screenshot({ path: path.join(shots, name + (scheme === 'dark' ? '-dark' : '-light') + '.png') });
       }
     };
-    const runs = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []);
+    const runs = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').slice(0, -1).map(l => JSON.parse(l)) : []);
     const kinds = from => runs().slice(from).map(r => r.kind);
     await page.waitForFunction(async () => (await window.superAgent?.state())?.providers.some(p => p.id === 'claude' && p.ready));
     await page.locator(`.project-row[data-folder="${folders.发布会}"]`).click();
