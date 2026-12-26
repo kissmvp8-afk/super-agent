@@ -66,7 +66,7 @@ test('the answer comes piece by piece, and nothing is allowed to run', { skip },
 });
 
 test('the model asked for is the one that answers, or it is asked the usual way', { skip }, async () => {
-  const flash = require('../src/providers').DEEPSEEK_FLASH;
+  const flash = require('../src/providers').MODELS.deepseek.normal;
   const right = await ask('deepseek', 'live', { models: option(flash) });
   assert.ok(right.log.includes('session/set_config_option ' + flash));
   assert.equal(right.result.output, '一段\n两段', 'words from before the question are not the answer');
@@ -89,7 +89,7 @@ test('a refused question says why and is not asked twice; one that never ends st
   const refused = await ask('kimi', 'refuses');
   assert.match(refused.error.message, /重新登录/);
   assert.ok(!refused.log.includes('once'));
-  const stuck = await ask('deepseek', 'stuck', { models: option(require('../src/providers').DEEPSEEK_FLASH), rest: 300 });
+  const stuck = await ask('deepseek', 'stuck', { models: option(require('../src/providers').MODELS.deepseek.normal), rest: 300 });
   assert.equal(stuck.result.output, '一段\n两段');
 });
 

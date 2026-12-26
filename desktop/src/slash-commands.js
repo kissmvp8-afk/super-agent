@@ -271,6 +271,7 @@
     { value: 'glm-flash', provider: 'glm', title: '智谱 GLM-5.3 Flash', note: '按量付费，便宜快档' },
     { value: 'kimi', provider: 'kimi', title: 'Kimi', note: '用 Kimi 自己的默认模型' },
     { value: 'grok', provider: 'grok', title: 'Grok', note: '用 Grok 自己的默认模型' },
+    { value: 'api', provider: 'openai-compat', title: 'API 直连', note: '用你填的 Key，按量付费；只有点名才会用它' },
     { value: 'reset', provider: null, title: '恢复默认', note: '清除当前需求的模型覆写', send: true },
   ];
   const LEVELS = [

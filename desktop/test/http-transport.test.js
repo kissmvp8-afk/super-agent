@@ -159,18 +159,19 @@ test('rejects traversal, private and linked files, malformed edits, shell and un
     fs.linkSync(file, path.join(cwd, 'alias'));
     bad.push('linked/x', 'alias');
   }
-  for (const name of bad) {
-    let i = 0;
-    await assert.rejects(run(async () => i++ ? chatText() : chatTools(['write_file', { path: name, content: 'no' }]), { cwd, mode: 'write' }));
-    assert.equal(i, 1);
+  // told no and nothing more: no content comes back, nothing is written, and the run goes on
+  for (const name of bad) for (const call of [['write_file', { path: name, content: 'no' }], ['read_file', { path: name }], ['edit_file', { path: name, oldText: 'abc', newText: 'no' }]]) {
+    const sent = [];
+    const r = await run(async (_, { body }) => { sent.push(JSON.parse(body)); return sent.length > 1 ? chatText() : chatTools(call); }, { cwd, mode: 'write' });
+    assert.equal(r.output, '完成');
+    assert.match(sent[1].messages.at(-1).content, /^没有做成：/, name);
+    assert.ok(!/secret-string|XXXX/.test(JSON.stringify(sent[1].messages)), name);
   }
+  assert.equal(fs.existsSync(path.join(cwd, '..', 'foo')), false);
   if (process.platform !== 'win32') fs.unlinkSync(path.join(cwd, 'alias'));
   const checks = [
-    ['write', 'edit_file', { path: 'one.txt', oldText: 'abc', newText: 'x' }],
-    ['write', 'write_file', { path: 'one.txt', content: 'overwrite' }],
     ['write', 'shell', { command: 'echo hi' }], ['review', 'write_file', { path: 'x', content: 'x' }],
     ['plan', 'read_file', { path: 'one.txt' }], ['text', 'list_files', { path: '.' }],
-    ['write', 'read_file', { path: 'auth.txt' }],
   ];
   for (const [mode, name, input] of checks) {
     let count = 0;
@@ -178,6 +179,39 @@ test('rejects traversal, private and linked files, malformed edits, shell and un
     assert.equal(count, 1);
   }
   assert.equal(fs.readFileSync(file, 'utf8'), 'abc abc');
+});
+
+test('a slip of the model comes back to it as the result, and the work goes on', async t => {
+  const cwd = dir(t), sent = [];
+  fs.writeFileSync(path.join(cwd, 'one.js'), 'let a = 1;\nlet b = 1;\n');
+  const slips = [['read_file', { path: 'gone.js' }], ['edit_file', { path: 'one.js', oldText: '= 1', newText: '= 2' }],
+    ['write_file', { path: 'one.js', content: 'x' }], ['edit_file', { path: 'gone.js', oldText: 'a', newText: 'b' }]];
+  const r = await run(async (_, { body }) => {
+    sent.push(JSON.parse(body));
+    if (sent.length === 1) return chatTools(...slips, ['list_files', { path: './' }]);
+    if (sent.length === 2) return chatTools(['edit_file', { path: './one.js', oldText: 'a = 1', newText: 'a = 2' }]);
+    return chatText();
+  }, { cwd, mode: 'write' });
+  assert.equal(r.output, '完成');
+  assert.deepEqual(sent[1].messages.slice(-5).map(m => m.content.startsWith('没有做成：')), [true, true, true, true, false]);
+  assert.equal(sent[1].messages.at(-1).content, 'one.js');
+  assert.equal(sent[2].messages.at(-1).content, 'OK');
+  assert.equal(fs.readFileSync(path.join(cwd, 'one.js'), 'utf8'), 'let a = 2;\nlet b = 1;\n');
+});
+
+for (const [protocol, f] of Object.entries(fixtures)) test(protocol + ' says a failed tool call failed', async t => {
+  let second = null, n = 0;
+  await run(async (_, { body }) => { if (n++) second = JSON.parse(body); return n === 1 ? f.first() : f.last(); }, { http: config(protocol), mode: 'review', cwd: dir(t) });
+  if (protocol === 'anthropic') assert.equal(second.messages.at(-1).content[0].is_error, true);
+  if (protocol === 'gemini') assert.match(second.contents.at(-1).parts[0].functionResponse.response.error, /^没有做成：/);
+  else assert.match(f.result(second), /^没有做成：/);
+});
+
+test('running out of rounds, room or credit hands the work to another AI', async t => {
+  const cwd = dir(t);
+  const cases = [[async () => chatTools(['list_files', { path: '.' }]), {}], [async () => events({ choices: [{ delta: { content: 'x' }, finish_reason: 'length' }] }), {}],
+    [async () => new Response('', { status: 402 }), {}], [async () => new Response('', { status: 400 }), {}], [async () => chatText(), { prompt: 'x'.repeat(300 * 1024) }]];
+  for (const [fetcher, { prompt }] of cases) await assert.rejects(planner.run(id, prompt || '工作', { secret, model, http: config('chat'), fetcher, cwd, mode: 'write' }), e => isUnusableError(e));
 });
 
 test('aborts, stream failures and bounded tool loops never publish staged writes', async t => {

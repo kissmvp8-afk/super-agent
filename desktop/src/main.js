@@ -20,6 +20,7 @@ const expertTastes = require('./expert-tastes');
 const { attachReports, nextDiff } = require('./professional-report');
 const providers = require('./providers');
 const { configOf, keySlot } = require('./transports/http-transport');
+const directUse = require('./direct-use');
 const { adoptLoginEnv, addUsualFolders, resolveProgram } = require('./shell-env');
 const progress = require('./progress');
 const updates = require('./updates');
@@ -280,9 +281,10 @@ function feasibleJob(job, mode = 'write') {
 function rescueHelpers() {
   if (!settings) return [];
   const held = new Set(throttledProviders());
+  const own = new Set(providers.standing(connectedAgents()).map(a => a.id));   // API 直连 is never turned to unasked
   // taking over is always a step up: a provider without a stronger model does not rescue
   const list = providers.RANKING.write.filter(id => settings.available.includes(id) && usable(id) && !held.has(id) && providers.hasHardModel(id))
-    .map(id => ({ provider: id, model: providers.modelFor(id, 'hard') })).filter(job=>feasibleJob(job));
+    .map(id => ({ provider: id, model: providers.modelFor(id, 'hard') })).filter(job=>feasibleJob(job) && own.has(job.provider));
   const ordered = costs.orderHelpers(list, { mode: settings.dispatchMode, ranking: providers.RANKING.write, scorecard:scorecard?.cells.available?null:scorecard, quotas: liveQuota.forRouting(quota.LIVE) });
   if (ordered.length) dispatchShadow('rescue', ordered[0], ordered.map(j => ({ ...j, mode: 'write' })), { task: { role: 'rescue' } });
   return ordered;
@@ -694,9 +696,12 @@ function nearlyOut(id) {
 // The AIs work is handed to now; connectedAgents() is every connected one (what the page lists, what the person may pick by name).
 // An AI nearly out of quota is left out only while two others can really work now: one resting after two failures in a row
 // (coolingDown) does not count as spare (2026-12-01 review: Codex resting and Gemini at 5% left the writing review with Codex alone).
-function agents() {
-  return workPool(connectedAgents(), { nearlyOut, coolingDown }).agents;
+// API 直连 is left out as well, unless the person chose it for the seat being filled (named) or it is the only one (providers.standing).
+function agents(named = []) {
+  return workPool(providers.standing(connectedAgents(), { named }), { nearlyOut, coolingDown }).agents;
 }
+// Whom the person themselves put on these jobs (a job filled in by default is nobody's choice).
+const pinnedOn = (...jobs) => jobs.filter(r => settings.pinnedRoles[r]).map(r => settings.roles[r]);
 function connectedAgents() {
   const connected = providers.PROVIDERS.filter(p => settings.available.includes(p.id) && usable(p.id));
   const roles = connected.length && roleStore ? roleStore.list() : [];
@@ -742,7 +747,7 @@ function offeredRoles() {
 // A role as it can be followed now: {role, gaps: [{step, provider}]}, every step whose AI is not connected handed to the app instead.
 function rolesWithTeam(roles) {
   if (!roles.length) return [];
-  const have = new Set(agents().map(a => a.id));
+  const have = new Set(agents(roles.flatMap(r => r.steps.map(s => customRoles.roleAi(r, s)?.provider))).map(a => a.id));
   return roles.map(r => {
     const gaps = [], parts = {};
     for (const step of r.steps) {
@@ -1286,7 +1291,7 @@ const { replyWithRelay, isProgramFault, workPool } = require('./provider-relay')
 // the planner's ordinary one. Only tier 'deep' (corrections, trade-offs, pictures) reaches a strong model.
 function coordinatorJobFor(folder, exclude = [], { tier = 'fast', preferFast = true, vision = false } = {}) {
   const p = folder && projectStore ? projectStore.get(folder) : null;
-  const all = agents().filter(a => !exclude.includes(a.id));
+  const all = agents([p?.coordinatorModel?.provider]).filter(a => !exclude.includes(a.id));
   const resting = all.map(a => a.id).filter(coolingDown);
   const preference = p?.coordinatorModel && !exclude.includes(p.coordinatorModel.provider) && !resting.includes(p.coordinatorModel.provider) ? p.coordinatorModel : null;
   return coordinator.pickCoordinatorJob(all, preference, settings.roles.plan, { held: [...throttledProviders(), ...resting], tier, preferFast, vision });
@@ -1473,7 +1478,7 @@ function registerActions() {
     type: 'question', message, detail, buttons: ['确认', '取消'], defaultId: 1, cancelId: 1, noLink: true,
   })).response === 0;
   // research and survey offices skip an AI with nothing left, and one nearly out while two others can do the work (agents() above)
-  const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || workPool(connectedAgents(), { nearlyOut, coolingDown }).healthy < 2)
+  const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || workPool(providers.standing(connectedAgents()), { nearlyOut, coolingDown }).healthy < 2)
     && (!coolingDown(id) || agents().every(a => a.id === id || coolingDown(a.id)));
   // 例行任务按时开工 (routine-work.js, docs/desktop-routine-work.md): the 例行授权 is only ever given in this native dialog.
   const routineWork = {
@@ -1700,7 +1705,9 @@ function registerActions() {
     settings.setAvailable(ids);
     const recommended = recommendNow();   // a job with nobody yet gets the recommendation; a choice stays
     for (const r of providers.ROLES) {
-      if (!settings.roles[r.id] && recommended[r.id] && recommended[r.id].provider) {
+      // API 直连 sat there only because there was nobody else
+      const standIn = !settings.pinnedRoles[r.id] && settings.roles[r.id] && providers.byNameOnly(settings.roles[r.id]);
+      if ((!settings.roles[r.id] || standIn) && recommended[r.id] && recommended[r.id].provider) {
         settings.setRole(r.id, recommended[r.id].provider, { pinned: false });
       }
     }
@@ -2026,7 +2033,7 @@ function registerActions() {
     if (!lane || lane === 'plan' || tuningOf(item.id)?.planOnly) return 'plan';
     const small = lane === 'fast' ? coordinator.fastAllowed(text) : coordinator.smallChange(text);
     if (!small || (item.place && item.place.template !== 'build') || modeFor(folder, item.id)) return 'plan';
-    const list = agents();
+    const list = agents(pinnedOn('write', 'review'));
     if (list.length < 2 || coordinator.namedEmployee(text, list) || !listProjectFilesShallow(folder, 5).length) return 'plan';
     return 'fast';
   }
@@ -2197,6 +2204,7 @@ function registerActions() {
     const key = kind === 'critique' ? request + '\u0000' + id : request;
     if (planning.has(key)) throw new Error(providers.provider(id).name + ' 正在挑毛病，请稍等');
     const lists = { agents: agents(), candidates: [], roles: offeredRoles(), rules: teamRules() };
+    let named = null;   // API 直连 in this outline: only where the person put it (direct-use.js)
     const project = folder ? { folder } : projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
     lists.professional = modeFor(project.folder, request);
@@ -2219,6 +2227,10 @@ function registerActions() {
       }
       const item = await callIn(project.folder, 'request.get', { request });
       const floor = building.floors.floorOf(project.folder, request);
+      const before = kind === 'draft' ? null : (await callIn(project.folder, 'outline.state', { request })).latest?.outline;
+      named = directUse.of({ agents: connectedAgents(), words: [item.text, kind === 'revise' ? userWords : ''], pinned: settings.pinnedRoles, jobs: settings.roles,
+        roles: lists.roles, before });
+      if (named) lists.agents = agents(named.ids);
       await building.manager.prepareTaste(project.folder, item, floor);
       if (kind === 'revise' && typeof userWords === 'string' && userWords) await building.manager.prepareTaste(project.folder, item, floor, userWords, true);
       let shelf = null;
@@ -2267,7 +2279,8 @@ function registerActions() {
           const { modules } = await callIn(project.folder, 'outline.review_input', {
             request, output, score_for: kind, professional: lists.professional, roles: lists.roles, tiers, difficulty_limits: lists.difficulty_limits,
           });
-          const choices = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
+          const all = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
+          const choices = providers.standing(all.map(job => ({ ...job, id: job.provider }))).map(({ id: _, ...job }) => job);   // what the app may move work to by itself
           const quotas = liveQuota.forRouting(quota.LIVE);
           lists.scores = modules.map(m => costs.recommend(m, choices, scorecard?.cells, settings.dispatchMode,
             specified || (kind === 'revise' && !m.fixed_dispatch) ? {write:true,review:true} : settings.pinnedRoles, { quotas, tiers }));
@@ -2289,12 +2302,13 @@ function registerActions() {
               sc[role] = role === 'write' && tiers[want.provider]?.[sc.difficulty] !== undefined ? { ...want, model: tiers[want.provider][sc.difficulty] } : want;
             }
           });
+          named?.keep(modules, lists.scores, { agents: lists.agents, tiers });
           // 按剩余额度轮流分: what no record, habit or choice speaks for goes to whoever is freer
           const even = !specified && kind === 'draft' ? fairShare.modules(modules, lists.scores, { choices, tiers, quotas, work: workload() || {},
             available: lists.agents.filter(a => !coolingDown(a.id)).map(a => a.id),
             free: (i, role) => !settings.pinnedRoles[role] && !kept.has(i + role) && !lists.scores[i].moves?.[role]
               && !(modules[i].fixed_dispatch?.includes(role) ?? modules[i].roles?.[role]) }) : [];
-          modules.forEach((m, i) => outlineDials.follow(lists.scores[i], m, tuningOf(request), choices));   // the AI turned to for the whole stage
+          modules.forEach((m, i) => outlineDials.follow(lists.scores[i], m, tuningOf(request), all));   // the AI turned to for the whole stage
           // only what is still where the records put it: the person's own choice for the stage goes first, and is not asked about
           const still = (sc, role, job) => sc[role]?.provider === job.provider && (sc[role].model ?? null) === (job.model ?? null);
           moves = lists.scores.flatMap((sc, i) => Object.entries(sc.moves || {}).filter(([role, move]) => still(sc, role, move.to))
@@ -2369,7 +2383,7 @@ function registerActions() {
   handle('outline:fast', async request => {
     if (typeof request !== 'string') throw new Error('refused');
     const item = await backendCall('request.get', { request });
-    const list = agents();
+    const list = agents(pinnedOn('write', 'review'));
     // A saved fast lane or the manual shortcut must respect complex work and the user's named team too.
     if (modeFor(projectInfo().folder, request) || !coordinator.fastAllowed(item.text, list)) {
       await runOutline(request, 'draft');
@@ -5751,7 +5765,7 @@ async function missingModule({ request, folder, proposal }) {
     const want = modelChoices.steer(role, sort, ...rest);
     return want && leftHabit(role, sort, want.provider) ? null : want;
   } };
-  const { kind, ...dispatch } = outlineGaps.assign(module, { agents: agents(), level, tiers: writerTiers(), modelFor: providers.modelFor,
+  const { kind, ...dispatch } = outlineGaps.assign(module, { agents: agents(pinnedOn('write', 'review')), level, tiers: writerTiers(), modelFor: providers.modelFor,
     feasible: job => feasibleJob(job), ranking: providers.RANKING, roles: pinned, cells: scorecard?.cells, mode: settings.dispatchMode,
     quotas: liveQuota.forRouting(quota.LIVE), choices: habitsKept, fallback: by?.dispatch || planned[0].dispatch });
   // the AI the person turned the whole stage to on the outline page goes on with this one too (outline-dials.js follow)
@@ -6488,7 +6502,7 @@ app.whenReady().then(async () => {
     pickJob: ({ step, active = null, exclude = [] }) => {
       if (!step || step.role || step.fixed_dispatch || step.fixedDispatch || step.pinned) return null;
       if (step.action !== 'write' && step.action !== 'review') return null;
-      const available = agents().map(a => a.id);
+      const available = agents([step.provider]).map(a => a.id);
       if (!available.length) return null;
       const role = step.action === 'review' ? 'review' : 'write';
       const level = providers.levelForTask(role, step.level);

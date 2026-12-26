@@ -65,7 +65,7 @@ function requestFor(config, secret, history, tools) {
     }
   }
   const payload = JSON.stringify(body);
-  if (Buffer.byteLength(payload) > MAX_REQUEST) throw Error('直连请求超过 256 KiB，请缩小任务或文件范围');
+  if (Buffer.byteLength(payload) > MAX_REQUEST) throw outOfRoom('直连请求超过 256 KiB，请缩小任务或文件范围');
   return { url: baseUrl + path, init: { method: 'POST', credentials: 'omit', redirect: 'error', headers, body: payload } };
 }
 
@@ -96,12 +96,15 @@ function tokensOf(protocol, u) {
   return { input, output, cached: Math.min(input, cached), cacheWrite, total: input + output, ...(partial ? { partial } : {}) };
 }
 
+// This AI could not finish the work within its limits: another one takes over (provider-relay.js isUnusableError), as after an empty answer.
+const outOfRoom = message => Object.assign(Error(message), { noReport: true });
+
 function failure(status) {
   const quota = status === 429;
   const message = quota ? 'API 限流，请稍后重试' : status === 401 || status === 403 ? 'API 身份验证失败，请检查 Key 和访问权限'
     : status ? 'API 请求失败' : 'API 连接中断或响应格式异常';
   return Object.assign(Error(message + (status ? '（HTTP ' + status + '）' : '')), {
-    status, rateLimited: quota, providerUnavailable: !status || status >= 500 || [401, 403, 404].includes(status),
+    status, rateLimited: quota, providerUnavailable: !status || status >= 500 || [400, 401, 402, 403, 404].includes(status),
   });
 }
 
@@ -199,7 +202,7 @@ async function streamTurn(config, { secret, history, tools = [], fetcher = fetch
     signal?.throwIfAborted();
     throw error.status ? error : failure();
   } finally { onUsage?.(tokensOf(protocol, usage)); }
-  if (truncated) throw Error('模型输出被截断或拦截，未执行该轮工具');
+  if (truncated) throw outOfRoom('模型输出被截断或拦截，未执行该轮工具');
   if (!finished) throw failure();
   const actions = [...calls.values()].map(fn => {
     let input;
@@ -210,4 +213,4 @@ async function streamTurn(config, { secret, history, tools = [], fetcher = fetch
   });
   return { text, actions, parts, reasoning, responseItems };
 }
-module.exports = { configOf, keySlot, streamTurn, MAX_OUTPUT, MAX_REQUEST };
+module.exports = { configOf, keySlot, outOfRoom, streamTurn, MAX_OUTPUT, MAX_REQUEST };
