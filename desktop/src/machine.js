@@ -1,4 +1,5 @@
 'use strict';
+const cloud = require('./cloud-drivers');
 const { assetPath, safeInventoryPath } = require('./project-assets');
 const { writeStateJson } = require('./state-json');
 // 训练机 (docs/desktop-floors-research.md "训练机"): where a research floor's training runs. Two kinds:
@@ -193,9 +194,10 @@ function normalize(input) {
     out.price = price;
     out.maxHours = cap;
   }
-  out.platform = input.platform === 'autodl' ? 'autodl' : input.platform === 'slurm' ? 'slurm' : 'none';
-  if (out.platform === 'autodl') {
-    if (kind !== 'ssh' || !out.paid || !/^pro-[\w-]{3,80}$/.test(input.instance || '')) throw new MachineError('AutoDL Pro 需要付费 SSH 实例编号');
+  out.platform = cloud.managed(input) ? input.platform : input.platform === 'slurm' ? 'slurm' : 'none';
+  if (cloud.managed(out)) {
+    if (kind !== 'ssh' || !out.paid) throw new MachineError('云平台需要付费 SSH 实例');
+    try { cloud.driver(input); } catch (e) { throw new MachineError(e.message); }
     out.instance = input.instance;
   }
   if (out.platform === 'slurm') {
@@ -456,7 +458,7 @@ class MachineStore {
     writeStateJson(this.file, { machines: this.items, runtime:this.runtime, devices:this.devices }, 1);
   }
   list() { return this.items.map(m => this.get(m.id)); }
-  get(id) { const m = this.items.find(x => x.id === id); return m ? this.ledger.view({...m,...this.devices[id],...(m.platform==='autodl'?{tokenSaved:this.savedToken?.(id)===true}:{})}) : null; }
+  get(id) { const m = this.items.find(x => x.id === id); return m ? this.ledger.view({...m,...this.devices[id],...(cloud.managed(m)?{tokenSaved:this.savedToken?.(id,m)===true}:{})}) : null; }
   put(input) {
     const m = normalize(input);
     const at = this.items.findIndex(x => x.id === m.id);

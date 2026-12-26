@@ -58,7 +58,7 @@ function register({
       const files = pr.files || [];
       const deletes = files.filter(f => f.status === 'D').length;
       const answer = await dialog.showMessageBox(getWindow(), {
-        type: deletes ? 'warning' : 'question', buttons: ['合并', '先不了'], defaultId: 0, cancelId: 1, noLink: true,
+        permitCategory: 'irreversible', type: deletes ? 'warning' : 'question', buttons: ['合并', '先不了'], defaultId: 0, cancelId: 1, noLink: true,
         message: '把这次的改动合并进 GitHub 上的「' + ((link && link.branch) || 'main') + '」？',
         detail: '合并请求 #' + pr.number + '，改动 ' + files.length + ' 个文件' + (deletes ? '（其中删除 ' + deletes + ' 个）' : '') + '：\n'
           + files.slice(0, 15).map(f => words[f.status] + '  ' + f.path).join('\n') + (files.length > 15 ? '\n……' : '')

@@ -15,10 +15,11 @@ const NO_REQUEST = new Set(['say', 'idea', 'fetch']);
 
 function register({ handle, touched, asks, say, changed = () => {}, folderFor, owns, run, patience = PATIENCE_MS }) {
   const busy = new Set();
-  async function act(input) {
+  // phone: a tap on the person's own paired phone, already checked by phone.js
+  async function act(input, { phone = false } = {}) {
     const a = input?.act, name = a?.do;
     if (typeof name !== 'string' || !Object.hasOwn(run, name)) throw new Error('refused');
-    if (!touched()) throw new Error('请直接点卡片上的按钮');
+    if (!phone && !touched()) throw new Error('请直接点卡片上的按钮');
     const folder = NO_PROJECT.has(name) ? null : folderFor(input.project);
     if (!NO_PROJECT.has(name)) {
       if (!folder) throw new Error('找不到这个项目');
@@ -39,7 +40,7 @@ function register({ handle, touched, asks, say, changed = () => {}, folderFor, o
     work.then(value => { if (value?.words) say(value.words, 'ok'); }, error => say(String(error?.message || error), 'warn'));
     return first.asked ? { how: 'asked', words: '' } : { how: 'done', words: '在办了' };
   }
-  handle('card:act', act);
+  handle('card:act', input => act(input));
   return { act };
 }
 module.exports = { register };

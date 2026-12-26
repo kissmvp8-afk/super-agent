@@ -1,4 +1,5 @@
 'use strict';
+const cloud = require('./cloud-drivers');
 // 研究层多候选分叉（只在这条需求用了 /swarm N 时，slash-commands.js / swarm.js）：上一轮的结论给了几个下一步方案，原来只按推荐的
 // 那个往下做；现在同一轮把推荐的和其余几个一起试。每个方案是一条看不见的「分支研究」（research.js 的同一套流程：改配置 → 审改动 →
 // 跑训练 → 写结论 → 挑毛病），各有一份从主线当前版本分出来的工作副本（workspace.js forkFrom），训练在训练机上各自的独立目录里跑
@@ -14,7 +15,7 @@ const MAX = 6;
 function eligible(state, action, n, machine) {
   if (!Number.isInteger(n) || n < 2 || action?.kind !== 'begin' || action.auto !== true) return false;
   if (action.ablationId || action.joint || action.ticket || state.forkOf || state.noForkAt === action.n) return false;
-  if (!machine || machine.paid || machine.platform === 'autodl') return false;
+  if (!machine || machine.paid || cloud.managed(machine)) return false;
   if (state.roadmap?.collection === 'manual' || state.roadmap?.optimization || state.ablation || state.protocol || state.jointBase || state.cycleResume || state.resume) return false;
   return plans(state, action, n).length >= 2;
 }

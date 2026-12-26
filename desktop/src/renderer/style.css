@@ -559,3 +559,9 @@ body { background: var(--bg); letter-spacing: .1px; }
 #direct-form label { display: grid; gap: 4px; min-width: 0; font-size: var(--fs-s); }
 #direct-form input, #direct-form select { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px; }
 #direct-message:empty { display: none; }
+
+#team-settings { margin: 16px 0; overflow-wrap: anywhere; }
+#team-settings summary { cursor: pointer; padding: 8px 0; }
+#team-settings label { display: grid; gap: 6px; margin: 12px 0; }
+#team-settings input { min-width: 0; }
+#team-list { max-height: 320px; overflow-y: auto; }

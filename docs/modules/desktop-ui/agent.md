@@ -39,7 +39,7 @@
 - [蜂群协作](../../../desktop/src/renderer/collaboration.js) 的 `detail` 将实时动态已有的记录标为 `co-stream-covered`。[图表切换](../../../desktop/src/renderer/swarm-figures.js) 时同步显示记录和顶栏计数。科研记录、评价和交接摘要始终保留。切换和刷新见 [collaboration-e2e.js](../../../desktop/test/collaboration-e2e.js)。
 - [聊天输入区](../../../desktop/src/renderer/chat-paper.css) 有楼层快捷签时隐藏 @ 工具钮。`renderMessages` 默认折叠需求清单，`showRequest` 从白板跳转时展开。[步骤卡](../../../desktop/src/renderer/answer-blocks.js) 的桌面端 `planCard` 和实时卡共用 `runFold`。同一需求的最新汇报默认展开。见 [live-steps-ui.test.js](../../../desktop/test/live-steps-ui.test.js)、[floor-steps-e2e.js](../../../desktop/test/floor-steps-e2e.js) 和 [floors-e2e.js](../../../desktop/test/floors-e2e.js)。
 - `isleNews` 按首页牌桌上的卡片 ID 去重。宽屏左栏打开时弹层默认折叠项目列表。[灵动岛](../../../desktop/src/renderer/isle.js) 仅在有多条暂停或停下任务时展开对应列表。见 [isle-go-on-e2e.js](../../../desktop/test/isle-go-on-e2e.js)。
-- 控制室打开时加载 AI 班底，目录点击只滚动，保留 `providerEdits`。额度窗口、刷新和用量明细由 `renderProviderCosts` 画在花销区。见 [e2e.js](../../../desktop/test/e2e.js)。
+- 控制室打开时加载 AI 班底，目录点击只滚动，保留 `providerEdits`。额度窗口、刷新和用量明细由 [helpers-drawer.js](../../../desktop/src/renderer/helpers-drawer.js) 的 `renderProviderCosts` 画在花销区。见 [e2e.js](../../../desktop/test/e2e.js)。
 
 **定位例子**　两端研究曲线都不对，先查共用的 [research-charts.js](../../../desktop/src/renderer/research-charts.js)。只有桌面不对，则从 `openResearch` 跟到 `api.researchView` 检查收到的数据。手机也加载部分 renderer 脚本，替换共享文件或增加依赖时，同步核对 [phone.js](../../../desktop/src/phone.js) 的静态文件清单 `PAGE_FILES`。
 
@@ -90,3 +90,7 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 没有已启用且已配置的助手时，首页显示「已有 API Key？」。点击后直接展开「设置 → AI 班底」中的配置表单，已有用户也可在这里修改。入口见 [index.html](../../../desktop/src/renderer/index.html) 的 `direct-start` 和 [app.js](../../../desktop/src/renderer/app.js) 的 `configureDirect`。选择协议，填写模型 ID 与 Key，使用官方地址时可留空基础地址。兼容服务填写包括版本号的基础路径，例如 `https://example.org/v1`。请先核对服务商和地址。
 
 保存会启用一个 `openai-compat` 助手并补齐空缺岗位。修改需重新输入 Key，首次调用才验证凭据。切换协议、提交和关闭控制室时清空密码框。[preload.js](../../../desktop/src/preload.js) 复用 `saveKey` 和 `removeKey`，页面不接收已保存的 Key。用 `cd desktop && node test/http-direct-e2e.js` 运行[本地回环验收](../../../desktop/test/http-direct-e2e.js)，覆盖首连、首轮对话、账单及删除 Key。
+
+### 三个视图的入口
+`desktop/src/renderer/index.html` 在 app.js 之前装载 `helpers-drawer.js`、`outline-work-view.js`、`project-hub-view.js`。各自的 mount 接收页面服务，跨视图回调在触发时取当前值。验证 `cd desktop && node --test test/renderer-modules.test.js test/live-steps-ui.test.js`。
+- 在独立显示器上运行 `cd desktop && node test/team-settings-e2e.js`，离线验证团队设置、追加专家标准、成员配对。项目聊天室在 `desktop/src/renderer/project-hub-view.js` 合并并发刷新，由 `test/e2e.js` 验证连续更新中菜单仍可点击。

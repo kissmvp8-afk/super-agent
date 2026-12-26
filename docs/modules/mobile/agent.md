@@ -33,3 +33,11 @@ node test/phone-remote-e2e.js
 ```
 
 `outline` 在首稿入库前也可返回阶段、模型与计时，手机读取固定阶段说明。公开给手机的进度字段在桌面端汇总时限定。[手机接口](../../../desktop/src/phone.js) · [离线接口测试](../../../desktop/test/planning-progress.test.js)
+
+### 手机成员
+- 在电脑设置的「手机」选择「成员」，仅绑定当前项目。旧配对默认为 owner。配对权限由 `desktop/src/ipc/phone-ipc.js` 和 `desktop/src/phone.js` 生成，恢复地址不改变权限，断开设备即撤销。成员没有事件流、通知、聊天、审批或项目目录访问权限。
+- `desktop/src/mobile/app.js` 只为成员列出等待 collect 的实测轮次。提交后研究停在分析前，待本人继续。附件需先传，[member-quarantine.js](../../../desktop/src/member-quarantine.js) 与 `super_agent/asset_quarantine.py` 校验 PNG、JPEG、PDF、5 MiB 上限。仅在支持 POSIX 私有权限的平台写入应用数据 data/member-quarantine，最多 200 件，无自动释放或执行。
+- 验证 `cd desktop && node --test test/phone-roles.test.js test/phone.test.js test/phone-lite.test.js test/research-records.test.js test/architecture.test.js`。根目录运行 `python3 -m unittest tests.test_member_upload tests.test_local_backend tests.test_desktop_resources`。
+
+红线（删除、付费、退回、公开、合并）在本人的手机上点了就算（2026-12-26 用户「红线手机上也要能点」），成员的手机和飞书不能。「放进项目」、付费和预算卡片的选项经 `card-act` 交给 `card-actions.js` 办。权限检查见 `desktop/src/phone.js` 和 `desktop/src/chat-ask.js`。验证 `cd desktop && node --test test/phone.test.js test/chat-ask.test.js test/feishu-bridge.test.js`。
+- 真实浏览器录入与 5 MiB 隔离验证用 `cd desktop && node test/phone-member-e2e.js`。可用 PW_CHROMIUM 指定浏览器路径。该测试需要支持 POSIX 文件权限的 Python 后端。

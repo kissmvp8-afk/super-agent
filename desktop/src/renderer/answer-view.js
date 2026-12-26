@@ -146,7 +146,8 @@
   }
   function swap(host, nodes) {
     const old = [...host.childNodes].filter(n => !nodes.includes(n));
-    host.append(...nodes);
+    // Leave a retained first child attached, including focus and an in-flight pointer press.
+    host.append(...(nodes[0] === host.firstChild ? nodes.slice(1) : nodes));
     for (const s of host.querySelectorAll('.answer-slot')) {
       if (old.some(o => o.contains(s))) continue;
       const v = live.get(s.dataset.answer);

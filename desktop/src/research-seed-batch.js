@@ -1,4 +1,5 @@
 'use strict';
+const cloud = require('./cloud-drivers');
 // 多种子同时复现（只在这条需求用了 /swarm N 时，slash-commands.js / swarm.js）：一个方案达标后还要换几个随机种子再跑几遍（targetSeeds / 比较模式的 requiredSeeds）。原来一遍跑完、分析复核完
 // 才跑下一遍；现在剩下的种子在同一份代码版本上各开一个独立训练目录，能同时跑几个就同时跑几个，全部跑完后合成一份
 // 「一次跑了几个种子」的结果（data.seedRuns，machine.js readMetrics 认的同一种格式），只做一次分析和复核。
@@ -13,7 +14,7 @@ const MAX_LOCAL = MAX_CPU_SLOTS;
 
 // Whether the seeds still to run for this round can go side by side: asked for with /swarm (n >= 2), and nothing that needs one run at a time.
 function eligible(state, r, machine, n) {
-  return Boolean(Number.isInteger(n) && n >= 2 && machine && !machine.paid && machine.platform !== 'autodl' && Array.isArray(r.batchSeeds) && r.batchSeeds.length >= 2
+  return Boolean(Number.isInteger(n) && n >= 2 && machine && !machine.paid && !cloud.managed(machine) && Array.isArray(r.batchSeeds) && r.batchSeeds.length >= 2
     && !r.noBatch && !r.ablationId && !state.protocol && !state.ablation && !state.jointBase && !state.cycleResume && !state.resume
     && !(r.comparison && state.roadmap.optimization?.pilotBudget && !r.comparison.pilot) && r.change?.commit);
 }

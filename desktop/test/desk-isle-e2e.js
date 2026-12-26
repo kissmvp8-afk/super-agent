@@ -34,6 +34,11 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
     env: { PATH: [bin, path.dirname(process.execPath), '/usr/local/bin', '/usr/bin', '/bin'].join(path.delimiter), HOME: home, SHELL: '/bin/sh', LANG: 'C.UTF-8',
       SUPER_AGENT_USER_DATA: data, SUPER_AGENT_OFFLINE: '1', NPM_CONFIG_OFFLINE: 'true', DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '' } });
   const errors = [], shots = process.env.SUPER_AGENT_DESK_SHOTS;
+  // an app that ends by itself says so, and the run never waits on it for good
+  let closing = false, last = '';
+  app.process().stderr.on('data', d => { last = (last + d).slice(-4000); });
+  app.process().once('exit', (code, signal) => { if (!closing) { console.error('the app ended by itself', { code, signal }, last); process.exit(1); } });
+  setTimeout(() => { console.error('desk-isle e2e: still not done after 4 minutes', last); app.process().kill('SIGKILL'); process.exit(1); }, 240000).unref();
   // the window goes behind another program and comes back, as the system would say it
   const main = event => app.evaluate(({ BrowserWindow }, event) => BrowserWindow.getAllWindows().find(w => /renderer\/index\.html$/.test(w.webContents.getURL())).emit(event), event);
   const deskState = () => app.evaluate(({ BrowserWindow, screen }) => {
@@ -62,7 +67,7 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
     const answered = () => JSON.stringify(new ProjectStore(path.join(data, 'projects-coord.json')).get(project).messages.map(m => m.choiceAnswered ?? null));
     for (let i = 0; i < 100 && !answered().includes('1'); i++) await page.waitForTimeout(100);
     assert.match(answered(), /1/, 'the option is ticked in the conversation');
-    await desk.waitForFunction(() => document.getElementById('isle-ask').hidden);   // its window may already be away, where nothing fades
+    await desk.waitForFunction(() => document.getElementById('isle-ask').hidden, null, { polling: 100 });   // by the clock: its window may already be away, where no frame is drawn
     // nothing going on: nothing on the desktop
     await tell({ items: [], waits: 0, card: null });
     await until(s => !s?.visible, 'an idle app leaves the desktop alone');
@@ -121,7 +126,7 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
     if (shots) await desk.screenshot({ path: path.join(shots, 'desk-permit.png'), omitBackground: true });
     await yes.click();
     assert.equal((await page.evaluate(() => window.__widened)).folder, null, 'the tap widened the rule');
-    await desk.waitForFunction(() => document.getElementById('isle-ask').hidden);
+    await desk.waitForFunction(() => document.getElementById('isle-ask').hidden, null, { polling: 100 });
     await page.locator('#ask-dock .ask-card').waitFor({ state: 'detached' });   // answered once, everywhere
 
     // back in the app, or turned off in the settings: gone
@@ -134,7 +139,11 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
     assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'settings.json'), 'utf8')).deskIsle, false, 'and it stays off');
     assert.deepEqual(errors, []);
     console.log('desk-isle e2e ok');
+  } catch (error) {
+    console.error(error);   // said before closing, which can fail too
+    throw error;
   } finally {
+    closing = true;
     await app.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }

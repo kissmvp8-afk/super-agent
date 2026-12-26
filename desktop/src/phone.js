@@ -653,9 +653,9 @@ function cardWords(card, where) {
   const ways = rec === null ? '可以选：' + labels.join(' / ') : '推荐：' + labels[rec] + '\n也可以：' + labels.filter((_, i) => i !== rec).join(' / ');
   return { title: cutTo(card.question, 60), body: where + '\n' + ways };
 }
+const PHONE_ACTS = Object.freeze(['apply', 'rent', 'pay', 'limit']);
 function askWords(ask, allowed) {
-  const here = allowed && ask.level !== 'red';
-  return { title: cutTo(ask.message, 60), body: here ? '电脑在等你点头，点开就能选：' + ask.buttons.map(b => cutTo(b, 24)).join(' / ') : '电脑在等你点头，这件要到电脑上点' };
+  return { title: cutTo(ask.message, 60), body: allowed ? '电脑在等你点头，点开就能选：' + ask.buttons.map(b => cutTo(b, 24)).join(' / ') : '电脑在等你点头，这件要到电脑上点' };
 }
 
 class PhoneLink {
@@ -740,7 +740,7 @@ class PhoneLink {
   _load() {
     try {
       const list = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      return Array.isArray(list) ? list.filter(p => p && typeof p.id === 'string' && /^[0-9a-f]{64}$/.test(p.hash)).map(p => ({ ...p,
+      return Array.isArray(list) ? list.filter(p => p && (p.role === undefined || p.role === 'owner' || (p.role === 'member' && Array.isArray(p.projects))) && typeof p.id === 'string' && /^[0-9a-f]{64}$/.test(p.hash)).map(p => ({ ...p,
         ...(Array.isArray(p.alt) ? { alt: p.alt.filter(h => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h)).slice(-MAX_ALT) } : {}) })).slice(0, MAX_PHONES) : [];
     } catch {
       return [];
@@ -815,20 +815,23 @@ class PhoneLink {
   }
 
   // A new one-time code and the address the QR code carries. An earlier code stops working.
-  pairing() {
+  pairing({ role = 'owner', projects = [] } = {}) {
+    if (!['owner', 'member'].includes(role) || (role === 'member' && (!Array.isArray(projects) ||
+        !projects.length || projects.length > 20 || !projects.every(id => typeof id === 'string' && PROJECT_ID.test(id)))))
+      throw new PhoneLinkError(400, '请选择成员可录入的项目');
     const at = this.address();
     if (!at) throw new Error('phone link is not running');
     if (!at.host && !this.publicUrl) throw new PhoneLinkError(503, '这台电脑没有连上 Wi-Fi 或局域网，也没有打开 Tailscale');
     const code = token(16), short = shortCode();
     this.failures = 0;
-    this.pairCode = { hash: sha(code), short: sha(short), expires: this.now() + PAIR_MINUTES * 60000 };
+    this.pairCode = { role, projects: role === 'member' ? [...new Set(projects)] : [], hash: sha(code), short: sha(short), expires: this.now() + PAIR_MINUTES * 60000 };
     const url = (this.publicUrl ? this.publicUrl : 'http://' + at.host + ':' + at.port) + '/#pair=' + code;
     // short: the same pairing, to type in on the phone (shown as ABCD-2345); either one used ends both
     return { url, svg: qrSvg(url), short: short.slice(0, 4) + '-' + short.slice(4), expiresAt: this.pairCode.expires, via: this.publicUrl ? 'public' : at.via };
   }
 
   devices() {
-    return this.phones.map(p => ({ id: p.id, name: p.name, pairedAt: p.pairedAt, lastSeen: p.lastSeen || null }));
+    return this.phones.map(p => ({ id: p.id, role: p.role || 'owner', name: p.name, pairedAt: p.pairedAt, lastSeen: p.lastSeen || null }));
   }
 
   forget(id) {
@@ -903,7 +906,7 @@ class PhoneLink {
         now.add(it.id);
         if (previous && !previous.has(it.id) && !oldRooms.has([it.project,it.request,it.kind].join(':'))) fresh.push({
           pid: it.project, project: it.projectName, id: it.request, text: it.text || it.label,
-          need: { words: it.label }, key: it.project && it.request ? undefined : it.id, card: homeCards([it], projects)[0] || null,
+          need: { words: it.label }, key: it.project && it.request ? undefined : it.id, card: homeCards([it], projects, { phone: true })[0] || null,
         });
       }
       for (const ask of this._asksWaiting()) {   // 权限请求 (chat-ask.js): the page shows it as a card at once when opened
@@ -958,7 +961,7 @@ class PhoneLink {
       this.inbox = [...this.inbox, { seq, at: this.now(), title: String(message.title), body: String(message.body || ''), url: String(message.url || '/'), tag: String(message.tag || ''), ...(live ? { live } : {}) }].slice(-INBOX);
       this._saveState();
     }
-    for (const phone of this.phones.filter(p => p.push)) {
+    for (const phone of this.phones.filter(p => p.role !== 'member' && p.push)) {
       const result = await this._push().notify(phone.push, message);
       if (result === 'gone') { delete phone.push; changed = true; }
       results.push(result);
@@ -988,7 +991,7 @@ class PhoneLink {
     try {
       for await (const chunk of req) {
         size += chunk.length;
-        if (size > (upload ? MAX_UPLOAD : MAX_BODY)) throw new PhoneLinkError(413, upload ? '附件太大了，请分几次发' : '内容太长了');
+        if (size > (upload === "member" ? 7 * 1024 * 1024 : upload ? MAX_UPLOAD : MAX_BODY)) throw new PhoneLinkError(413, upload ? '附件太大了，请分几次发' : '内容太长了');
         chunks.push(chunk);
       }
     } finally { clearTimeout(slow); }
@@ -1154,10 +1157,12 @@ class PhoneLink {
     if (url.pathname === '/api/pair' && req.method === 'POST') return this._json(res, 200, this._pair(await this._body(req)));
     if (url.pathname === '/api/resume' && req.method === 'POST') return this._json(res, 200, this._resume(await this._body(req)));
     const phone = this._phone(req);
+    if (phone.role === 'member' && !['/api/state', '/api/manual', '/api/member-upload', '/api/handoff'].includes(url.pathname)) throw new PhoneLinkError(403, '成员只能录入实测');
     if (url.pathname === '/api/events' && req.method === 'GET') return this._stream(req, res, phone);
     if (req.method !== 'POST') throw new PhoneLinkError(405, '不支持的操作');
     const name = url.pathname.slice(5);
-    const body = await this._body(req, name === 'assistant');   // the one thing a phone sends files with
+    const body = await this._body(req, name === 'member-upload' ? 'member' : name === 'assistant');
+    if (!this.phones.includes(phone)) throw new PhoneLinkError(401, '需要重新连接');
     // Asking a coordinator: while it works, the asking phone hears what it is doing now (doing.js), on its own event stream.
     const result = phone && (name === 'assistant' || name === 'submit')
       ? await doing.track(now => this._toPhone(phone.id, { kind: 'doing', ...now }), () => this._act(name, body, phone))
@@ -1177,15 +1182,16 @@ class PhoneLink {
         ? '配对码不对，或者已经过期、用过了。请看电脑上「用手机连接」里现在显示的配对码'
         : '这个二维码已经用过或过期了，请在电脑上重新点「用手机连接」');
     }
+    const { role, projects } = this.pairCode;
     this.pairCode = null;   // one use
     this.failures = 0;
     const secret = token(32);
     const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 40) : '手机';
-    const phone = { id: token(9), name, hash: sha(secret), pairedAt: this.now() };
+    const phone = { id: token(9), role, projects, name, hash: sha(secret), pairedAt: this.now() };
     this.phones = [...this.phones, phone].slice(-MAX_PHONES);
     this._save();
     try { this.onPaired?.(name); } catch { /* only words on the computer's screen */ }
-    return { token: secret, phone: phone.id, name };
+    return { token: secret, phone: phone.id, role: phone.role || 'owner', name };
   }
 
   // A paired phone moving to another address of this computer: the page there trades the one-time code (handoff, 2 minutes,
@@ -1212,7 +1218,7 @@ class PhoneLink {
     phone.alt = [...(phone.alt || []), sha(secret)].slice(-MAX_ALT);
     phone.lastSeen = this.now();
     this._save();
-    return { token: secret, phone: phone.id, name: phone.name };
+    return { token: secret, phone: phone.id, role: phone.role || 'owner', name: phone.name };
   }
 
   _stream(req, res, phone) {
@@ -1225,7 +1231,49 @@ class PhoneLink {
     req.on('close', () => { clearInterval(beat); this.streams.delete(res); });
   }
 
+  async _member(name, b, phone) {
+    const a = this.actions;
+    const denied = () => { throw new PhoneLinkError(403, '成员只能为获准项目的当前轮次录入实测'); };
+    if (!this.phones.includes(phone)) return denied();
+    if (name === 'handoff') return this._handoff(phone);
+    if (!['state', 'manual', 'member-upload'].includes(name)) return denied();
+    const tasks = [];
+    for (const project of phone.projects) {
+      if (name !== 'state' && project !== b.project) continue;
+      const folder = a.folderFor(project);
+      if (!folder || projectId(folder) !== project) continue;
+      const requests = await a.listRequests(folder);
+      if (!this.phones.includes(phone) || a.folderFor(project) !== folder) return denied();
+      for (const { id } of requests) {
+        if (name !== 'state' && b.request !== id) continue;
+        const current = a.memberRound(folder, id);
+        if (!current) continue;
+        const { round, keys } = current;
+        if (name === 'state') {
+          tasks.push({ project, label: path.basename(folder), request: id, round, keys });
+          continue;
+        }
+        if (round !== b.round) return denied();
+        if (name === 'member-upload') {
+          try {
+            const file = require('./member-quarantine').attachment(b);
+            return await a.memberUpload({ project, actor: phone.id, request: id, round, ...file });
+          } catch { throw new PhoneLinkError(400, '附件未保存，请检查格式、大小和隔离区容量'); }
+        }
+        if (!b.values || typeof b.values !== 'object' || Array.isArray(b.values) ||
+            !Object.entries(b.values).every(([key, value]) => keys.includes(key) && typeof value === 'string')) return denied();
+        try { a.memberManual(folder, id, round, b.values); }
+        catch { throw new PhoneLinkError(400, '请检查指标数值，或刷新当前轮次'); }
+        return { recorded: true };
+      }
+    }
+    if (name !== 'state') return denied();
+    return { role: 'member', tasks };
+  }
+
   async _act(name, b, phone = null) {
+    if (phone?.role === 'member') return this._member(name, b, phone);
+    if (phone && phone.role !== undefined && phone.role !== 'owner') throw new PhoneLinkError(403, '设备身份不符');
     const a = this.actions;
     const request = () => {
       if (typeof b.request !== 'string' || !b.request || b.request.length > 200) throw new PhoneLinkError(400, '请求格式不对');
@@ -1273,7 +1321,7 @@ class PhoneLink {
           allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
           ...(gh ? { github: gh } : {}), addresses: this.addresses() };
       }
-      case 'ask-answer': {   // 对话框里的权限请求: a card the computer is waiting on (chat-ask.js); red lines only at the computer
+      case 'ask-answer': {   // 对话框里的权限请求: a card the computer is waiting on (chat-ask.js), red lines too
         if (typeof b.id !== 'string' || !/^[0-9a-f]{24}$/.test(b.id) || !Number.isInteger(b.index) || b.index < 0 || b.index > 10) throw new PhoneLinkError(400, '请求格式不对');
         if (!a.answerAsk) throw new PhoneLinkError(404, '不支持的操作');
         if (!this.allowStart) throw new PhoneLinkError(403, '需要开工权限');
@@ -1330,7 +1378,7 @@ class PhoneLink {
             waiting: counts.get(id) || 0, working };
         });
         // 等你拿主意的卡片（和电脑首页同一份 homeCards）：手机聊天里一张张翻
-        return b.district ? { projects: list, district: { ...district, cards: homeCards(district.items, raw) } } : list;
+        return b.district ? { projects: list, district: { ...district, cards: homeCards(district.items, raw, { phone: true }) } } : list;
       }
       case 'requests': {
         const folder = await folderOf();
@@ -1728,6 +1776,13 @@ class PhoneLink {
         const out = await scoped(a.mergePr, id);
         this.notify('work', id);
         return { merged: Boolean(out && out.merged), synced: Boolean(out && out.synced), words: out && out.words ? String(out.words).slice(0, 300) : null };
+      }
+      case 'card-act': {   // 放进项目、付费、加预算: the option on the card, done by card-actions.js as on the computer
+        if (!this.allowStart) throw new PhoneLinkError(403, '需要开工权限');
+        if (!a.cardAct) throw new PhoneLinkError(404, '不支持的操作');
+        if (!b.act || !PHONE_ACTS.includes(b.act.do)) throw new PhoneLinkError(400, '请求格式不对');
+        try { return await a.cardAct({ project: b.project, request: b.request, act: b.act }); }
+        catch (error) { throw new PhoneLinkError(409, error.message === 'refused' ? '请求格式不对' : error.message); }
       }
       case 'swarm': {
         if (!this.allowStart) throw new PhoneLinkError(403, '调整并行路数请在电脑上操作');

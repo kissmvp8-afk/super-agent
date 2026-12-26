@@ -31,6 +31,10 @@
   const calm = () => reducedMotion.matches;
 
   let token = store.get('token', null);
+  let member = store.get('role', 'owner') === 'member';
+  const intake = el('main', 'member-intake');
+  intake.hidden = true;
+  document.body.append(intake);
   let online = null;
   let state = store.get('state', null);             // { allowStart, asks, ... }
   let projects = store.get('projects', []);         // [{ id, name, total, done, waiting, working, brief }]
@@ -142,6 +146,8 @@
   }
   function forgetToken() {
     token = null;
+    intake.hidden = true;
+    intake.replaceChildren();
     store.drop('token');
     showPair();
   }
@@ -202,6 +208,12 @@
     try {
       const name = /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android 手机' : '手机';
       const result = await api(kind, kind === 'resume' ? { code } : { code, name }, { keep: false });
+      member = result.role === 'member';
+      if (member) {
+        // A shared browser must not show a previous owner's cached board or replay their outbox.
+        for (const key of Object.keys(localStorage)) if (key.startsWith('sa.')) localStorage.removeItem(key);
+      }
+      store.set('role', result.role || 'owner');
       token = result.token;
       store.set('token', token);
       $('pair-code-input').value = '';
@@ -258,7 +270,62 @@
   const works = window.PhoneWorks.mount({ api, store, toast: text => toast(text), away: error => error instanceof Away, el, button, calm });
 
   // ---- refresh -------------------------------------------------------------------------------------------------------------
+  async function drawIntake() {
+    const active = token;
+    try {
+      const { tasks } = await api('state');
+      if (!active || token !== active || !member) return;
+      intake.replaceChildren(el('h2', '', '实测录入'), button('link', '刷新', drawIntake), button('link', '退出', forgetToken));
+      if (!tasks.length) intake.append(el('p', '', '当前没有等待录入的实测。'));
+      for (const { label, project, request, round, keys } of tasks) {
+        const ref = { project, request, round };
+        const card = el('section');
+        card.append(el('h3', '', label + ' · ' + request + ' · 第 ' + round + ' 轮'),
+          el('p', '', '每个指标可填多个数，用逗号或空格分隔。请先上传附件，再提交本轮。'));
+        const fields = keys.map(key => {
+          const field = el('label', '', key);
+          const input = el('textarea');
+          field.append(input);
+          card.append(field);
+          return [key, input];
+        });
+        const file = el('input');
+        file.type = 'file';
+        file.accept = 'image/png,image/jpeg,application/pdf';
+        const upload = button('link', '上传到隔离区（最多 5 MB）', async () => {
+          const item = file.files[0];
+          if (!item || item.size > 5 * 1024 * 1024) return toast('请选择 5 MB 以内的 PNG、JPEG 或 PDF');
+          upload.disabled = true;
+          try {
+            const data = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result.split(',')[1]);
+              reader.onerror = () => reject(new Error('读取附件失败'));
+              reader.readAsDataURL(item);
+            });
+            await api('member-upload', { ...ref, data, mediaType: item.type });
+            file.value = '';
+            toast('已隔离保存');
+          } catch (error) { toast(error.message); }
+          finally { upload.disabled = false; }
+        });
+        const save = button('primary', '提交本轮实测', async () => {
+          save.disabled = true;
+          try {
+            await api('manual', { ...ref, values: Object.fromEntries(fields.map(([k, input]) => [k, input.value])) });
+            toast('已提交');
+            await drawIntake();
+          } catch (error) { toast(error.message); }
+          finally { save.disabled = false; }
+        });
+        card.append(file, upload, save);
+        intake.append(card);
+      }
+    } catch (error) { toast(error.message); }
+  }
+
   async function refresh() {
+    if (member) return; // preserve partially entered measurements across background refreshes
     const seq = ++refreshSeq;
     try {
       const [s, list] = await Promise.all([api('state'), api('projects', { district: true })]);
@@ -807,6 +874,9 @@
       return settle(card, () => decideOnBoard(live, a.value));
     }
     if (a.do === 'choose') return settle(card, () => chooseRound(c, i));
+    if (['apply', 'rent', 'pay', 'limit'].includes(a.do)) {   // done on the computer; 放进项目 then asks once more, on a card here
+      return settle(card, () => api('card-act', { project: c.project, request: c.request, act: a }, { keep: false }), r => (r.how === 'asked' ? '电脑列好了要改的文件，再点一次就放' : r.words));
+    }
     // 'open': what the computer's page would open
     if (c.kind === 'outline' && c.request) return startFlow(c);
     if (c.kind === 'merge' && c.request) return mergeFlow(c);
@@ -832,16 +902,16 @@
     answering.delete(c.id);
   }
   // the card folds away with a tick once the computer has it (Face ID 式的确认：勾画出来再收起)
-  async function settle(card, fn) {
+  async function settle(card, fn, said = () => '') {
     card.classList.add('is-busy');
     try {
-      await fn();
+      const words = said(await fn());
       card.classList.remove('is-busy');
       card.classList.add('is-done');
       card.append(el('div', 'dcard-tick'));
       if (!calm()) await card.animate([{ opacity: 1, transform: 'none' }, { opacity: 1, transform: 'scale(.98)', offset: .6 }, { opacity: 0, transform: 'scale(.96) translateY(-8px)' }],
         { duration: Motion.ms('slow', 1.6), easing: EASE_OUT, delay: Motion.ms('base') }).finished.catch(() => {});
-      toast('记下了，按你选的做');
+      toast(words || '记下了，按你选的做');
     } catch (error) {
       card.classList.remove('is-busy');
       toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message);
@@ -1157,8 +1227,8 @@
   }
 
   // ---- 对话框里的权限请求 (chat-ask.js): what the computer waits for your yes on, as a card above the box ------------------
-  // The same card as on the computer. Red lines (deleting, rolling back, risky changes) show here but are answered at the computer.
-  let askOpen = false, askBusy = false, askTicks = new Set(), askAlways = false;
+  // The same card as on the computer. Red lines (deleting, rolling back, risky changes) are answered here too (2026-12-26 用户「红线手机上也要能点」).
+  let askShownAt = 0, askOpen = false, askBusy = false, askTicks = new Set(), askAlways = false;
   function drawAsks() {
     const asks = Array.isArray(state?.asks) ? state.asks : [];
     let dock = $('ask-dock');
@@ -1171,13 +1241,13 @@
     const it = asks[0];
     dock.hidden = !it;
     if (!it) { dock.replaceChildren(); return; }
-    if (dock.dataset.id !== it.id) { askOpen = false; askBusy = false; askAlways = false; askTicks = new Set((it.share?.items || []).flatMap((x, i) => (x.held ? [] : [i]))); }
+    if (dock.dataset.id !== it.id) { askShownAt = Date.now(); askOpen = false; askBusy = false; askAlways = false; askTicks = new Set((it.share?.items || []).flatMap((x, i) => (x.held ? [] : [i]))); }
     dock.dataset.id = it.id;
     dock.dataset.level = it.level;
     const red = it.level === 'red';
     const card = el('article', 'ask-card');
     const head = el('header', 'ask-head');
-    head.append(el('i', 'ask-seal'), el('span', 'ask-kicker', it.share ? '分享到愚公' : red ? '红线 · 请到电脑上点' : '电脑在等你点头'));
+    head.append(el('i', 'ask-seal'), el('span', 'ask-kicker', it.share ? '分享到愚公' : red ? '红线 · 点了就算' : '电脑在等你点头'));
     if (asks.length > 1) head.append(el('span', 'ask-more', '还有 ' + (asks.length - 1) + ' 件'));
     card.append(head, el('h3', 'ask-title', it.message));
     if (it.share) card.append(window.ShareCard.list(it.share, askTicks, { open: askOpen, always: askAlways, onAlways: on => { askAlways = on; }, onTick: () => window.ShareCard.refresh(card.querySelector('.ask-btn.is-main'), it.buttons[it.buttons.findIndex((_, i) => i !== it.cancelId)], it.share, askTicks) }),
@@ -1189,12 +1259,12 @@
       more.append(el('div', 'ask-detail', askOpen ? it.detail : it.detail.replace(/\s*\n\s*/g, ' ')), fold);
       card.append(more);
     }
-    if (!red && state.allowStart) {
+    if (state.allowStart) {
       const row = el('div', 'ask-actions');
       const order = [it.cancelId, ...it.buttons.map((_, i) => i).filter(i => i !== it.cancelId)];
       for (const i of order) {
         const b = button('ask-btn' + (i === order[1] || order.length === 1 ? ' is-main' : i === it.cancelId ? ' is-quiet' : ''), it.share && i === order[1] ? window.ShareCard.go(it.buttons[i], it.share, askTicks) : it.buttons[i], async () => {
-          if (askBusy) return;
+          if (askBusy || Date.now() - askShownAt < 600) return;   // a tap already on its way when the card came up is not an answer to it
           askBusy = true; drawAsks();
           try { await api('ask-answer', { id: it.id, index: i, ...(it.share ? { picked: [...askTicks], always: askAlways } : {}) }, { keep: false }); state.asks = asks.filter(q => q.id !== it.id); }
           catch (error) { toast(error.message); }
@@ -1205,7 +1275,7 @@
         if (i === it.cancelId && order.length > 2) { b.classList.add('is-corner'); head.append(b); } else row.append(b);
       }
       card.append(row);
-    } else if (!red) card.append(el('div', 'ask-note', '这台手机没有开工权限，请到电脑上点。'));
+    } else card.append(el('div', 'ask-note', '这台手机没有开工权限，请到电脑上点。'));
     dock.replaceChildren(card);
   }
 
@@ -1431,6 +1501,12 @@
   setInterval(() => { if (token && !document.hidden) refresh(); }, 30000);
 
   function start(link = '') {
+    intake.hidden = !member;
+    if (member) {
+      show('member');
+      intake.replaceChildren(button('link', '重新加载实测', drawIntake), button('link', '退出', forgetToken));
+      return drawIntake();
+    }
     show('app');
     setTab(PANES[tab] ? tab : 'chat', { quiet: true });
     drawChat();

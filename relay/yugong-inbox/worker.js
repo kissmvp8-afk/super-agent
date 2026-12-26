@@ -1,3 +1,4 @@
+import { experience, leaderboard } from './experience.js';
 // 愚公投稿口：让没有 GitHub 账号的 Super Agent 用户也能投稿（部署见同目录 README.md）。
 //
 // 软件把已经脱敏、已经由本人确认的一份投稿签名后发到这里；这里只做「代开合并请求」这一件事：
@@ -178,10 +179,17 @@ export async function handle(request, env, now = Date.now()) {
   const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
   const url = new URL(request.url);
   if (request.method === 'GET' && url.pathname === '/') return reply(200, { ok: true, service: 'yugong-inbox' });
-  if (request.method !== 'POST' || !['/submit', '/resubmit'].includes(url.pathname)) return reply(404, { error: '没有这个地址' });
+  if (request.method === 'GET' && url.pathname === '/leaderboard') {
+    try { return reply(200,await leaderboard(env.EXPERIENCE,now)); }
+    catch { return reply(503,{error:'社区榜暂时不可用'}); }
+  }
+  if (request.method !== 'POST' || !['/submit', '/resubmit','/experience'].includes(url.pathname)) return reply(404, { error: '没有这个地址' });
   try {
-    const { payload, author, seen } = await verify(await request.json().catch(() => null), now);
+    const envelope = await request.json().catch(() => null);
+    if (url.pathname === '/experience' && envelope?.payload?.length > 128000) throw new Refused('汇总太大',413);
+    const { payload, author, seen } = await verify(envelope, now);
     if (payload.action !== url.pathname.slice(1)) throw new Refused('投稿格式不对');
+    if (payload.action === 'experience') return reply(200, await experience(env,payload,envelope.key,request.headers.get('CF-Connecting-IP') || 'unknown',now,sha256,Refused));
     if (await env.INBOX.get('seen:' + seen)) throw new Refused('这份投稿已经收到过了', 409);
     await env.INBOX.put('seen:' + seen, '1', { expirationTtl: 3600 });
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';

@@ -7,22 +7,27 @@
 // secret anyone else needs: it only proves that later versions of an anonymous expert come from the same computer. The author
 // id 「anon-<16 hex>」 is derived from its public half, and the inbox refuses an expert card whose author is not the sender's key.
 //
-// Nothing here runs until the inbox is deployed: INBOX_URL and BOT stay empty until then (or come from SUPER_AGENT_INBOX and
-// SUPER_AGENT_INBOX_BOT for tests), and sharing then behaves exactly as before (GitHub's own program only).
-
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { writeStateJson } = require('./state-json');
 
-const INBOX_URL = '';   // e.g. https://yugong-inbox.<name>.workers.dev, after relay/yugong-inbox/README.md
-const BOT = '';         // the GitHub App's login, e.g. yugong-inbox[bot]
+const defaults = require('./data/yugong-defaults.json');
+const path = require('node:path');
 const ANON = /^anon-[0-9a-f]{16}$/;
 
 class InboxError extends Error {}
 
-function config(env = process.env) {
-  const url = String(env.SUPER_AGENT_INBOX || INBOX_URL).replace(/\/+$/, '');
-  const bot = String(env.SUPER_AGENT_INBOX_BOT || BOT);
+// Each override supplies the entire pair. A malformed override disables sharing.
+function config(env = process.env, file, bundled = defaults) {
+  let selected = bundled;
+  if (env.SUPER_AGENT_INBOX != null || env.SUPER_AGENT_INBOX_BOT != null)
+    selected = { url: env.SUPER_AGENT_INBOX, bot: env.SUPER_AGENT_INBOX_BOT };
+  else if (file) {
+    try { selected = JSON.parse(fs.readFileSync(file, 'utf8')); }
+    catch (e) { if (e.code !== 'ENOENT') return null; }
+  }
+  const url = String(selected?.url || '').replace(/\/+$/, '');
+  const bot = String(selected?.bot || '');
   if (!/^https:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[A-Za-z0-9._~/-]*)?$/.test(url) && !/^http:\/\/127\.0\.0\.1:\d+$/.test(url)) return null;
   if (!/^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?\[bot\]$/i.test(bot)) return null;
   return { url, bot };
@@ -38,8 +43,22 @@ class Inbox {
   constructor(file, { fetch = globalThis.fetch, env = process.env, now = Date.now } = {}) {
     Object.assign(this, { file, fetch, env, now });
   }
-  ready() { return Boolean(config(this.env)); }
-  bot() { return config(this.env)?.bot || null; }
+  where() { return config(this.env, path.join(path.dirname(this.file), 'yugong.json')); }
+  async experience(rows) {
+    const separate = new Inbox(this.file + '.experience', this);
+    return separate.send('experience', { format: 'sa-experience-1', rows });
+  }
+  async leaderboard() {
+    const where = this.where();
+    if (!where) throw Error('未配置社区投稿口');
+    const res = await this.fetch(where.url + '/leaderboard', { redirect:'error', credentials:'omit', signal:AbortSignal.timeout(15000) });
+    if (!res.ok) throw Error('社区榜暂时无法读取');
+    const text = await res.text();
+    if (text.length > 256000) throw Error('社区榜太大');
+    return JSON.parse(text);
+  }
+  ready() { return Boolean(this.where()); }
+  bot() { return this.where()?.bot || null; }
   key() {
     if (!this.cached) {
       let pem = null;
@@ -59,14 +78,14 @@ class Inbox {
   }
   author() { return this.key().author; }
   async send(action, fields) {
-    const where = config(this.env);
+    const where = this.where();
     if (!where) throw new InboxError('匿名投稿口还没开通，请先登录 GitHub 再分享');
     const { privateKey, x } = this.key();
     const payload = JSON.stringify({ action, at: this.now(), ...fields });
     const signature = crypto.sign(null, Buffer.from(payload, 'utf8'), privateKey).toString('base64');
     let res, data;
     try {
-      res = await this.fetch(where.url + '/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      res = await this.fetch(where.url + '/' + action, { method: 'POST', redirect: 'error', credentials: 'omit', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ payload, key: x, signature }), signal: AbortSignal.timeout(90000) });
       data = await res.json();
     } catch { throw new InboxError('匿名投稿口暂时连不上，请稍后再试'); }
