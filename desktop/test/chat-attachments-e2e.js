@@ -113,7 +113,9 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0);
     // A recording (2026-12-23): gone through here, kept as the moments that change, each with its time; the AI gets the pictures.
     await nativeDrop('#assistant-input',[path.join(__dirname,'fixtures','recording.mp4')]);
-    await expect(page.locator('#assistant-refs .ref-thumb.is-video')).toContainText('0:06 · 4 张画面');
+    // The first recording on a CI Mac took 6.1 s (2026-12-25), later ones 1.3–2.7 s: starting to decode is slow there. One that is stuck
+    // ends by itself with an error (video-frames.js), so this still fails then.
+    await expect(page.locator('#assistant-refs .ref-thumb.is-video')).toContainText('0:06 · 4 张画面',{timeout:60000});
     await page.screenshot({path:path.join(root,'recording.png')});
     await page.locator('#assistant-refs .ref-thumb.is-video img').click();
     await expect(page.locator('#shot-modal')).toBeVisible();
