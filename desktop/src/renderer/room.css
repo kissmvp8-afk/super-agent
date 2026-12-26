@@ -6,6 +6,7 @@
 .t-writing { --floor-c: var(--pool-1); }
 .t-build { --floor-c: var(--pool-3); }
 .t-ops { --floor-c: var(--pool-4); }
+.t-project { --floor-c: var(--gold); }   /* @ 列表里别的项目 */
 
 /* who said it: the floor's number in its colour, then its name (and which AI) */
 .room-floor { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
@@ -208,6 +209,12 @@
 .hub-msg.has-ava > .room-ava { grid-column: 1; grid-row: 1 / span 12; align-self: start; margin-top: 2px; }
 .hub-msg.has-ava.asks { max-width: min(100%, 640px); }
 .hub-msg.has-ava .hub-msg-head { justify-content: flex-start; margin-bottom: 1px; }
+/* 「已问某项目的总管」：答案上面一行，点它去那个项目（ask-across.js） */
+.asked-across { justify-self: start; align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: 2px 0 6px; padding: 3px 11px 3px 9px; border: 0; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--gold) 14%, transparent); color: var(--ink-soft); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.asked-across::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--gold); }
+.asked-across:hover:not(:disabled) { background: color-mix(in srgb, var(--gold) 24%, transparent); }
+.asked-across:disabled { cursor: default; }
 .hub-msg.coordinator.has-ava .hub-msg-head span:first-child { color: var(--ink-soft); font-weight: 600; }
 /* with the face saying which floor, the name line drops its badge: the name, then which AI in grey */
 .hub-msg.has-ava .room-floor .room-level { display: none; }

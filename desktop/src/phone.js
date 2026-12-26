@@ -600,7 +600,7 @@ async function handTo(a, p, text, auto) {
   const said = String(res.reply || '').slice(0, 1000);
   const body = typeof res.body === 'string' ? res.body : null;
   return { reply: told ? told + '。它说：' + said : said, ...(body ? { body: told ? told + '。它说：\n' + body : body,
-    guessed: (res.guessed || []).map(n => (told ? n + 1 : n)) } : {}), ...(res.ways ? { ways: res.ways } : {}), from: p.name, choices: [], forwarded: { project: p.id, name: p.name, ...(auto ? { auto: true } : {}) },
+    guessed: (res.guessed || []).map(n => (told ? n + 1 : n)) } : {}), ...(res.ways ? { ways: res.ways } : {}), ...(res.across ? { across: res.across } : {}), from: p.name, choices: [], forwarded: { project: p.id, name: p.name, ...(auto ? { auto: true } : {}) },
     links: [{ project: p.id, folder: p.folder, request: null, name: p.name, words: '打开这个项目', text: '' }] };
 }
 

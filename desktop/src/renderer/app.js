@@ -8238,7 +8238,8 @@
   });
   // 打 @ 弹出整栋楼：项目总管和各层，带着各层现在的样子（room.js）
   const floorWord = f => window.BoardFeed.word(f, floorNavTone(f));
-  window.Room.picker(ui.input, { list: () => window.Room.targets(floorsData.floors, floorWord), anchor: ui.composer });
+  // 往下是别的项目：选一个就是去问那边的总管（ask-across.js）
+  window.Room.picker(ui.input, { list: () => [...window.Room.targets(floorsData.floors, floorWord), ...window.Room.projectTargets(projectsCache, state.project?.folder)], anchor: ui.composer });
   // 打 / 弹出命令块（2026-12-14，room.js slashPicker；命令表 slash-commands.js）：/swarm、/topic、/floor 留在框里等你接着写；
   // 换成一句话的命令（/team …）选了就发给总管；/board 直接打开白板
   // 命令后面逐级弹选项（/model 环节 → 模型、/stop 哪一层 …，slash-commands.js next）；选到带 send 的那一项就发
@@ -8740,8 +8741,17 @@
     const said = written ? el('div', 'hub-msg-text') : threads && m.role !== 'user' ? threads.textNode(body, [...requestsById.values()], openById) : el('div', 'hub-msg-text', body);
     if (written) said.append(written);
     if (m.halt) { box.append(head, window.HaltLine.node(m.id, m.halt)); return box; }
+    // 「已问某项目」：在答案上面，点它就去那个项目（ask-across.js）
+    const asked = (Array.isArray(m.across) ? m.across : []).map(a => {
+      const at = projectsCache.find(p => p.cityId === a.project), tag = el('button', 'asked-across', '已问「' + a.name + '」的总管' + (a.floor ? ' · 看的是' + a.floor : ''));
+      tag.type = 'button';
+      tag.disabled = !at;
+      tag.title = at ? '打开「' + a.name + '」' : '这个项目不在列表里了';
+      tag.addEventListener('click', () => goTo(at.folder, null));
+      return tag;
+    });
     if (lead) { const card = el('div', 'rep-card'); card.append(el('div', 'rep-head', lead), said); box.append(head, card); }
-    else box.append(head, said);
+    else box.append(head, ...asked, said);
     // 你说的话右下角一个小勾：记进项目对话的都已经交到项目总管手里，是两个蓝勾（read-ticks.js）
     if (m.role === 'user' && window.ReadTicks) box.lastChild.append(window.ReadTicks.node(m.seen));
     const opened = threads && m.role === 'coordinator' ? openedThreads(m) : [];

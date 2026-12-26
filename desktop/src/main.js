@@ -67,7 +67,8 @@ const { IdeaInbox } = require('./idea-inbox');
 const doing = require('./doing');
 const ideaActions = require('./idea-actions');
 const guideExperts = require('./guide-experts');
-const { districtInquiry } = require('./floor-mail');
+const { districtInquiry, handover } = require('./floor-mail');
+const askAcross = require('./ask-across');
 const floorTalk = require('./floor-talk');
 // a floor's level (1F, 2F…) as floors.list numbers them; floors.floor() returns the stored floor, which has none
 const floorLevel = (folder, f) => { try { return building.floors.list(folder).find(x => x.id === f.id)?.level ?? null; } catch { return null; } };
@@ -2731,6 +2732,7 @@ function registerActions() {
       return { created: res.created || null, reply: desktopAuto ? (replyText + '（此操作需在电脑端确认或打开面板）') : replyText,
         ...(!desktopAuto && res.reply?.body ? { body: answerParts.pinned(res.reply.body, id => { try { return building?.seriesOf(id) || null; } catch { return null; } }), guessed: res.reply.guessed } : {}),
         ...(!desktopAuto && res.reply?.choice?.options ? { ways: res.reply.choice.options.map(o => o.say) } : {}),
+        ...(res.reply?.across ? { across: res.reply.across } : {}),
         ...(landed?.name ? { floorName: (landed.level ? landed.level + ' 楼 · ' : '') + landed.name } : {}) };
     },
     briefFor: (folder, items, office) => folder ? projectBrief(folder, items, false, office) : null,
@@ -3787,10 +3789,11 @@ function registerActions() {
     for (const item of district.items) counts.set(item.project,(counts.get(item.project) || 0) + 1);
     // 预计交付 (renderer/delivery-eta.js): a project that has not finished something of a kind yet borrows how long it took elsewhere
     const paceAll = deliveryEta.history(raw.map(p => p.brief.pace));
+    const askAs = askAcross.labels([...raw, ...settings.removed.map(r => ({ folder: r.folder, name: path.basename(r.folder) || r.folder }))]);   // what 「@」 calls each
     const projects = await Promise.all(raw.map(async p => {
       const cityId = projectId(p.folder);
       const eta = p.archived || p.brief.unavailable ? null : deliveryEta.estimate(p.brief.pace, paceAll);
-      return { cityId, folder:p.folder, name:p.name, current:p.current, archived:p.archived, items:await requestsIn(p.folder,p.items),
+      return { cityId, folder:p.folder, name:p.name, askAs:askAs.get(p.folder), current:p.current, archived:p.archived, items:await requestsIn(p.folder,p.items),
         brief:{...districtBrief(p.brief), waiting:counts.get(cityId) || 0, ...(eta ? { eta } : {})},
         error:p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null };
     }));
@@ -4184,6 +4187,26 @@ function registerActions() {
     // An option pressed on the 总管's choice card arrives as its words (or its / command): the card keeps the tick, and a plain
     // pick reaches the 总管 with the question and what the option leads to (coordinator-choice.js, 2026-12-18 用户：选择题而不是填空题).
     const picked = !floor && typeof text === 'string' ? coordinatorChoice.pick(projectStore.get(project.folder).messages, text) : null;
+    // 「@官网 一月号哪天发」, or one of 「你问的是哪个项目？」 pressed (ask-across.js): that project is asked straight away, nobody has to work out which
+    const way = picked?.message.choice.options[picked.index];
+    const toProject = way?.project ? { ids: [way.project], exact: true, question: picked.message.choice.ask || across.at(project.folder, way.say)?.question || way.say } : across.at(project.folder, text);
+    if (toProject) {
+      if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
+      const attachmentKey = attachments.capture(images);
+      routing.add(project.folder);
+      try {
+        projectStore.skipRouteQuestions(project.folder);
+        const said = String(text).trim();
+        if (!toProject.question && !attachmentKey) {
+          projectStore.appendMessage(project.folder, { role: 'user', text: said });
+          const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'answer', text: '想问「' + toProject.name + '」什么？在 @ 后面接着写就行。' });
+          send('coordinator:changed', { folder: project.folder });
+          return { created: null, hub: await projectHubView(project.folder), reply, state: appState() };
+        }
+        return await acrossTurn(project, said, { ...toProject, question: toProject.question || '请看看这些附件，里面是什么内容？' }, { attachmentKey,
+          answered: () => { if (way?.project) projectStore.answerChoice(project.folder, picked.message.id, picked.index); } });   // only once it was asked: until then the card can be pressed again
+      } finally { routing.delete(project.folder); }
+    }
     if (picked) {
       projectStore.answerChoice(project.folder, picked.message.id, picked.index);
       if (!picked.message.choice.options[picked.index].say.startsWith('/')) text = coordinatorChoice.words(picked.message.choice, picked.index);
@@ -4269,6 +4292,55 @@ function registerActions() {
     changed: folder => { send('floors:changed', { folder }); send('coordinator:changed', { folder }); tellPhone('work', null); },
   });
   // 停着的活为什么停、缺什么，给总管和各层的 AI 看
+  // ---- 项目之间互相问 (ask-across.js) ----
+  // Everything here only reads the other project. What it costs is counted for the project the person asked from.
+  const across = askAcross.make({
+    projects: () => settings.projects, removed: () => settings.removed.map(r => r.folder), exists: directoryExists, idOf: projectId, say: words => doing.say(words),
+    profile: folder => { const p = projectStore.get(folder); return { goal: p.brief?.goal || '', recent: p.messages.filter(m => m.role === 'user').slice(-3).map(m => m.text) }; },
+    facts: async (folder, question) => {
+      const { requests, overview } = await projectOverview(folder);
+      if (!overview) return null;
+      let view = [];
+      try { view = projectBrief(folder, requests, false, false, false)?.floors || []; } catch { view = []; }
+      const kept = building.floors.data.projects[folder]?.floors || [];
+      const floors = await Promise.all(kept.map(async (f, i) => {
+        const deliveries = { ...f.deliveries };
+        for (const id of (f.requests || []).slice(-3)) if (!deliveries[id]) { const text = await building.published(folder, f.id, id); if (text) deliveries[id] = { text }; }
+        return { id: f.id, level: view.find(v => v.id === f.id)?.level || i + 1, name: f.name, goal: f.goal, handoff: f.handoff, package: f.package, deliveries };
+      }));
+      return { floors,
+        context: projectStore.buildRollingContext(folder, { query: question, overview, projectFiles: listProjectFilesShallow(folder), gotchas: memory.matchGotchas(folder, question, { limit: 4 }), floors: view }),
+        standing: '软件查到的实情：' + await stopWork.standing(folder), stopped: await stopReasons.text(folder).catch(() => '') };
+    },
+    account: async (folder, question) => {
+      const { requests } = await projectOverview(folder);
+      return require('./neighborhood').briefAnswer([{ id: projectId(folder), folder, name: path.basename(folder), brief: projectBrief(folder, requests) }], true, question).reply;
+    },
+    ask: async (folder, prompt, { current, attachmentKey, read }) => {
+      const opts = { tier: 'fast', preferFast: true, vision: Boolean(attachmentKey && attachments.hasImages(attachmentKey)) };
+      const job = coordinatorJobFor(folder, [], opts);
+      if (!job) return null;
+      const got = await replyWithRelay(job, failed => coordinatorJobFor(folder, [failed], opts), async j => {
+        const result = await runAI(j.provider, prompt, { folder: current, purpose: path.basename(current) + ' · 问「' + path.basename(folder) + '」的总管',
+          ...chatReferenceOptions(attachmentKey, j.provider), model: j.model, ...(j.effort ? { effort: j.effort } : {}), secret: secretOf(j.provider), timeout: CHAT_MS, silence: 60000 })
+          .catch(error => { coordinator.noteRefusal(j, error); throw error; });
+        return read(result.tail);
+      });
+      return got && { value: got.value, by: providers.provider(got.job.provider).name };
+    },
+  });
+  // The answer (or the question which project is meant) goes into this project's conversation. said: the person's words are already in it.
+  async function acrossTurn(project, text, ask, { said = false, attachmentKey = null, tuned = [], answered = () => {} } = {}) {
+    const got = await across.turn(project.folder, { attachmentKey, ...ask });
+    if (doing.signal()?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true });
+    if (!said) projectStore.appendMessage(project.folder, { role: 'user', text, attachmentKey });
+    const words = got.choice ? { text: got.text, body: got.body, choice: got.choice } : spoken('', { reply: got.text, known: got.text });
+    const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'answer', ...words, ...(got.across ? { across: got.across } : {}), ...(tuned.length ? { tuningApplied: tuned } : {}) });
+    answered();
+    calmNotify(project.folder, 'coordinator_reply', '项目总管回复了你', reply.text.slice(0, 90));
+    send('coordinator:changed', { folder: project.folder });
+    return { created: null, hub: await projectHubView(project.folder), reply, state: appState() };
+  }
   const stopReasons = require('./stop-reasons').make({
     requests: async folder => openForRouting(folder, await callIn(folder, 'request.list', { all: true })), live: stopWork.live, held: id => heldWork.has(id),
     floorOf: (folder, id) => { const at = floorFor(folder, id); return realFloor(folder, at) || { id: at, name: '', template: 'build' }; },
@@ -4845,6 +4917,8 @@ function registerActions() {
   });
 
   async function processTurn(project, cleanText, images, floor, ref, attachmentKey, picked = false) {
+    // another project is named: no shortcut answers for it before someone has read the sentence (ask-across.js)
+    const elsewhere = picked ? [] : across.names(project.folder, cleanText);
     let waiting = null;   // { cards, total }: the person asks what waits for them, and the AI answers with these cards under it
     // 停 pressed: a step that swallowed the stopped run's error (a quick judgment, a guess by keywords) must not act on its own
     const stopIfAsked = () => { if (doing.signal()?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true }); };
@@ -4861,7 +4935,7 @@ function registerActions() {
       if (aside) return snoozeTurn(project, cleanText, aside, floor);
       // 「有什么要我处理的？」: the 待你处理 of this project, one card each with a recommendation, no AI needed (pending-cards.js)
       // Something has stopped there: the cards alone cannot say what it waits for, so the 总管 is asked, shown the ledger, and they hang under its answer.
-      if (!floor && pendingCards.isPendingAsk(cleanText)) {
+      if (!floor && !elsewhere.length && pendingCards.isPendingAsk(cleanText)) {
         const at = await pendingScopeOf(project.folder, cleanText);
         if (at.missing || ideas.pending(projectId(project.folder)) || !(await stopReasons.text(project.folder, { floor: at.floor?.id || null }).catch(() => ''))) return pendingTurn(project, cleanText);
         waiting = await pendingCardsOf(project.folder, at.floor || null);
@@ -4940,6 +5014,12 @@ function registerActions() {
     const withImages = Array.isArray(images) && images.length > 0;
     const quickTuning = attachmentKey ? { pureCommand: false, patch: {}, rules: [], memoryDecisions: [], descriptions: [] } : coordinator.parseTuning(cleanText);
     const intake = !floor && ideas.pending(projectId(project.folder));
+    if (intake && elsewhere.length && !withImages && coordinator.mayBeAsking(cleanText)) {   // the project card's own AI cannot ask over there
+      const heard = askAcross.parseRecognised(await quickAnswer(askAcross.recognisePrompt(across.others(project.folder), cleanText),
+        { folder: project.folder, purpose: project.name + ' · 听是不是在问别的项目', fallback: coordinatorJobFor(project.folder) }).catch(error => { if (error?.aborted) throw error; return null; }));
+      stopIfAsked();
+      if (heard) return acrossTurn(project, cleanText, { ids: heard.ids, all: heard.all, question: heard.question || cleanText }, { attachmentKey });
+    }
     if (intake && !quickTuning.pureCommand && !coordinator.statusQueryScope(cleanText)) {
       const selected=ref?.id ? ideas.card(ref.id,intake.scope,ref.version) : intake;
       const history = projectStore.get(project.folder).messages.filter(m => ['user','coordinator'].includes(m.role))
@@ -4962,7 +5042,14 @@ function registerActions() {
     if (!withImages && !waiting && !quickTuning.pureCommand && !coordinator.statusQueryScope(cleanText)) {
       const rooms = (settings.projects || []).map(folder=>({folder,name:path.basename(folder)}));
       doing.say('正在看这句话该谁来接');
-      const relayed = await districtInquiry(building.floors,rooms,cleanText,project.folder,building.reopen);
+      // a question that only uses such words is read by the 总管 below, and so is one about a project whose name two of them have
+      const wants = handover(cleanText), twice = elsewhere.some((p,i)=>elsewhere.findIndex(x=>x.name===p.name)!==i);
+      const relayed = !wants || twice || (wants === 'maybe' && coordinator.mayBeAsking(cleanText)) ? null
+        : await districtInquiry(building.floors,rooms,cleanText,project.folder,building.reopen,async ({source}) => {
+          if (source.folder === project.folder) return null;
+          const got = await across.turn(project.folder,{ids:[projectId(source.folder)],exact:true,question:cleanText}).catch(error=>{ if (error?.aborted) throw error; return null; });
+          return got?.across ? '我也当场问了一句。' + got.text : got?.text || null;
+        });
       // 灵感箱只归小区总管：和项目助手说的话不存成灵感卡（2026-11-29 用户定），照常当需求、补充或问题处理
       const result = relayed ? {reply:relayed} : null;
       if (result) {
@@ -4981,7 +5068,7 @@ function registerActions() {
     // An option picked answers the 总管's own question: the 总管 hears it, nobody asks 「补充还是新需求」 about it.
     // A sentence that may be a question goes to the 总管 too, and so does one the quick look below takes for talk (route 'talk').
     let route = null, splitEarly = null;
-    if (!picked && !waiting && !require('./design-chat').feedback(project.folder) && ((withImages && !coordinator.mayBeAsking(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
+    if (!picked && !waiting && !elsewhere.length && !require('./design-chat').feedback(project.folder) && ((withImages && !coordinator.mayBeAsking(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
       doing.say('正在判断这是补充还是新需求');
       // When the AI has to say whether this adds to an open request, how many things the sentence holds is asked at the same time
       // (two short runs side by side, not one after the other); its answer is only used if the sentence turns out to be new.
@@ -5114,6 +5201,7 @@ function registerActions() {
           rollingContext,
           userMessage: cleanText,
           proposeFirst: pState.pacing.proposeFirst,
+          others: across.directory(project.folder, cleanText),
         }) + '\n软件查到的实情：' + await stopWork.standing(project.folder) + (stopped ? '\n' + stopped : '') + (waiting ? '\n' + pendingCards.askNote(waiting) : '') + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
         // One run per message. When this AI cannot answer, the next coordinator answers the same message (replyWithRelay), and the person is told who did.
         doing.say('在想怎么回你');
@@ -5135,9 +5223,16 @@ function registerActions() {
     stopIfAsked();
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
     if (!decision && waiting) return pendingTurn(project, cleanText, { said: true });
+    // no AI to read it, but it asks and names another project: that project's own books answer
+    if (!decision && elsewhere.length && coordinator.mayBeAsking(cleanText)) return acrossTurn(project, cleanText,
+      { ids: elsewhere.map(p => p.id), all: new Set(elsewhere.map(p => p.name)).size > 1, question: cleanText, noAI: true }, { said: true, tuned: tuning.descriptions });
     if (!decision) {
       decision = coordinator.heuristicTriage({ text: cleanText, overview, proposeFirst: pState.pacing.proposeFirst });
       if (stopped && decision.action === 'answer') decision.reply += '\n停着的：\n' + await stopReasons.plain(project.folder);
+    }
+    if (decision.action === 'ask_project') {
+      const { ids, all, question } = decision.across;
+      return acrossTurn(project, cleanText, { ids, all, question: question || cleanText, attachmentKey }, { said: true, tuned: tuning.descriptions });
     }
     decision = await stopDecision(project.folder, cleanText, decision, floor, requests, stopped);
     // A pure question or a bare 「继续」 is answered, never written down as a new task; polite requests ("能不能帮我把按钮改成蓝色？")

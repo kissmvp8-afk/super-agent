@@ -400,6 +400,7 @@
     else if (m.by) ai.append(el('div', 'from', '小区总管 · ' + m.by));
     const worked = window.WorkSteps.fold(m.work);   // 用了几步、多久，点开回看
     if (worked) ai.append(worked);
+    for (const a of m.across || []) ai.append(askedLine(a));   // 那个项目替你去问了谁（ask-across.js）
     // 有图的时候先看图（2026-12-17 用户：「不要文字，我要图」）：只留第一句，其余收在「文字版」里，点开才有
     const lines = String(m.text || '').split(/\n+/).filter(Boolean), pictured = Array.isArray(m.blocks) && m.blocks.length > 0 && lines.length > 1;
     if (pictured) ai.append(el('p', null, lines[0])); else ai.append(answerIn(m, fresh));
@@ -526,6 +527,11 @@
     b.append(icon(PLANE), el('span', null, '已发送给'), el('b', null, f.name + (f.floorName ? ' · ' + f.floorName : '')), icon(CHEV, 'chev'));
     return b;
   }
+  function askedLine(a) {
+    const b = button('handed', '', () => openBoardAt(a.project, null));
+    b.append(icon(PLANE), el('span', null, '已问'), el('b', null, a.name + (a.floor ? ' · ' + a.floor : '')), icon(CHEV, 'chev'));
+    return b;
+  }
   // a new line: yours grows out of the box you typed it in (from its bottom right corner, like iMessage), the answer rises in
   // the answer: it takes the place of the grey 「正在…」 card and settles in from just below it
   function bubbleIn(turn) {
@@ -635,7 +641,7 @@
       const res = await api('assistant', { ...(project ? { text, project } : { text, history, ref: card && { id: card.id, version: card.version } }),
         ...(files ? { files: picked ? picked.map(f => (f.video ? { name: f.name, video: f.video } : { name: f.name, dataUrl: f.dataUrl })) : files } : {}) });
       chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), at: Date.now(), text: res.reply, body: res.body || null, guessed: res.guessed || [], ways: res.ways || null, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
-        card: res.card || null, files: res.files || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], blocks: res.blocks || [], forwarded: res.forwarded || null, asked: text,
+        card: res.card || null, files: res.files || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], blocks: res.blocks || [], forwarded: res.forwarded || null, across: res.across || null, asked: text,
         work: doingNow ? doingNow.rec.list() : null });
       if (res.forwarded || res.made) refresh();
     } catch (error) {
