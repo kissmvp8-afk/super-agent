@@ -10,7 +10,7 @@
 //   const from = line.plan(items);       每次重画先算：items 照画的顺序 [{ at, to?, mine?, quiet? }]，返回线画在第几条上面（-1 没有）
 //   line.node(tag, breakAt)              那条线；同一处正好要写时间时，时间并进来，不画两条
 //   line.pinned() / line.rest()          还停在线上吗；该滚到哪儿（停着时最多滚到线，否则就是底）
-//   line.look()                          摆好位置以后：到底了就算看过；还停在线上时，页面大小变了也跟着停在线上
+//   line.look()                          摆好位置以后：到底了就算看过；没动过时页面大小变了，仍停在线上（没有线就停在底）
 //   line.release()                       用户自己发话、点了「回到底部」或跳去别处：不再停在线上
 (function () {
   const KEY = 'chat.seen', KEEP = 200, NEAR = 140;
@@ -54,11 +54,13 @@
 
   function make({ scroller, showing, end = null, storage = window.localStorage }) {
     const book = marks(shelf(storage));
-    let scope = null, latest = 0, hold = false, placed = null, drawn = '', next = '';
+    let scope = null, latest = 0, hold = false, foot = false, placed = null, drawn = '', next = '';
     const bottom = () => (end ? end() : scroller.scrollHeight - scroller.clientHeight);
     const focused = () => !document.hidden && document.hasFocus() && showing();
-    const atEnd = () => bottom() - scroller.scrollTop < NEAR;
     const mark = () => scroller.querySelector('.talk-new');
+    // opened at the end, with no line, and not moved since: that is the end, also in the moment before the page follows its new size
+    const footed = () => hold && foot && !mark();
+    const atEnd = () => footed() || bottom() - scroller.scrollTop < NEAR;
     // from where it belongs, not from where talk-in.js is sliding it
     function topOf(n) {
       let top = 0, p = n;
@@ -66,7 +68,7 @@
       return p === scroller ? top : top - scroller.offsetTop;
     }
     const pinned = () => hold && Boolean(mark());
-    function open(name) { scope = name; latest = 0; hold = true; drawn = ''; book.open(name); }
+    function open(name) { scope = name; latest = 0; hold = true; foot = false; drawn = ''; book.open(name); }
     function plan(items) {
       const on = focused(), was = atEnd();
       const got = book.plan(scope, items, { focused: on, atEnd: was });
@@ -91,22 +93,26 @@
       placed = { top, there: false, tall: scroller.scrollHeight, high: scroller.clientHeight };
       return top;
     }
-    // the page is still settling (it was hidden, a picture or a font came in, the window changed its size): it stays at the line
-    const sizes = new ResizeObserver(() => { if (pinned() && scroller.clientHeight) { scroller.scrollTop = rest(); look(); } });
+    // the page is still settling (it was hidden, a picture or a font came in, the box below grew, the window changed its size): it stays
+    // at the line, or at the end when there is none
+    const sizes = new ResizeObserver(() => { if ((pinned() || footed()) && scroller.clientHeight) { scroller.scrollTop = rest(); look(); } });
     function settle() {
       sizes.disconnect();
-      if (pinned()) for (const n of new Set([scroller, ...scroller.children, ...mark().parentElement.children])) sizes.observe(n);
+      if (hold && !mark() && scroller.clientHeight && atEnd()) foot = true;
+      if (!pinned() && !footed()) return;
+      const said = (mark() || scroller.querySelector('[data-id]'))?.parentElement;
+      for (const n of new Set([scroller, ...scroller.children, ...(said?.children || [])])) sizes.observe(n);
     }
     function look() { if (scope && latest && focused() && atEnd()) book.seen(scope, latest); }
-    const release = () => { hold = false; sizes.disconnect(); };
+    const release = () => { hold = false; foot = false; sizes.disconnect(); };
     for (const type of ['wheel', 'touchmove', 'pointerdown']) scroller.addEventListener(type, release, { passive: true });
     document.addEventListener('keydown', e => {
       if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '].includes(e.key) && !e.target.closest?.('input, textarea, [contenteditable]')) release();
     });
-    // moved from the line by anything else (the scroll bar, Tab to a button further down, a jump): they are elsewhere now. A page that only
+    // moved from there by anything else (the scroll bar, Tab to a button further down, a jump): they are elsewhere now. A page that only
     // changed its size did not move by itself.
     scroller.addEventListener('scroll', () => {
-      if (placed && pinned()) {
+      if (placed && (pinned() || footed())) {
         if (Math.abs(scroller.scrollTop - placed.top) < 3) placed.there = true;
         else if (placed.there && placed.tall === scroller.scrollHeight && placed.high === scroller.clientHeight) release();
       }

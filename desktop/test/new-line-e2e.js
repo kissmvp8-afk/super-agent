@@ -47,6 +47,7 @@ async function desktop(work) {
       SUPER_AGENT_USER_DATA: userData, SUPER_AGENT_OFFLINE: '1', DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '' } });
   const errors = [];
   try {
+    await require('./test-keychain').testKeychain(app);
     await app.evaluate(({ net }) => { net.fetch = async () => new Response('{}', { status: 200 }); });
     const page = await app.firstWindow();
     page.setDefaultTimeout(15000);
@@ -86,6 +87,10 @@ async function desktop(work) {
     assert.equal((await room()).count, 1);
     await go('读书笔记'); await go('记账小工具');
     assert.equal((await room()).count, 0); assert.ok((await room()).gap < 3, 'without a line it opens at the end');
+    // the page settles after the first scroll (seen on a real Mac: the box below grew, the end was 255 px away): it is still at the end
+    const box = grown => page.locator('#chat-scroll').evaluate((n, px) => { n.style.marginBottom = px; n.querySelector('.hub-stream').lastElementChild.style.paddingBottom = px; }, grown);
+    await box('200px'); await page.waitForTimeout(300);
+    assert.ok((await room()).gap < 3, 'a page that settles late still ends at the end: ' + JSON.stringify(await room()));
     // one that comes in front of them has no line, one that comes while they are in another program has
     const log = new RoomLog(userData);
     const say = async (id, text) => {
@@ -96,6 +101,13 @@ async function desktop(work) {
     await page.waitForTimeout(4000);
     await say('c-live00000001', '第一版好了。');
     assert.equal((await room()).count, 0);
+    assert.ok((await room()).gap < 3, 'and they still see it');
+    await box(''); await page.waitForTimeout(300);
+    // reading further up, a page that changes its size does not take them down
+    await page.locator('#chat-scroll').evaluate(n => { n.dispatchEvent(new WheelEvent('wheel')); n.scrollTop = 200; }); await page.waitForTimeout(100);
+    await box('120px'); await page.waitForTimeout(300);
+    assert.equal(await page.locator('#chat-scroll').evaluate(n => n.scrollTop), 200);
+    await box(''); await page.locator('#scroll-bottom').click(); await page.waitForTimeout(900);
     await front(false);
     await say('c-away00000001', '长的一段：\n' + '这一段很长。\n'.repeat(40));
     await say('c-away00000002', '又一句。');
