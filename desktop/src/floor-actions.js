@@ -3183,6 +3183,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const d=machineStore.ledger.data(m);
       if(!d.releasePending || !await confirmExternal('仍要移除这台训练机的连接？','机器上还有未取回的模型。移除连接后需要重新添加才能取回。')){
         d.releasePending=true;machineStore.save();changed(project().folder);throw Error('请先查看这台机器上尚未取回的模型');}}
+    if (cloud.managed(m)) credentials?.remove?.(cloud.slot(m));
     machineStore.remove(mid);return machineStore.list(); };
   handle('machines:remove', guard(removeMachine));
   handle('machines:check', guard(async (mid, request) => {

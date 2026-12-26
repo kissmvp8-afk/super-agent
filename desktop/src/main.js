@@ -891,7 +891,7 @@ function registerActions() {
 
   // ---- the building: floors, research floors, training machines (floor-actions.js, docs/desktop-floors-research.md) ----------
   const confirmExternal = async (message, detail) => (await askDialog.showMessageBox(window, {
-    type: 'question', message, detail, buttons: ['确认', '取消'], defaultId: 1, cancelId: 1, noLink: true,
+    permitCategory: 'outside', type: 'question', message, detail, buttons: ['确认', '取消'], defaultId: 1, cancelId: 1, noLink: true,
   })).response === 0;
   // research and survey offices skip an AI with nothing left, and one nearly out while two others can do the work (agents() above)
   const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || workPool(providers.standing(connectedAgents()), { nearlyOut, coolingDown }).healthy < 2)
@@ -1025,7 +1025,7 @@ function registerActions() {
   const askServer = async q => (await askDialog.showMessageBox(window, { type: q.red ? 'warning' : 'question', buttons: [q.yes, q.no], defaultId: 1, cancelId: 1, noLink: true,
     message: q.message, detail: q.detail })).response === 0;
   const serverSetup = new (require('./ssh-setup').SshSetup)({ dir: path.join(app.getPath('userData'), 'ssh'), exec: (...a) => building.machineRunner.exec(...a), pty: require('node-pty'),
-    confirm: (message, detail) => askServer({ message, detail, yes: '是它，继续', no: '先不连' }) });
+    confirm: (message, detail) => askServer({ red: true, message, detail, yes: '是它，继续', no: '先不连' }) });
   require('./machine').useKey(serverSetup.key);
   serverTools = new ServerTools({
     file: path.join(app.getPath('userData'), 'servers.json'), dir: path.join(app.getPath('userData'), 'server-bridge'),
@@ -1039,7 +1039,7 @@ function registerActions() {
     onChange: job => { send('servers:changed', {}); if (job) send('floors:changed', { folder: job.folder, request: job.request }); },
   });
   require('./server-actions').register({ handle, tools: serverTools, store: building.machineStore, machines: building.machineRunner, setup: serverSetup, removeMachine: building.removeMachine,
-    confirm: (message, detail) => askServer({ message, detail, yes: '移除', no: '先不移除' }) });
+    confirm: (message, detail) => askServer({ red: true, message, detail, yes: '移除', no: '先不移除' }) });
 
   function cleaningSites() {
     const sites = new Map();
@@ -3188,7 +3188,7 @@ async function deliverToGitHub(folder, request) {
   }
 }
 
-// 「合并」: confirm(pr) is the computer's dialog, or the phone's own confirm card (it already asked).
+// Merge requires confirmation on this computer.
 async function mergeWith(request, confirm) {
   const pr = await github.refresh(request).catch(() => github.pr(request));
   if (pr && pr.state === 'merged') return { merged: true, ...(await afterMerge(request)) };
@@ -3727,7 +3727,7 @@ app.whenReady().then(async () => {
       inspect: receipt => share.inspect(receipt, { resolve: resolveProgram, publicRead: publicGitHub }),
       resubmit: (receipt, submission) => share.resubmit(receipt, submission, { resolve: resolveProgram, publicRead: publicGitHub, inbox: yugongInbox() }),
     },
-    confirm: async (message, detail) => (await askDialog.showMessageBox(window, { type: 'question', message, detail,
+    confirm: async (message, detail) => (await askDialog.showMessageBox(window, { permitCategory: 'irreversible', type: 'question', message, detail,
       buttons: ['确认公开', '先不了'], defaultId: 1, cancelId: 1, noLink: true })).response === 0,
     autoFix: async words => {
       const held = await checkPublic(words);

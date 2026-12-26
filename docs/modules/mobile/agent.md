@@ -40,3 +40,4 @@ node test/phone-remote-e2e.js
 - 验证 `cd desktop && node --test test/phone-roles.test.js test/phone.test.js test/phone-lite.test.js test/research-records.test.js test/architecture.test.js`。根目录运行 `python3 -m unittest tests.test_member_upload tests.test_local_backend tests.test_desktop_resources`。
 
 手机本人的合并、付费续跑和训练机开机也要回电脑确认。远程限制见 `desktop/src/phone.js` 和 `desktop/src/chat-ask.js`。验证 `cd desktop && node --test test/phone.test.js test/chat-ask.test.js test/feishu-bridge.test.js`。
+- 真实浏览器录入与 5 MiB 隔离验证用 `cd desktop && node test/phone-member-e2e.js`。可用 PW_CHROMIUM 指定浏览器路径。该测试需要支持 POSIX 文件权限的 Python 后端。

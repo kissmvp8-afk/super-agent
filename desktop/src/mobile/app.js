@@ -279,7 +279,7 @@
       for (const { label, project, request, round, keys } of tasks) {
         const ref = { project, request, round };
         const card = el('section');
-        card.append(el('h3', '', label + ' · ' + request + ' · 第 ' + (round + 1) + ' 轮'),
+        card.append(el('h3', '', label + ' · ' + request + ' · 第 ' + round + ' 轮'),
           el('p', '', '每个指标可填多个数，用逗号或空格分隔。请先上传附件，再提交本轮。'));
         const fields = keys.map(key => {
           const field = el('label', '', key);

@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
+const { writeStateJson } = require('./state-json');
 const { lessonText, blockingKinds } = require('./redaction');
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -39,10 +40,10 @@ class TeamScope {
     return folder;
   }
   append(project, value) {
-    const text = JSON.stringify(entry(value));
-    const id = hash(text);
+    const item = entry(value);
+    const id = hash(JSON.stringify(item));
     const file = path.join(this.folder(project, true), id + '.json');
-    try { fs.writeFileSync(file, text, { flag: 'wx', mode: 0o600 }); }
+    try { writeStateJson(file, item, undefined, { exclusive: true }); }
     catch (error) {
       if (error.code !== 'EEXIST' || !this.list(project).some(item => item.id === id)) throw error;
     }

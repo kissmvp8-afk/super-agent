@@ -62,7 +62,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     const id = crypto.randomBytes(12).toString('hex');
     const cancelId = Number.isInteger(opts.cancelId) && opts.cancelId >= 0 && opts.cancelId < buttons.length ? opts.cancelId : buttons.length - 1;
     const defaultId = Number.isInteger(opts.defaultId) && opts.defaultId >= 0 && opts.defaultId < buttons.length ? opts.defaultId : cancelId;
-    const red = opts.redline === true || opts.type === 'warning' || redline(opts.category) || redline(opts.permitCategory);
+    const red = Boolean(opts.share) || opts.redline === true || opts.type === 'warning' || redline(opts.category) || redline(opts.permitCategory);
     const at = now();
     const category = opts.permitCategory || opts.category;
     const view = { id, at, ...(Number.isSafeInteger(opts.fileCount) ? { summary: '涉及 ' + opts.fileCount + ' 个文件。' } : {}), ...(category ? { category } : {}), message: clip(opts.message, 400), detail: clip(opts.detail), buttons, defaultId, cancelId,

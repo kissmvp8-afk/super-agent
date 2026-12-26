@@ -33,7 +33,7 @@ function create({ file, now = () => Date.now() } = {}) {
     const entry = { q: clip(view.message, 60), options: view.buttons.slice(0, 4).map(b => clip(b, 18)), chosen: index,
       rec: Number.isInteger(view.defaultId) ? view.defaultId : -1, at: now(),
       ...(Number.isInteger(view.cancelId) ? { no: view.cancelId } : {}),   // the button that says no
-      ...(view.level === 'red' ? { red: true } : {}), ...(via === 'phone' ? { phone: true } : {}) };
+      ...(view.level === 'red' ? { red: true } : {}), ...(via === 'phone' ? { phone: true } : via === 'feishu' ? { feishu: true } : {}) };
     if (index >= 4) entry.options[3] = clip(view.buttons[index], 18), entry.chosen = 3;
     const all = load();
     all[folder] = [entry, ...(Array.isArray(all[folder]) ? all[folder] : [])].slice(0, KEEP);

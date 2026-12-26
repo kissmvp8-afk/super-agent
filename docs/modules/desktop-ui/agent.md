@@ -84,3 +84,4 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 
 ### 三个视图的入口
 `desktop/src/renderer/index.html` 在 app.js 之前装载 `helpers-drawer.js`、`outline-work-view.js`、`project-hub-view.js`。各自的 mount 接收页面服务，跨视图回调在触发时取当前值。验证 `cd desktop && node --test test/renderer-modules.test.js test/live-steps-ui.test.js`。
+- 在独立显示器上运行 `cd desktop && node test/team-settings-e2e.js`，离线验证团队设置、追加专家标准、成员配对。项目聊天室在 `desktop/src/renderer/project-hub-view.js` 合并并发刷新，由 `test/e2e.js` 验证连续更新中菜单仍可点击。

@@ -74,7 +74,7 @@ class MachinePlatform {
           }
           await this.wait(3000);
         }
-        throw Error('训练机启动后 SSH 仍未连上，请到 云平台控制台查看');
+        throw Error('训练机启动后 SSH 仍未连上，请到云平台控制台查看');
       } catch (e) {
         if (signal?.aborted || this.offline()) throw e;
         if (!e.unsafeEndpoint && cloud.driver(machine).request && (await this.machines.check(machine, {})).ok) {
@@ -86,8 +86,8 @@ class MachinePlatform {
         d.intent = true;
         d.power = 'unknown';
         this.store.save();
-        this.notify?.(null, '请检查 云平台训练机', machine.name + ' 的 SSH 尚未连上，请在控制台核对计费状态。');
-        throw Error('请在 云平台控制台手动开机，等 SSH 连上后再继续这一轮');
+        this.notify?.(null, '请检查云平台训练机', machine.name + ' 的 SSH 尚未连上，请在控制台核对计费状态。');
+        throw Error('请在云平台控制台手动开机，等 SSH 连上后再继续这一轮');
       }
     });
   }

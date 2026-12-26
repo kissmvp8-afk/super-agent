@@ -70,7 +70,7 @@
     if (item && folder === services.state.project?.folder) return openOutline(item, false, planningOnly === true);
   }
 
-  async function loadProjectHub() {
+  async function loadProjectHub({ skipUnchanged = false } = {}) {
     loadRepoStrip();
     if (!services.state.project || !api.projectHub) {
       projectHub = null;
@@ -82,6 +82,7 @@
       const folder = services.state.project.folder;
       const hub = await api.projectHub();
       if (folder !== services.state.project?.folder || hub && hub.folder !== folder) return;
+      if (skipUnchanged && projectHub && JSON.stringify(hub) === JSON.stringify(projectHub)) return;
       if (takeHub(folder, hub)) syncStage();
       renderProjectOverview();
       renderProjectHub();
@@ -756,10 +757,19 @@
   }
 
   if (api.onCoordinatorChanged) {
-    api.onCoordinatorChanged((message) => {
+    let refreshing = false, again = false;
+    api.onCoordinatorChanged(async (message) => {
       projectsSoon();   // a project card written or filled in, a question the 总管 asked: what waits on the first page and in the capsule changes
       if (message?.folder && services.state.project?.folder && message.folder !== services.state.project.folder) return;
-      loadProjectHub();
+      // Keep one read in flight and process the last change even during a burst.
+      if (refreshing) { again = true; return; }
+      refreshing = true;
+      try {
+        do {
+          again = false;
+          await loadProjectHub({ skipUnchanged: true });
+        } while (again);
+      } finally { refreshing = false; }
     });
   }
 

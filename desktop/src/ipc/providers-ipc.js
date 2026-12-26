@@ -39,7 +39,7 @@ function register(services) {
     const leftovers = found.leftovers.map(b => b.path);
     if (!found.removable.length && !leftovers.length) return { removed: [], message: '没有可以安全删除的旧版本。' };
     const answer = await askDialog.showMessageBox(services.window, {
-      type: 'question', buttons: ['删除旧版本', '取消'], defaultId: 1, cancelId: 1, noLink: true,
+      permitCategory: 'delete', type: 'question', buttons: ['删除旧版本', '取消'], defaultId: 1, cancelId: 1, noLink: true,
       message: '删除 ' + p.name + ' 的旧版本？',
       detail: [...found.removable, ...found.leftovers.map(b => b.path + '（' + (b.bytes / 1024 / 1024).toFixed(0) + ' MB，更新时留下的旧版本备份）')].join('\n') +
         '\n\n只删除这些程序文件，不动你的账号、设置和项目。',
