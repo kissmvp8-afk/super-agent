@@ -1,0 +1,85 @@
+'use strict';
+// Offline round trip through the desktop window. Linux: xvfb-run -a node test/project-memory-e2e.js
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { _electron } = require('playwright');
+const { ProjectStore } = require('../src/project-store');
+
+async function run() {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'project-memory-'));
+  const dir = path.join(work, 'data'), folder = path.join(work, '制动距离与路况分析');
+  for (const d of [dir, folder]) fs.mkdirSync(d);
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ project: folder, projects: [folder] }));
+  const file = path.join(dir, 'projects-coord.json');
+  const index = ['- 排除未校准的传感器记录', '- 雨天制动距离按路面材质分组', '- 基线只使用干燥路面数据'].join('\n');
+  const topics = [{ id: 't-1', title: '早期约定', content: '- 室温实验先校准轮速传感器\n- 使用旧版采样方案', updatedAt: Date.now() }];
+  fs.writeFileSync(file, JSON.stringify({ [folder]: { memory: { index, topics } } }));
+  const store = new ProjectStore(file);
+  store.saveMemory(folder, { addDecision: '每张结果图都附上实验编号和原始数据链接', source: 'confirmed' });
+  const desktop = path.resolve(__dirname, '..');
+  const app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox', desktop], cwd: desktop,
+    env: { HOME: work, PATH: process.env.PATH, SHELL: '/bin/sh', LANG: 'C.UTF-8', DISPLAY: process.env.DISPLAY || '',
+      XAUTHORITY: process.env.XAUTHORITY || '', SUPER_AGENT_USER_DATA: dir, SUPER_AGENT_OFFLINE: '1',
+      SUPER_AGENT_PYTHON: process.env.SUPER_AGENT_PYTHON || 'python3' } });
+  try {
+    const page = await app.firstWindow();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.setDefaultTimeout(10000);
+    await page.setViewportSize({ width: 1260, height: 890 });
+    await page.locator('#projects-list').getByText(path.basename(folder), { exact: true }).waitFor({ state: 'attached' });
+    if ((await page.locator('#left-toggle').getAttribute('aria-expanded')) !== 'true') await page.locator('#left-toggle').click();
+    await page.locator('#nav-memory').click();
+    const panel = page.locator('.mem-project');
+    const button = (name, area = panel) => area.getByRole('button', { name, exact: true });
+    const row = text => panel.locator('.mem-entry').filter({ hasText: text });
+    const input = panel.getByRole('textbox');
+    const search = panel.getByRole('searchbox');
+    await button('置顶', row('每张结果图')).click();
+    await button('取消置顶', row('每张结果图')).waitFor();
+    await button('＋ 记一条').click();
+    await input.fill('复现实验固定随机种子为 17');
+    await button('保存').click();
+    await button('修改', row('固定随机种子')).click();
+    await input.fill('复现实验固定随机种子为 42');
+    await button('保存').click();
+    await row('种子为 42').waitFor();
+    if (process.env.MEMORY_SCREENSHOTS) await page.locator('#memory-page').screenshot({ path: path.join(process.env.MEMORY_SCREENSHOTS, 'memory.png') });
+    await search.fill('校准轮速');
+    assert.equal(await panel.locator('.mem-entry').count(), 1);
+    await search.fill('检查制动实验是否校准轮速传感器');
+    await button('预览匹配').click();
+    await button('返回搜索').waitFor();
+    assert.match(await row('校准轮速').innerText(), /命中.*来自归档/s);
+    assert.match(await row('每张结果图').innerText(), /置顶/);
+    if (process.env.MEMORY_SCREENSHOTS) await page.locator('#memory-page').screenshot({ path: path.join(process.env.MEMORY_SCREENSHOTS, 'preview.png') });
+    await button('返回搜索').click();
+    await search.clear();
+    await panel.locator('.is-archive[aria-pressed]').click();
+    await button('恢复', row('校准轮速')).click();
+    await panel.getByText('已移回当前记忆').waitFor();
+    await panel.locator('.is-archive[aria-pressed]').click();
+    await button('忘掉', row('旧版采样')).click();
+    await button('确认忘掉').click();
+    await panel.getByText(/已从项目记忆中删除/).waitFor();
+    await page.getByRole('button', { name: '偏好与习惯' }).click();
+    await page.locator('.mem-said').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#memory-page').waitFor({ state: 'hidden' });
+    await page.locator('#nav-memory').click();
+    await button('取消置顶', row('每张结果图')).waitFor();
+    const reloaded = new ProjectStore(file).memoryView(folder).entries;
+    assert.equal(reloaded.length, 6);
+    assert.equal(reloaded.some(r => r.archived || r.text.includes('旧版采样') || r.text.includes('17')), false);
+    assert.equal(reloaded.filter(r => r.pinned).length, 1);
+    assert.deepEqual(errors, []);
+    console.log('项目记忆通过桌面窗口与磁盘回读验证');
+  } finally {
+    await app.close();
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1; });

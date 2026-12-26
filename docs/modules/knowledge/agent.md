@@ -9,6 +9,7 @@
 | 专家为什么出场、为什么退回、这次该用哪种口味 | [experts.js](../../../desktop/src/experts.js) 的 `Experts.match/prepare` 选择专家，`prompt` 将知识和标准交给模型，`inspect` 处理验收，`learn/sync` 登记教训并写回笔记。[expert-tastes.js](../../../desktop/src/expert-tastes.js) 的 `scenario/choose/apply` 按场合和项目读写偏好。[guide-experts.js](../../../desktop/src/guide-experts.js) 提供两位总管和规划的专家角色。 |
 | 科研专家如何出场、知识如何进入提示词 | [research-experts-seeds.js](../../../desktop/src/research-experts-seeds.js) 保存 13 份内置专家卡。五位常驻专家按楼层出场，八位专项专家按模板和关键词匹配，关键词由 [expert-triggers.js](../../../desktop/src/expert-triggers.js) 的 `mentions` 判断：英文词要整词出现，紧跟在「不涉及」「无需」等否定词后的不算。[experts.js](../../../desktop/src/experts.js) 的 `selectKnowledge` 按目标匹配知识，保留最近两条手写或学习记录。七条原有规则继续用证据验收。 |
 | 专家公寓、自己的角色、习惯变规矩 | 公寓入口 `experts:office` 在 [floor-actions.js](../../../desktop/src/floor-actions.js)，[expert-actions.js](../../../desktop/src/expert-actions.js) 的 `expertActions` 处理草稿、留下及请走。可指定 AI 的角色由 [custom-roles.js](../../../desktop/src/custom-roles.js) 的 `RoleStore` 管理。[habits.js](../../../desktop/src/habits.js) 的 `HabitStore.note/suggestion/keep` 将反复出现的反馈送给用户确认。 |
+| [项目记忆的来源、置顶、搜索、修改、归档与匹配预览](../../project-memory.md) | [project-store.js](../../../desktop/src/project-store.js) 的 `ProjectStore.saveMemory/memoryView/recallMemory` 管理本地项目记录。[project-memory.js](../../../desktop/src/project-memory.js) 的 `change/enforceMemoryBounds/recall` 按完整行压缩、匹配和摘录。`memoryContext` 供项目总管、开发、调研判断、研究与写作使用。规划由 [main.js](../../../desktop/src/main.js) 的 `runOutline` 将任务同时交给 `planningLines` 和 `Memory.forPlanning`。 |
 | 「软件记了我哪些喜好、怎么忘掉」（左栏「Memory」，2026-12-22） | [memory-page.js](../../../desktop/src/memory-page.js) 的 `view` 汇总六处记录（自己不存数据），`memory:page-forget` 按类型忘掉一条，新学到外观喜好或自动放行时 `announce` 发 `memory:learned`，`memory:undo` 撤回。页面在 [renderer/memory-page.js](../../../desktop/src/renderer/memory-page.js)，顶栏胶囊提示在 [isle.js](../../../desktop/src/renderer/isle.js) 的 `learned`。测试 `test/memory-page.test.js`。 |
 | “上次踩的坑怎么又踩了”，邻楼经验能否复用 | [experience.js](../../../desktop/src/experience.js) 的 `sanitizeLesson/rankLessons` 清理、排序条目；[memory.js](../../../desktop/src/memory.js) 的 `noteGotcha/matchGotchas` 存取本项目条目。[main.js](../../../desktop/src/main.js) 的 `guildLessons` 合并库内卡片与可携带的本地经验，[neighborhood-guild.js](../../../desktop/src/neighborhood-guild.js) 的 `collectGuildContext` 只选相关邻楼经验和本地模块供开工参考。项目目录中的规则怎样进入上下文查 [context-rules.js](../../../desktop/src/context-rules.js) 的 `composeLayeredContext`。 |
 | 实验笔记、看板和经验卡写到哪里 | [obsidian.js](../../../desktop/src/obsidian.js) 的 `writeNotes` 写开发模块笔记，`writeExperiment/writePackage/writeBoard` 写研究记录、楼层交接与看板，`readLessons/writeLesson` 读写经验。更新时 `merged` 保留标记外正文。[vault-files.js](../../../desktop/src/vault-files.js) 的 `locate/write` 检查笔记库路径并可在写入前重验旧内容。 |
@@ -28,6 +29,8 @@
 **定向验证。** 从仓库根目录按改动选择。
 
 ```sh
+node --test desktop/test/project-memory.test.js desktop/test/memory-page.test.js desktop/test/project-coordinator.test.js desktop/test/research-workflow-and-slash.test.js
+node desktop/test/project-memory-e2e.js
 node --test desktop/test/research-experts-seeds.test.js desktop/test/contextual-experts.test.js desktop/test/expert-office.test.js desktop/test/habits.test.js
 node --test desktop/test/public-shares.test.js desktop/test/share-offers.test.js
 node module-library/scripts/generate-official-pack.mjs && node module-library/build-index.mjs --check
@@ -41,5 +44,5 @@ python3 -m unittest tests.test_knowledge tests.test_knowledge_layout
 
 ## 团队私有库
 - 电脑设置的「手机 → 飞书审批与团队私有库」按项目选择本机团队。相同团队名共享本机条目，默认关闭。退出只解除项目绑定。团队名是本机分类，不能作为跨用户身份认证。
-- `desktop/src/team-scope.js` 用内容摘要去重，独占创建，只追加。只收 `memory.js` 已验证的可迁移经验、`experts.js` 的专家名及检查文本。用户确认后由 main.js 重新生成候选，`neighborhood-guild.js` 按查询选取最多两条供当前团队的 AI 参考。无公网同步、脚本和专家指令导入。
+- [team-scope.js](../../../desktop/src/team-scope.js) 用内容摘要去重，独占创建，只追加。只收 `memory.js` 已验证的可迁移经验、`experts.js` 的专家名及检查文本。用户确认后由 main.js 重新生成候选，`neighborhood-guild.js` 按查询选取最多两条供当前团队的 AI 参考。无公网同步、脚本和专家指令导入。
 - 验证 `cd desktop && node --test test/team-scope.test.js test/experience.test.js test/contextual-experts.test.js`。

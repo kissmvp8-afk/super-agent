@@ -64,7 +64,15 @@ async function main() {
       assert.deepEqual(hub.room.entries.map(m => m.text), Array.from({ length: 60 }, (_, i) => (i % 2 ? '研究层' : '总管') + ' · 旧对话第 ' + (i + 31) + ' 句'));
       const order = await page.locator('.hub-stream [data-id]').evaluateAll(nodes => nodes.map(n => n.dataset.id));
       assert.deepEqual(order, hub.room.entries.map(m => m.id));
-      await page.locator('#chat-scroll').evaluate(n => n.scrollTop = 0);
+      // A real scroll releases NewLine's initial position. Assigning scrollTop
+      // while the conversation is settling can snap straight back to the divider.
+      const scrollToStart = async () => {
+        const chat = page.locator('#chat-scroll');
+        await chat.hover();
+        await page.mouse.wheel(0, -await chat.evaluate(n => n.scrollHeight));
+        await page.waitForFunction(() => document.querySelector('#chat-scroll').scrollTop === 0);
+      };
+      await scrollToStart();
       if (outputs && !run) await page.screenshot({ path: path.join(outputs, 'room-light.png') });
       await page.getByRole('button', { name: '加载更早的消息', exact: true }).click();
       await page.waitForFunction(() => document.querySelectorAll('.hub-stream [data-id]').length === 90);
@@ -91,7 +99,7 @@ async function main() {
       const bad = await page.evaluate(async folder => { try { await window.superAgent.roomPage(folder, { before: 'fc-foreign' }); return false; } catch { return true; } }, project);
       assert.equal(bad, true);
       if (outputs && !run) {
-        await page.locator('#chat-scroll').evaluate(n => n.scrollTop = 0);
+        await scrollToStart();
         await page.screenshot({ path: path.join(outputs, 'room-history-light.png') });
         await page.emulateMedia({ colorScheme: 'dark' });
         await page.screenshot({ path: path.join(outputs, 'room-history-dark.png') });

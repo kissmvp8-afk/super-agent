@@ -216,7 +216,8 @@ class PermitStore {
   // The user answered a native question. Returns {learned: the new rule} when this made a habit clear.
   record(cat, folder, request, approved, words, via = 'page') {
     if (via === 'phone' || via === 'feishu') {
-      if (!remoteAllowed(cat) || !isText(folder)) throw new Error('请在电脑上确认');
+      category(cat);
+      if ((via === 'feishu' && !remoteAllowed(cat)) || !isText(folder)) throw new Error('请在电脑或手机上确认');
       // A remote answer covers only this prompt. It cannot create a standing permission.
       this.note({ category: cat, folder, request, decision: approved ? 'approved' : 'denied', words, via });
       this.save();

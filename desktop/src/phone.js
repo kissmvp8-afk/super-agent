@@ -653,9 +653,9 @@ function cardWords(card, where) {
   const ways = rec === null ? '可以选：' + labels.join(' / ') : '推荐：' + labels[rec] + '\n也可以：' + labels.filter((_, i) => i !== rec).join(' / ');
   return { title: cutTo(card.question, 60), body: where + '\n' + ways };
 }
+const PHONE_ACTS = Object.freeze(['apply', 'rent', 'pay', 'limit']);
 function askWords(ask, allowed) {
-  const here = allowed && ask.level !== 'red';
-  return { title: cutTo(ask.message, 60), body: here ? '电脑在等你点头，点开就能选：' + ask.buttons.map(b => cutTo(b, 24)).join(' / ') : '电脑在等你点头，这件要到电脑上点' };
+  return { title: cutTo(ask.message, 60), body: allowed ? '电脑在等你点头，点开就能选：' + ask.buttons.map(b => cutTo(b, 24)).join(' / ') : '电脑在等你点头，这件要到电脑上点' };
 }
 
 class PhoneLink {
@@ -906,7 +906,7 @@ class PhoneLink {
         now.add(it.id);
         if (previous && !previous.has(it.id) && !oldRooms.has([it.project,it.request,it.kind].join(':'))) fresh.push({
           pid: it.project, project: it.projectName, id: it.request, text: it.text || it.label,
-          need: { words: it.label }, key: it.project && it.request ? undefined : it.id, card: homeCards([it], projects)[0] || null,
+          need: { words: it.label }, key: it.project && it.request ? undefined : it.id, card: homeCards([it], projects, { phone: true })[0] || null,
         });
       }
       for (const ask of this._asksWaiting()) {   // 权限请求 (chat-ask.js): the page shows it as a card at once when opened
@@ -1301,8 +1301,8 @@ class PhoneLink {
     const scoped = async (action, ...args) => {
       const folder = await folderOf();
       if (!folder) return action(...args);
-      // Ledger operations check ownership in Python. These actions live outside that ledger.
-      if ([a.shot, a.stopWork].includes(action) && a.ownsRequest && !(await a.ownsRequest(folder, args[0]))) throw new PhoneLinkError(404, '这个项目里找不到这条需求');
+      // Ledger operations check ownership in Python. These three live outside that ledger.
+      if ([a.shot, a.stopWork, a.mergePr].includes(action) && a.ownsRequest && !(await a.ownsRequest(folder, args[0]))) throw new PhoneLinkError(404, '这个项目里找不到这条需求');
       return action(...args, folder);
     };
     switch (name) {
@@ -1321,7 +1321,7 @@ class PhoneLink {
           allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
           ...(gh ? { github: gh } : {}), addresses: this.addresses() };
       }
-      case 'ask-answer': {   // 对话框里的权限请求: a card the computer is waiting on (chat-ask.js); red lines only at the computer
+      case 'ask-answer': {   // 对话框里的权限请求: a card the computer is waiting on (chat-ask.js), red lines too
         if (typeof b.id !== 'string' || !/^[0-9a-f]{24}$/.test(b.id) || !Number.isInteger(b.index) || b.index < 0 || b.index > 10) throw new PhoneLinkError(400, '请求格式不对');
         if (!a.answerAsk) throw new PhoneLinkError(404, '不支持的操作');
         if (!this.allowStart) throw new PhoneLinkError(403, '需要开工权限');
@@ -1378,7 +1378,7 @@ class PhoneLink {
             waiting: counts.get(id) || 0, working };
         });
         // 等你拿主意的卡片（和电脑首页同一份 homeCards）：手机聊天里一张张翻
-        return b.district ? { projects: list, district: { ...district, cards: homeCards(district.items, raw) } } : list;
+        return b.district ? { projects: list, district: { ...district, cards: homeCards(district.items, raw, { phone: true }) } } : list;
       }
       case 'requests': {
         const folder = await folderOf();
@@ -1563,13 +1563,12 @@ class PhoneLink {
         const folder = await folderOf(), id = request();
         if (!folder || !a.researchRoom) throw new PhoneLinkError(404, '找不到这个项目的实验');
         if (name === 'research-choice') {
-          if (b.option === 'pay') throw new PhoneLinkError(403, '付费请在电脑上确认');
           if (!this.allowStart) throw new PhoneLinkError(403, '继续实验请在电脑上确认');
           if (typeof b.version !== 'string' || !/^[a-f0-9]{64}$/.test(b.version)) throw new PhoneLinkError(400, '请选择这一轮的方案');
           const note = typeof b.note === 'string' ? b.note.trim() : '';
           if (note.length > 1200 || (b.option === 'own' && !note)) throw new PhoneLinkError(400, '请写下想怎么试（最多 1200 字）');
           // 「再试一次」 after the round got stuck (a line of material may come with it), 「按我说的试」 or 「到此为止」
-          await a.answerResearch(folder, id, b.version, b.option === 'end' ? 'end' : b.option === 'retry' ? { retry: note } : b.option === 'own' ? { own: note } : index('option'));
+          await a.answerResearch(folder, id, b.version, b.option === 'pay' ? 'pay' : b.option === 'end' ? 'end' : b.option === 'retry' ? { retry: note } : b.option === 'own' ? { own: note } : index('option'));
         }
         return a.researchRoom(folder, id);
       }
@@ -1607,7 +1606,6 @@ class PhoneLink {
         return documentView(d);
       }
       case 'research-joint': case 'stop-joint': case 'ticket-decide': case 'machine-power': case 'fetch-model': case 'redo-synthesis': {
-        if (name === 'machine-power' && b.on === true) throw new PhoneLinkError(403, '开机请在电脑上确认');
         const fields={'research-joint':['floor','joint'],'stop-joint':['floor','joint'],'ticket-decide':['floor','ticket'],'machine-power':['machine'],'fetch-model':['request'],'redo-synthesis':['floor']}[name];
         if(fields.some(k=>typeof b[k]!=='string' || !/^[\w-]{1,120}$/.test(b[k])) ||
           (['research-joint','ticket-decide'].includes(name) && typeof b.approve!=='boolean') ||
@@ -1771,8 +1769,21 @@ class PhoneLink {
         if (b.choice !== 0 && !(reason && reason.trim())) throw new PhoneLinkError(400, '请说一句哪里不对');
         return workView(await scoped(a.answer, request(), b.card, b.choice, reason));
       }
-      case 'merge':
-        throw new PhoneLinkError(403, '合并请在电脑上确认');
+      case 'merge': {   // 「合并」 on the phone: its own confirm card asked first (like the start approval)
+        if (!this.allowStart) throw new PhoneLinkError(403, '合并请在电脑上确认');
+        if (typeof a.mergePr !== 'function') throw new PhoneLinkError(404, '不支持的操作');
+        const id = request();
+        const out = await scoped(a.mergePr, id);
+        this.notify('work', id);
+        return { merged: Boolean(out && out.merged), synced: Boolean(out && out.synced), words: out && out.words ? String(out.words).slice(0, 300) : null };
+      }
+      case 'card-act': {   // 放进项目、付费、加预算: the option on the card, done by card-actions.js as on the computer
+        if (!this.allowStart) throw new PhoneLinkError(403, '需要开工权限');
+        if (!a.cardAct) throw new PhoneLinkError(404, '不支持的操作');
+        if (!b.act || !PHONE_ACTS.includes(b.act.do)) throw new PhoneLinkError(400, '请求格式不对');
+        try { return await a.cardAct({ project: b.project, request: b.request, act: b.act }); }
+        catch (error) { throw new PhoneLinkError(409, error.message === 'refused' ? '请求格式不对' : error.message); }
+      }
       case 'swarm': {
         if (!this.allowStart) throw new PhoneLinkError(403, '调整并行路数请在电脑上操作');
         if (typeof a.setSwarm !== 'function') throw new PhoneLinkError(404, '不支持的操作');

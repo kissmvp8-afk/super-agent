@@ -1,6 +1,6 @@
 'use strict';
 function register(services) {
-  const { send, handle, tellPhone, markSeen, districtView, questionsNow, chatAsk, researchPivot, reviewChoice, districtInputs,
+  const { mergeWith, cardAct, send, handle, tellPhone, markSeen, districtView, questionsNow, chatAsk, researchPivot, reviewChoice, districtInputs,
     ideaAction, districtInquiry, quotaMap, districtReport, activityState, projectInfo, directoryExists, path,
     projectId, projectBrief, districtBrief, requireBackend, offerProfessional, submitRequest, coordinatorTurn,
     answerParts, decisionLog, callIn, experimentCard, goAhead, answerExperiment, outlineFor, planningProgress,
@@ -30,9 +30,11 @@ function register(services) {
   }
   const phoneActions = {
     attentionSeen,
-    // 对话框里的权限请求 (chat-ask.js): the phone sees the same cards; red lines stay for the computer
+    // 对话框里的权限请求 (chat-ask.js): the phone sees and answers the same cards, red lines too
     asks: () => chatAsk.list(),
     answerAsk: (id, index, picked, always) => chatAsk.answer(id, index, 'phone', picked, always),
+    cardAct,
+    mergePr: async request => mergeWith(request, async () => true),
     machineViews:()=>services.building.machineViews(),
     officeAction:(name,body,folder)=>services.building.actions[name](folder,body),
     researchPivot,
@@ -40,7 +42,7 @@ function register(services) {
     confirmPaperEvidence: (folder, request, identity) => services.building.confirmPaperEvidence(folder, request, identity),
     decideExpertDraft: (draftId, keep) => services.building.decideExpertDraft(draftId, keep),
     stopResearch: (folder, request) => services.building.stopResearch(folder, request),
-    districtInputs,
+    districtInputs: () => ({ ...districtInputs(), rentOf: questionsNow().rentOf }),
     districtName: () => services.settings.districtName,
     setDistrictName: saveDistrictName,
     ideaCount: () => services.ideas.openCount(),

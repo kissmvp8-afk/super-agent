@@ -1276,8 +1276,7 @@
     } else askHelper(b.textContent);
   });
   helperUi.clear.addEventListener('click', () => { homeFiles.clear(); resumedIdea = null; for (const m of talk) window.AnswerView.drop('home:' + m.id); talk = []; keepTalk(); drawTalk(); helperUi.input.focus(); });
-  drawTalk();
-  loadGithub().then(drawTalk);
+  loadGithub().then(drawTalk);   // the first drawing is after the views are mounted, below: a seed card is drawn with their buttons
 
   // ---- 项目放在 GitHub 上 (github.js) -------------------------------------------------------------------------------------------
   // On the project page, one quiet line: the repository it is in (click: GitHub's page), or 「放到 GitHub 上」 with the name to use.
@@ -4255,6 +4254,7 @@
   });
   const { openById, loadProjectHub, roomLine, renderProjectHub, nearChatBottom, syncChatEmpty, scrollChatScroll, takeHub,
     shortTitle, actingOn } = projectHubView;
+  drawTalk();
   refresh().catch(error => { ui.error.textContent = plainError(error); });
   setInterval(() => { refreshRings(); }, 5 * 60 * 1000);   // the app reads again once its 5-minute copy is old
 })();

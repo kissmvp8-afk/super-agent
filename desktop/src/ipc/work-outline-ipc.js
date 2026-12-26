@@ -226,8 +226,6 @@ function register(services) {
     if (!project) throw new Error('请先选择一个项目文件夹');
     lists.professional = modeFor(project.folder, request);
     if (lists.professional && decisions && kind === 'draft') lists.decisions = decisions;
-    const standingLines = services.projectStore && project ? services.projectStore.planningLines(project.folder) : [];
-    const preferences = kind === 'draft' || kind === 'revise' ? services.memory.forPlanning(project && project.folder, standingLines, { scopedTastes: true }) : [];
     if (kind === 'revise' && userWords !== null && typeof note === 'string') noteWishes(note, request);
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
     const controller = new AbortController();
@@ -243,6 +241,9 @@ function register(services) {
         if (latest.latest?.author === 'ai' && latest.latest.provider === id) throw new Error('请让另一家 AI 点评这份大纲');
       }
       const item = await callIn(project.folder, 'request.get', { request });
+      const query = [userWords, item.text].filter(Boolean).join(' ');
+      const preferences = kind === 'draft' || kind === 'revise'
+        ? services.memory.forPlanning(project.folder, services.projectStore.planningLines(project.folder, 7, query), { scopedTastes: true, query }) : [];
       const floor = services.building.floors.floorOf(project.folder, request);
       const before = kind === 'draft' ? null : (await callIn(project.folder, 'outline.state', { request })).latest?.outline;
       named = directUse.of({ agents: connectedAgents(), words: [item.text, kind === 'revise' ? userWords : ''], pinned: services.settings.pinnedRoles, jobs: services.settings.roles,

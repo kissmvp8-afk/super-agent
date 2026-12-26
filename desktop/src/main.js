@@ -1027,6 +1027,7 @@ function registerActions() {
     floorDone: (folder, floor, request, text) => {
       if (floor && floor.template !== 'build') aligner?.changed(folder, { request, what: '交了结论', title: floor.name, detail: text });
     },
+    projectMemoryFor: (folder, query) => projectStore.memoryContext(folder, query, { limit: 6, chars: 1000, recent: 0 }),
     briefFor: (folder, f) => [projectStore.get(folder).brief?.goal, ...(f?.requests || []).map(id => {
       const r = building?.research.get(id); return r?.ask?.words || r?.rounds?.at(-1)?.conclusion?.text;
     })].filter(Boolean).join('\n'),
@@ -1163,6 +1164,7 @@ function registerActions() {
     dialog, NOTES_FOLDER_WORDS, notesStart, importVerifiedLessons, notesTitles, syncNotes
   });
   const { phoneActions, folderForIdea, attentionSeen } = require('./ipc/phone-ipc').register({
+    mergeWith, cardAct: input => cardActions.act(input, { phone: true }),
     get settings() { return settings; }, send, handle, tellPhone, markSeen, districtView, questionsNow, chatAsk,
     get building() { return building; }, researchPivot, reviewChoice, districtInputs, get ideas() { return ideas; },
     ideaAction, districtInquiry, get quotaPlan() { return quotaPlan; }, quotaMap, districtReport,
@@ -1292,7 +1294,7 @@ function registerActions() {
 
   // ---- 卡片点一下就办 (card-actions.js): the options of the cards on the first page and in the capsule, done in the project the card belongs to ----
   const DELEGATE = '还缺的你按最合适的替我定，定好直接往下走，不用再问我。';
-  require('./card-actions').register({
+  const cardActions = require('./card-actions').register({
     handle, touched: chatAsk.touched, asks: chatAsk.list, say: (words, tone) => send('ai:notice', { words, tone }),
     changed: request => send('work:event', { kind: 'changed', request }),   // its page may be the one that is open
     folderFor: id => phoneActions.folderFor(id), owns: (folder, request) => phoneActions.ownsRequest(folder, request),
@@ -1992,7 +1994,14 @@ function registerActions() {
 
   // ---- Memory 页 (memory-page.js): everything kept about what the user likes, in one place ------------------------------------
   memoryPage = require('./memory-page').register({ handle, send, memory, habitStore, modelChoices, decisionLog, permits,
-    experts: building.experts, names: providerNames });
+    experts: building.experts, names: providerNames,
+    projectMemory: preview => {
+      const project = projectInfo();
+      if (!preview) return project ? projectStore.memoryView(project.folder) : null;
+      if (!project || projectStore.memoryRevision(project.folder) !== preview.revision)
+        throw new Error('项目或记忆已变动，请刷新后重试。');
+      return projectStore.recallMemory(project.folder, preview.query);
+    } });
 
   // ---- 作品 (works.js): what the projects delivered, on one page, opened where it stands ---------------------------------------
   works = require('./works').register({ handle, send, electron: { shell, clipboard, nativeImage }, dialog: askDialog, getWindow: () => window, github,
@@ -2114,6 +2123,13 @@ function registerActions() {
   handle('project:memory-save', async data => {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
+    if (data?.action) {
+      if (typeof data.revision !== 'string') throw new Error('请刷新项目记忆后重试。');
+      const change = data.action === 'add' ? { addDecision: data.text } : { action: data.action, id: data.id, text: data.text };
+      projectStore.saveMemory(project.folder, { ...change, revision: data.revision });
+      send('coordinator:changed', { folder: project.folder });
+      return projectStore.memoryView(project.folder);
+    }
     let saved;
     try { saved = projectStore.saveMemory(project.folder, data || {}); } catch (error) {
       if (error instanceof ProjectStoreError) throw new Error(error.message);
@@ -3926,9 +3942,10 @@ app.whenReady().then(async () => {
     layeredContextFor: ({ folder, query, moduleQuery, targetPaths }) => {
       const repoFacts = contextRules.readRepoFacts(folder);
       const pathRules = contextRules.matchPathRules(contextRules.readPathRules(folder), targetPaths);
-      const projectBrief = projectStore ? projectStore.workerBrief(folder, query) : '';
+      const task = [moduleQuery, query].filter(Boolean).join(' ');
+      const projectBrief = projectStore ? projectStore.workerBrief(folder, task) : '';
       const gotchas = memory
-        ? memory.matchGotchas(folder, [moduleQuery, query].filter(Boolean).join(' '), { moduleName: moduleQuery || '', limit: 5, recordHit: true }).map(g => g.text)
+        ? memory.matchGotchas(folder, task, { moduleName: moduleQuery || '', limit: 5, recordHit: true }).map(g => g.text)
         : [];
       const base = contextRules.composeLayeredContext({ repoFacts, matchedRules: pathRules, projectBrief, gotchas });
       const guild = neighborhoodGuild.collectGuildContext({

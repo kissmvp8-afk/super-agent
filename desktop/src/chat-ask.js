@@ -8,7 +8,8 @@
 //   · 问题只在主进程生成和保管：一次性的随机 id，答一次就作废；页面只能对「主进程正在等的那一问」回答，选项序号必须在按钮范围内。
 //   · 页面上的回答必须紧跟真人的鼠标、触控或键盘输入（webContents 的 input-event，页面脚本伪造的 click() 不会产生它），而且卡片
 //     出现后要先停留一小会儿（MIN_SHOWN_MS），一个正在半路的点击落不到刚冒出来的卡片上。
-//   · 红线（type: 'warning' 或 redline: true：删除、退回、高风险改动）只在电脑上答，手机看得到但不能点。
+//   · 红线（type: 'warning' 或 redline: true：删除、退回、高风险改动）在你自己配对、有开工权限的手机上也能点（2026-12-26 用户「红线手机上也要能点」）。
+//     成员的手机和飞书仍然不能。
 //   · 人在别的程序里时，同一问也长在桌面顶上的灵动岛里（desk-isle.js），就地点一下就算，红线也一样（2026-12-25 用户选的）。
 //     那颗的回答只认落在它自己窗口里的真人点击，和主窗口的各算各的。
 //   · 页面还没准备好（没装上卡片、窗口没了），或者调用方要 native: true，就回到原来的原生对话框，绝不默认同意。
@@ -62,7 +63,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     const id = crypto.randomBytes(12).toString('hex');
     const cancelId = Number.isInteger(opts.cancelId) && opts.cancelId >= 0 && opts.cancelId < buttons.length ? opts.cancelId : buttons.length - 1;
     const defaultId = Number.isInteger(opts.defaultId) && opts.defaultId >= 0 && opts.defaultId < buttons.length ? opts.defaultId : cancelId;
-    const red = Boolean(opts.share) || opts.redline === true || opts.type === 'warning' || redline(opts.category) || redline(opts.permitCategory);
+    const red = opts.redline === true || opts.type === 'warning' || redline(opts.category) || redline(opts.permitCategory);
     const at = now();
     const category = opts.permitCategory || opts.category;
     const view = { id, at, ...(Number.isSafeInteger(opts.fileCount) ? { summary: '涉及 ' + opts.fileCount + ' 个文件。' } : {}), ...(category ? { category } : {}), message: clip(opts.message, 400), detail: clip(opts.detail), buttons, defaultId, cancelId,
@@ -101,9 +102,9 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
       if (!picked.length) throw new Error('先勾上要分享的');
       extra = { picked: [...new Set(picked)], ...(always === true && p.view.share.always ? { always: true } : {}) };   // 以后默认分享: only with a yes, only when the card offered it
     }
-    if (via === 'phone' || via === 'feishu') {
-      if (p.red || (via === 'feishu' && (!remoteAllowed(p.view.category) || p.view.share))) throw new Error('这件事只能在电脑上确认');
-    } else {
+    if (via === 'feishu') {
+      if (p.red || !remoteAllowed(p.view.category) || p.view.share) throw new Error('这件事请在电脑或手机上确认');
+    } else if (via !== 'phone') {
       const t = now(), at = lastInput[via === 'desk' ? 'desk' : 'page'];
       if (t - p.createdAt < MIN_SHOWN_MS || at < p.createdAt + MIN_SHOWN_MS || t - at > INPUT_FRESH_MS) throw new Error('请直接点卡片上的按钮');
     }

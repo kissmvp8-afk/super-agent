@@ -42,7 +42,7 @@ const opt = (label, consequence, act) => ({ label, consequence, act });
 const OPEN = { do: 'open' };
 
 // 电脑首页和灵动岛上的卡片点一下就办（2026-12-25 用户：「所有问题尽量能让用户在灵动岛就能选择选项，不要再让用户打开软件」）：
-// 选项带着要做的事（card-actions.js 按项目去办），「打开看看」只作为另一个选项。手机和总管对话里的卡片不走这里。
+// 选项带着要做的事（card-actions.js 按项目去办），「打开看看」只作为另一个选项。手机只有 ON_PHONE 这几种走这里，总管对话里的卡片不走。
 // 退回也点一下就行，不用打字；说得更细就选「我自己写」，到软件里写。
 const REASONS = ['没做到这一条', '和我想的不一样', '用起来有问题', '样子不好看'];
 const raised = limit => { const step = limit >= 200 ? 100 : 50; return Math.ceil(limit * 1.5 / step) * step; };
@@ -127,7 +127,8 @@ function directOptions(it, raw) {
 }
 
 // 一件待你处理的事 → 一张卡片。it 是看板条目（attention.js），raw 是它那条需求在列表里的样子（找等你验收的那张卡）。
-function cardFor(it, raw, { direct = false } = {}) {
+const ON_PHONE = new Set(['finished', 'paid', 'budget']);   // 2026-12-26 用户「红线手机上也要能点」；合并手机上另有自己的确认
+function cardFor(it, raw, { direct = false, phone = false } = {}) {
   const base = { id: it.id, kind: it.kind, request: it.request || null, module: Number.isInteger(it.module) ? it.module : null,
     where: [it.floorName, it.request ? words(raw?.text || '', 24) : ''].filter(Boolean).join(' · ') };
   // 问题太长：卡片上只放第一句，全文进 detail（点开看）。自己写好摘要和详情的（detail 给了）不再截。
@@ -139,7 +140,7 @@ function cardFor(it, raw, { direct = false } = {}) {
       recommended: Number.isInteger(recommended) && recommended >= 0 && recommended < options.length ? recommended : null, why: words(why, 300),
       ...(more ? { detail: words(more, 3000) } : {}) };
   };
-  const now = direct && !it.trouble ? directOptions(it, raw) : null;
+  const now = (direct || (phone && ON_PHONE.has(it.kind))) && !it.trouble ? directOptions(it, raw) : null;
   if (now) return make(...now);
   const ledgerCard = c => {
     const v = cardView(c);
@@ -291,11 +292,11 @@ function cardsFor(items, rawItems = []) {
 // raw 是 listProjects 的项目（带 items），用来找每件事那条需求里的决定卡片。最多 MAX_HOME 张。
 const MAX_HOME = 12;
 // direct：电脑上的（首页、灵动岛），点一下就办。
-function homeCards(items, raw = [], { direct = false } = {}) {
+function homeCards(items, raw = [], { direct = false, phone = false } = {}) {
   const byId = new Map();
   for (const p of raw || []) for (const r of p.items || []) byId.set(r.id, r);
   return (items || []).slice(0, MAX_HOME).map(it => {
-    const c = cardFor(it, byId.get(it.request), { direct });
+    const c = cardFor(it, byId.get(it.request), { direct, phone });
     return c && c.options.length ? { ...c, project: it.project || null, projectName: words(it.projectName || '', 40) } : null;
   }).filter(Boolean);
 }

@@ -354,7 +354,7 @@ function create(services) {
       services.projectStore.setPacing(project.folder, tuning.patch);
       if (services.worker) services.worker.wake();
     }
-    for (const dec of tuning.memoryDecisions) services.projectStore.saveMemory(project.folder, { addDecision: dec });
+    for (const dec of tuning.memoryDecisions) services.projectStore.saveMemory(project.folder, { addDecision: dec, source: 'chat' });
     for (const rule of tuning.rules) {
       try { services.habitStore.keep(rule, null); } catch { /* duplicate or max rules reached */ }
     }

@@ -275,7 +275,9 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   workTakeBack: id => ipcRenderer.invoke('works:take-back', String(id)),
   workCopy: id => ipcRenderer.invoke('works:copy', String(id)),
   onWorkState: cb => ipcRenderer.on('works:state', (_event, message) => cb(message)),
-  memoryPage: () => ipcRenderer.invoke('memory:page'),
+  memoryPage: preview => ipcRenderer.invoke('memory:page', preview ? {
+    revision: String(preview.revision || ''), query: String(preview.query || '').slice(0, 3000),
+  } : null),
   memoryForget: item => ipcRenderer.invoke('memory:page-forget', item && typeof item === 'object' ? {
     type: String(item.type || ''), text: String(item.text || ''), scene: String(item.scene || ''), role: String(item.role || ''),
     kind: item.kind ? String(item.kind) : null, folder: String(item.folder || ''), at: Number(item.at) || 0, id: String(item.id || '') } : {}),
@@ -290,6 +292,8 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
     redlines: String(brief.redlines || ''), extra: String(brief.extra || ''),
   } : null),
   saveProjectMemory: data => ipcRenderer.invoke('project:memory-save', data && typeof data === 'object' ? {
+    ...(data.revision !== undefined ? { revision: String(data.revision) } : {}),
+    ...(data.action ? { action: String(data.action), id: String(data.id || ''), text: String(data.text || '') } : {}),
     ...(data.index !== undefined ? { index: String(data.index) } : {}),
     ...(data.addDecision ? { addDecision: String(data.addDecision) } : {}),
     ...(data.removeTopicId ? { removeTopicId: String(data.removeTopicId) } : {}),

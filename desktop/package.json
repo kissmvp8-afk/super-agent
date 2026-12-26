@@ -107,7 +107,6 @@
       ],
       "artifactName": "SuperAgent-Setup-${version}.${ext}",
       "extraResources": [
-      { "from": "../integrations/feishu", "to": "integrations/feishu", "filter": ["channel.ts", "LICENSE"] },
         {
           "from": "build/runtimes",
           "to": "runtimes"

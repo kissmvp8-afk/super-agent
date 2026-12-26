@@ -48,7 +48,7 @@ test('expired or locally settled prompts never execute a stale answer', async t 
   ask.cancelAll();
   assert.equal((await result).response, 1);
 });
-for (const category of Object.keys(RED)) test(category + ' stays read-only across all remote entry points', async t => {
+for (const category of Object.keys(RED)) test(category + ' stays read-only in feishu; the paired phone may answer it, without a standing permission', async t => {
   const { render } = await import('../../integrations/feishu/channel.ts');
   const { ask, hub, prompt } = setup(t);
   prompt(category);
@@ -57,11 +57,13 @@ for (const category of Object.keys(RED)) test(category + ' stays read-only acros
   await hub.delivered(card.id, 1, ref);
   assert.equal((await hub.answer(card.id, { by: owner, ref, choice: 0 })).changed, false);
   const store = new PermitStore('unused');
-  for (const via of ['phone', 'feishu']) {
-    assert.throws(() => ask.answer(ask.list()[0].id, 0, via), /电脑/);
-    assert.throws(() => store.record(category, '/p', 'r', true, '', via), /电脑/);
-  }
+  store.save = () => {};
+  assert.throws(() => ask.answer(ask.list()[0].id, 0, 'feishu'), /电脑/);
+  assert.throws(() => store.record(category, '/p', 'r', true, '', 'feishu'), /电脑/);
   assert.equal(ask.pending, 1);
+  assert.deepEqual(store.record(category, '/p', 'r', true, '', 'phone'), { learned: null });
+  assert.equal(ask.answer(ask.list()[0].id, 0, 'phone'), true);
+  assert.equal(ask.pending, 0);
 });
 test('remote approval is audited and never trains a standing rule', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-permit-'));

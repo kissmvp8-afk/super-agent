@@ -53,13 +53,15 @@ test('the page alone cannot answer: no real input, too soon, a stale input, an i
   assert.throws(() => t.ask.answer(t.ask.list()[0].id, 0), /点卡片上的按钮/, 'the card must stand a moment first');
 });
 
-test('red lines are answered at the computer only; the phone may answer the rest', async () => {
+test('the phone answers red lines too; feishu never does', async () => {
   const s = setup();
-  s.ask.dialog.showMessageBox(s.win, { type: 'warning', message: '退回到上一版？', buttons: ['确认退回', '先不了'], cancelId: 1 });
+  const back = s.ask.dialog.showMessageBox(s.win, { type: 'warning', message: '退回到上一版？', buttons: ['确认退回', '先不了'], cancelId: 1 });
   const ordinary = s.ask.dialog.showMessageBox(s.win, { message: '公开这条经验？', buttons: ['公开', '取消'], cancelId: 1 });
   const [red, ask] = s.ask.list();
   assert.equal(red.level, 'red');
-  assert.throws(() => s.ask.answer(red.id, 0, 'phone'), /只能在电脑上/);
+  assert.throws(() => s.ask.answer(red.id, 0, 'feishu'), /电脑或手机/);
+  assert.equal(s.ask.answer(red.id, 0, 'phone'), true);
+  assert.equal((await back).response, 0);
   assert.equal(s.ask.answer(ask.id, 0, 'phone'), true);
   assert.equal((await ordinary).response, 0);
 });
@@ -129,7 +131,7 @@ test('the capsule on the desktop answers with one real tap of its own, red lines
   assert.throws(() => s.ask.answer(card.id, 0, 'desk'), /直接点/, 'it had only just appeared');
   s.tick(500); s.ask.input('page');
   assert.throws(() => s.ask.answer(card.id, 0, 'desk'), /直接点/);
-  assert.throws(() => s.ask.answer(card.id, 0, 'phone'), /电脑上/);
+  assert.throws(() => s.ask.answer(card.id, 0, 'feishu'), /电脑或手机/);
   s.ask.input('desk');
   s.ask.answer(card.id, 0, 'desk');
   assert.equal((await answer).response, 0);

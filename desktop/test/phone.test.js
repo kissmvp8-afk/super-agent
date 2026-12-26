@@ -717,7 +717,7 @@ test('point feedback exposes only visible anchors and checks the delivered versi
   } finally { await t.cleanup(); }
 });
 
-test('a project on GitHub: the phone sees its pull request (never a folder), and only the desktop can merge', async () => {
+test('a project on GitHub: the phone sees its pull request (never a folder), and 合并 goes through its own confirm', async () => {
   const t = await setup();
   const merged = [];
   Object.assign(t.actions, {
@@ -734,8 +734,8 @@ test('a project on GitHub: the phone sees its pull request (never a folder), and
       pr: { state: 'open', number: 3, url: 'https://github.com/mvp/shop/pull/3', files: [{ status: 'M', path: 'index.html' }], count: 1, error: null, synced: true } });
     assert.ok(!work.text.includes('/Users/'), 'never a folder');
     assert.deepEqual((await t.call('POST', '/api/state', { token, body: {} })).json.github, { login: 'mvp', repoDefault: true });
-    assert.equal((await t.call('POST', '/api/merge', { token, body: { request: 'r1' } })).status, 403);
-    assert.deepEqual(merged, []);
+    assert.deepEqual((await t.call('POST', '/api/merge', { token, body: { request: 'r1' } })).json, { merged: true, synced: true, words: null });
+    assert.deepEqual(merged, ['r1']);
     const { requestView } = require('../src/phone');
     const view = requestView({ id: 'r1', text: 't', work: { applied: true, finished: true, done: 1, total: 1 }, pr: { state: 'open', number: 3 } });
     assert.deepEqual([view.stage, view.need && view.need.kind], ['merge', 'merge']);
@@ -883,9 +883,9 @@ test('a neighborhood link keeps its project for previews and decisions; a mismat
     const call = (name, body) => t.call('POST', '/api/' + name, { token, body: { project: id, request: 'two', ...body } });
     assert.equal((await call('outline')).status, 200);
     assert.equal((await call('stop', { project: projectId(a) })).status, 404);
-    assert.equal((await call('merge', { request: 'one' })).status, 403);
-    assert.equal((await call('merge')).status, 403);
-    assert.deepEqual(t.actions.log, []);
+    assert.equal((await call('merge', { request: 'one' })).status, 404);
+    assert.equal((await call('merge')).json.merged, true);
+    assert.deepEqual(t.actions.log, [['merge','two',b]]);
   } finally { await t.cleanup(); }
 });
 
@@ -1231,7 +1231,7 @@ test('a notification says the question and the recommended way; a permission req
     // a red line is told too, but says where it is answered
     asks.splice(0, 1, { id: 'b'.repeat(24), at: clock - 30000, message: '删掉旧版本？', detail: '', buttons: ['删掉', '不删'], cancelId: 1, level: 'red' });
     await t.link.checkNow();
-    assert.equal(sent[0].body, '电脑在等你点头，这件要到电脑上点');
+    assert.equal(sent[0].body, '电脑在等你点头，点开就能选：删掉 / 不删');
     assert.ok(!JSON.stringify(sent).includes('/Users/'));
   } finally { await t.cleanup(); }
 });
@@ -1259,5 +1259,27 @@ test('files from a phone (2026-12-23): only the sentence to the 总管 may be la
     assert.equal((await post('assistant', { text: ' ', files: [photo] })).status, 400);
     assert.notEqual((await post('projects', { pad: 'x'.repeat(20000) }).catch(() => ({ status: 0 }))).status, 200, 'anything else stays small');
     assert.notEqual((await t.call('POST', '/api/assistant', { body: { text: '看', files: [photo] } }).catch(() => ({ status: 0 }))).status, 200, 'and only a paired phone');
+  } finally { await t.cleanup(); }
+});
+
+test('红线手机上也能点: a red card and a paid card are answered on the phone; without the start permission neither is', async () => {
+  const t = await setup(), done = [];
+  t.actions.asks = () => [{ id: 'a'.repeat(24), message: '删掉这些文件？', detail: '', buttons: ['删除', '先不'], cancelId: 1, level: 'red' }];
+  t.actions.answerAsk = (...args) => done.push(args.slice(0, 2));
+  t.actions.cardAct = async input => { done.push(input.act.do); return { how: 'done', words: '' }; };
+  t.actions.districtInputs = () => ({ working: [], seen: {}, budget: { pending: [{ id: 'b1', amount: 3, version: 'v', label: '一次调用', words: '' }] } });
+  t.actions.listProjects = async () => [];
+  try {
+    const token = await t.pair(), call = (name, body) => t.call('POST', '/api/' + name, { token, body });
+    assert.equal((await call('ask-answer', { id: 'a'.repeat(24), index: 0 })).status, 200);
+    const card = (await call('projects', { district: true })).json.district.cards.find(c => c.kind === 'budget');
+    assert.deepEqual(card.options.map(o => o.act.do), ['pay', 'pay']);
+    assert.equal(card.recommended, null, 'money is never recommended');
+    assert.equal((await call('card-act', { act: card.options[0].act })).status, 200);
+    assert.equal((await call('card-act', { act: { do: 'start' } })).status, 400, 'only what the phone shows this way');
+    t.link.allowStart = false;
+    assert.equal((await call('card-act', { act: card.options[0].act })).status, 403);
+    assert.equal((await call('ask-answer', { id: 'a'.repeat(24), index: 0 })).status, 403);
+    assert.deepEqual(done, [['a'.repeat(24), 0], 'pay']);
   } finally { await t.cleanup(); }
 });
