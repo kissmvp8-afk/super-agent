@@ -63,7 +63,6 @@ import time
 
 from . import local_score, professional, step_templates
 from .model_reply import MAX_OUTPUT, MarkedReply
-from .confined_sqlite import connect as connect_database
 from .outline_plans import (CHECK_WORDS, CONTRACT_TEXT, FOLDER, MAX_CRITERIA, OutlineError, canonical, extra_step, fingerprint, job as validate_job,
                             LIMITS, MAX_MODULES, clip, module_after, module_extras, module_roles, outline_role, role_task, validate)
 
@@ -877,7 +876,7 @@ SCHEMA_PROBE = 'SELECT ' + ', '.join(
 # ---- the ledger -------------------------------------------------------------------------------------------------------------
 class WorkLedger:
     def __init__(self, path):
-        self.db = connect_database(str(Path(path)), timeout=10)
+        self.db = sqlite3.connect(str(Path(path)), timeout=10)
         self.db.row_factory = sqlite3.Row
         try:
             try:

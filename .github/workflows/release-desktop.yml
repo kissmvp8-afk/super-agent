@@ -44,10 +44,26 @@ jobs:
         run: node build/fetch-runtimes.js
       - name: Build the Tailscale program it carries (docs/mobile.md; Go is on the runner, go.sum pins every module)
         run: node build/build-tailnet.js
-      - name: Build the installer
-        run: npx electron-builder --win --publish never
+      - name: Build the installer and verify its signature when configured
+        id: installer
+        shell: pwsh
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          $signed = [bool]$env:WIN_CSC_LINK
+          if ($signed -ne [bool]$env:WIN_CSC_KEY_PASSWORD) { throw 'Configure both Windows signing secrets or neither' }
+          $options = @('--win', '--publish', 'never')
+          if ($signed) { $options += '-c.forceCodeSigning=true' }
+          & ./node_modules/.bin/electron-builder.cmd @options
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
+          if ($signed) {
+            $setup = Get-ChildItem dist -Filter 'SuperAgent-Setup-*.exe' | Select-Object -First 1
+            if ((Get-AuthenticodeSignature -FilePath $setup.FullName).Status -ne 'Valid') { throw 'Invalid installer signature' }
+            'notice=The Windows installer has a verified Authenticode signature.' >> $env:GITHUB_OUTPUT
+          } else {
+            'notice=The Windows installer is unsigned. Windows may show an unknown publisher warning.' >> $env:GITHUB_OUTPUT
+          }
       - name: Install it (per user, silently)
         shell: pwsh
         run: |
@@ -69,7 +85,7 @@ jobs:
           Super Agent desktop app $version for Windows (pre-release, built by CI from commit $env:GITHUB_SHA).
 
           Double-click the installer; no administrator rights needed. It carries its own Python, Node.js and Git.
-          It is not code-signed, so Windows may say "Unknown publisher": click "More info", then "Run anyway".
+          ${{ steps.installer.outputs.notice }}
           sha256 of the installer: $hash
 
           Other systems and an AI-assistant install guide: docs/install-for-agents.md
@@ -116,7 +132,11 @@ jobs:
           cache: false
       - name: Build Tailscale helper and macOS .app zip
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: ./build/build-mac.sh --package-only
       - name: Upload macOS .app zip and its sha256 to release
         env:

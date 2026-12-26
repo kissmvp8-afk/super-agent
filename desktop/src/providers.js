@@ -54,6 +54,10 @@ const PROVIDERS = Object.freeze([
     id: 'glm', name: '智谱 GLM', vendor: 'Zhipu AI', account: '智谱开放平台 API Key（含 Coding Plan）', method: 'apikey',
     keyVar: 'ZHIPU_API_KEY', vision: null,
   }),
+  Object.freeze({
+    id: 'openai-compat', name: 'API 直连', vendor: 'HTTP', account: 'OpenAI、Anthropic、Gemini 或兼容服务的 API Key',
+    method: 'http', npm: false, vision: false,
+  }),
 ]);
 
 const ROLES = Object.freeze([
@@ -63,23 +67,12 @@ const ROLES = Object.freeze([
   Object.freeze({ id: 'ui', name: '看界面效果' }),
 ]);
 
-// Recommendation order per role (docs/desktop-model-recommendations.md). Since 2026-12-19 the order leans on real users' reports
-// (HN, Reddit, X, 知乎, 掘金, Linux.do) with public benchmarks only as a cross-check, and on the user's own results once the scorecard
-// has enough of them (costs.quality). It is a hint, never a rule; the user decides.
-const RANKING = Object.freeze({
-  // planning: Gemini 4 Neon (High) through Antigravity first, as the user chose (2026-12-19: it plans best in their own use and covers
-  // many sides). coordinator.js picks its strong (deep-turn) coordinator from this list too, so Neon now comes before Claude there.
-  plan: ['antigravity', 'claude', 'codex', 'deepseek', 'glm', 'kimi', 'grok'],
-  // writing: Claude first (2026-12-19 user decision, replacing the 2026-11-25 Neon-first order): users report it runs longest unattended
-  // and is quick and cheap on small fixes; Codex tops public coding rankings but often refuses security code; Neon is third.
-  write: ['claude', 'codex', 'antigravity', 'deepseek', 'glm', 'grok', 'kimi'],
-  review: ['codex', 'claude', 'deepseek', 'antigravity', 'glm', 'grok', 'kimi'],
-  ui: ['antigravity', 'claude', 'codex', 'kimi', 'grok', 'deepseek', 'glm'],
-});
+const { catalog } = require('./catalog-loader');
+const { ranking: RANKING, models: MODELS } = catalog;
 
 const REASONS = Object.freeze({
   plan: {
-    antigravity: 'Gemini 4 Neon（High）擅长把需求拆成多方面的计划，乱编少；你实际用下来规划最好',
+    antigravity: 'Gemini 4 Neon（High）擅长把需求拆成多方面的计划，乱编少',
     claude: '理解需求、拆分模块、写清验收标准都稳，适合复杂、跨文件的规划',
     codex: '推理强，但用户反映容易偷懒、计划偏保守',
     deepseek: '推理能力强，费用低',
@@ -107,43 +100,13 @@ const REASONS = Object.freeze({
   },
 });
 
-// Two models per provider: "普通" modules use the first (saves quota or money), "难" modules and planning use the second
-// (docs/desktop-model-recommendations.md). Only names verified for that program are offered; null means the program's own default
-// model. Claude Code takes the aliases sonnet / opus (its --help: an alias for the latest model). The planning AI hands modules out among
-// these (docs/desktop-planning-design.md).
-// light: work that needs speed more than deep reasoning (gathering material, running an order, tidying notes, a one-word judgment).
-// A provider without its own light model uses its normal one.
-const DEEPSEEK_FLASH = 'deepseek/deepseek-flash';
-const MODELS = Object.freeze({
-  claude: Object.freeze({ light: 'haiku', normal: 'sonnet', hard: 'opus',
-    options: Object.freeze([['sonnet', 'Sonnet（省额度）'], ['opus', 'Opus（质量高）']]) }),
-  // Codex: three verified tiers priced in costs.js (Luna fast/cheap, Sol everyday, Astra strong). ModelCatalog.choose maps to
-  // the closest id Codex lists on the user's machine and falls back cleanly when unlisted.
-  codex: Object.freeze({ light: 'gpt-6-luna', normal: 'gpt-6.2-sol', hard: 'gpt-6.3-astra',
-    options: Object.freeze([['gpt-6.2-sol', 'GPT-6.2 Sol（省额度）'], ['gpt-6.3-astra', 'GPT-6.3 Astra（质量高）']]) }),
-  // DeepSeek: V4.1 Flash only, at every level (2026-11-30, the user). Hard work goes to another qualified strong model instead.
-  deepseek: Object.freeze({ light: DEEPSEEK_FLASH, normal: DEEPSEEK_FLASH, hard: DEEPSEEK_FLASH,
-    options: Object.freeze([[DEEPSEEK_FLASH, 'V4.1 Flash（便宜）']]) }),
-  // Antigravity: Gemini 4 Neon at the High thinking level (the level is part of the id; antigravity.google/docs/models, `agy models`).
-  // 难 modules too (2026-12-14, the user): on FrontierCode High scores 46.2% and Extra 44.8%, Extra costs about 75% more a run and
-  // takes half as long again, and Google calls High the default for most tasks. A module stuck in review still gets Extra
-  // (costs.escalateWrite raises the thinking level). Neon needs a paid Google plan.
-  // light: Gemini 4 Hydrogen (fast, on every Google plan; model-catalog.js swaps to the closest id agy lists)
-  antigravity: Object.freeze({ light: 'gemini-4-hydrogen-low', normal: 'gemini-4-neon-high', hard: 'gemini-4-neon-high',
-    options: Object.freeze([['gemini-4-neon-high', 'Gemini 4 Neon High'], ['gemini-4-neon-xhigh', 'Gemini 4 Neon Extra（最慢最贵）']]) }),
-  // 智谱: GLM-5.4 for hard work (2026-12-14, the user). There is no GLM-5.4 Flash (models.dev's zhipuai list, the one OpenCode reads,
-  // checked 2026-12-14), so light and normal work stays on GLM-5.3 Flash, a tenth of 5.4's price.
-  glm: Object.freeze({ light: 'zhipuai/glm-5.3-flash', normal: 'zhipuai/glm-5.3-flash', hard: 'zhipuai/glm-5.4',
-    options: Object.freeze([['zhipuai/glm-5.3-flash', 'GLM-5.3 Flash（便宜）'], ['zhipuai/glm-5.4', 'GLM-5.4（质量高）']]) }),
-});
 const LEVELS = Object.freeze(['light', 'normal', 'hard']);
 
-// ---- models the user allows -------------------------------------------------------------------------------------------------------
-// A hard rule checked before anything is sent (planner.argsFor, cleaner's direct HTTP call) and wherever a saved choice is read back:
-// DeepSeek is used only as V4.1 Flash, through OpenCode ('deepseek/deepseek-flash') or its own API ('deepseek-flash'). An empty model,
-// an old 'V4 Pro' role or outline, a catalog that only lists Pro: all become Flash, never Pro. Old bills and scores keep what they say.
-const ALLOWED_MODELS = Object.freeze({ deepseek: Object.freeze([DEEPSEEK_FLASH]) });
-const API_MODEL = Object.freeze({ deepseek: 'deepseek-flash' });
+// Menu entries authorize DeepSeek models. A historical price alone never enables a model.
+// Put the normal preset first for saved choices and runs without an explicit model.
+const ALLOWED_MODELS = Object.freeze({
+  deepseek: Object.freeze([...new Set([MODELS.deepseek.normal, ...MODELS.deepseek.options.map(([model]) => model)])]),
+});
 function allowedModel(id, model) {
   const list = ALLOWED_MODELS[canonical(id)];
   if (!list) return { model, replaced: false };
@@ -241,9 +204,7 @@ function modelFor(id, level) {
   return MODELS[p.id] ? MODELS[p.id][level] ?? MODELS[p.id].normal : null;
 }
 
-// Whether this AI has a strong model for hard work, above its light one. DeepSeek (V4.1 Flash only) has not: hard judgments, rescues
-// and independent hard reviews go to another qualified strong model; an AI on its program's own default (unknown) counts. Gemini
-// does: its hard work is Neon High, the same model as its ordinary work, which is no light model.
+// A provider on its program's own default has unknown capability, so it remains eligible.
 function hasHardModel(id) {
   const m = MODELS[canonical(id)];
   return !m || m.hard !== m.light;
@@ -280,9 +241,20 @@ function role(id) {
 // A provider whose program was looked for and not found on this computer (missing) is passed over while one that is there fits; it is
 // recommended only when none of the user's others fits (2.0 release check: Neon tops planning, but an Antigravity not installed yet
 // must not become the planner by default).
+// API 直连 is paid by the token with the person's own key, so it works only where the person put it by name (2026-12-26, the user): a pinned
+// job, a role, a module, /model. Nothing the app decides by itself (the outline, a rescue, a quick answer, a stand-in) may turn to it
+// while a subscription or CLI is there; when it is the only AI, it does everything.
+const byNameOnly = id => PROVIDERS.some(p => p.id === id && p.method === 'http');
+// list: ids, or agents { id }. named: the ids the person chose for the seat being filled. away: ids that do not count as being there.
+function standing(list, { named = [], away = null } = {}) {
+  const idOf = a => (typeof a === 'string' ? a : a.id);
+  if (!list.some(a => !byNameOnly(idOf(a)) && !away?.has(idOf(a)))) return list;
+  return list.filter(a => !byNameOnly(idOf(a)) || named.includes(idOf(a)));
+}
+
 function recommend(available, { missing = [] } = {}) {
-  const have = PROVIDERS.map(p => p.id).filter(id => available.includes(id));
   const absent = new Set(missing);
+  const have = standing(PROVIDERS.map(p => p.id).filter(id => available.includes(id)), { away: absent });
   const pick = (ranking, ok) => ranking.find(id => have.includes(id) && !absent.has(id) && ok(id))
     || ranking.find(id => have.includes(id) && ok(id)) || null;
   const write = pick(RANKING.write, () => true);
@@ -320,6 +292,7 @@ function commandOf(id) {
 // The command that installs (or, run again, brings up to date) this provider's program on this platform.
 function installOf(id, platform = process.platform) {
   const p = provider(id);
+  if (p.method === 'http') throw Error('API 直连无需安装程序');
   const line = p.method === 'apikey' ? OPENCODE.install : p.install;
   return typeof line === 'string' ? line : (platform === 'win32' ? line.win32 : line.posix);
 }
@@ -565,6 +538,8 @@ function backupsOf(command, inUsePath, home = os.homedir()) {
 // Is the program this provider needs there, and is a newer version out? Never starts it interactively, never touches a sign-in.
 async function detect(id, options = {}) {
   const p = provider(id);
+  if (p.method === 'http') return { id: p.id, installed: true, version: null, path: null, latest: null,
+    outdated: false, broken: null, copies: [], removable: [], leftovers: [] };
   const command = commandOf(p.id);
   const [found, latest] = await Promise.all([probe(command, options), options.latest === false ? null : latestOf(p.id, options).catch(() => null)]);
   const version = found?.version || null;
@@ -595,12 +570,12 @@ function childEnv(id, secret, env = process.env) {
 }
 
 function launch(id, kind, { secret = null, env = process.env, platform = process.platform, line = null } = {}) {
-  provider(id);
+  if (provider(id).method === 'http') throw Error('API 直连无需启动程序');
   if (kind === 'install') return { ...shellFor(installOf(id, platform), { platform, env }), env: { ...env } };
   if (kind === 'update') return { ...shellFor(line || updateOf(id, platform), { platform, env }), env: { ...env } };
   if (kind !== 'connect') throw new Error('unknown terminal kind');
   return { ...shellFor(commandOf(id), { platform, env }), env: childEnv(id, secret, env) };
 }
 
-module.exports = { PROVIDERS, ROLES, RANKING, REASONS, OPENCODE, MODELS, LEVELS, DEEPSEEK_FLASH, ALLOWED_MODELS, API_MODEL, allowedModel, modelAllowed, hasHardModel, EFFORTS, effortFor, workEffort, effortForTask, levelForTask, taskTypeOf, raiseEffort, WORK_EFFORT, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
+module.exports = { PROVIDERS, ROLES, RANKING, REASONS, OPENCODE, MODELS, LEVELS, ALLOWED_MODELS, allowedModel, modelAllowed, hasHardModel, EFFORTS, effortFor, workEffort, effortForTask, levelForTask, taskTypeOf, raiseEffort, WORK_EFFORT, modelFor, strengths, provider, role, recommend, byNameOnly, standing, detect, detectNpm, launch, childEnv, shellFor, commandOf,
   installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, backupsOf, npmInstallOf, updateLine, reinstallLine, brokenOf, removeLine, parseScutil, proxyEnv, systemProxyEnv };

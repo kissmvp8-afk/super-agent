@@ -164,6 +164,7 @@
       </div>
       <ol id="assistant-thread" class="assistant-thread" aria-live="polite"></ol>
       <div class="home-bottom">
+        <button type="button" id="direct-start" hidden><strong>已有 API Key？</strong> 免安装，直接接入 AI <span aria-hidden="true">→</span></button>
         <div id="repo-picker" class="repo-picker" hidden></div>
         <form id="assistant-form" class="assistant-form">
           <div id="assistant-refs" class="ref-strip" hidden aria-label="附带的文件和图片"></div>
@@ -358,6 +359,32 @@
       <div class="cr-page">
     <section id="helpers" class="cr-sec wide" aria-label="AI 助手">
       <div class="cr-head"><h3>AI 班底</h3><p id="choices-summary" class="summary" hidden><span id="choices-text"></span> <button id="choices-edit" class="link">修改</button></p></div>
+      <details id="direct-api">
+        <summary>API 直连 · 无需安装命令行工具</summary>
+        <form id="direct-form" autocomplete="off">
+          <label>协议<select id="direct-protocol">
+            <option value="responses">OpenAI Responses</option>
+            <option value="chat">OpenAI Chat Completions</option>
+            <option value="anthropic">Anthropic Messages</option>
+            <option value="gemini">Gemini</option>
+          </select></label>
+          <label>模型 ID<input id="direct-model" required maxlength="80" spellcheck="false"></label>
+          <label class="wide">API 基础地址 · 留空使用官方地址<input id="direct-url" type="url" maxlength="512" spellcheck="false"></label>
+          <label class="wide">API Key · 修改配置需重新填写<input id="direct-key" type="password" autocomplete="new-password" required></label>
+          <details class="wide">
+            <summary>单价（元 / 百万 Token，可选）</summary>
+            <div class="direct-prices">
+              <label>输入<input id="direct-input" type="number" min="0" step="any"></label>
+              <label>输出<input id="direct-output" type="number" min="0" step="any"></label>
+              <label>缓存读取<input id="direct-cached" type="number" min="0" step="any" placeholder="同输入"></label>
+              <label>缓存写入<input id="direct-cacheWrite" type="number" min="0" step="any" placeholder="同输入"></label>
+            </div>
+          </details>
+          <div class="wide muted">请确认地址可信。调用时会向该服务发送提示词、附件摘录和工具读取的文件内容。服务商按量收费，缺少单价或用量时按时长估算。连着别的 AI 时，软件不会自己把活派给它，只有你点名才用，比如把某个岗位、某个模块交给它，或发「/model api」。</div>
+          <div id="direct-message" class="wide warning" role="alert"></div>
+          <button class="primary wide" type="submit">保存并启用</button>
+        </form>
+      </details>
       <div id="choices-editor">
         <p class="muted">勾选你有账号或 Key 的，有几个选几个。</p>
         <div id="provider-choices" class="choices"></div>
@@ -530,6 +557,10 @@
         <details><summary>按楼层设置</summary><div id="professional-floors"></div></details>
       </section>
       <section id="diagnostics-step" aria-label="问题排查与诊断">
+        <div id="mac-diagnostics" hidden>
+          <button type="button" id="diagnostics-check" class="link">检查 Mac 运行环境</button>
+          <ul id="diagnostics-results" class="muted" aria-live="polite"></ul>
+        </div>
         <div class="row"><button type="button" id="diagnostics-export" class="link">导出脱敏诊断包（.zip）</button></div>
         <p id="diagnostics-status" class="muted" aria-live="polite">只含运行环境与最近异常摘要，API Key、账号隐私与项目路径会自动隐藏。</p>
       </section>

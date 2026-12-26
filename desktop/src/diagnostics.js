@@ -4,6 +4,9 @@
 // private keys, passwords, emails, IPs, and user project paths never hit disk or leave the computer in a bundle.
 
 const fs = require('node:fs');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const { SingleFlight } = require('./single-flight');
 const path = require('node:path');
 const { scrubText, lessonText, blockingKinds } = require('./redaction');
 const { createZip } = require('./zip');
@@ -25,7 +28,7 @@ const CRASH_KINDS = new Set([
 // Preserves Super Agent's own source filename:line as [app:src:foo.js:12] while letting lessonText mask user folders/files.
 function markAppFrames(text) {
   return String(text || '').replace(
-    /(?:file:\/\/)?[^\s()"']*?[\\/]desktop[\\/]src[\\/]((?:renderer[\\/]|mobile[\\/])?[\w.-]+\.js):(\d+)(?::\d+)?/g,
+    /(?:file:\/\/)?[^\s()"']*?[\\/](?:desktop|app\.asar)[\\/]src[\\/]((?:(?:renderer|mobile|core|transports|ipc|cloud-drivers)[\\/])?[\w.-]+\.js):(\d+)(?::\d+)?/g,
     (_m, rel, line) => `[app:src:${rel.replace(/[\\/]/g, ':')}:${line}]`,
   );
 }
@@ -289,7 +292,37 @@ function buildBundle({
   return { filename, buffer, summary };
 }
 
-function register({ log, handle, dialog, shell, getWindow, appVersion, getSnapshot, now = () => new Date() }) {
+// Probe only the programs used by the installed Mac app. Never pass output or paths
+// back to the page. Python must be the interpreter actually selected at startup.
+async function checkEnvironment({ platform = process.platform, python, run = promisify(execFile) } = {}) {
+  if (platform !== 'darwin') return [];
+  const checks = [
+    { name: 'Python', file: python?.file, args: [...(python?.args || []), '-I', '-c',
+        'import sys, sqlite3; print(".".join(map(str, sys.version_info[:3])))'],
+      pattern: /^(\d{1,3}\.\d{1,3}\.\d{1,3})$/, min: [3, 10],
+      hint: '安装带 SQLite 的 Python 3.10 或更新版本，然后重启应用。' },
+    { name: 'Git', file: 'git', pattern: /^git version (\d{1,3}\.\d{1,3}\.\d{1,3})\b/,
+      hint: '在终端运行 xcode-select --install 安装命令行工具，然后重启应用。' },
+    { name: 'Node.js', file: 'node', pattern: /^v(\d{1,3}\.\d{1,3}\.\d{1,3})$/, min: [24, 0],
+      hint: '安装 Node.js 24 或更新版本，然后重启应用。' },
+    { name: 'npm', file: 'npm', pattern: /^(\d{1,3}\.\d{1,3}\.\d{1,3})$/,
+      hint: '检查 Node.js 安装和终端 PATH，确认 npm --version 可以运行。' },
+  ];
+  return Promise.all(checks.map(async ({ name, file, args, pattern, min, hint }) => {
+    let version = null;
+    if (file) {
+      try {
+        const { stdout } = await run(file, args || ['--version'], { timeout: 4000, maxBuffer: 16384, killSignal: 'SIGKILL' });
+        version = pattern.exec(stdout.trim())?.[1] || null;
+      } catch { /* A missing or stalled command must not prevent the other checks. */ }
+    }
+    const [major, minor] = (version || '').split('.').map(Number);
+    const ok = Boolean(version && (!min || major > min[0] || (major === min[0] && minor >= min[1])));
+    return { name, version, ok, hint: ok ? '' : hint };
+  }));
+}
+
+function register({ log, handle, dialog, shell, getWindow, appVersion, getSnapshot, getPython, now = () => new Date() }) {
   let windowStart = 0;
   let windowCount = 0;
 
@@ -310,6 +343,8 @@ function register({ log, handle, dialog, shell, getWindow, appVersion, getSnapsh
   });
 
   handle('diagnostics:status', () => log.status());
+  const checks = new SingleFlight();
+  handle('diagnostics:environment', () => checks.run('mac', () => checkEnvironment({ python: getPython?.() })));
 
   handle('diagnostics:export', async () => {
     const currentNow = now();
@@ -338,6 +373,7 @@ function register({ log, handle, dialog, shell, getWindow, appVersion, getSnapsh
 
 module.exports = {
   DiagnosticLog,
+  checkEnvironment,
   installCrashGuards,
   buildBundle,
   register,

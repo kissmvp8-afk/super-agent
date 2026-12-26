@@ -4,7 +4,6 @@ The injected verifier MUST authenticate the actual platform event and resolve th
 actor; never implement it by trusting JSON fields such as verified=True. Whitelist
 membership is authorization AFTER authentication, not a substitute for it.
 """
-from .confined_sqlite import connect as connect_database
 from dataclasses import dataclass
 import sqlite3
 from typing import Protocol
@@ -87,7 +86,7 @@ class CommandInbox:
         self.allowed = frozenset(allowed_sources)
         if not self.allowed or any(type(s) is not Source for s in self.allowed):
             raise CommandError('explicit trusted source allowlist required')
-        self.db = connect_database(path, timeout=10)
+        self.db = sqlite3.connect(path, timeout=10)
         self.db.row_factory = sqlite3.Row
         self.db.execute('''CREATE TABLE IF NOT EXISTS command_intents (
           command_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, app_id TEXT NOT NULL,

@@ -9,7 +9,7 @@ const { writeStateJson } = require('./state-json');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PROVIDER_IDS = new Set(['claude', 'codex', 'antigravity', 'kimi', 'grok', 'deepseek', 'glm']);
+const PROVIDER_IDS = new Set(['claude', 'codex', 'antigravity', 'kimi', 'grok', 'deepseek', 'glm', 'openai-compat']);
 // Gemini CLI no longer serves personal Google accounts; a saved 'gemini' now means Google's Antigravity CLI.
 const RENAMED = Object.freeze({ gemini: 'antigravity' });
 const renamed = id => (typeof id === 'string' && Object.prototype.hasOwnProperty.call(RENAMED, id) ? RENAMED[id] : id);
@@ -81,6 +81,12 @@ class Settings {
 
   // Every project folder the user has chosen, the newest first (the current one included).
   get projects() { return [...this.value.projects]; }
+
+  get directApi() { return this.value.directApi || null; }
+  setDirectApi(input) {
+    const directApi = require('./transports/http-transport').configOf(input);
+    this._save({ ...this.value, directApi });
+  }
 
   get available() { return [...this.value.available]; }
 
@@ -305,6 +311,11 @@ function load(file) {
   let raw = {};
   try { raw = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { raw = {}; }
   const project = typeof raw.project === 'string' && path.isAbsolute(raw.project) ? raw.project : null;
+  let directApi;
+  if (raw.directApi) {
+    try { directApi = require('./transports/http-transport').configOf(raw.directApi); }
+    catch { /* invalid saved endpoints are never contacted */ }
+  }
   const had = Array.isArray(raw.available) ? raw.available.map(renamed) : [];
   const available = [...PROVIDER_IDS].filter(id => had.includes(id));
   const connected = {};
@@ -342,7 +353,7 @@ function load(file) {
   for (const [f, v] of Object.entries(raw.notesVaults && typeof raw.notesVaults === 'object' ? raw.notesVaults : {}).slice(0, 100)) {
     if (path.isAbsolute(f) && typeof v === 'string' && path.isAbsolute(v)) notesVaults[f] = v;
   }
-  return { ...(typeof raw.driveClientId==='string' && /^[\w-]{6,180}\.apps\.googleusercontent\.com$/.test(raw.driveClientId)?{driveClientId:raw.driveClientId}:{}), modelFolderAsked:raw.modelFolderAsked===true, mirrorNoted:raw.mirrorNoted===true, ...(typeof raw.driveBinding?.account==='string' && raw.driveBinding.folder===raw.modelStore?.folder?{driveBinding:raw.driveBinding}:{}), singleAISeen: raw.singleAISeen === true,
+  return { ...(directApi ? { directApi } : {}), ...(typeof raw.driveClientId==='string' && /^[\w-]{6,180}\.apps\.googleusercontent\.com$/.test(raw.driveClientId)?{driveClientId:raw.driveClientId}:{}), modelFolderAsked:raw.modelFolderAsked===true, mirrorNoted:raw.mirrorNoted===true, ...(typeof raw.driveBinding?.account==='string' && raw.driveBinding.folder===raw.modelStore?.folder?{driveBinding:raw.driveBinding}:{}), singleAISeen: raw.singleAISeen === true,
     ...(typeof raw.modelStore?.folder === 'string' && path.isAbsolute(raw.modelStore.folder) ? {modelStore:{folder:raw.modelStore.folder, detected:raw.modelStore.detected===true,...(['stream','mirror'].includes(raw.modelStore.mode)?{mode:raw.modelStore.mode}:{})}} : {}),
     districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, pinnedRoles, planRole, critics, projects, removed, phonePort, remote: typeof raw.remote === 'boolean' ? raw.remote : null, handsOff, notesVaults,
     ...(CLEANING_FREQUENCIES.includes(raw.cleaningFrequency) ? {cleaningFrequency:raw.cleaningFrequency} : {}),

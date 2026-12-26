@@ -14,6 +14,7 @@ const attachment = i => (i.video ? { name: String(i.name || ''), note: String(i.
 contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   state: () => ipcRenderer.invoke('app:state'),
   reportClientError: (kind, message, stack) => ipcRenderer.invoke('diagnostics:report', String(kind || ''), String(message || ''), String(stack || '')),
+  ...(process.platform === 'darwin' ? { checkEnvironment: () => ipcRenderer.invoke('diagnostics:environment') } : {}),
   diagnosticsStatus: () => ipcRenderer.invoke('diagnostics:status'),
   exportDiagnostics: () => ipcRenderer.invoke('diagnostics:export'),
   onDiagnosticsNotice: cb => ipcRenderer.on('diagnostics:notice', (_event, notice) => cb(notice)),
@@ -27,7 +28,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   detectProviders: () => ipcRenderer.invoke('providers:detect'),
   removeOldCopy: id => ipcRenderer.invoke('provider:removeOld', String(id)),
   setConnected: (id, yes) => ipcRenderer.invoke('provider:connected', String(id), yes === true),
-  saveKey: (id, key) => ipcRenderer.invoke('key:save', String(id), String(key)),
+  saveKey: (id, key, config) => ipcRenderer.invoke('key:save', String(id), String(key), config),
   removeKey: id => ipcRenderer.invoke('key:remove', String(id)),
   saveRole: (role, replaces) => ipcRenderer.invoke('roles:save', role && typeof role === 'object' ? {
     name: String(role.name || ''), summary: String(role.summary || ''), prompt: String(role.prompt || ''),
@@ -146,7 +147,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   dropLane: (request, lane) => ipcRenderer.invoke('floors:drop-lane', String(request), String(lane)),
   haltRequest: request => ipcRenderer.invoke('work:halt', String(request)),
   goOnRequest: (request, folder = null) => ipcRenderer.invoke('work:go-on', String(request), folder === null ? null : String(folder)),
-  importFloorMaterial: (input = {}) => ipcRenderer.invoke('floors:import-material', { project: input?.project }),
+  importFloorMaterial: (input = {}) => ipcRenderer.invoke('floors:import-material', { project: input?.project, bibtex: input?.bibtex === true }),
   researchApproveRun: (request, version, options = null) => ipcRenderer.invoke('research:approve-run', String(request), version, options ? JSON.parse(JSON.stringify(options)) : null),
   researchRetry: (request, input = null) => ipcRenderer.invoke('research:retry', String(request), input ?? null),
   researchAblationStart: (request, options) => ipcRenderer.invoke('research:ablation-start', String(request), JSON.parse(JSON.stringify(options || {}))),

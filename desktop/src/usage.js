@@ -20,12 +20,13 @@ class Usage {
     this.runs = load(file);
   }
 
-  record(provider, model, mode, ms, ok, budgetId = null, { tokens = null, promptChars = null, kind = null, detail = null, effort = null, request = null } = {}) {
+  record(provider, model, mode, ms, ok, budgetId = null, { tokens = null, tokenCost = null, promptChars = null, kind = null, detail = null, effort = null, request = null } = {}) {
     if (typeof provider !== 'string' || !MODES.has(mode)) return;
     const used = tokenCount(tokens);
     this.runs.push({ at: this.now(), provider, model: typeof model === 'string' ? model : null, mode,
       ms: Math.max(0, Math.round(Number(ms) || 0)), ok: ok === true, ...(budgetId ? { budgetId } : {}),
       ...(typeof request === 'string' && request ? { request: request.slice(0, 100) } : {}),
+      ...(Number.isFinite(tokenCost) && tokenCost >= 0 ? { tokenCost } : {}),
       ...(used ? { tokens: used } : {}), ...(Number.isFinite(promptChars) && promptChars >= 0 ? { promptChars: Math.round(promptChars) } : {}),
       ...(typeof kind === 'string' && kind ? { kind: kind.slice(0, 40) } : {}),
       // the reasoning effort asked for and what was really sent (planner.effortOf); 'inherit' / 'unsupported' are kept as such
@@ -99,6 +100,10 @@ class Usage {
       if (r.at >= start.getTime()) add(p.today);
       if (r.at >= now - 7 * DAY) {
         add(p.week);
+        if (r.provider === 'openai-compat') {
+          if (Number.isFinite(r.tokenCost)) p.week.tokenCost = (p.week.tokenCost || 0) + r.tokenCost;
+          else p.week.estimatedRuns = (p.week.estimatedRuns || 0) + 1;
+        }
         const key = r.model || '默认模型';
         p.models[key] = (p.models[key] || 0) + 1;
       }
@@ -116,7 +121,8 @@ function tokenCount(tokens) {
   const input = n(tokens.input), output = n(tokens.output), cached = n(tokens.cached);
   const total = n(tokens.total) ?? ((input ?? 0) + (output ?? 0));
   if (!total) return null;
-  return { ...(input !== null ? { input } : {}), ...(output !== null ? { output } : {}), ...(cached ? { cached } : {}), total };
+  return { ...(input !== null ? { input } : {}), ...(output !== null ? { output } : {}), ...(cached ? { cached } : {}),
+    ...(n(tokens.cacheWrite) ? { cacheWrite: n(tokens.cacheWrite) } : {}), ...(tokens.partial === true ? { partial: true } : {}), total };
 }
 
 function load(file) {

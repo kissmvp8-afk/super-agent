@@ -1216,4 +1216,4 @@ function preflightManuscript(s, files = null) {
   return { ok: warnings.length === 0, format, wordCount, estimatedPages, ...(bodyPages ? { bodyPages } : {}), pageLimit, warnings, checklist,cars,highlights,authorship,reporting };
 }
 
-module.exports = { addAsked, figurePlan, figureAudit, panelCaption, factValue, factShown, factAppendix, ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };
+module.exports = { addAsked, tex, figurePlan, figureAudit, panelCaption, factValue, factShown, factAppendix, ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };

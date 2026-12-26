@@ -320,6 +320,7 @@
 
   // ---- header and main ------------------------------------------------------------------------------------------------------
   function renderHeader() {
+    show($('direct-start'), !chosen().some(p => p.ready));
     renderAutopilot();
     renderHabits();
     renderMemory();
@@ -2923,7 +2924,21 @@
         shell.append(setup);
       }
 
-      if (d.exportedZip) showToast('已打包 Overleaf 压缩包：' + d.exportedZip);
+      if (d.template === 'survey') {
+        const actions = el('div', 'doc-actions');
+        actions.append(button('导入 Zotero 书目 (.bib)', 'secondary', async () => {
+          try {
+            const result = await api.importFloorMaterial({ bibtex: true });
+            if (!result.canceled) showToast('已保存到资料室，识别 ' + result.count + ' 条文献。下次检索时读取。');
+          } catch (error) { showToast(plainError(error)); }
+        }));
+        if (d.field?.snapshotFile) actions.append(docAct('导出检索书目 (.bib)', 'secondary', 'export-bibtex'));
+        shell.append(actions);
+      }
+      if (d.exportedDocx) showToast('已导出 Word 文稿 ' + d.exportedDocx);
+      if (d.exportedOverleaf) showToast('已生成 Overleaf 兼容包 ' + d.exportedOverleaf);
+      if (d.exportedBibtex) showToast('已导出 Zotero 书目 ' + d.exportedBibtex);
+      if (d.exportedZip) showToast('已打包投稿文件 ' + d.exportedZip);
       if (d.exportedReproZip) showToast('已导出可复现归档包 ' + d.exportedReproZip);
       if (d.paper) {
         if (d.reportingOptions) shell.append(window.PaperReporting.reporting(d,docAct));
@@ -3047,7 +3062,10 @@
           if (bundle.pdf) bActs.append(docAct(revising ? '预览上一版 PDF' : '预览 PDF', 'primary', 'pdf'));
           bActs.append(docAct(revising ? '打开上一版论文文件' : '打开论文文件', 'secondary', 'files'));
           if (!revising) {
-            bActs.append(docAct('导出 Overleaf 压缩包', 'secondary', 'export-zip'));
+            bActs.append(docAct('导出 Word (.docx)', 'secondary', 'export-docx'));
+            if (bundle.files?.includes('main.tex')) bActs.append(docAct('导出 Overleaf 兼容包', 'secondary', 'export-overleaf'));
+            if (bundle.files?.includes('main.bbl')) bActs.append(docAct('导出引用书目 (.bib)', 'secondary', 'export-bibtex'));
+            bActs.append(docAct('导出投稿 ZIP', 'secondary', 'export-zip'));
             bActs.append(docAct(d.paper.anonymous ? '导出匿名可复现包' : '导出可复现归档包', 'secondary', 'export-repro-zip'));
             if (bundle.reason) bActs.append(docAct('重新生成 PDF', 'link', 'retry-pdf'));
           }
@@ -3299,7 +3317,69 @@
   }
 
   // ---- ② connect -------------------------------------------------------------------------------------------------------------
+  const directPanel = $('direct-api');
+  const directProtocol = $('direct-protocol');
+  const directKey = $('direct-key');
+  const directPrices = ['input', 'output', 'cached', 'cacheWrite'];
+  function directHints() {
+    const [url, model] = {
+      chat: ['https://api.openai.com/v1', 'gpt-4.1-mini'],
+      responses: ['https://api.openai.com/v1', 'gpt-4.1-mini'],
+      anthropic: ['https://api.anthropic.com/v1', 'claude-sonnet-4-6'],
+      gemini: ['https://generativelanguage.googleapis.com/v1beta', 'gemini-2.5-flash'],
+    }[directProtocol.value];
+    $('direct-url').placeholder = url;
+    $('direct-model').placeholder = model;
+  }
+  directProtocol.addEventListener('change', () => {
+    directKey.value = $('direct-url').value = $('direct-model').value = '';
+    for (const key of directPrices) $('direct-' + key).value = '';
+    directHints();
+  });
+  directPanel.addEventListener('toggle', () => {
+    directKey.value = '';
+    if (!directPanel.open) return;
+    const saved = state.directApi;
+    directProtocol.value = saved?.protocol || 'responses';
+    $('direct-url').value = saved?.baseUrl || '';
+    $('direct-model').value = saved?.model || '';
+    for (const key of directPrices) $('direct-' + key).value = saved?.prices?.[key] ?? '';
+    directHints();
+    $('direct-message').textContent = state.keychain ? '' : '系统钥匙串不可用，无法安全保存 Key。';
+    $('direct-form').querySelector('button').disabled = !state.keychain;
+  });
+  function configureDirect() {
+    directPanel.open = true;
+    directPanel.scrollIntoView({ block: 'nearest' });
+    directProtocol.focus();
+  }
+  $('direct-start').addEventListener('click', () => { openHelpers(); configureDirect(); });
+  $('direct-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const submit = event.currentTarget.querySelector('button');
+    const config = { protocol: directProtocol.value, baseUrl: $('direct-url').value.trim(), model: $('direct-model').value.trim() };
+    const prices = {};
+    for (const key of directPrices) {
+      const field = $('direct-' + key);
+      if (field.value !== '') prices[key] = field.valueAsNumber;
+    }
+    if (Object.keys(prices).length) config.prices = prices;
+    submit.disabled = true;
+    try {
+      const saving = api.saveKey('openai-compat', directKey.value, config);
+      directKey.value = '';
+      state = await saving;
+      directPanel.open = false;
+      providerEdits.delete('openai-compat');
+      if (!providerEdits.size) editing = false;
+      renderAll();
+      showToast('已启用 API 直连，首次调用时验证 Key');
+    } catch (error) { $('direct-message').textContent = plainError(error); }
+    finally { directKey.value = ''; submit.disabled = !state.keychain; }
+  });
+
   function statusOf(p) {
+    if (p.method === 'http') return { installed: true, text: p.ready ? '已配置' : '待填写 Key', cls: p.ready ? 'ok' : 'wait' };
     const d = detected && detected.providers.find(x => x.id === p.id);
     if (!d) return { text: '检查中…', cls: 'off' };
     const u = updating.get(p.id);
@@ -3554,6 +3634,25 @@
       const blocked = Boolean(detected) && !detected.npm && p.needsNpm !== false;
       let meters = null;
       const who = el('div', 'who');
+      if (p.method === 'http') {
+        const actions = el('div', 'actions');
+        actions.append(button(p.ready ? '修改配置' : '配置', p.ready ? 'secondary' : 'primary', configureDirect));
+        if (p.ready) actions.append(button('删除 Key', 'secondary', async () => {
+          state = await api.removeKey(p.id);
+          renderAll();
+        }));
+        who.append(el('div', 'name', p.name), el('div', 'sub', state.directApi?.model || '无需安装程序'));
+        const week = state.usage?.[p.id]?.week;
+        if (week?.runs) {
+          const totals = ['最近 7 天 ' + week.runs + ' 次'];
+          if (week.counted) totals.push('已记录 ' + tokenWords(week.tokens));
+          if (week.tokenCost != null) totals.push('按量核算 ¥' + Number(week.tokenCost.toFixed(8)));
+          if (week.estimatedRuns) totals.push('另有 ' + week.estimatedRuns + ' 次按时长估算');
+          who.append(el('div', 'note', totals.join(' · ')));
+        }
+        li.append(who, el('span', 'pill ' + s.cls, s.text), actions);
+        return li;
+      }
       who.append(el('div', 'name', p.name), el('div', 'sub', p.method === 'apikey' ? 'API Key · 用 OpenCode 打开' : '账号登录'));
       // One line in colour, only when there is something to do (a newer version, an old copy to remove); everything else
       // (the installed version, why this program, which copy is in use) folds into 「详情」.
@@ -5291,6 +5390,8 @@
       room.whenSeen('phone', loadPhone);   // a code to scan is good for 5 minutes: it is made when it comes into view
     },
     async onClose() {
+      directPanel.open = false;
+      directKey.value = '';
       helpersOpenSeq++;
       stopPhone();
       await Promise.all([closeTerminal(), afterMotion(ui.settings, 220)]);

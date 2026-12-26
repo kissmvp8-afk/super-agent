@@ -56,11 +56,17 @@ PR 描述同时展示三项中文说明，并包含一个同名标记，其中�
 - 不用 `pull_request_target`：GitHub 自 2026-12-02 起在公开仓库默认拦截这个事件，运行会直接 startup_failure。
 - 合并到 main 后重建 `index.json`。建议分支保护将 `public-submission` 设为必需检查，维护方合并前核对当前提交的成功状态，不能只看标签。
 
+## 官方首发包
+
+维护者在本目录运行 `node scripts/generate-official-pack.mjs` 可生成 5 个工程角色、5 个零依赖 CommonJS 模块和 6 篇经验，并用 `build-index.mjs` 重建全量索引。模块的可读源码在 [official-modules.mjs](scripts/official-modules.mjs)。每个模块附带用法和验收条件。
+
+脚本只补齐缺失的官方文件，遇到同路径不同内容会停止。修改正文会产生新编号，旧版本须由维护者单独审查。普通投稿仍按类别提交，合并后由工作流更新索引。
+
 ## 安装与同步
 
-这是 `super-agent/module-library/` 的发布模板。同步到 Yu-Gong 时复制 `build-index.mjs`、`submission.cjs`、`review-submission.mjs`、`test/` 和三个内容目录；将 `workflows/modules.yml`、`workflows/submission.yml` 放到 `.github/workflows/` 下同名文件。不从其他 PR 分支复制实现。
+这是 `super-agent/module-library/` 的发布模板。同步到 Yu-Gong 时保留 `.gitattributes` 的 LF 规则，复制 `build-index.mjs`、`submission.cjs`、`review-submission.mjs`、`scripts/`、`test/` 和三个内容目录；将 `workflows/modules.yml`、`workflows/submission.yml` 放到 `.github/workflows/` 下同名文件。不从其他 PR 分支复制实现。
 
-先合并 Yu-Gong 的程序变更，再发布对应客户端。新的受信任检查要在工作流进入主分支后才会处理后续投稿。本次 Yu-Gong main 的三个目录没有已发布内容，因此不迁移旧投稿文件；客户端只一次性保留并失效没有 `lessons` 的旧目录缓存。
+先合并 Yu-Gong 的程序变更，再发布对应客户端。新的受信任检查要在工作流进入主分支后才会处理后续投稿。客户端会失效没有 `lessons` 的旧目录缓存。
 
 投稿检查工作流需要 `contents: read`、`pull-requests: write`、`issues: write`、`statuses: write`；索引任务单独使用 `contents: write`；PR 测试只读。若 Actions 被账号额度限制停用，自动反馈和打标签也会暂停，不能把本地验证视为远端检查已运行。
 

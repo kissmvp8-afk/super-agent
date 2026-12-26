@@ -1,0 +1,5 @@
+# Directory entries hash the exact bytes downloaded by the desktop client.
+modules/*.json text eol=lf
+roles/*.json text eol=lf
+lessons/*.md text eol=lf
+index.json text eol=lf

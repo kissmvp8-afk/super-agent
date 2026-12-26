@@ -26,9 +26,9 @@ function sandbox() {
   return { dir, home, bin, env, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
-test('seven providers: five sign in to their own program, two use an API key through OpenCode', () => {
+test('eight providers: five CLI logins, two OpenCode keys and one direct API', () => {
   assert.deepEqual(providers.PROVIDERS.map(p => [p.id, p.method]), [['claude', 'login'], ['codex', 'login'], ['antigravity', 'login'],
-    ['kimi', 'login'], ['grok', 'login'], ['deepseek', 'apikey'], ['glm', 'apikey']]);
+    ['kimi', 'login'], ['grok', 'login'], ['deepseek', 'apikey'], ['glm', 'apikey'], ['openai-compat', 'http']]);
   assert.deepEqual(providers.PROVIDERS.filter(p => p.keyVar).map(p => p.keyVar), ['DEEPSEEK_API_KEY', 'ZHIPU_API_KEY']);
   assert.equal(providers.commandOf('deepseek'), 'opencode');
   assert.equal(providers.installOf('glm'), 'npm install -g --allow-scripts=opencode-ai opencode-ai@latest');

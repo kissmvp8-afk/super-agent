@@ -309,7 +309,11 @@ function roadmapText(state) {
   if (state.protocol) {
     lines.push('## 已确认的评测协议', '');
     if (state.protocol.type==='groups') lines.push(state.protocol.groups.join('、'));
-    else {
+    else if (state.protocol.type === 'ml-benchmark-v1') {
+      const p = state.protocol;
+      lines.push('模型 ' + p.models.join('、') + ' · 数据集 ' + p.datasets.join('、') + ' · 评测种子 ' + p.evaluationSeeds.join('、'));
+      if (p.trainingSeeds) lines.push('训练种子 ' + p.trainingSeeds.join('、'));
+    } else {
       const p=state.protocol;
       lines.push('检查点 '+p.checkpoints.join('、')+' · 训练种子 '+p.trainingSeed+' · 评测种子 '+p.evaluationSeed,
         '每个检查点 10 对初态、D/S 各 10 条、每条 600 步。');

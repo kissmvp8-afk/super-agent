@@ -408,6 +408,10 @@ test('Fine-grained research slash actions: /exp, /paper, /rebuttal, /export, /su
   assert.equal(docActions.at(-1).action, 'export-brief');
   await exec('/export zip', 'f-3');
   assert.deepEqual(docActions.at(-1), { folder: dir, request: 'w1', action: 'export-zip' });
+  for (const kind of ['docx', 'bibtex', 'overleaf']) {
+    await exec('/export ' + kind, 'f-3');
+    assert.deepEqual(docActions.at(-1), { folder: dir, request: 'w1', action: 'export-' + kind });
+  }
   await exec('/paper format neurips', 'f-3');
   assert.deepEqual(docActions.at(-1), { folder: dir, request: 'w1', action: 'reformat', input: { format: 'neurips' } });
   await exec('/rebuttal route', 'f-3');
