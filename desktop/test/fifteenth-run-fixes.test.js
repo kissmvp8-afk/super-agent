@@ -11,10 +11,11 @@ const paper = require('../src/paper');
 const fork = require('../src/research-fork');
 const Board = require('../src/renderer/board.js');
 
-test('1. a 避坑 takes the whole width of the box under the chat, not a narrow chip', () => {
-  const css = fs.readFileSync(path.join(__dirname, '../src/renderer/water.css'), 'utf8');
-  assert.match(css, /\.composer-aux \.memory-line:has\(\.gotcha-chip\) \{ flex-basis: 100%/);
-  assert.match(css, /\.memory-line \.gotcha-chip \{ flex: 1 1 100%/);
+test('1. a 避坑 is a line of its own on the Memory page, whole, and no strip over the message box (moved 2026-12-26)', () => {
+  const read = name => fs.readFileSync(path.join(__dirname, '../src/renderer', name), 'utf8');
+  assert.match(read('memory-page.js'), /make\('li', 'mem-entry mem-pit'\)/);
+  assert.doesNotMatch(read('memory-page.css'), /\.mem-pit[^{]*\{[^}]*(nowrap|line-clamp)/, 'said whole');
+  for (const name of ['app.js', 'index.html', 'water.css', 'newcomer.css']) assert.doesNotMatch(read(name), /memory-line|gotcha-chip/, name);
 });
 
 test('2. a metric\'s short name leaves no space where the seed count was cut next to Chinese', () => {

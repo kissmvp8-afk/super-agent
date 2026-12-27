@@ -493,5 +493,27 @@
     return svg;
   }
 
-  window.Mascots = Object.freeze({ picture, street });
+  // A seated person for an expert role: 12×14 pixels, hair and shirt coloured from the name, so the same role looks the same in the
+  // meeting room (building.js) and the team office (office.js). cls: the class of the page that draws it.
+  const SHIRTS = ['#c0674a', '#4f7a5a', 'var(--art-blue, #3f7fd0)', 'var(--art-violet, #8a64c0)', '#c49a4a', '#3d9a7a', '#b5583a', 'var(--art-blue-2, #6d87a6)'];
+  const HAIR = ['#3b2f26', '#6b4a2f', '#1f1d1a', '#8a6a4a', '#4a453f'];
+  const SEATED = ['....HHHH....', '...HHHHHH...', '...HSSSSH...', '...SSSSSS...', '...SESSES...', '...SSSSSS...', '....SSSS....',
+    '..CCCCCCCC..', '.CCCCCCCCCC.', '.CCCCCCCCCC.', '.SCCCCCCCCS.', '.SCCCCCCCCS.', '..CCCCCCCC..', '..CCCCCCCC..'];
+  function person(name, cls) {
+    let h = 7;
+    for (const c of String(name)) h = (h * 31 + c.codePointAt(0)) >>> 0;
+    const fill = { H: HAIR[(h >>> 4) % HAIR.length], S: '#f1c9a5', E: '#1f1d1a', C: SHIRTS[h % SHIRTS.length] }, paths = {};
+    SEATED.forEach((row, y) => [...row].forEach((c, x) => { if (fill[c]) (paths[c] ??= []).push('M' + x + ' ' + y + 'h1v1h-1z'); }));
+    const pic = document.createElementNS(SVG, 'svg');
+    for (const [k, v] of Object.entries({ viewBox: '0 0 12 14', class: cls, 'shape-rendering': 'crispEdges', 'aria-hidden': 'true' })) pic.setAttribute(k, v);
+    for (const [c, d] of Object.entries(paths)) {
+      const p = document.createElementNS(SVG, 'path');
+      p.setAttribute('d', d.join(''));
+      p.setAttribute('fill', fill[c]);
+      pic.append(p);
+    }
+    return pic;
+  }
+
+  window.Mascots = Object.freeze({ picture, street, person });
 })();

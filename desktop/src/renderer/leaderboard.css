@@ -3,7 +3,7 @@
    配色、圆角、动效都取 tokens.css；减少动态效果时只留淡入。 */
 .lb-open .ico { width: 15px; height: 15px; margin-right: 4px; vertical-align: -2px; }
 
-.lb { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; }
+.lb { position: fixed; inset: 0; z-index: 82; display: grid; place-items: center; }   /* over the floating 白板 (80, 81): its 蜂群协作 sends people here */
 .lb[hidden] { display: none; }
 .lb-scrim { position: absolute; inset: 0; background: color-mix(in srgb, var(--text) 18%, transparent);
   backdrop-filter: blur(6px) saturate(1.1); -webkit-backdrop-filter: blur(6px) saturate(1.1);
@@ -140,6 +140,12 @@
 .lb-compare-tag { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-text, #fff); font-size: var(--fs-2xs); font-weight: 600; flex: none; }
 .lb-compare-score { margin-left: auto; font-family: var(--font-num, var(--serif)); font-size: var(--fs-m); font-variant-numeric: tabular-nums; }
 .lb-compare-sub { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* 两页：派活排名和研究实测。换到研究实测时排名那一套收起来，原样留着。 */
+.lb-pages[hidden], .lb-field[hidden], .lb-reset[hidden] { display: none; }
+.lb-panel[data-page=field] :is(.lb-ring, .lb-roles, .lb-controls, .lb-legend, .lb-compare, .lb-cols, .lb-list) { display: none; }
+.lb-field { margin: 16px 0 0; padding: 2px 2px 8px; overflow-y: auto; min-height: 0; color: var(--sw-label); font: 400 var(--fs-s)/1.55 var(--sw-font); }
+.lb-reset { flex: none; font-size: var(--fs-s); }
 
 @media (prefers-reduced-motion: no-preference) {
   .lb-detail, .lb-compare { animation: lb-fade-in var(--motion-fast) var(--ease-out); }

@@ -210,11 +210,22 @@ async function main() {
     const positive = team.getByRole('button', { name: '满意', exact: true });
     await positive.click();
     await team.locator('.co-vote[aria-pressed=true]').waitFor();
-    await team.getByRole('button', { name: '模型体验', exact: true }).click();
-    await team.locator('.sw-info', { hasText: '1 / 1 次满意' }).waitFor();
+    assert.equal(await team.getByRole('button', { name: '模型体验', exact: true }).count(), 0, 'on 排行榜 now');
     await team.getByRole('button', { name: '执行回放', exact: true }).click();
     await team.locator('.sw-lane').first().waitFor();
     await team.getByRole('button', { name: '任务关系', exact: true }).click();
+    await positive.click();
+    await team.locator('.co-vote[aria-pressed=true]').waitFor({ state: 'detached' });
+    await positive.click();
+    await team.locator('.co-vote[aria-pressed=true]').waitFor();
+    // the vote counts in 排行榜 → 研究实测, which adds up every project
+    await page.locator('#rank-open').evaluate(b => b.click());   // the floating 白板 may lie over it
+    const field = page.locator('#rank-sheet');
+    await field.getByRole('tab', { name: '研究实测', exact: true }).click();
+    await field.locator('.sw-info', { hasText: '1 / 1 次满意' }).waitFor();
+    await shot('4b-研究实测');
+    await page.keyboard.press('Escape');
+    await field.waitFor({ state: 'hidden' });
     await positive.click();
     await team.locator('.co-vote[aria-pressed=true]').waitFor({ state: 'detached' });
     await page.locator('#board-notes').click();

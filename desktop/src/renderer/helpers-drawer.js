@@ -5,7 +5,7 @@
 })(globalThis, { mount: function mount(services) {
   const { chosen, show, ui, providerEdits, el, api, $, showToast, plainError, nameOf, renderAttention, loadProjects,
     teamChanged, renderDocument, renderHeader, renderFloors, renderNudge, roleShares, remembered,
-    pickedFloor, remember, openFloorBoard, talkDraft, afterMotion, openSettings, goTo, closeOver, githubLoggedIn,
+    pickedFloor, remember, openFloorBoard, talkDraft, afterMotion, openSettings, goTo, closeOver, openRanking, openPart, githubLoggedIn,
     mendAfter } = services;
 
   // ---- ① which AI services ---------------------------------------------------------------------------------------------------
@@ -861,8 +861,9 @@
     ui.dialWords.textContent = DIAL_WORDS[mode];
     // 派活默认按公共评分表；你改过的那几类任务，按你的选择加权（model-choices.js）
     const choices = services.state.modelChoices || [];
-    show($('dispatch-choices'), choices.length > 0);
-    $('dispatch-choices').replaceChildren(...choices.slice(0, 6).map(c => el('li', '', c.words)));
+    $('dispatch-links').replaceChildren(choices.length ? '你改过 ' + choices.length + ' 类活派给谁。' : '哪类活派给谁，照公共评分来。',
+      services.link('排行榜 ›', () => { services.room.close(); openRanking(); }),
+      ...(choices.length ? [services.link('Memory 里改回 ›', () => { services.room.close(); window.MemoryPage.open('personal', '.mem-who'); })] : []));
     const bill = services.state.bill;
     if (!bill || !bill.runs) {
       ui.bill.replaceChildren(el('div', 'bill-empty muted', '近 7 天还没有派过活。'));
@@ -978,7 +979,7 @@
   }
 
   function renderCustomRoles() {
-    show(ui.customStep, chosen().length > 0);
+    show(ui.customStep, chosen().length > 0 || drawerStarters);   // a role can be picked before any AI is connected
     const roles = services.state.customRoles;
     if (openRole && !roles.some(r => r.id === openRole)) openRole = null;
     ui.teamFlow.replaceChildren(...FLOW.filter(step => !STEP_HINTS[step] || roles.some(r => r.steps.includes(step))).map((step, i) => {
@@ -1098,7 +1099,7 @@
     show(ui.teamCard, Boolean(services.state.project));
     if (!services.state.project) { teamCardSig = ''; return; }
     const sig = JSON.stringify([
-      services.state.project.folder, teamFolded, startersOpen, services.state.planRole, services.state.critics, services.state.rules, services.state.teamGaps, services.state.research,
+      services.state.project.folder, teamFolded, services.state.planRole, services.state.critics, services.state.rules, services.state.teamGaps, services.state.research,
       services.selectedFloor, (services.floorsData.floors || []).map(f => [f.id, f.name, f.template, (f.rooms || []).map(r => r.team)]),
       services.state.planningNow, services.state.critiquingNow, services.state.working, services.state.roles,
       (offices.get('chat') || {}).picked || null,
@@ -1121,11 +1122,11 @@
     head.append(el('span', 'team-card-title', '你的团队'));
     if (!floors.length) head.append(el('span', 'note', customized ? '规划定下目标，执行按大纲做，复核逐项检查'
       : '团队会自动分工。你也可以给某个岗位加上自己的要求。'));
-    if (customized) head.append(services.link('管理', () => openHelpers().then(() => ui.customStep.scrollIntoView({ block: 'start', behavior: 'smooth' }))));
-    else head.append(services.link(startersOpen ? '收起' : '挑几个常用的', () => { startersOpen = !startersOpen; renderTeamCard(); }));
+    // roles are picked and kept in 设置 → 团队 only (2026-12-26): here is the way there
+    if (customized) head.append(services.link('管理', () => openTeam()));
+    else head.append(services.link('挑几个常用的', () => openTeam(true)));
     head.append(services.link('收拢', openFold));
     const parts = [head];
-    if (!customized && startersOpen) parts.push(starterChips());
     if (floors.length) {
       for (const f of floors) {
         const line = el('div', 'team-rule-line');
@@ -1311,24 +1312,7 @@
     return seen.node;
   }
 
-  // A few common roles to start from: one click adds one to the team (it is then the user's own to change).
-  let startersOpen = false;
-  function starterChips() {
-    const row = el('div', 'starter-chips');
-    for (const r of services.state.starters || []) {
-      const chip = el('button', 'starter-chip' + (r.mine ? ' mine' : ''), (r.mine ? '✓ ' : '＋ ') + r.name);
-      chip.type = 'button';
-      chip.dataset.role = r.id;
-      const jobs = r.steps.map(step => STEP_NAMES[step] + (roleAi(r, step) ? '（' + shortAi(roleAi(r, step)) + '）' : '')).join(' + ');
-      chip.title = jobs + '：' + r.summary;
-      chip.disabled = r.mine;
-      chip.append(el('span', 'starter-what', jobs + ' · ' + r.summary));
-      chip.addEventListener('click', () => addStarter(r));
-      row.append(chip);
-    }
-    return row;
-  }
-
+  // A common role picked in 设置 → 团队 joins the team (it is then the user's own to change).
   async function addStarter(r) {
     try {
       const result = await api.saveRole({ name: r.name, summary: r.summary, steps: r.steps, prompt: r.prompt, ai: null, parts: r.parts || null }, null);
@@ -1814,6 +1798,10 @@
   });
   ui.teamImport.addEventListener('click', () => { team = { text: '' }; services.roleDraft = null; ui.customError.textContent = ''; renderCustomRoles(); });
   let drawerStarters = false;
+  async function openTeam(starters = false) {
+    if (starters || !chosen().length) { drawerStarters = true; renderCustomRoles(); }   // before any AI is connected 团队 has only the common roles to show
+    await openPart('custom-roles-step');
+  }
   ui.customStarters.addEventListener('click', () => { drawerStarters = !drawerStarters; renderCustomRoles(); });
   ui.customPublic.addEventListener('click', () => customAction(async () => { services.publicRoles = await loadPublicLibrary(); }));
 
@@ -2122,7 +2110,7 @@
   ui.helpersButton.addEventListener('click', () => loadHelpers());
   ui.connectNow.addEventListener('click', openHelpers);
 
-  return { renderHabits, renderTeamCard, button, openHelpers, jumpToModule, openCosts, renderProfessionalSettings,
+  return { renderHabits, renderTeamCard, button, openHelpers, openTeam, jumpToModule, openCosts, renderProfessionalSettings,
     get teamFolded() { return teamFolded; }, set teamFolded(value) { teamFolded = value; }, docMemberPanel,
     renderMemberPanel, refreshMemberConnection, refreshRings, loadHelpers, get river() { return river; },
     set river(value) { river = value; }, readRiver, loadRiver, directPanel, directKey,

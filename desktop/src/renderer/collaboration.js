@@ -36,7 +36,7 @@
     b.addEventListener('click', click);
     return b;
   }
-  function mount(host, { nameOf, open, rate, samples, cards = () => [], onPick, onDrop, notify }) {
+  function mount(host, { nameOf, open, rate, cards = () => [], onPick, onDrop, notify }) {
     let folder, floors, threads, automatic, selected, filter = 'all', signature, waiting, shown, pillAt;
     const folds = new Set();
     const calm = () => typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -49,7 +49,7 @@
       }
       return Math.max(activeBranches, item.calls.length, item.state === 'doing' ? 1 : 0);
     };
-    const figures = window.SwarmFigures.create({ who, open, samples, onPick, onDrop, notify });
+    const figures = window.SwarmFigures.create({ who, open, onPick, onDrop, notify });
     const badge = state => {
       const n = el('span', 'co-badge co-' + state);
       n.append(el('i', 'co-dot'), states[state]);
@@ -165,7 +165,7 @@
       }
       if (data.ratings?.length) {
         section('这次的成果好用吗？');
-        panel.append(el('p', 'co-meta', '只记在本机，重复点选可撤回。' + (automatic ? '同类评价满 3 次后可影响下次派活。' : '在「设置 → 高级 → 规划由谁做」选择「按我的评价自动分配」后生效。')));
+        panel.append(el('p', 'co-meta', '只记在本机，重复点选可撤回。' + (automatic ? '同类评价满 3 次后可影响下次派活。' : '在「设置 → 团队 → 规划由谁做」选择「按我的评价自动分配」后生效。') + '各项目合计看顶栏「排行榜 → 研究实测」。'));
         for (const a of data.ratings) {
           const box = el('div', 'co-rating');
           const line = el('div', 'co-line');
@@ -174,7 +174,6 @@
             line.append(button('co-vote', label, a.key + vote, async () => {
               const buttons = line.querySelectorAll('button');
               buttons.forEach(b => { b.disabled = true; });
-              figures.refresh();
               try { await rate(room.id, a.key, a.vote === vote ? 'unknown' : vote); }
               finally { buttons.forEach(b => { b.disabled = false; }); }
             }, a.vote === vote));

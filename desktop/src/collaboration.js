@@ -9,19 +9,13 @@ const { clause, headline } = require('./text-cut');
 const { scrubText, privateFile } = require('./redaction');
 const { hidePaths } = require('./stop-reasons');
 const { claimLinks } = require('./claim-links');
+const { wordOf: toolWord } = require('./tool-words');
 
 const HOME_PATH_RE = /~\/[^\s"'`<>()（）]+/g;
 const ABS_SYS_PATH_RE = /(?:\bfile:\/\/\/?|(?<![\w/])\/(?:Users|home|root|private|mnt|Volumes|tmp|var|etc|opt|srv|media|workspace|scratch|data)\/|[A-Za-z]:\\)[^\s"'`<>()（）]+/gi;
 // A name, then ':' or '=', then a value written in letters and digits. Only talking about tokens or passwords (「每个 token 的成本」「密码重置」「token = 4096」) hides nothing.
 const INLINE_SECRET_RE = /(?:(?:password|passwd|pwd|密码)\s*[:=：]\s*["']?|(?:token|api[_-]?key|access[_-]?key|secret)\s*[:=：]\s*["']?(?![\d.,]+(?![\w-])))[!-~]{4,}|\bbearer\s+[\w.~+/-]{16,}/gi;
 const REMOTE_HOST_RE = /\b(?:[\w.-]+@)?(?:[a-z0-9-]+\.)+(?:local|internal|lan|corp|autodl\.com|seetacloud\.com)\b(?::\d+)?/gi;
-const TOOL_LABELS = {
-  read: '读文件', edit: '改代码', write: '写文件', multiedit: '批量改代码',
-  bash: '跑命令', shell: '跑命令', exec: '跑命令',
-  web_search: '联网检索', websearch: '联网检索', search: '搜索',
-  fetch: '读网页', webfetch: '读网页', grep: '搜代码', glob: '找文件',
-  agent: '子任务', task: '子任务', todowrite: '更新清单', other: '其他工具',
-};
 
 const MAX_LANES = 6;
 const MAX_STREAM = 40;
@@ -562,7 +556,7 @@ function summarizeTools(actions) {
   const counts = new Map();
   for (const a of actions) {
     if (!a?.name) continue;
-    const label = TOOL_LABELS[String(a.name).toLowerCase()] || TOOL_LABELS.other;
+    const label = toolWord(a.name);
     counts.set(label, (counts.get(label) || 0) + (Number(a.count) || 1));
   }
   return [...counts.entries()].slice(0, 6).map(([label, count]) => ({ label, count }));
