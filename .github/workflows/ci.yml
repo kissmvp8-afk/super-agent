@@ -110,6 +110,11 @@ jobs:
       - name: Said to stop, the work really stops, and goes on when told (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/stop-e2e.js
+      - name: Closed, nothing goes on in the background; opened again, the work does (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a node test/quit-e2e.js
+          xvfb-run -a node test/quit-build-e2e.js
 
       - name: Asking another project from inside a project (Linux)
         if: runner.os == 'Linux'

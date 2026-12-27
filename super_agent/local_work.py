@@ -968,8 +968,8 @@ class WorkLedger:
         now = time.time() if now is None else now
         if (defer_person is not None and type(defer_person) is not bool) or (go_ahead is not None and type(go_ahead) is not bool):
             raise WorkError('不支持的操作')
-        if scope == 'hours':
-            window = WINDOW_SECONDS
+        if scope == 'hours':   # seconds: what is left of the 2 hours when it goes on after the app was closed
+            window = seconds if type(seconds) in (int, float) and 0 < seconds <= WINDOW_SECONDS else WINDOW_SECONDS
         elif scope == 'request':
             window = REQUEST_SECONDS
         elif scope == 'project' and type(seconds) in (int, float) and 60 <= seconds <= PROJECT_SECONDS:

@@ -548,7 +548,39 @@ function noteTurnedDown(id, model, now = Date.now()) {
 
 // Runs once; when the account turns the chosen model down, once more with the program's own default model (no -m), and says so
 // (onModelFallback, and modelFallback on the result) so the work goes on instead of stopping on a message about signing in.
-async function run(id, prompt, options = {}) {
+// The app is closing: every program started here ends now, whatever it started included, and no new one begins. Resolves once they are
+// really gone; one that ignores being told is ended for good after `grace`. (On Unix each runs in its own group, so without this it
+// would outlive the app and go on spending quota with nobody left to read its answer.)
+const leaving = new AbortController();
+const programs = new Set();
+const note = child => { programs.add(child); child.once('close', () => programs.delete(child)); return child; };
+const groupLives = child => {
+  if (!child.pid) return false;
+  if (process.platform === 'win32') return child.exitCode === null && child.signalCode === null;
+  try { process.kill(-child.pid, 0); return true; } catch { return false; }
+};
+const running = () => programs.size > 0;
+async function leave({ grace = 2500, most = 5000 } = {}) {
+  const all = [...programs];
+  leaving.abort();
+  const began = Date.now();
+  let forced = false;
+  for (;;) {
+    const left = all.filter(groupLives);
+    const waited = Date.now() - began;
+    if (!left.length || waited > most) return left.length;
+    if (!forced && waited > grace) {
+      forced = true;
+      for (const child of left) try { if (process.platform === 'win32') child.kill('SIGKILL'); else process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ }
+    }
+    await new Promise(done => setTimeout(done, 50));
+  }
+}
+
+function run(id, prompt, options = {}) {
+  return runHere(id, prompt, { ...options, signal: options.signal ? AbortSignal.any([options.signal, leaving.signal]) : leaving.signal });
+}
+async function runHere(id, prompt, options) {
   const canon = providers.canonical(id);
   if (canon === 'openai-compat') {
     return require('./transports/http-agent-loop').runHttp(prompt, {
@@ -606,8 +638,8 @@ const notCodexJson = new Set();  // codex binaries that turned out not to accept
 const CODEX_NO_JSON = /(?:unexpected argument|unknown (?:option|flag|argument)|unrecognized (?:option|flag|argument)|invalid (?:option|flag)|not (?:defined|recognized|supported)).{0,40}--?json|--?json.{0,40}(?:not (?:recognized|supported|defined|valid)|unknown|unexpected|unrecognized|invalid)/i;
 function liveChat({ id, where, dir, childEnv, platform, prompt, model, effort, limit, silence, signal, onText, onStep, onExecuted, onProgress, rest = REST_MS, more = null }) {
   return new Promise((resolve, reject) => {
-    const child = spawn(where.file, [...LIVE[id].args, ...(more || [])], { cwd: dir, env: { ...childEnv, PWD: dir }, shell: where.shell, windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe'], detached: platform !== 'win32' });
+    const child = note(spawn(where.file, [...LIVE[id].args, ...(more || [])], { cwd: dir, env: { ...childEnv, PWD: dir }, shell: where.shell, windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'], detached: platform !== 'win32' }));
     const name = providers.provider(id).name;
     let errors = '', quiet = null, still = null, finished = false;
     const timers = [];
@@ -755,9 +787,9 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       // Its own process group (Unix), so stopping it also stops whatever it started (a test run, a dev server).
       // PWD follows the folder the program runs in (2026-12-01: OpenCode finds -f files and its project through $PWD, not the real working
       // folder; the app's own PWD is elsewhere, so every DeepSeek run stopped at once with "File not found: request.md").
-      const child = spawn(where.file, runArgs, {
+      const child = note(spawn(where.file, runArgs, {
         cwd: dir, env: { ...childEnv, PWD: dir }, shell: where.shell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: platform !== 'win32',
-      });
+      }));
       let output = '';
       let received = 0;    // what the program printed, before turning Claude/Codex events back into text
       let kept = 0;        // what counts towards the limit
@@ -880,4 +912,4 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   }
 }
 
-module.exports = { CLAUDE_TEST_COMMANDS, winShellArg, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, codexStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, SEARCH, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, writeTimeNote, killTree, run, resolve: resolveProgram, PlannerError };
+module.exports = { CLAUDE_TEST_COMMANDS, winShellArg, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, codexStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, SEARCH, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, writeTimeNote, killTree, run, running, leave, resolve: resolveProgram, PlannerError };

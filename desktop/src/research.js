@@ -1490,6 +1490,25 @@ class Research extends FloorRuns {
     for (const c of r.fork.children) if (this.running(c.id) && !this.training(c.id)) this.stop(c.id);
   }
 
+  // Where the trainings of this request (its branches included) are running: [{ state, holder, machine }], read afresh from the books.
+  liveTrainings(request) {
+    const state = this.get(request), r = state?.rounds?.at(-1);
+    if (r?.step === 'fork') return (r.fork?.children || []).filter(c => !c.done && !c.failed).flatMap(c => this.liveTrainings(c.id));
+    if (r?.step !== 'run') return [];
+    return [...(r.run?.job && !r.run.job.ended ? [r.run] : []), ...(Array.isArray(r.run?.batch) ? r.run.batch.filter(it => it.job && !it.job.ended && !it.data && !it.failed) : [])]
+      .map(holder => ({ state, holder, machine: holder.config || this.machineStore.get(state.machine) }));
+  }
+  // The app is closing (quit-work.js): a training on this computer ends with it and its round is run again next time; one on a server
+  // goes on and is looked at again. The machine runner has already stopped answering, so nobody else writes these books now.
+  async leaveTrainings(request) {
+    await Promise.all(this.liveTrainings(request).filter(t => t.machine?.kind === 'local').map(async ({ state, holder, machine }) => {
+      await this.machines.endLocal(machine, holder.job);
+      holder.job = null;
+      delete holder.goneLooks;
+      this.save(state);
+    }));
+  }
+
   // A stop that could not reach the machine leaves the training on it: called off again, false while it still cannot be.
   async dropTraining(request) {
     if (this.running(request)) return false;
@@ -1564,6 +1583,10 @@ class Research extends FloorRuns {
 
     if (state.status !== 'stopped') this.recoverEvidence(state);
     const round = state.rounds.at(-1);
+    if (round?.step === 'fork') {   // the app was closed under its branches: that is not one of them failing to get on
+      for (const c of round.fork.children) delete c.restarts;
+      this.save(state);
+    }
     const transfer = state.pivotTransfer && !state.pivotTransfer.floor;
     const batchLive = Boolean(round?.step === 'run' && Array.isArray(round.run?.batch) && round.run.batch.some(it => it.job && !it.job.ended && !it.data && !it.failed));
     if (((state.early || state.relayChecked) && state.status === 'running') || (state.evidenceReview && state.status !== 'stopped' && state.ask?.kind !== 'stuck') || round?.publishingOffice || state.resumeAfterDecision || state.pivot?.status === 'judging' || jointRunning ||

@@ -131,6 +131,19 @@ function make({ held, requests, floorFor, template, building, worker, planning, 
     const d = building().documents.get(id);
     return Boolean(d && !d.early?.waiting && !['done', 'setup'].includes(d.status) && !['asked', 'stopped'].includes(d.field?.status) && !d.waitingForTicket && d.deep?.status !== 'waiting');
   }
+  function goOnResearch(id) {
+    const { research } = building();
+    if (!research.running(id) && research.get(id)?.ask) return false;
+    research.goOn(id);
+    return true;
+  }
+  // Cut off by the app being closed (quit-work.js): goes on by itself, unless the person has said to stop it or it waits for an answer.
+  function again(folder, id, plan = null) {
+    if (held.has(id)) return;
+    if (plan) { if (!live(folder, id)) planning.run(folder, id, plan); return; }
+    if (template(folder, id) === 'research') { if (idle(folder, id)) goOnResearch(id); }
+    else if (idle(folder, id)) building().documents.start(id);
+  }
   async function resume(folder, where = {}) {
     const all = await scope(folder, where);
     const asksAngle = all.filter(r => { const f = where.angle && template(folder, r.id) === 'survey' ? building().documents.get(r.id)?.field : null; return f?.status === 'asked' && f.verdict === 'pivot' && f.suggestion; });
@@ -150,7 +163,7 @@ function make({ held, requests, floorFor, template, building, worker, planning, 
         if (where.note) keep(folder, r.id, where.note);
         if (was?.plan) { planning.run(folder, r.id, was.plan); on.push(r); continue; }
         if (kind === 'research') {
-          if (b.research.running(r.id) || !b.research.get(r.id)?.ask) { b.research.goOn(r.id); on.push(r); } else asks.push(r);
+          if (goOnResearch(r.id)) on.push(r); else asks.push(r);
         } else if (DOC.has(kind)) {
           const d = b.documents.get(r.id);
           if (r === angled) { b.documents.answerField(folder, r.id, true); on.push(r); }
@@ -177,7 +190,7 @@ function make({ held, requests, floorFor, template, building, worker, planning, 
   // anything being done here now (the whole project without a floor)
   const anyGoing = async (folder, floor = null) => (await scope(folder, { floor })).some(r => going(folder, r.id));
 
-  return { stop, offerStop, resume, live, standing, going: anyGoing };
+  return { stop, offerStop, resume, again, live, standing, going: anyGoing };
 }
 
 module.exports = { make, SETTLE_MS };

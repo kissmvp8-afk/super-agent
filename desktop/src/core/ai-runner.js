@@ -339,7 +339,11 @@ function create(services) {
       st.timer.unref?.();
     }
   }
-  async function runAI(id, prompt, options = {}) {
+  // Once the app is closing, a step gets no answer any more and none begins (quit-work.js).
+  function runAI(id, prompt, options = {}) {
+    return services.quitGate.through(options, () => runAIOpen(id, prompt, options));
+  }
+  async function runAIOpen(id, prompt, options) {
     await services.aiKnown;
     id = providers.canonical(id);
     // /model /effort on this request (request-tuning.js): only the stage it was asked for, only where it can be honoured

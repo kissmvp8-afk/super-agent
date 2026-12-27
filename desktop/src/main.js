@@ -215,7 +215,6 @@ let permits = null;             // what the user approved, their habits and the 
 let phone = null;               // the phone link (phone.js, docs/mobile.md): off until the user first connects a phone
 let tailnet = null;             // 在外面也能用: the app's own Tailscale node giving the phone link a public https address (tailnet.js)
 let awake = null;               // the power save blocker held while work runs, so the computer does not fall asleep under it
-let closing = false;            // the user closed the app while a step runs: it finishes, then the app quits
 let closeNow = false;
 const liveQuota = new QuotaReadings(id => quota.read(id, quotaDeps()));
 let boardHistory, modelSamples;
@@ -267,6 +266,9 @@ let roleStore = null;           // the user's own roles (custom-roles.js)
 let ideaInbox = null;           // the ideas and project cards (idea-inbox.js)
 let haltNotes = null;           // 停住了马上在聊天里说一声 (halt-notes.js)
 let mender = null;              // 出错时让 AI 诊断、换办法 (mender.js)
+const quitGate = new (require('./quit-work').Gate)();   // every AI run passes it; shut when the app closes
+let quitWork = null;            // 退出就停干净 (quit-work.js)
+let stopWork = null;            // 「停下」「继续」 (stop-work.js), set up with the actions
 let heldWork = null;            // what the person said to stop, until they say to go on (held-work.js)
 let troubles = null;            // 出错先自己修，修不好才出图 (trouble-actions.js)
 let serverTools = null;         // the person's servers for the AIs (server-tools.js)
@@ -689,7 +691,7 @@ const { nearlyOut, dispatchShadow, agents, planningRole, teamGaps, quickAnswer, 
   get usage() { return usage; }, fairShare, swarmRouter, quota, get libraryTexts() { return libraryTexts; },
   get catalog() { return catalog; }, get localLibrary() { return localLibrary; }, coordinator, difficulty,
   get modelChoices() { return modelChoices; }, requestTuning, tuningOf, send, resolveProgram,
-  get building() { return building; }, get aiKnown() { return aiKnown; }, get mender() { return mender; },
+  quitGate, get building() { return building; }, get aiKnown() { return aiKnown; }, get mender() { return mender; },
   get haltNotes() { return haltNotes; }, get serverTools() { return serverTools; }, serverBridge, feasibleJob,
   libraryShelf, swarmFor, planner, get secrets() { return secrets; }, keySlot, fetcher: (url, init) => net.fetch(url, init), doing,
   get quotaUsage() { return quotaUsage; }, get boardHistory() { return boardHistory; },
@@ -2378,7 +2380,7 @@ function registerActions() {
     if (realFloor(folder, floor)) { building.floors.say(folder, floor, { role: 'floor', text, request: null }); send('floors:changed', { folder }); tellPhone('requests', null); }
     else { projectStore.appendMessage(folder, { role: 'coordinator', kind: 'answer', text }); send('coordinator:changed', { folder }); }
   };
-  const stopWork = require('./stop-work').make({
+  stopWork = require('./stop-work').make({
     held: heldWork, requests: folder => stillOpen(folder), floorFor: (folder, id) => floorFor(folder, id), template: (folder, id) => floorTemplate(folder, id),
     building: () => building, worker, troubles: () => troubles, ask: options => askDialog.showMessageBox(window, options), tell: tellFloor,
     keep: (folder, id, text) => projectStore.attachSupplement(folder, id, { id: require('node:crypto').randomUUID(), text }),
@@ -3110,26 +3112,41 @@ async function checkCutOffUpdates() {
   send('helpers:open', {});
 }
 
+// Closing with work in hand: asked first, then everything really ends before the app does (quit-work.js).
 function holdClose(event) {
-  if (closeNow || !worker || !worker.busy()) return false;
+  if (closeNow || !quitWork?.hold()) return false;
   event.preventDefault();
-  if (!closing) {
-    closing = true;
-    budget?.cancelWaiting();
-    // what was running under a "until finished" or project approval goes on by itself the next time the app opens
-    permits.resumeLater(worker.current().filter(a => !a.stopping && permits.covering(a.folder, a.request))
-      .map(a => ({ folder: a.folder, request: a.request })));
-    serverTools?.leaving();
-    worker.stopAll('closed').catch(() => {});
-    send('work:closing', {});
-    worker.wait().then(() => { closeNow = true; app.quit(); });
-  } else {
-    dialog.showMessageBox(window, {
-      type: 'warning', buttons: ['等它做完这一步', '现在就关'], defaultId: 0, cancelId: 0, noLink: true, message: '现在就关闭吗？',
-      detail: '正在做的步骤还没做完。现在关闭的话，这些步骤的改动不会保留（之前做好的都在），下次打开可以接着做。',
-    }).then(answer => { if (answer.response === 1) worker.killAll('closed').catch(() => {}); });
-  }
   return true;
+}
+// What is in hand now, over all projects.
+function workInHand() {
+  const items = [];
+  const busy = id => [...requestRuns].some(r => r.request === id);
+  for (const [folder, project] of Object.entries(building.floors.data.projects)) for (const id of project.floors.flatMap(f => f.requests)) {
+    if (!building.research.running(id) && !building.documents.running(id)) continue;
+    const kinds = building.research.running(id) ? building.research.liveTrainings(id).map(t => t.machine?.kind) : [];
+    const local = kinds.includes('local'), server = kinds.some(k => k !== 'local');
+    items.push({ folder, request: id, kind: 'floor', local, server, resting: server && !local && !busy(id) });
+  }
+  for (const { folder, request, stopping } of worker.current()) if (!stopping) items.push({ folder, request, kind: 'build' });
+  for (const [key, c] of planning) {
+    const plan = ['draft', 'revise', 'refine'].includes(c.args?.kind) ? c.args : null;
+    items.push({ folder: c.folder, request: key.split('\u0000')[0], kind: 'plan', ...(plan ? { plan } : {}) });
+  }
+  for (const { folder, request } of requestRuns) if (!items.some(i => i.request === request)) items.push({ folder, request, kind: 'other' });
+  return items;
+}
+function makeQuitWork() {
+  return require('./quit-work').make({
+    file: path.join(app.getPath('userData'), 'quit-work.json'), gate: quitGate, work: workInHand,
+    title: async ({ folder, request }) => (await requireBackend().request('request.get', { folder, request }).catch(() => null))?.text || path.basename(folder || ''),
+    ask: options => askDialog.showMessageBox(window, options),
+    closing: () => { serverTools?.leaving(); send('work:closing', {}); },
+    finishBuild: () => worker.stopAll('closed'), buildDone: () => worker.wait(), killBuild: () => worker.killAll('closed'),
+    endTrainings: items => { building.machineRunner.leave(); return Promise.all(items.filter(i => i.local).map(i => building.research.leaveTrainings(i.request))); },
+    endPrograms: () => { serverTools?.leaving(); budget?.cancelWaiting(); return Promise.all([planner.leave(), require('./preflight').leave()]); },
+    idle: () => !planner.running() && !worker.busy(), quit: () => { closeNow = true; app.quit(); },
+  });
 }
 
 // The person picks a new scope when an approval ran out mid-work (registerActions' askScope, reached through this hook).
@@ -3178,12 +3195,17 @@ async function missingModule({ request, folder, proposal }) {
   } };
 }
 
-// Requests that were running under a "until finished" or project approval when the app was closed go on by themselves.
-function resumeWork() {
-  for (const { folder, request } of permits.takeResume()) {
-    const permit = permits.covering(folder, request);
-    if (!permit || !fs.existsSync(folder) || worker.busy(request) || heldWork.has(request)) continue;
-    requireBackend().request('work.start', { folder, request, ...PermitStore.ledger(permit) })
+// What the closing of the app cut off goes on by itself, unless the person said to stop it. Building asks again when its approval is over.
+async function resumeWork() {
+  const items = quitWork.pickUp();
+  if (!items.length) return;
+  await building.restored;
+  for (const { folder, request, kind, plan } of items) {
+    if (heldWork.has(request) || settings.isRemoved(folder) || !fs.existsSync(folder)) continue;
+    if (kind !== 'build') { if (kind !== 'other' && (kind === 'floor' || plan)) stopWork.again(folder, request, plan); continue; }
+    const permit = permits.continuing(folder, request);
+    if (!permit || worker.busy(request)) continue;
+    requireBackend().request('work.start', { folder, request, ...PermitStore.ledger(permit), ...(permit.kind === 'hours' ? { seconds: PermitStore.seconds(permit) } : {}) })
       .then(() => worker.begin(folder, request))
       .catch(() => {});
   }
@@ -3873,7 +3895,7 @@ app.whenReady().then(async () => {
       if (params && params.folder) return requireBackend().request(method, params);
       return call(method, params);
     },
-    run: runAI, floorManager: () => building?.manager, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
+    run: (id, prompt, options) => runAI(id, prompt, { ...options, ends: true }), floorManager: () => building?.manager, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
     held: throttledProviders,
     helpers: rescueHelpers,
     helperOrders: list => costs.helperOrders(list, scorecard?.cells, settings.dispatchMode, { quotas: liveQuota.forRouting(quota.LIVE) }),
@@ -4095,7 +4117,8 @@ app.whenReady().then(async () => {
   deskIsle = require('./desk-isle').register({ handle, send, getWindow: () => window, settings, asks: chatAsk, electron: { BrowserWindow, ipcMain, screen } });
   createWindow();
   budget.update();
-  aiKnown.then(resumeWork);
+  quitWork = makeQuitWork();
+  aiKnown.then(resumeWork).catch(() => {});
   window.once('ready-to-show', () => {
     appUpdater.check({ force: false }).then(v => { if (v.hasUpdate) send('app-update:changed', v); }).catch(() => {});
     aiKnown.then(checkCutOffUpdates).catch(() => {}).finally(() => {
@@ -4113,8 +4136,8 @@ app.on('window-all-closed', () => app.quit());
 app.on('activate', () => { if (window && !window.isDestroyed() && window.isMinimized()) window.restore(); });
 app.on('before-quit', event => {
   if (holdUpdates(event)) return;
-  budget?.cancelWaiting();
   if (holdClose(event)) return;
+  budget?.cancelWaiting();
   cleaner?.stop();
   building?.recurring?.stop();
   building?.horizon?.stop();

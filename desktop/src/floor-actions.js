@@ -2672,15 +2672,15 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
 
   // A request moved to another floor retains its old ledger. Only the floor that
   // currently owns it can restore it. Supplement receipts above are reconciled first.
+  const restoring = [];
   for (const [folder, project] of Object.entries(floors.data.projects)) {
     const projectAvailable = fs.existsSync(folder);
     for (const f of project.floors) {
       for (const request of f.requests) {
         if (f.template === 'research') {
           const jointRunning = f.joint?.status === 'running' && f.joint.rooms?.includes(request);
-          Promise.resolve(startupChecks.get(request)).catch(() => {})
-            .then(() => research.restore(folder, request, { jointRunning, projectAvailable }))
-            .catch(error => notify(folder, '研究层等待恢复', error.message));
+          restoring.push(Promise.resolve(startupChecks.get(request)).catch(() => {})
+            .then(() => { research.restore(folder, request, { jointRunning, projectAvailable }).catch(error => notify(folder, '研究层等待恢复', error.message)); }));
         } else if (isDocument(f.template)) {
           documents.restore(folder, request, f.template)
             .catch(() => notify(folder, '报告等待恢复', '「' + f.name + '」的一份文稿暂时读不到，请核对本地记录'));
@@ -3395,7 +3395,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
   const seriesOf = id => { const state = research.get(id); return state ? require('./research-report').mainSeries(state) : null; };
-  return { early, published: publishedOn, answerEthics, wakeProject, dropLane, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, asks, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { restored: Promise.all(restoring), early, published: publishedOn, answerEthics, wakeProject, dropLane, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, asks, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor, finalSummaries };

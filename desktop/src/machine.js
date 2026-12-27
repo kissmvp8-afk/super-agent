@@ -484,6 +484,35 @@ class Machines {
     this.spawnFn = spawnFn;
     this.platform = platform;
     this.busy = new Map();   // machine id -> request id running on it
+    this.children = new Set();
+    this.leaving = false;
+  }
+
+  // The app is closing. From here on nothing is answered any more, so whoever is watching a training keeps its books as they are and the
+  // next start picks them up; the programs started here end. What was started in the background on a server goes on there.
+  leave() {
+    this.leaving = true;
+    for (const child of this.children) this._end(child);
+  }
+  _end(child) {
+    try { if (this.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGTERM'); else child.kill(); } catch { try { child.kill(); } catch { /* gone */ } }
+  }
+  _whileOpen(value) { return this.leaving ? new Promise(() => {}) : value; }
+
+  // Ends a training on this computer for good: told to stop, then forced.
+  async endLocal(machine, job, { grace = 2500 } = {}) {
+    let pid = job.pid;
+    try { pid = Number(fs.readFileSync(path.join(job.folder, ...job.dir.split('/'), 'pid'), 'utf8')) || pid; } catch { /* it had not written it yet */ }
+    if (machine.os === 'windows') {
+      fs.writeFileSync(path.join(job.folder, ...job.dir.split('/'), 'cancelled'), '');
+      if (pid) await new Promise(done => this.spawnFn('taskkill', ['/T', '/F', '/PID', String(pid)], { windowsHide: true, stdio: 'ignore' }).once('close', done).once('error', done));
+      return;
+    }
+    await this.cancel(machine, job);
+    if (!(pid > 1)) return;
+    const lives = () => { try { process.kill(-pid, 0); return true; } catch { return false; } };
+    for (const end = Date.now() + grace; lives() && Date.now() < end;) await new Promise(done => setTimeout(done, 50));
+    if (lives()) try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ }
   }
 
   // Run one program; resolves {code, tail}; rejects only when it could not start or was cancelled.
@@ -493,6 +522,7 @@ class Machines {
       try {
         child = this.spawnFn(file, args, { cwd, shell, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], detached: this.platform !== 'win32' });
       } catch (error) { reject(new MachineError('没能启动：' + error.message)); return; }
+      this.children.add(child);
       let kept = Buffer.alloc(0), cut = false;
       const add = chunk => {
         const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
@@ -509,13 +539,13 @@ class Machines {
       if (child.stderr) child.stderr.on('data', add);
       let done = false;
       const abort = () => {
-        if (done) return;
-        try { if (this.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGTERM'); else child.kill(); } catch { try { child.kill(); } catch { /* gone */ } }
+        if (!done) this._end(child);
       };
       if (signal) { if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true }); }
-      child.on('error', error => { if (done) return; done = true; reject(new MachineError(error.code === 'ENOENT' ? '这台电脑上没有找到 ' + file + '（要先装好 OpenSSH）' : error.message)); });
+      child.on('error', error => { this.children.delete(child); if (done || this.leaving) return; done = true; reject(new MachineError(error.code === 'ENOENT' ? '这台电脑上没有找到 ' + file + '（要先装好 OpenSSH）' : error.message)); });
       child.on('close', code => {
-        if (done) return;
+        this.children.delete(child);
+        if (done || this.leaving) return;
         done = true;
         if (signal && signal.aborted) { const e = new MachineError('已停止'); e.aborted = true; reject(e); return; }
         resolve({ code: code === null ? -1 : code, tail: tail() });
@@ -605,7 +635,11 @@ class Machines {
   }
 
   // Start a job: commands [{name: 'train'|'eval', command}] as the user confirmed them. Returns the job {token, folder}.
-  async start(machine, { token, commands, workCopy, signal, seed = null, datasets = [] } = {}) {
+  async start(machine, options) {
+    await this._whileOpen();
+    return this._whileOpen(await this._start(machine, options));
+  }
+  async _start(machine, { token, commands, workCopy, signal, seed = null, datasets = [] } = {}) {
     signal?.throwIfAborted();
     for (const c of commands) if (typeof c.command !== 'string' || !c.command.trim() || /[\r\n]/.test(c.command)) throw new MachineError('还没有确认要跑的命令，或命令里有换行');
     if (machine.kind === 'local') {
@@ -647,7 +681,11 @@ class Machines {
   }
 
   // How a job stands: {done, alive, gone, exits: {name: code}, tail}.
-  async status(machine, job, { signal } = {}) {
+  async status(machine, job, options) {
+    await this._whileOpen();
+    return this._whileOpen(await this._status(machine, job, options));
+  }
+  async _status(machine, job, { signal } = {}) {
     let text;
     if (machine.kind === 'local') {
       const d = path.join(job.folder, ...job.dir.split('/'));

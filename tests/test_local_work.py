@@ -761,6 +761,9 @@ class ParallelTests(unittest.TestCase):
             state = ledger.start('q', approval, PARALLEL, scope='project', seconds=3600, now=T0 + 2)
             self.assertEqual((state['grant']['scope'], state['grant']['expires_at']), ('project', T0 + 3602))
             self.assertEqual(ledger.next('q', 'x', now=T0 + 3603)['action'], 'ask_again')
+            ledger.stop('q', now=T0 + 3604)
+            state = ledger.start('q', approval, PARALLEL, scope='hours', seconds=600, now=T0 + 3605)   # what was left of the 2 hours
+            self.assertEqual(state['grant']['expires_at'], T0 + 4205)
             ledger.close()
         finally:
             other.cleanup()

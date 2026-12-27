@@ -86,7 +86,7 @@ async function main() {
     page;
   const timer = setTimeout(() => {
     console.error('科研六环总时限已到：' + phase);
-    app.close().catch(() => {});
+    require('./close-app')(app);
   }, budget);
   const enter = (label) => {
     phase = label;
@@ -462,7 +462,7 @@ async function main() {
     throw error;
   } finally {
     clearTimeout(timer);
-    await app.close();
+    await require('./close-app')(app);
     if (!process.env.SUPER_AGENT_E2E_KEEP) fs.rmSync(work, { recursive: true, force: true });
   }
 }
