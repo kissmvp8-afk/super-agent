@@ -13,6 +13,7 @@ const { checkedOptions } = require('./survey-fixture');
 
 const assert = require('node:assert/strict');
 const { panelFixture } = require('./panel-fixture');
+const fakeCoordinator = require('./fake-coordinator');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -51,10 +52,13 @@ const idea = { kind:'idea', title:'机器人上楼梯', research:true, reply:'�
   facts:{problem:{value:'机器人能不能自己上楼梯',quote:'机器人能不能自己上楼梯'}},
   guesses:{who:'研究人员',first:'先在仿真里验证上楼梯',success:['完成一次上楼梯并记录稳定性'],skip:'先不做实机部署'},
   accept:{mode:'delegate',fields:['who','first','success','skip'],quote:'你定吧'} };
+// What the 总管 and the floors take each sentence below to mean; any other one that asks nothing is a new request.
+const MEANS = { '重点关注刹车距离退步': { action:'answer', reply:'好，以后重点看刹车距离有没有退步。', focus:'重点关注刹车距离退步' } };
 function fakeCli(bin, name, log) {
   const body = name === 'claude' ? `
 case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
   ${panelFixture(true)}
+  ${fakeCoordinator.shell(MEANS)}
   case "$input" in *IDEA_JSON*) ${say(['<<<IDEA_JSON','IDEA_JSON>>>'],idea)}; exit 0 ;; esac
   case " $* " in
     *" acceptEdits "*)
@@ -90,6 +94,7 @@ case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
   exit 0 ;; esac` : `
 if [ "$1" = "exec" ]; then input=$(cat); echo "codex $*" >> '${log}'
   ${panelFixture(true)}
+  ${fakeCoordinator.shell(MEANS)}
   case "$input" in *IDEA_JSON*) ${say(['<<<IDEA_JSON','IDEA_JSON>>>'],idea)}; exit 0 ;; esac
   case "$input" in *PAPER_REVIEW_JSON*|*SEAT_REVIEW_JSON*) printf '%s' "$input" | python3 ${sq(path.join(__dirname, 'fixtures', 'paper-review.py'))}; exit 0 ;; esac
   case "$input" in
@@ -254,6 +259,7 @@ async function main() {
     // 「再加一层」 with nothing to guess from: the assistant asks which kind, one tap each
     await say('再加一层');
     const which = page.locator('.hub-msg', { hasText: '加哪一种' }).last();
+    await which.waitFor();   // an AI reads the sentence first
     assert.deepEqual((await which.locator('button:not(.msg-act)').allTextContents()).sort(), ['写作层', '开发层', '研究层', '调研层', '运营层'].sort());
     // 拆楼 cannot be taken back once work starts, so the assistant offers it and the button is the yes
     await say('拆掉开发层');

@@ -134,6 +134,17 @@ function parse(text, ctx = {}) {
   return null;
 }
 
+// What a parsed action would do, in the words an AI is asked about (heard-first.js): 「猜他是要软件现在就去做这件事：……」
+function words(a, floors = []) {
+  const f = a.floor && floors.find(x => x.id === a.floor), at = f ? '「' + f.name + '」' : '某一层';
+  if (a.do === 'add-floor') return '给项目新加一层' + (a.template ? FLOOR_WORD[a.template] : '') + (a.goal ? '，目标是「' + a.goal.slice(0, 60) + '」' : '');
+  if (a.do === 'remove-floor') return '拆掉' + at;
+  if (a.do === 'hands') return '把托管程度改成「' + HANDS_NAME[a.level] + '」';
+  if (a.do === 'topic') return '开一个研究课题' + (a.goal ? '「' + a.goal.slice(0, 60) + '」' : '') + '，一次盖好调研、研究、写作三层';
+  return { floor: '把接下来的话直接交给' + at, inventory: '盘点项目已有的进度', experts: '打开专家席', office: '打开白板看' + at + '每一步是谁在做',
+    'export-brief': '导出一份研究进展页' }[a.do] || '';
+}
+
 const removable = f => f && f.state === 'shell' && !f.virtual && !f.dispatched && (!f.requests.length || (f.seed && f.requests.length === 1));
 const raises = (from, to) => HANDS_ORDER.indexOf(to) > HANDS_ORDER.indexOf(from || 'watch');
 
@@ -208,4 +219,4 @@ function cleanPrep(p) {
   };
 }
 
-module.exports = { parse, cleanAction, prepFor, cleanPrep, PAPER_FORMATS, kindOf, floorIn, levelOf, removable, raises, FLOOR_WORD, HANDS_NAME, HANDS_ORDER };
+module.exports = { parse, words, cleanAction, prepFor, cleanPrep, PAPER_FORMATS, kindOf, floorIn, levelOf, removable, raises, FLOOR_WORD, HANDS_NAME, HANDS_ORDER };

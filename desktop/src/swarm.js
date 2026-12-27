@@ -80,7 +80,7 @@ const valid = n => Number.isInteger(n) && n >= 2 && n <= MAX;
 // { ids, pending, why }: why says, when nothing gets it, what to do instead.
 function pick({ created = [], reply = null, floorOpen = null } = {}) {
   if (created.length) return { ids: created, pending: null, why: null };
-  if (reply?.kind === 'supplement' && reply.requestId) return { ids: [reply.requestId], pending: null, why: null };
+  if ((reply?.kind === 'supplement' || (reply?.kind === 'route' && reply.route?.instruction)) && reply.requestId) return { ids: [reply.requestId], pending: null, why: null };
   if (reply?.kind === 'route-ask' && reply.routeAsk?.message) return { ids: [], pending: reply.routeAsk.message, why: null };
   if (Array.isArray(floorOpen)) {
     if (floorOpen.length === 1) return { ids: floorOpen, pending: null, why: null };

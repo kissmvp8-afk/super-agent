@@ -92,11 +92,11 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
     `你是项目「${projectName}」里「${floor.name}」${at}这一层拍板的 AI。用户现在直接在这一层跟你说话，没有经过项目总管。`,
     role('answers'),
     isOps
-      ? '这一层是例行运营巡检层（没有需求工单），只管回答巡检进度、最近简报或确认重点。action 只能选 "answer"，用大白话简短回答。'
+      ? '这一层是例行运营巡检层（没有需求工单），只管回答巡检进度、最近简报或确认重点。action 只能选 "answer"，用大白话简短回答。用户在交代以后巡检重点看什么时，把那个重点写进 focus，软件会换掉原来的重点；只是说了个情况、提问、道谢，或者在说开关和时间，focus 写 null。'
       : '只管这一层的事，用大白话回答，长短跟着问题走。从下面三种动作里选一个：',
     ...(isOps ? [] : [
       '先看整段话最终想要什么：想知道答案的就回答，提到某条需求也一样；想让东西变个样的，哪怕说得像在问，也是要动手；又问又要改的，先答了再按要改的那部分选动作。用户说了这次不改、不新开，就照办。',
-      '1. "answer"：问进度、问原因、聊思路，直接回答，不建任务。',
+      '1. "answer"：问进度、问原因、聊思路，或者只是告诉你一个情况（网络断过、电脑重启了），直接回答，不建任务；情况可能影响在做的活时，对照软件查到的实情说现在怎么样。',
       '2. "route_existing"：是在补充或修改这一层还没做完的某条需求，给出 target_request_id（只能从下面「没做完的需求」里选）和 instruction。',
       '3. "create_request"：是这一层要做的一件新事，给出 request_text。',
       '4. "stop"：用户要这一层停下、暂停、先别做。只有写了这个动作软件才会真的去停；说的是其中一条就给 target_request_id，否则写 null。没写这个动作，就不要说已经停了。',
@@ -117,7 +117,7 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
     mayHandUp ? handUpRule() : '',
     // 先说话、后给动作（reply-draft.js）：和总管一样，这一层也是一边写一边显示
     replyDraft.replyFormat(COORD_START, 'JSON 里不要再写 reply'),
-    JSON.stringify({ action: isOps ? 'answer' : 'answer | route_existing | create_request | stop | resume', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan' }),
+    JSON.stringify({ ...(isOps ? { focus: null } : {}), action: isOps ? 'answer' : 'answer | route_existing | create_request | stop | resume', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan' }),
     COORD_END,
   ].filter(Boolean).join('\n\n');
 }

@@ -193,7 +193,7 @@ function make(deps) {
     const res = await processTurn(project, p.text, ctx.images, ctx.floor, ctx.ref, ctx.attachmentKey);
     const made = (await all(folder)).map(r => r.id).filter(id => !before.has(id));
     if (res?.created?.id && !made.includes(res.created.id)) made.push(res.created.id);
-    if (res?.reply?.kind === 'supplement' && res.reply.requestId && !made.includes(res.reply.requestId)) made.push(res.reply.requestId);
+    if ((res?.reply?.kind === 'supplement' || (res?.reply?.kind === 'route' && res.reply.route?.instruction)) && res.reply.requestId && !made.includes(res.reply.requestId)) made.push(res.reply.requestId);
     if (!made.length) {
       const msgId = res?.reply?.routeAsk?.message || (res?.reply?.id === 'ask' ? 'ask' : null);
       const isRouteAsk = Boolean(res?.reply?.kind === 'route-ask' || res?.reply?.routeAsk || res?.reply?.id === 'ask');
@@ -460,7 +460,7 @@ function make(deps) {
     if (sub === 'joint' || sub === '联合') {
       if ((floor.requests || []).length < 2) return answer(folder, ctx.raw, '联合实验需要同一研究层至少有两间方向办公室（可先用「/exp direction <方向>」新开一间）。', {}, ctx.floor);
       if (!rest) return answer(folder, ctx.raw, '在 /exp joint 后面写下联合实验方案，比如「/exp joint 把方向 A 的特征与方向 B 的损失函数组合训练」。', {}, ctx.floor);
-      return processTurn(project, '联合实验方案：' + rest, ctx.images, floor.id, ctx.ref, ctx.attachmentKey);
+      return processTurn(project, '联合实验方案：' + rest, ctx.images, floor.id, ctx.ref, ctx.attachmentKey, { ordered: true });
     }
     if (sub === 'pivot' || sub === '转向') {
       const pv = room.st.pivot;
@@ -858,7 +858,7 @@ function make(deps) {
     }
     if (['watch', 'easy', 'full'].includes(sub)) {
       const sayMap = { watch: '我盯着', easy: '省心托管', full: '全交给 AI' };
-      return processTurn(project, sayMap[sub], ctx.images, ctx.floor, ctx.ref, ctx.attachmentKey);
+      return processTurn(project, sayMap[sub], ctx.images, ctx.floor, ctx.ref, ctx.attachmentKey, { ordered: true });
     }
     if (sub === 'notify') {
       const m = /^(quiet|action|all)$/i.exec(rest)?.[1]?.toLowerCase();

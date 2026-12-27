@@ -28,6 +28,10 @@ function commandSay(value) {
 const projectOption = (o, own) => own && typeof o.project === 'string' && /^[\w-]{1,80}$/.test(o.project) && /^@\S/.test(String(o.say || ''))
   ? { say: cut(o.say, 160), project: o.project } : null;
 
+// 「对，就这么办」 (heard-first.js): pressing it means these very words of the person's, already understood; '' means leave it. App-made only, too.
+const orderOption = (o, own) => own && typeof o.order === 'string' && o.order.length <= 600 && String(o.say || '').trim()
+  ? { say: cut(o.say, 160), order: o.order } : null;
+
 // What the AI wrote, kept only when it is a real question with 2–4 different options: { question, options, recommended, why } or null.
 function clean(raw, { own = false } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -39,7 +43,7 @@ function clean(raw, { own = false } = {}) {
     const label = cut(o && o.label, 24);
     if (!label || seen.has(label)) continue;
     seen.add(label);
-    options.push({ label, consequence: cut(o.consequence, 140), ...(projectOption(o, own) || { say: commandSay(o.say) || defaultSay(label) }) });
+    options.push({ label, consequence: cut(o.consequence, 140), ...(projectOption(o, own) || orderOption(o, own) || { say: commandSay(o.say) || defaultSay(label) }) });
     if (options.length >= MAX_OPTIONS) break;
   }
   if (options.length < 2) return null;

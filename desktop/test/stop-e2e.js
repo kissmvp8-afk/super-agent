@@ -20,6 +20,7 @@ function fakes(bin, pids) {
 if [ "$1" = "--version" ]; then echo "9.9.9 (${name === 'claude' ? 'Claude Code' : 'codex-cli'}, fake)"; exit 0; fi
 input=$(cat)
 case "$input" in
+  *'，只回复 do；'*) echo do; exit 0 ;;
   *补不到甲论文的原文*COORD_JSON*|*COORD_JSON*补不到甲论文的原文*) printf '%s\\n' '<<<REPLY' '调研已经停下了：甲论文是 PDF，读不到正文。' 'REPLY>>>' '<<<COORD_JSON' '${COORD}' 'COORD_JSON>>>'; exit 0 ;;
   *COORD_JSON*) printf '%s\\n' '<<<REPLY' '收到，已暂停，保留当前进度，等你通知再继续。' 'REPLY>>>' '<<<COORD_JSON' '${COORD}' 'COORD_JSON>>>'; exit 0 ;;
 esac

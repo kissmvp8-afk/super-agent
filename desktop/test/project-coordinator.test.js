@@ -219,8 +219,8 @@ test('only a whole project-status question gets a local progress answer', () => 
   }
   for (const text of ['给订单页加一个状态筛选', '修复导出进度条卡在 99% 的问题', '进度怎么样？顺便把按钮改大']) {
     assert.equal(coordinator.statusQueryScope(text), null, text);
-    assert.equal(coordinator.heuristicTriage({ text, overview }).requestText, text);
-    assert.equal(coordinator.heuristicTriage({ text, overview, proposeFirst: true }).action, 'propose');
+    const offline = coordinator.heuristicTriage({ text, overview });   // nobody read it: something to tick, never a request on its own
+    assert.deepEqual([offline.action, offline.suggestions[0].text, offline.requestText], ['propose', text, undefined]);
   }
   const scoped = '导出任务的进度如何？';
   assert.equal(coordinator.statusQueryScope(scoped), 'specific');
@@ -387,47 +387,6 @@ for (const limit of ['project', 'provider']) {
   });
 }
 
-test('the one input box writes a plain new request down without asking a model', () => {
-  const c = require('../src/coordinator');
-  assert.equal(c.plainNewRequest('给订单页加一个状态筛选', { openCount: 3 }), true);   // "状态" here is a feature, not a question
-  assert.equal(c.plainNewRequest('做一个登录页'), true);
-  assert.equal(c.plainNewRequest('现在进度怎么样'), false);
-  assert.equal(c.plainNewRequest('能不能加个导出？'), false);
-  assert.equal(c.plainNewRequest('- 加导出\n- 加筛选'), false);
-  assert.equal(c.plainNewRequest('刚才那个按钮再改一下颜色', { openCount: 1 }), false);
-  assert.equal(c.plainNewRequest('最多同时跑 2 个模块'), false);
-});
-
-test('request routing uses open titles first, then one bounded call to the selected coordinator', async () => {
-  const open = [{ id: 'invoice', text: '按月导出发票' }, { id: 'map', text: '绘制机场地图' }];
-  let calls = 0, answer;
-  const model = async prompt => {
-    calls++;
-    assert.ok(prompt.length < 3500);
-    if (answer instanceof Error) throw answer;
-    return answer;
-  };
-  const route = (text, items = open) => coordinator.routeRequest(text, items, [], model);
-  assert.deepEqual(await route('一句需求', []), { choice: 'new' });
-  assert.deepEqual(await route('#invoice 再加日期'), { choice: 'add', request: 'invoice', by: 'named' });
-  assert.deepEqual(await route('请在「按月导出发票」里加日期'), { choice: 'add', request: 'invoice', by: 'quoted' });
-  // only a follow-up word: main.js checks it against that request's scope before adding it (一条需求只做一件事)
-  assert.deepEqual(await route('接着改一下'), { choice: 'add', request: 'map', by: 'followup' });
-  assert.deepEqual(await route('另外做个停车计时器'), { choice: 'new' });
-  assert.equal(calls, 0);
-  for (const result of ['new', 'add:invoice', 'unsure', 'add:not-open', new Error('预算已到上限')]) {
-    answer = result;
-    const before = calls;
-    const decision = await route('导出的数据也带上颜色');
-    assert.equal(calls, before + 1);
-    if (result === 'new') assert.equal(decision.choice, 'new');
-    else if (result === 'add:invoice') assert.deepEqual(decision, { choice: 'add', request: 'invoice', by: 'ai' });
-    else assert.deepEqual(decision, { choice: 'ask', request: 'invoice', title: '按月导出发票' });
-  }
-  assert.equal(coordinator.routeCandidate('现在进度怎么样', {pureCommand:false}, 2), false);
-  assert.equal(coordinator.routeCandidate('- 一个操作\n- 二个操作', {pureCommand:false}, 2), false);
-});
-
 test('route questions keep the original message across reports and restart; a supplement outlives the chat window', () => {
   const folder = tmpDir(), file = path.join(folder, 'projects.json');
   let store = new ProjectStore(file);
@@ -457,13 +416,7 @@ test('route questions keep the original message across reports and restart; a su
   assert.equal(compacted.routeQuestion('other project', user.id), null);
 });
 
-test('a question or a bare 继续 is never added to an open request as a supplement (2026-12-01: 「再继续吗」 three times)', async () => {
-  const none = { pureCommand: false };
-  for (const t of ['再继续吗', '在继续吗', '还在跑吗？', '为什么没动', '怎么回事', '继续', '再继续', '好的继续吧']) {
-    assert.equal(coordinator.routeCandidate(t, none, 3), false, t);
-    assert.equal(coordinator.plainNewRequest(t, { tuning: none, openCount: 0 }), false, t);
-  }
-  for (const t of ['继续把按钮改成红色', '刚才那个按钮再改大一点', '把标题改成蓝色']) assert.equal(coordinator.routeCandidate(t, none, 3), true, t);
+test('with no AI a question or a bare 继续 is answered, never written down (2026-12-01: 「再继续吗」 three times)', () => {
   // With no AI it is answered from what can be read, not written down as a new task.
   const overview = { buckets: { waiting: [], review: [], working: [{ text: '比较实现「先调研文献」' }], done: [], archived: [] } };
   const d = coordinator.heuristicTriage({ text: '再继续吗', overview, proposeFirst: false });
@@ -524,16 +477,7 @@ test('总管两档模型路由：常规对话走 fast 快答，纠错/方案权�
   assert.equal(vis.provider, 'claude');
 });
 
-test('项目总管松绑：观点/背景线索不走无回复直建捷径；礼貌请求句不被一刀切否决成纯提问', () => {
-  const open = [{ id: 'r1', text: '跑通 YOLO 基线' }];
-  // Opinions / clues / discussions must go to the 4-way coordinator AI instead of blind ticket creation
-  for (const t of ['我觉得现在准确率还不够', 'ieee sensor是数据集来源', '先聊聊这个方案的思路', '貌似网上有开源数据集']) {
-    assert.equal(coordinator.explicitTaskRoute(t, open), false, t);
-  }
-  // Explicit action directives and #id / quoted titles still keep fast routing
-  for (const t of ['#r1 再加一个导出', '把标题改成蓝色', '给订单页加一个状态筛选', '请在「跑通 YOLO 基线」里加上评估']) {
-    assert.equal(coordinator.explicitTaskRoute(t, open), true, t);
-  }
+test('礼貌请求句不被一刀切否决成纯提问', () => {
   // Polite requests phrased as questions are actionable; pure status questions remain blocked
   for (const t of ['能不能帮我把按钮改成蓝色？', '可以加一个导出按钮吗？', '麻烦帮我修一下登录报错？']) {
     assert.equal(coordinator.isPoliteRequest(t), true, t);
@@ -544,13 +488,7 @@ test('项目总管松绑：观点/背景线索不走无回复直建捷径；礼�
 });
 
 
-test('总管路由补丁：明说的新需求仍走直建，推迟/搁置不建单，问进度的礼貌句不算请求，「对不对」不算纠错', () => {
-  for (const t of ['另外采集附近气温', '我想要一个暗色模式', '订单列表按时间倒序']) {
-    assert.equal(coordinator.explicitTaskRoute(t, []), true, t);
-  }
-  for (const t of ['先不做多模态', '改天再说', '这个先放一放', '暂时不加导出了', '算了不做了']) {
-    assert.equal(coordinator.explicitTaskRoute(t, []), false, t);
-  }
+test('问进度的礼貌句不算请求，「对不对」不算纠错', () => {
   for (const t of ['请问改好了吗？', '能跑了吗？', '帮我查查进度？', '请问做完了吗', '可以查一下现在怎么样了吗？']) {
     assert.equal(coordinator.isPoliteRequest(t), false, t);
   }
