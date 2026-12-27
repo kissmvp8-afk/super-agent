@@ -235,6 +235,24 @@ test('单读一条研究才去试训练机；目录写明能怎么做，不带�
   assert.equal(reached.length, 1);
 });
 
+test('目录点明伦理没过和有几条风险；第一页就是逐条全文，没有剪短版', async t => {
+  const { source, prompt, query, lab } = setup(t);
+  const long = (k, n) => (k + '同一位患者的多次住院记录可能分进两边，').repeat(20).slice(0, n) + '【' + k + '完】';
+  const risks = ['患者重叠', '缺跨院验证', '基线过弱', '样本量不足', '标签由规则生成'].map((title, i) => ({ severity: i < 2 ? 'high' : 'medium', title,
+    why: long('原因' + i, 330), mitigation: long('改法' + i, 260) }));
+  lab.roadmap = { compliance: { involvesSensitivePersonalData: true }, ethicsScreen: { why: '有人脸' } };
+  lab.mockReviews = [{ overallScore: '旧', fatalRisks: [{ title: '早就改掉的风险' }] }, { overallScore: '大修', fatalRisks: risks }];
+  const said = await prompt('研究层现在在等我决定什么？');
+  assert.match(said, /在等用户确认路线图。记录里还有：伦理这一关还没过、另一家 AI 预审提的 5 条风险（2 条严重）/);
+  assert.ok(!said.includes('患者重叠'), '目录不带原文');
+  const page = (await query('project_read', { path: 'tasks/lab' })).text;
+  for (const r of risks) assert.ok(page.includes(r.why) && page.includes(r.mitigation), r.title);
+  assert.doesNotMatch(page, /…/);
+  assert.match(page, /必须先过伦理这一关/);
+  assert.ok(!page.includes('早就改掉的风险') || page.indexOf('早就改掉的风险') > page.indexOf('标签由规则生成'));
+  assert.match((await source.stopReasons.text(source.folder)), /风险 5：标签由规则生成/, '单层对话那份照旧');
+});
+
 test('防失控上限按整条消息计算，换家不能重置；中途取消立即拒绝口令', async t => {
   const { source, server, folder } = setup(t);
   let count = 0;
