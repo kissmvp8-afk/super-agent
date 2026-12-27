@@ -119,7 +119,7 @@ class Memory {
     }
     const gotchaLines = [];
     if (folder) {
-      const picked = query ? this.matchGotchas(folder, query, { limit: 6 }) : this.listGotchas(folder);
+      const picked = query ? this.matchGotchas(folder, query, { limit: 4 }) : this.listGotchas(folder);
       for (const g of picked.slice(0, 4)) gotchaLines.push('本项目避坑经验：' + g.text);
     }
     const prefLines = [];
@@ -209,11 +209,11 @@ class Memory {
   }
 
   // Relevance-ranked retrieval for prompts: picks lessons matching the current task/module/category instead of blindly newest-N.
-  matchGotchas(folder, query = '', { category = null, moduleName = '', limit = 5, recordHit = false } = {}) {
+  matchGotchas(folder, query = '', { category = null, moduleName = '', limit, chars, recordHit = false } = {}) {
     if (!folder || typeof folder !== 'string') return [];
     const raw = this.gotchas[folder];
     if (!Array.isArray(raw) || !raw.length) return [];
-    const picked = experience.rankLessons(raw, { query, category, moduleName, limit, now: this.now() });
+    const picked = experience.rankLessons(raw, { query, category, moduleName, limit, chars, now: this.now() });
     if (recordHit && picked.length) {
       for (const item of picked) item.hits = (Number(item.hits) || 0) + 1;
       this.save();

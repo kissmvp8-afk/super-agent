@@ -1029,7 +1029,7 @@ function registerActions() {
     floorDone: (folder, floor, request, text, checked) => {
       if (floor && floor.template !== 'build') aligner?.changed(folder, { request, checked, what: '交了结论', title: floor.name, detail: text });
     },
-    projectMemoryFor: (folder, query) => projectStore.memoryContext(folder, query, { limit: 6, chars: 1000, recent: 0 }),
+    projectMemoryFor: (folder, query) => projectStore.memoryContext(folder, query, { chars: 1000, recent: 0 }),
     briefFor: (folder, f) => [projectStore.get(folder).brief?.goal, ...(f?.requests || []).map(id => {
       const r = building?.research.get(id); return r?.ask?.words || r?.rounds?.at(-1)?.conclusion?.text;
     })].filter(Boolean).join('\n'),
@@ -3947,7 +3947,7 @@ app.whenReady().then(async () => {
       const task = [moduleQuery, query].filter(Boolean).join(' ');
       const projectBrief = projectStore ? projectStore.workerBrief(folder, task) : '';
       const gotchas = memory
-        ? memory.matchGotchas(folder, task, { moduleName: moduleQuery || '', limit: 5, recordHit: true }).map(g => g.text)
+        ? memory.matchGotchas(folder, task, { moduleName: moduleQuery || '', recordHit: true }).map(g => g.text)
         : [];
       const base = contextRules.composeLayeredContext({ repoFacts, matchedRules: pathRules, projectBrief, gotchas });
       const guild = neighborhoodGuild.collectGuildContext({
