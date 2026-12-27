@@ -1298,7 +1298,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   const experienceMod = require('./experience');
   const experienceFor = (folder, query, category = null) => {
     if (!folder) return '';
-    const matched = memory?.matchGotchas(folder, query, { category, limit: 5, recordHit: true }) || [];
+    const matched = experienceMod.taskLessons(memory, folder, query, category, { recordHit: true });
     const decisions = projectMemoryFor(folder, query);
     return (decisions ? '\n\n' + decisions : '') + experienceMod.formatForPrompt(matched);
   };

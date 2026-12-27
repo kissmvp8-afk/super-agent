@@ -10,15 +10,19 @@
 //   allows     permits.js         what no longer asks, after three yeses in a row
 // When something new is learned without a question, the page is told once (memory:learned) and can take it back (memory:undo).
 const path = require('node:path');
+const { budgets } = require('./project-memory');
+const { taskLessons, CATEGORY_LABEL } = require('./experience');
 
 const PENDING = 8;                       // learnings that can still be taken back
 const SAYS_NO = /^(?:先不|不|取消|暂|算了)/;   // answers kept before the log knew which button says no
 const short = words => String(words).replace(/（.*?）/g, '').trim();
 const place = folder => (folder ? path.basename(folder) || folder : '所有项目');
 
-function view({ memory, experts, habitStore, modelChoices, decisionLog, permits, names, projectMemory }) {
+function view({ memory, experts, habitStore, modelChoices, decisionLog, permits, names, projectInfo, projectStore }) {
+  const current = projectInfo?.();
   return {
-    project: projectMemory?.() || null,
+    project: current ? { ...projectStore.memoryView(current.folder),
+      gotchas: memory.listGotchas(current.folder).map(g => ({ text: g.text, at: g.at })) } : null,
     looks: memory.list(),
     scenes: experts.learnedTastes(),
     said: habitStore.said(),
@@ -52,8 +56,23 @@ function register(services) {
   memory.onLearn = change => announce('记下了：' + change.added.slice(0, 2).map(i => i.text).join('、')
     + (change.added.length > 2 ? ' 等 ' + change.added.length + ' 条' : ''), () => memory.unlearn(change));
 
-  handle('memory:page', async preview => preview && typeof preview.query === 'string'
-    ? services.projectMemory(preview) : view(services));
+  function checkProject(revision) {
+    const project = services.projectInfo?.();
+    if (!project || services.projectStore.memoryRevision(project.folder) !== revision)
+      throw new Error('项目或记忆已变动，请刷新后重试。');
+    return project;
+  }
+
+  handle('memory:page', async preview => {
+    if (!preview) return view(services);
+    const { stage = 'worker', query, revision } = preview;
+    if (typeof query !== 'string' || typeof stage !== 'string' || !Object.hasOwn(budgets, stage)) throw new Error('refused');
+    const { folder } = checkProject(revision);
+    const entries = services.projectStore.recallMemory(folder, query, budgets[stage]);
+    const gotchas = taskLessons(memory, folder, query, stage)
+      .map(g => ({ text: g.text, category: CATEGORY_LABEL[g.category], count: g.count }));
+    return { entries, gotchas };
+  });
   handle('memory:page-forget', async item => {
     if (!item || !Object.hasOwn(forget, item.type)) throw new Error('refused');
     forget[item.type](item);
@@ -62,13 +81,13 @@ function register(services) {
   handle('memory:undo', async id => {
     const takeBack = undo.get(id);
     if (!takeBack) return false;
+    const changed = takeBack();
     undo.delete(id);
-    takeBack();
-    return true;
+    return changed !== false;
   });
 
   // An operation that will not ask again from now on (permits.js, the third yes in a row).
-  return { allowed: rule => announce('以后不再问你：' + short(permits.list().rules.find(r => r.id === rule.id)?.words || ''), () => permits.revokeRule(rule.id)) };
+  return { checkProject, allowed: rule => announce('以后不再问你：' + short(permits.list().rules.find(r => r.id === rule.id)?.words || ''), () => permits.revokeRule(rule.id)) };
 }
 
 module.exports = { register, view };

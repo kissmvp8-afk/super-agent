@@ -194,8 +194,9 @@
   };
   const sources = { chat: '聊天中记下', confirmed: '已确认的建议', idea: '立项时记录', manual: '手动添加', edit: '手动修改', legacy: '已有记录' };
 
-  // Literal search stays on this page. The optional preview uses the worker's
-  // actual selection and excerpts without starting a model or recording a hit.
+  // Literal search stays on this page. Previews call the same selectors as the
+  // corresponding prompt, without running a model or recording a hit.
+  const stages = { coordinator: '总管', planning: '规划', worker: '开发', survey: '调研', research: '实验', paper: '写作' };
   function projectPanel(project) {
     const panel = make('div', 'mem-project');
     const summary = make('aside', 'mem-summary');
@@ -204,6 +205,7 @@
     const search = Object.assign(make('input'), { type: 'search', placeholder: '搜索记忆和归档，或输入一项任务', maxLength: 3000 });
     search.setAttribute('aria-label', '搜索记忆或输入任务');
     let filter = 'all', limit = 6, preview = null, busy = false, generation = 0;
+    let stage = 'worker', timer = null;
     const fail = error => { status.textContent = String(error.message || error).split('Error: ').at(-1); };
 
     async function save(kind, row, text) {
@@ -234,45 +236,70 @@
       input.focus();
     }
 
-    const tryTask = action('预览匹配', async () => {
-      if (preview) { render(); return; }
+    const switcher = make('div', 'mem-stages');
+    switcher.setAttribute('role', 'group');
+    switcher.setAttribute('aria-label', '预览环节');
+    for (const [key, label] of Object.entries(stages)) {
+      const btn = action(label, () => previewTask(key));
+      btn.dataset.stage = key;
+      switcher.append(btn);
+    }
+
+    async function previewTask(next) {
+      clearTimeout(timer);
       const ticket = ++generation;
       try {
-        const result = await api.memoryPage({ query: search.value, revision: project.revision });
+        const result = await api.memoryPage({ stage: next, query: search.value.trim(), revision: project.revision });
         if (ticket !== generation || !panel.isConnected) return;
+        stage = next;
         preview = result;
         render(true);
-      } catch (error) { if (ticket === generation) fail(error); }
-    });
-    tryTask.title = '按当前任务预览开发助手会读到的项目记忆，不调用模型';
+      } catch (error) {
+        if (ticket === generation) { render(); fail(error); }
+      }
+    }
+    const tryTask = action('预览匹配', () => preview ? render() : previewTask(stage));
+    tryTask.title = '按任务预览各环节会参考的记忆和避坑，不调用模型';
     const refresh = action('刷新', () => load().catch(fail));
     const pits = make('section', 'mem-pits');
     const add = action('＋ 记一条', () => edit(null), 'mem-primary');
     const bar = make('div', 'mem-tools', search, tryTask, add);
-    search.addEventListener('input', () => { limit = 6; render(); });
-    panel.append(summary, make('div', 'mem-main', bar, status, list, pits));
+    search.addEventListener('input', () => {
+      limit = 6;
+      if (!preview) return render();
+      generation++;
+      clearTimeout(timer);
+      timer = setTimeout(() => { if (panel.isConnected) previewTask(stage); }, 180);
+    });
+    panel.append(summary, make('div', 'mem-main', bar, switcher, status, list, pits));
 
     // 避坑: learned by itself after something went wrong and was put right; it can only be shared or forgotten, not written by hand
     let allPits = false;
     function drawPits(q) {
-      const all = project.gotchas || [], found = all.filter(g => g.text.toLowerCase().includes(q));
-      pits.hidden = Boolean(preview) || filter !== 'all' || !found.length;
-      if (pits.hidden) { pits.replaceChildren(); return; }
-      const rows = found.slice(0, allPits || q ? found.length : 4).map(g => {
+      const found = preview ? preview.gotchas : (project.gotchas || []).filter(g => g.text.toLowerCase().includes(q));
+      pits.hidden = (!preview && !['all', 'pit'].includes(filter)) || !found.length;
+      if (pits.hidden) { pits.replaceChildren(); return 0; }
+      const rows = found.slice(0, preview || allPits || q || filter === 'pit' ? found.length : 4).map(g => {
         const line = make('li', 'mem-entry mem-pit'), ops = make('div', 'mem-ops');
+        if (preview) {
+          ops.append(make('span', 'mem-badge', g.category || '避坑'), make('small', '', '已验证 ' + g.count + ' 次'));
+          line.append(make('p', '', g.text), ops);
+          return line;
+        }
         const share = action('分享', async () => {
           share.disabled = true;
           toast('正在去掉隐私、写好说明，好了会出一张卡请你点一下');
-          try { const r = await api.shareLesson(g.text); if (r.held) toast('先没有分享：' + r.held); } catch (error) { fail(error); }
+          try { const r = await api.shareLesson(g.text, project.revision); if (r.held) toast('先没有分享：' + r.held); } catch (error) { fail(error); }
           share.disabled = false;
         });
         const drop = action('忘掉', () => ops.replaceChildren(make('small', '', '以后规划和开发不再参考这条。'), action('取消', () => drawPits(q)), action('确认忘掉', async () => {
           try {
-            await api.forgetGotcha(g.text);
+            const result = await api.forgetGotcha(g.text, project.revision);
+            if (!panel.isConnected) return;
             project.gotchas = project.gotchas.filter(x => x.text !== g.text);
             data.project = project;
-            drawPits(q);
-            status.textContent = '已忘掉这条避坑。';
+            render();
+            status.textContent = result.warning || '已忘掉这条避坑。';
           } catch (error) { fail(error); }
         }, 'mem-danger')));
         drop.setAttribute('aria-label', '忘掉「' + g.text + '」');
@@ -281,39 +308,54 @@
         return line;
       });
       const left = found.length - rows.length;
-      pits.replaceChildren(make('h3', '', '本项目避坑', make('small', '', '做错又改对后记下的，规划和开发自动参考')), make('ul', 'mem-list', ...rows,
+      pits.replaceChildren(make('h3', '', '本项目避坑', make('small', '', preview ? '按任务选出的已验证经验' : '做错又改对后记下的，规划和开发自动参考')), make('ul', 'mem-list', ...rows,
         left ? make('li', '', action('再看 ' + left + ' 条', () => { allPits = true; drawPits(q); })) : null));
+      return found.length;
     }
 
     function render(showPreview = false) {
       generation++;
+      clearTimeout(timer);
       if (!showPreview) preview = null;
       tryTask.textContent = preview ? '返回搜索' : '预览匹配';
-      const rows = project.entries;
+      switcher.hidden = !preview;
+      for (const btn of switcher.children) btn.setAttribute('aria-pressed', String(btn.dataset.stage === stage));
+
+      const rows = preview ? preview.entries : project.entries;
       const pins = rows.filter(r => r.pinned).length, archive = rows.filter(r => r.archived).length;
       const current = rows.length - archive - pins;
-      const ring = make('div', 'mem-ring', make('b', '', String(rows.length)), make('small', '', '条记忆'));
-      ring.style.setProperty('--pinned', (pins / (rows.length || 1) * 100) + '%');
-      ring.style.setProperty('--active', ((pins + current) / (rows.length || 1) * 100) + '%');
+      const lessons = (preview?.gotchas || project.gotchas || []).length;
+      const total = rows.length + lessons;
+      const ring = make('div', 'mem-ring', make('b', '', String(total)), make('small', '', preview ? '本次匹配' : '条记录'));
+      ring.style.setProperty('--pinned', (pins / (total || 1) * 100) + '%');
+      ring.style.setProperty('--active', ((pins + current) / (total || 1) * 100) + '%');
+      ring.style.setProperty('--lessons', ((pins + current + lessons) / (total || 1) * 100) + '%');
       ring.setAttribute('aria-hidden', 'true');
       const category = row => row.pinned ? 'pin' : row.archived ? 'archive' : 'current';
       const filters = make('div', 'mem-filters');
-      for (const [key, label, count] of [['all', '全部', rows.length], ['pin', '置顶', pins], ['current', '常规', current], ['archive', '归档', archive]]) {
-        const btn = action(label, () => { filter = key; limit = 6; render(); }, 'is-' + key);
-        btn.setAttribute('aria-pressed', String(!preview && filter === key));
-        btn.append(make('span', '', String(count)));
-        filters.append(btn);
+      for (const [key, label, count] of [['all', '全部', total], ['pin', '置顶', pins], ['current', '常规', current], ['pit', '避坑', lessons], ['archive', '归档', archive]]) {
+        if (preview && key === 'all') continue;
+        const item = preview ? make('div', 'is-' + key, label)
+          : action(label, () => { filter = key; limit = 6; render(); }, 'is-' + key);
+        if (!preview) item.setAttribute('aria-pressed', String(filter === key));
+        item.append(make('span', '', String(count)));
+        filters.append(item);
       }
+      const guidance = preview ? (['research', 'paper', 'survey'].includes(stage)
+        ? '只选置顶或与任务相关的约定。' : '优先选置顶和匹配的约定，剩余空间可补入最近记录。')
+        : '最多置顶 ' + project.maxPins + ' 条，每条 ' + project.pinLength + ' 字以内。归档内容只在任务相关时引用。';
       summary.replaceChildren(make('h3', '', project.name, refresh), make('div', 'mem-chart', ring, filters),
-        make('p', 'mem-empty', '最多置顶 ' + project.maxPins + ' 条，每条 ' + project.pinLength + ' 字以内。归档内容只在任务相关时引用。'));
+        make('p', 'mem-empty', guidance));
       const q = search.value.trim().toLowerCase();
-      const found = preview || rows.filter(r => (filter === 'all' || category(r) === filter) && r.text.toLowerCase().includes(q))
+      const found = preview ? preview.entries : rows.filter(r => (filter === 'all' || category(r) === filter) && r.text.toLowerCase().includes(q))
         .sort((a, b) => b.pinned - a.pinned);
-      drawPits(q);
-      status.textContent = preview ? '开发助手将读到以下 ' + found.length + ' 条项目记忆。本次预览未调用模型。'
-        : q ? '找到 ' + found.length + ' 条记忆' : '';
+      const pitCount = drawPits(q);
+      const counts = found.length + ' 条约定，' + pitCount + ' 条避坑';
+      status.textContent = preview ? stages[stage] + '预览 · ' + counts + '。未调用模型。'
+        : q ? '找到 ' + counts : '';
       list.replaceChildren();
-      if (!found.length) list.append(make('li', 'mem-empty', rows.length ? '这里还没有匹配的记忆。' : '用「记一条」保存约定，也可以在聊天时输入「/remember 图表要附原始数据」。'));
+      if (!found.length && !pitCount) list.append(make('li', 'mem-empty', total || preview
+        ? '这里还没有匹配的记忆。' : '用「记一条」保存约定，也可以在聊天时输入「/remember 图表要附原始数据」。'));
       for (const row of found.slice(0, preview ? found.length : limit)) {
         const line = make('li', 'mem-entry is-' + category(row));
         line.dataset.id = row.id;

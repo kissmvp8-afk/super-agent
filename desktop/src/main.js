@@ -85,6 +85,8 @@ const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
 const launch = require('./launch');
 const obsidian = require('./obsidian');
 const { Memory, PreferenceError } = require('./memory');
+const { taskLessons } = require('./experience');
+const { budgets: memoryBudgets } = require('./project-memory');
 const { ProjectStore, ProjectStoreError } = require('./project-store');
 const coordinator = require('./coordinator');
 const coordinatorChoice = require('./coordinator-choice');
@@ -1029,7 +1031,7 @@ function registerActions() {
     floorDone: (folder, floor, request, text, checked) => {
       if (floor && floor.template !== 'build') aligner?.changed(folder, { request, checked, what: '交了结论', title: floor.name, detail: text });
     },
-    projectMemoryFor: (folder, query) => projectStore.memoryContext(folder, query, { limit: 6, chars: 1000, recent: 0 }),
+    projectMemoryFor: (folder, query) => projectStore.memoryContext(folder, query, memoryBudgets.research),
     briefFor: (folder, f) => [projectStore.get(folder).brief?.goal, ...(f?.requests || []).map(id => {
       const r = building?.research.get(id); return r?.ask?.words || r?.rounds?.at(-1)?.conclusion?.text;
     })].filter(Boolean).join('\n'),
@@ -1997,13 +1999,7 @@ function registerActions() {
   // ---- Memory 页 (memory-page.js): everything kept about what the user likes, in one place ------------------------------------
   memoryPage = require('./memory-page').register({ handle, send, memory, habitStore, modelChoices, decisionLog, permits,
     experts: building.experts, names: providerNames,
-    projectMemory: preview => {
-      const project = projectInfo();
-      if (!preview) return project ? { ...projectStore.memoryView(project.folder), gotchas: memory.listGotchas(project.folder).map(g => ({ text: g.text, at: g.at })) } : null;
-      if (!project || projectStore.memoryRevision(project.folder) !== preview.revision)
-        throw new Error('项目或记忆已变动，请刷新后重试。');
-      return projectStore.recallMemory(project.folder, preview.query);
-    } });
+    projectStore, projectInfo });
 
   // ---- 作品 (works.js): what the projects delivered, on one page, opened where it stands ---------------------------------------
   works = require('./works').register({ handle, send, electron: { shell, clipboard, nativeImage }, dialog: askDialog, getWindow: () => window, github,
@@ -2022,18 +2018,18 @@ function registerActions() {
     tell: (folder, text) => phoneActions.sendCoordinator(text, folder), log: error => diagnosticsLog.record('works', { error }) });
 
   // ---- 项目记忆 (memory.js) -------------------------------------------------------------------------------------------------
-  handle('memory:share-lesson', async text => {
-    const p = projectInfo();
-    if (!p || typeof text !== 'string' || !lessonsOf(p.folder).includes(text)) throw new Error('没有找到这条经验，请刷新后再试');
+  handle('memory:share-lesson', async ({ text, revision }) => {
+    const p = memoryPage.checkProject(revision);
+    if (typeof text !== 'string' || !lessonsOf(p.folder).includes(text)) throw new Error('没有找到这条经验，请刷新后再试');
     return shareOffers.now({ kind: 'lesson', key: text, name: text, folder: p.folder });
   });
-  handle('memory:forget-gotcha', async text => {
+  handle('memory:forget-gotcha', async ({ text, revision }) => {
     if (typeof text !== 'string') throw new Error('refused');
-    const project = projectInfo();
-    if (!project) throw new Error('请先选择一个项目文件夹');
-    obsidian.writeLesson(settings.notesVault(project.folder), project.name, text, { retire: true });
+    const project = memoryPage.checkProject(revision);
     try { memory.forgetGotcha(project.folder, text); } catch (error) { if (error instanceof PreferenceError) throw new Error(error.message); throw error; }
-    return appState();
+    try { obsidian.writeLesson(settings.notesVault(project.folder), project.name, text, { retire: true }); }
+    catch { return { warning: '已从本机记忆删除，但 Obsidian 笔记未能停用。请检查笔记库里的这条经验。' }; }
+    return {};
   });
 
   // Switch to a project folder chosen before (to open a finished request from the list).
@@ -2413,7 +2409,7 @@ function registerActions() {
         return { id: f.id, level: view.find(v => v.id === f.id)?.level || i + 1, name: f.name, goal: f.goal, handoff: f.handoff, package: f.package, deliveries };
       }));
       return { floors,
-        context: projectStore.buildRollingContext(folder, { query: question, overview, projectFiles: listProjectFilesShallow(folder), gotchas: memory.matchGotchas(folder, question, { limit: 4 }), floors: view }),
+        context: projectStore.buildRollingContext(folder, { query: question, overview, projectFiles: listProjectFilesShallow(folder), gotchas: taskLessons(memory, folder, question, 'coordinator'), floors: view }),
         standing: '软件查到的实情：' + await stopWork.standing(folder), stopped: await stopReasons.text(folder).catch(() => '') };
     },
     account: async (folder, question) => {
@@ -3947,7 +3943,7 @@ app.whenReady().then(async () => {
       const task = [moduleQuery, query].filter(Boolean).join(' ');
       const projectBrief = projectStore ? projectStore.workerBrief(folder, task) : '';
       const gotchas = memory
-        ? memory.matchGotchas(folder, task, { moduleName: moduleQuery || '', limit: 5, recordHit: true }).map(g => g.text)
+        ? taskLessons(memory, folder, task, 'worker', { moduleName: moduleQuery || '', recordHit: true }).map(g => g.text)
         : [];
       const base = contextRules.composeLayeredContext({ repoFacts, matchedRules: pathRules, projectBrief, gotchas });
       const guild = neighborhoodGuild.collectGuildContext({

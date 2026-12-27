@@ -2,7 +2,7 @@
 // MEMORY.md and its topics remain the only copies of the words. An id follows a line
 // across compaction, so pinning and provenance also work with old, hand-edited indexes.
 const crypto = require('node:crypto');
-const { tokenize } = require('./experience');
+const { taskTerms, identifiers, matchingId } = require('./experience');
 const { blockingKinds } = require('./redaction');
 
 const MAX_MEMORY_LINES = 200;
@@ -10,6 +10,16 @@ const MAX_MEMORY_BYTES = 25 * 1024;
 const MAX_TOPICS = 24;
 const MAX_TOPIC_BYTES = 8 * 1024;
 const MAX_PINS = 3;
+
+// The preview and live prompts read the same budgets. Scientific work never
+// backfills an unrelated recent decision when there is room left.
+const science = { limit: 6, chars: 1000, recent: 0 };
+const budgets = {
+  worker: { limit: 8, chars: 1600, perLine: 320, recent: 2 },
+  coordinator: { limit: 12, chars: 2400, recent: 4 },
+  planning: { limit: 4, perLine: 175 },
+  survey: science, research: science, paper: science,
+};
 const PIN_LENGTH = 160;
 const POINTER = /^\s*[-*]?\s*\[归档主题:([^\]]+)\]/;
 const hash = text => crypto.createHash('sha256').update(text).digest('hex').slice(0, 32);
@@ -194,18 +204,43 @@ function change(memory, { index, addDecision, removeTopicId, action, id, text, s
 
 // Use the same bilingual terms as verified lessons. Score individual lines, never
 // entire topic files: the matching sentence may be at the very end of an archive.
+// Cache only prompt-safe rows. Every successful edit, restore or deletion
+// replaces the memory snapshot, so no project or subsequent version shares it.
+const indexes = new WeakMap();
+function searchable(memory) {
+  if (!indexes.has(memory)) {
+    const rows = entries(memory, { forPrompt: true });
+    for (const row of rows) row.lower = row.text.toLowerCase();
+    indexes.set(memory, rows);
+  }
+  return indexes.get(memory);
+}
+
 function matcher(query) {
   const q = String(query || '').trim().toLowerCase().slice(0, 3000);
-  const terms = tokenize(q);
-  return text => {
-    if (!q) return { score: 0, hit: '' };
-    if (q.length >= 2 && (terms.size || /^\d+$/.test(q)) && text.toLowerCase().includes(q)) return { score: 10000, hit: q };
-    let score = 0, hit = '';
-    for (const term of tokenize(text)) {
-      if (!terms.has(term)) continue;
+  const terms = taskTerms(q), wanted = identifiers(q);
+  const digits = /^\d+$/.test(q) ? new RegExp('(?<!\\d)' + q + '(?!\\d)') : null;
+  const neutral = { score: 0, hit: '' };
+  const needles = terms.size <= 16 ? [...terms] : null;
+  return row => {
+    if (!q) return neutral;
+    const { text, lower } = row;
+    const id = wanted.size ? matchingId(wanted, row.ids ??= identifiers(text)) : '';
+    if (!row.pinned && id === null) return null;
+    if (digits ? digits.test(lower) : q.length >= 2 && terms.size && lower.includes(q)) return { score: 10000, hit: q };
+    // A short query usually eliminates most lines without tokenizing them.
+    if (!wanted.size && needles && !needles.some(term => lower.includes(term))) return neutral;
+    let score = id ? 5 : 0, hit = id || '';
+    const tokens = row.terms ??= taskTerms(text);
+    const [smaller, larger] = terms.size < tokens.size ? [terms, tokens] : [tokens, terms];
+    for (const term of smaller) {
+      if (!larger.has(term)) continue;
       if (term.length > hit.length) hit = term;
       score += /^[a-z0-9]/.test(term) ? 3 : 1;
     }
+    // Common words alone do not make an archived decision relevant to a
+    // more specific question. A literal query for the word still matches.
+    if (score === 1 && terms.size > 1 && /^(实验|数据|记录|项目|任务|报告)$/.test(hit)) return neutral;
     // Chinese bigrams measure overlap, but a whole phrase explains the match
     // better than its first two characters and centres long excerpts correctly.
     if (score >= 2 && hit.length < 12) {
@@ -225,7 +260,10 @@ function matcher(query) {
 
 function matchTopics(topics, query, limit = 2) {
   const match = matcher(query);
-  return (Array.isArray(topics) ? topics : []).map(topic => ({ topic, ...match(topic.title + '\n' + topic.content) }))
+  return (Array.isArray(topics) ? topics : []).map(topic => {
+    const text = topic.title + '\n' + topic.content;
+    return { topic, ...match({ text, lower: text.toLowerCase() }) };
+  })
     .filter(t => t.score).sort((a, b) => b.score - a.score || b.topic.updatedAt - a.topic.updatedAt)
     .slice(0, limit).map(t => t.topic);
 }
@@ -237,23 +275,27 @@ function excerpt(text, hit, limit) {
   return (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
 }
 
-function recall(memory, query, { limit = 8, chars = 1600, perLine = 320, recent = 2 } = {}) {
+function recall(memory, query, options = {}) {
+  let { limit, chars, perLine, recent } = { ...budgets.worker, ...options };
   if (!memory) return [];
   const match = matcher(query);
-  const ranked = entries(memory, { forPrompt: true })
-    .map(row => ({ ...row, ...match(row.text) }))
-    .filter(r => r.pinned || r.score || !r.archived)
-    .sort((a, b) => b.pinned - a.pinned || b.score - a.score);
+  const ranked = [];
+  let fallback = recent;
+  for (const row of searchable(memory)) {
+    const result = match(row);
+    if (!result || (!row.pinned && !result.score && (row.archived || fallback-- <= 0))) continue;
+    ranked.push({ row, ...result });
+  }
+  ranked.sort((a, b) => b.row.pinned - a.row.pinned || b.score - a.score);
   const selected = [];
-  for (const row of ranked) {
+  for (const { row, hit } of ranked) {
     if (selected.length >= limit || chars < 20) break;
-    if (!row.pinned && !row.score && recent-- <= 0) break;
-    const text = excerpt(row.text, row.hit, Math.min(chars, perLine));
+    const text = excerpt(row.text, hit, Math.min(chars, perLine));
     chars -= text.length;
-    selected.push({ id: row.id, text, archived: row.archived, reason: row.pinned ? '置顶' : row.hit ? '命中「' + row.hit.slice(0, 24) + '」' : '最近记录' });
+    selected.push({ id: row.id, text, pinned: row.pinned, archived: row.archived, reason: row.pinned ? '置顶' : hit ? '命中「' + hit.slice(0, 24) + '」' : '最近记录' });
   }
   return selected;
 }
 
-module.exports = { excerpt, MAX_MEMORY_LINES, MAX_MEMORY_BYTES, MAX_PINS, PIN_LENGTH,
+module.exports = { budgets, excerpt, MAX_MEMORY_LINES, MAX_MEMORY_BYTES, MAX_PINS, PIN_LENGTH,
   enforceMemoryBounds, matchTopics, revision, entries, restore, change, recall };

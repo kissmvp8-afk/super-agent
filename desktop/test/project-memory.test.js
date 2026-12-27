@@ -183,3 +183,96 @@ test('长行在预览中围绕关键词摘录，手动写入的修改时间跨�
   assert.equal(again.source, 'manual');
   assert.equal(again.at, 1700000000000);
 });
+
+test('任务中的编号比新旧顺序优先，编号冲突也不能通过最近记录补入', t => {
+  const { a, store, save } = fixture(t, {
+    index: '- 雷达 42 号数据集剔除冷启动\n- 第 12 轮先去噪',
+    topics: [{ id: 't-1', title: '旧约定', content: '- 雷达 17 号数据集保留冷启动\n- 第 2 轮先测量' }],
+  });
+  const rows = query => store.recallMemory(a, query).map(r => r.text);
+  assert.equal(rows('雷达 17 号数据集的冷启动')[0], '雷达 17 号数据集保留冷启动');
+  assert.doesNotMatch(rows('雷达 17 号数据集的冷启动').join(' '), /42 号/);
+  assert.doesNotMatch(rows('检查第 2 轮').join(' '), /12 轮/);
+  assert.equal(rows('比较 17 号和 42 号数据集').filter(text => text.includes('雷达')).length, 2);
+  save({ index: '- 随机种子为 17 时必须记录对照组\n- seed=42 时保留全部日志' });
+  assert.doesNotMatch(rows('用 seed 17 复现').join(' '), /seed=42/);
+  assert.equal(store.recallMemory(a, '2', { recent: 0 })[0].text, '第 2 轮先测量');
+  assert.equal(store.recallMemory(a, '2', { recent: 0 }).length, 1);
+});
+
+test('复用检索索引后仍可纠错、忘掉和隔离项目，返回值不会污染下一次检索', t => {
+  const { a, b, store, save, view } = fixture(t, {
+    index: '', topics: [{ id: 't-1', title: '历史', content: '- 校准时建议使用 wheel_speed_v2\n- 营销数据单独保存' }],
+  });
+  const query = '排查 wheel speed v2 的延迟';
+  const read = (folder = a) => store.recallMemory(folder, query, { recent: 0 });
+  assert.equal(read()[0].text, '校准时建议使用 wheel_speed_v2');
+  read()[0].text = '改动副本';
+  assert.equal(read()[0].text, '校准时建议使用 wheel_speed_v2');
+  assert.equal(store.recallMemory(a, '检查制动数据的时间戳', { recent: 0 }).length, 0);
+  assert.equal(store.recallMemory(a, '数据', { recent: 0 }).length, 1);
+  store.saveMemory(b, { addDecision: 'wheel-speed-v2 只用乙项目数据' });
+  save({ action: 'edit', id: read()[0].id, text: 'wheel-speed-v2 改用独立时钟' });
+  assert.equal(read()[0].text, 'wheel-speed-v2 改用独立时钟');
+  assert.equal(read(b)[0].text, 'wheel-speed-v2 只用乙项目数据');
+  save({ action: 'forget', id: view().entries[0].id });
+  assert.deepEqual(read(), []);
+  assert.equal(read(b).length, 1);
+});
+
+test('六个环节预览使用真实检索预算，避坑不增加使用次数，失效页面不得跨项目操作', async t => {
+  const { a, b, store, file, save, view } = fixture(t);
+  const memory = new Memory(file + '.prefs');
+  const calls = {};
+  let current = a;
+  const page = require('../src/memory-page').register({
+    memory, projectStore: store, projectInfo: () => ({ folder: current }),
+    handle: (key, fn) => { calls[key] = fn; }, send: () => {},
+  });
+  const query = '校准轮速传感器';
+  save({ index: Array.from({ length: 15 }, (_, i) => '- 校准轮速传感器时保留样本 ' + i).join('\n') });
+  memory.noteGotcha(a, '校准轮速传感器时记录室温');
+  memory.noteGotcha(b, '校准轮速传感器只参考乙项目');
+  const revision = view().revision;
+  const preview = stage => calls['memory:page']({ stage, query, revision });
+  for (const [stage, size] of Object.entries({ worker: 8, coordinator: 12, planning: 4, survey: 6, research: 6, paper: 6 })) {
+    const { entries, gotchas } = await preview(stage);
+    assert.equal(entries.length, size, stage);
+    assert.deepEqual(gotchas.map(g => g.text), stage === 'survey' ? [] : ['校准轮速传感器时记录室温']);
+    if (stage === 'planning') assert.deepEqual(entries.map(r => '项目决策：' + r.text), store.planningLines(a, 7, query));
+    if (stage === 'worker') assert.ok(entries.every(r => store.workerBrief(a, query).includes(r.text)));
+  }
+  assert.equal(memory.listGotchas(a)[0].hits, 0);
+  await assert.rejects(preview('constructor'), /refused/);
+  current = b;
+  assert.throws(() => page.checkProject(revision), /刷新/);
+  await assert.rejects(preview('worker'), /刷新/);
+  current = a;
+  save({ addDecision: '新的记录' });
+  await assert.rejects(preview('worker'), /刷新/);
+});
+
+test('自动积累的经验也识别不同写法的变量名和互斥的实验编号', t => {
+  const { a, file } = fixture(t);
+  const memory = new Memory(file + '.prefs');
+  memory.noteGotcha(a, '同一批样本的 wheel_speed_v2 字段要先换算单位');
+  memory.noteGotcha(a, '第 17 轮必须保留传感器原始读数');
+  memory.noteGotcha(a, '第 42 轮停止读取传感器');
+  assert.match(memory.matchGotchas(a, 'wheel speed v2')[0].text, /换算/);
+  const results = memory.matchGotchas(a, '第 17 轮的传感器', { category: 'research' });
+  assert.match(results[0].text, /17/);
+  assert.doesNotMatch(JSON.stringify(results), /42 轮/);
+});
+
+test('不同轮次的相似经验独立计数，中文种子编号与英文写法可以互查', t => {
+  const { a, file } = fixture(t);
+  const memory = new Memory(file + '.prefs');
+  for (const n of [17, 42, 17]) memory.noteGotcha(a, '第 ' + n + ' 轮保留轮速传感器的全部原始读数');
+  memory.noteGotcha(a, '随机种子为 17 时保留所有读数');
+  memory.noteGotcha(a, 'Keep the baseline for seed=42.');
+  const best = query => memory.matchGotchas(a, query)[0];
+  assert.equal(best('第 17 轮').count, 2);
+  assert.equal(best('第 42 轮').count, 1);
+  assert.match(best('seed 17').text, /随机种子为 17/);
+  assert.match(best('随机种子为 42').text, /seed=42/);
+});

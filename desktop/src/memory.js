@@ -119,8 +119,7 @@ class Memory {
     }
     const gotchaLines = [];
     if (folder) {
-      const picked = query ? this.matchGotchas(folder, query, { limit: 6 }) : this.listGotchas(folder);
-      for (const g of picked.slice(0, 4)) gotchaLines.push('本项目避坑经验：' + g.text);
+      for (const g of experience.taskLessons(this, folder, query, 'planning')) gotchaLines.push('本项目避坑经验：' + g.text);
     }
     const prefLines = [];
     for (const i of this.items) {
@@ -161,11 +160,16 @@ class Memory {
     return true;
   }
 
-  // Take back one learning: what it added goes, what it pushed out (the colour before) returns.
+  // A later choice may already have displaced a learning. An old undo must
+  // neither displace today's preference nor restore a conflicting older one.
   unlearn({ added, dropped }) {
-    this.items = [...this.items.filter(i => !added.includes(i)), ...dropped.filter(i => !this.items.includes(i))]
-      .sort((a, b) => b.at - a.at).slice(0, MAX);
-    this.save();
+    const kept = this.items.filter(i => !added.includes(i));
+    if (kept.length === this.items.length) return false;
+    const restore = dropped.filter(old => !kept.some(i => i.kind === old.kind &&
+      (i.text === old.text || (['colour', 'platform'].includes(i.kind) && !exclusive(i.text, old.text)))));
+    const items = [...kept, ...restore].sort((a, b) => b.at - a.at).slice(0, MAX);
+    this.persist({ items });
+    return true;
   }
 
   // The request's words.
@@ -270,23 +274,30 @@ class Memory {
     const list = Array.isArray(this.gotchas[folder]) ? this.gotchas[folder] : [];
     const next = list.filter(g => g.text !== text);
     if (next.length === list.length) throw new PreferenceError('没有这一条避坑经验');
-    if (next.length) this.gotchas[folder] = next;
-    else delete this.gotchas[folder];
-    this.save();
+    const gotchas = { ...this.gotchas };
+    if (next.length) gotchas[folder] = next;
+    else delete gotchas[folder];
+    this.persist({ gotchas });
   }
 
   forget(text) {
-    const before = this.items.length;
-    this.items = this.items.filter(i => i.text !== text);
-    if (this.items.length === before) throw new PreferenceError('没有这一条');
-    this.save();
+    const items = this.items.filter(i => i.text !== text);
+    if (items.length === this.items.length) throw new PreferenceError('没有这一条');
+    this.persist({ items });
+  }
+
+  // Publish explicit changes to the page only after the atomic write succeeds.
+  persist({ items = this.items, gotchas = this.gotchas }) {
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+      writeStateJson(this.file, { items, gotchas });
+    } catch { throw new PreferenceError('记忆未能保存，原记录已保留。请检查磁盘空间和写入权限后重试。'); }
+    this.items = items;
+    this.gotchas = gotchas;
   }
 
   save() {
-    try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      writeStateJson(this.file, { items: this.items, gotchas: this.gotchas });
-    } catch { /* remembering is a convenience; it never stops the work */ }
+    try { this.persist({}); } catch { /* automatic learning must not stop the work */ }
   }
 }
 

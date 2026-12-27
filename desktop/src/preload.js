@@ -276,15 +276,15 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   workCopy: id => ipcRenderer.invoke('works:copy', String(id)),
   onWorkState: cb => ipcRenderer.on('works:state', (_event, message) => cb(message)),
   memoryPage: preview => ipcRenderer.invoke('memory:page', preview ? {
-    revision: String(preview.revision || ''), query: String(preview.query || '').slice(0, 3000),
+    revision: String(preview.revision || ''), stage: String(preview.stage || 'worker'), query: String(preview.query || '').slice(0, 3000),
   } : null),
   memoryForget: item => ipcRenderer.invoke('memory:page-forget', item && typeof item === 'object' ? {
     type: String(item.type || ''), text: String(item.text || ''), scene: String(item.scene || ''), role: String(item.role || ''),
     kind: item.kind ? String(item.kind) : null, folder: String(item.folder || ''), at: Number(item.at) || 0, id: String(item.id || '') } : {}),
   memoryUndo: id => ipcRenderer.invoke('memory:undo', String(id)),
   onMemoryLearned: cb => ipcRenderer.on('memory:learned', (_event, message) => cb(message)),
-  shareLesson: text => ipcRenderer.invoke('memory:share-lesson', String(text)),
-  forgetGotcha: text => ipcRenderer.invoke('memory:forget-gotcha', String(text)),
+  shareLesson: (text, revision) => ipcRenderer.invoke('memory:share-lesson', { text: String(text), revision: String(revision || '') }),
+  forgetGotcha: (text, revision) => ipcRenderer.invoke('memory:forget-gotcha', { text: String(text), revision: String(revision || '') }),
   projectHub: () => ipcRenderer.invoke('project:hub'),
   roomPage: (folder, options) => ipcRenderer.invoke('room:page', folder, options),
   saveProjectBrief: brief => ipcRenderer.invoke('project:brief-save', brief && typeof brief === 'object' ? {
