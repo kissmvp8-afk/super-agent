@@ -34,6 +34,7 @@ function runBudget(state, r) {
   return shortPilot(state, r) ? o.pilotBudget : o.budget;
 }
 function eligibleRun(state, r) {
+  if (r.basisChanged) return false;
   const { key, budgetKey } = state.roadmap.optimization;
   const metrics = r.data.metrics;
   return r.run?.ok === true && r.trace?.commit === r.change?.commit && !r.seedIgnored &&
@@ -83,7 +84,7 @@ function needsConfirmation(state, round) {
 }
 function exhausted(state) {
   const cohort = scope(state);
-  return state.rounds.filter(r => r.comparison?.scope === cohort).length >= state.roadmap.optimization.rounds;
+  return state.rounds.filter(r => !r.basisChanged && r.comparison?.scope === cohort).length >= state.roadmap.optimization.rounds;
 }
 async function stamp(ws, commit, files) {
   const tree = await ws.git(['--literal-pathspecs', 'ls-tree', '-z', commit, '--', ...files]);

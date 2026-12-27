@@ -29,7 +29,7 @@
   }
   // its one word: a floor whose request in hand was stopped says so (floor-steps.js paused)
   // and one on which nothing runs says that instead of 「在做」 (floor-steps.js standing, the same word on the left panel, the board and the phone)
-  const STANDING = { work: '在做', retry: '自己在重试', paused: '已暂停', ticket: '在等资料', rest: '停着', todo: '还没开始' };
+  const STANDING = { early: '先做着', preliminary: '等定稿', work: '在做', retry: '自己在重试', paused: '已暂停', ticket: '在等资料', rest: '停着', todo: '还没开始' };
   const standing = f => STANDING[f?.steps?.standing] || '';
   const word = (f, t = tone(f)) => (t === 'active' && f?.steps?.paused ? '已暂停' : (t === 'active' && standing(f)) || WORDS[t] || '');
   // one step's state in words: the app trying it again by itself is not 「在做」

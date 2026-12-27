@@ -141,11 +141,12 @@ class FloorAsks {
     const records = (await this.records(folder, to)).filter(r => r.text).map((r, i) => ({ ...r, id: 'R' + (i + 1) }));
     const seen = createHash('sha256').update(JSON.stringify(records)).digest('hex').slice(0, 16);
     const asks = (this.floors.data.projects[folder].asks ??= []);
+    const preliminary = from.template === 'writing' && from.early?.from === to.id;
     const before = asks.find(a => a.source === source && a.to === to.id && a.text === words);
     if (before && this.live.has(before.id)) return this.live.get(before.id);
-    if (before && before.seen === seen && ['done', 'none'].includes(before.status)) return before;
+    if (before && Boolean(before.preliminary) === preliminary && before.seen === seen && ['done', 'none'].includes(before.status)) return before;
     if (before) asks.splice(asks.indexOf(before), 1);
-    const a = { id: randomUUID(), from: from.id, to: to.id, source, text: words, status: 'asking', at: this.now(), seen };
+    const a = { id: randomUUID(), from: from.id, to: to.id, source, text: words, status: 'asking', at: this.now(), seen, ...(preliminary ? { preliminary } : {}) };
     asks.push(a);
     if (asks.length > KEPT) asks.splice(0, asks.length - KEPT);
     this.save(folder);
@@ -193,7 +194,7 @@ class FloorAsks {
     const name = id => this.floors.list(folder).find(f => f.id === id)?.name || '那一层';
     const mine = this.mine(folder, source), done = mine.filter(a => a.status !== 'asking'), open = mine.filter(a => a.status === 'asking');
     const lines = done.map(a => '- 问「' + name(a.to) + '」：' + a.text + '\n  '
-      + (a.status === 'done' ? '答：' + a.answer + '\n  依据：' + a.quotes.map(q => q.label + '「' + q.quote + '」').join('；')
+      + (a.status === 'done' ? (a.preliminary ? '初步答复，不可作为论文事实：' : '答：') + a.answer + '\n  依据：' + a.quotes.map(q => q.label + '「' + q.quote + '」').join('；')
           + (a.facts?.some(f => f.fact) ? '\n  正文引用这些设定时写：' + a.facts.filter(f => f.fact).map(f => f.name + ' {{' + f.fact + '}}').join('、') : '')
         : a.status === 'none' ? '记录里没有：' + a.answer + '。怎么办由你定：真要紧就递正式单子去补，也可以换个写法，或者标「待核实」。'
           : '这次没答上（' + a.answer + '）。先按手头的资料做，需要时可以再问一次。'));

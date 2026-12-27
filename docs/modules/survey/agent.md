@@ -61,3 +61,11 @@ node --test desktop/test/research-design-gates.test.js desktop/test/survey-provi
 **实时子步骤与判断依据**　[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `fieldReview` 沿 `find/read/judge/followup/collision/gate` 上报 `live`（子步、依据、轨迹），经 [Documents.fieldFirst](../../../desktop/src/documents.js)（`compactFieldLive`）写入 `field.live` 并由 [floor-steps.js](../../../desktop/src/floor-steps.js) 的 `fieldLines`（及完成后 `fieldDoneSummary`）透传。测试见 [live-ai-progress.test.js](../../../desktop/test/live-ai-progress.test.js)。
 
 **聊天室里的并行过程卡**（2026-12-23，用户给的录屏）　[run-lanes.js](../../../desktop/src/run-lanes.js) 的 `survey` 把 `field`（`startedAt / stages / searchAt / endedAt / tokens / searchTeam`）、`prismaSearch`、`prismaScreening` 整理成几路：论文库、网站、每个角度一位 AI、读论文；停下时这一程留在 `fieldStopped`，下次开始才清掉。只有一路、补充追问和旧记录走一步一行的卡（`serial`）。随 `rooms[].run` 到页面。测试见 [run-lanes.test.js](../../../desktop/test/run-lanes.test.js)、[run-card-e2e.js](../../../desktop/test/run-card-e2e.js)。
+
+## 复核中的初步结论
+
+[Documents.advance](../../../desktop/src/documents.js) 在交稿或独立复核的原回答中收可选的 `early`。其中 `fixed` 写已定的结论，`changing` 写还可能变化的内容，`start` 给下一层建议。省略表示沿用现状，`false` 撤回。格式问题交给 [usable](../../../desktop/src/answer-repair.js) 处理。只有正式发表才写交接包。
+
+[EarlyHandoff](../../../desktop/src/early-handoff.js) 保留初稿正文和出处以比对定稿。复核只增加核对记录时不另问负责人。研究层和直接引用出处的写作层各核对自己的工作。
+
+定向测试见 [early-handoff.test.js](../../../desktop/test/early-handoff.test.js)。在 `desktop/` 运行 `node --test test/early-handoff.test.js`。

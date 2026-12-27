@@ -86,8 +86,8 @@ function confirmEvidence(s, input) {
   c.signoff = proof.signoff(c, c.proof, paper.proofHeading(s));
 }
 
-async function evidenceFor(engine, s) {
-  const evidence = await engine.paperEvidence(s.folder, s.request, {
+async function evidenceFor(engine, s, signal) {
+  const evidence = await engine.paperEvidence(s.folder, s.request, { signal,
     factMap: s.paper?.factMap || s.paper?.evidence?.factMap || null,
     previousEvidence: s.paper?.evidence || null,
   });
@@ -310,7 +310,7 @@ async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
     (code ? '\n' + (reviewing ? codeText.reviewNote : codeText.draftNote) : '') +
     (reviewing ? (c.argument ? '\n本章的论证工作图，请核对主张、推理桥梁和限定条件：' + JSON.stringify(c.argument) : '')
       : '\n' + require('./research-method').ARGUMENT_PROMPT) +
-    engine.manager.context(s.folder, s.request) +
+    require('./early-handoff').context(s) + engine.manager.context(s.folder, s.request) +
     '\n用 <<<CHAPTER_JSON 和 CHAPTER_JSON>>> 两行包住 JSON。';
   const chosenJob = {
     provider,
@@ -378,6 +378,11 @@ async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
     if (!match) throw new Error('本章报告格式不完整');
     const answer = JSON.parse(match[1]);
     for(const t of (answer.tickets || []).slice(0,3)) {
+      // 不让未交付的研究层为先写的章节开补实验或付费单。正式核对后沿原入口递单。
+      if (s.early && ((t.ticketKind || t.kind) === "experiment" || t.floor === s.early.from)) {
+        (s.deferredTickets ??= []).push(t);
+        continue;
+      }
       try { await engine.manager?.ticket?.(s.folder,s.request,t); } catch { /* bonus ticket failure must not discard a drafted chapter */ }
     }
     if (!reviewing) {
@@ -580,7 +585,7 @@ async function writeChapters(engine, s, signal, sourceList) {
   const done = new Set();
   // Every chapter goes through its round: one already signed off and still valid is recognised there without an AI call.
   // (p.index can point past a chapter that is not done yet: a summary chapter waits for the others.)
-  const pending = [...Array(total).keys()];
+  const pending = [...Array(total).keys()].filter(i => !s.early || s.early.ready?.includes(i + 1));
   const waves = [pending.filter((i) => !isSummary(p.sections[i])), pending.filter((i) => isSummary(p.sections[i]))];
   // How many chapters this pass really writes at once: fixed per wave when it starts, so a /swarm raised later shows as waiting
   // for the next pass (swarm-view.js), while /swarm off or lower maxParallel shrinks immediately before pulling the next chapter.
@@ -600,13 +605,17 @@ async function writeChapters(engine, s, signal, sourceList) {
     if (cur) s.step = cur.body && !cur.reviewer ? 'review' : 'draft';
   };
   const ticketWait = () => Boolean(engine.manager?.waitingTickets?.(s.folder, s.request));
+  const stale = () => s.early && engine.manager.early.stale(s);
   const one = async (i) => {
     active.add(i); mark(); engine.save(s);
     const c = p.sections[i];
     try {
-      while (!(await chapterRound(engine, s, i, signal, sourceList, pool))) {
+      // 方法章可先写，独立复核等正式交付时拿获胜轮代码一起对。保留原稿也不会漏掉这一步。
+      while (!(s.early && c.body && codeText.isMethod(c.title))) {
+        if (await chapterRound(engine, s, i, signal, sourceList, pool)) break;
         chapterStep(c, 'end');
         signal.throwIfAborted();
+        if (stale()) return;
         if (ticketWait()) { waiting = true; return; }
       }
       done.add(i);
@@ -623,7 +632,7 @@ async function writeChapters(engine, s, signal, sourceList) {
     const startLimit = chapterLimit(engine, s);
     p.parallel = startLimit;
     const lanes = Array.from({ length: Math.min(startLimit, queue.length) }, async () => {
-      while (queue.length && !waiting && !signal.aborted) {
+      while (queue.length && !waiting && !signal.aborted && !stale()) {
         if (ticketWait()) { waiting = true; return; }
         // Re-read concurrency cap before pulling the next chapter so /swarm off or lower maxParallel shrinks immediately.
         if (active.size >= chapterLimit(engine, s)) return;
@@ -653,7 +662,7 @@ async function writeChapters(engine, s, signal, sourceList) {
   }
   if (waiting) return false;
   delete s.waitingForTicket;
-  p.index = total;
+  if (!s.early) p.index = total;
   return true;
 }
 // The controlled comparison run after the thresholds passed (research-ablation.js): which row is which, and what to say about it.
@@ -759,7 +768,20 @@ const sourcesText = (p) => p.evidence.sources
   .join('\n');
 async function advance(engine, s, signal) {
   const p = s.paper;
-  p.evidence = await evidenceFor(engine, s);
+  if (!s.early && s.deferredTickets?.length) {
+    const tickets = s.deferredTickets;
+    delete s.deferredTickets;
+    for (const t of tickets) {
+      try { await engine.manager.ticket(s.folder, s.request, t); } catch { /* 和起草时一样：单子没递成，不耽误正文 */ }
+    }
+    if (engine.manager.waitingTickets(s.folder, s.request)) {
+      s.waitingForTicket = true;
+      s.status = 'waiting';
+      engine.save(s);
+      return;
+    }
+  }
+  p.evidence = await evidenceFor(engine, s, signal);
   // comparisons already measured when the first chapter is written are part of this draft: they are not news to rewrite it for later
   if (!p.followed && !p.sections.some((c) => c.body || c.previousBody) && p.evidence.ablations?.length)
     p.followed = { ablation: Object.fromEntries(p.evidence.ablations.map((a) => [a.request, a.key])) };
@@ -779,6 +801,13 @@ async function advance(engine, s, signal) {
     }
   }
   engine.save(s);
+  if (s.early) {
+    if (await writeChapters(engine, s, signal, sourceList)) {
+      engine.manager.early.wait(s);
+      engine.save(s);
+    }
+    return;
+  }
   if (await finish(engine, s, signal, sourceList) === 'waiting') return;
   if (paper.CLASSES[p.format]) {
     const cited = await require('./paper-cites').ensure(engine, s, signal, {
@@ -817,4 +846,4 @@ async function advance(engine, s, signal) {
   s.status = 'done'; s.doneAt = Date.now();
   engine.save(s);
 }
-module.exports = { updateDisclosure, refreshDisclosure, configure, reviseSection, reformat, correctEvidence, confirmEvidence, planRebuttal, updateRebuttalItem, rebuttalLetter, evidenceFor, buildBundle, restore, advance };
+module.exports = { reopen, updateDisclosure, refreshDisclosure, configure, reviseSection, reformat, correctEvidence, confirmEvidence, planRebuttal, updateRebuttalItem, rebuttalLetter, evidenceFor, buildBundle, restore, advance };

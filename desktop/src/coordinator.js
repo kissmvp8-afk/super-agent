@@ -556,6 +556,7 @@ function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFi
     '不论 propose 还是 create_request，都要判断每件事交给哪类层（floor）：build 开发层（写代码、做软件和工具、改界面、修 bug），survey 调研层（查资料、读文献、比较方案、交带出处的结论），research 研究层（反复做实验、训练、调参、看数字），writing 写作层（论文、报告的章节、摘要）。一句话里有几件需要不同工作方式的事（包括用户没明说、但目标显然要几种工作方式才能完成的，比如「想发一篇论文」通常要先调研、再实验、再写作），用 "propose" 按先后顺序拆开，每条一个 floor；同一件事的几个功能点不拆。楼里没有的层会自动加，不用顾虑。',
     '要用户拿主意的事，一律出选择题（在话里画一个岔路 :::fork）而不是让用户自己组织语言：给 2 到 4 个具体选项，每个写清选了会怎样（多久、花什么、牺牲什么），标出你推荐哪个和理由；用户点一下就定。能用软件的某个本事解决的，把对应的 / 命令写在那一项的最后一格。无关紧要、事后能改的小事你按最合理的做法自己定，在回复里说一声定了什么，不出题。',
     proposeFirst ? '【重要】用户当前设置了「先列建议清单，等勾选确认再开工」，凡是涉及动工的任务一律优先用 "propose"！' : '',
+    '用户要求等上一层定稿再开下一层、不要提前开工时，用 answer 并在 JSON 里给 waitForFinal:true；明确恢复提前接力时给 false。只按用户本次明确要求填写，其余情况省略。',
     rollingContext,
     `用户刚刚对总管说：\n<<<用户输入\n${String(userMessage || '').trim()}\n用户输入>>>`,
     // 先说话、后给动作（reply-draft.js）：话写在 JSON 外面，AI 一边写电脑和手机就一边显示
@@ -607,6 +608,7 @@ function parseCoordinatorOutput(output) {
     : [];
   return {
     action,
+    ...(typeof parsed.waitForFinal === 'boolean' ? { waitForFinal: parsed.waitForFinal } : {}),
     reply,
     ...(action === 'ask_project' ? { across: { ids: (Array.isArray(parsed.ask_projects) ? parsed.ask_projects : [parsed.ask_projects]).filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()).slice(0, 8),
       all: parsed.ask_all === true, question: typeof parsed.ask_question === 'string' ? parsed.ask_question.trim().slice(0, 2000) : '' } } : {}),

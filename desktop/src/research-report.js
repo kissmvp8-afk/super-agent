@@ -60,7 +60,7 @@ function mainSeries(state) {
   const metric = primaryMetric(state);
   if (!metric || !Array.isArray(state?.rounds)) return null;
   return { label: metric.label, unit: metric.unit || '', goal: metric.target,
-    points: state.rounds.map(r => ({ n: r.n, v: valueOf(r, metric) })).filter(p => Number.isInteger(p.n) && p.v !== null) };
+    points: state.rounds.filter(r => !r.basisChanged).map(r => ({ n: r.n, v: valueOf(r, metric) })).filter(p => Number.isInteger(p.n) && p.v !== null) };
 }
 
 const better = (metric, a, b) => (metric.op === '>=' ? b > a : b < a);
@@ -69,7 +69,7 @@ function roundReport(state, now = Date.now()) {
   if (!state || !Array.isArray(state.rounds)) return null;
   const metric = primaryMetric(state);
   if (!metric) return null;
-  const decided = state.rounds.filter(r => r && r.step === 'decided' && !r.ablationId);
+  const decided = state.rounds.filter(r => r && r.step === 'decided' && !r.ablationId && !r.basisChanged);
   const r = decided[decided.length - 1];
   if (!r || !num(r.endedAt) || now - r.endedAt > RECENT_MS || now < r.endedAt - 60e3) return null;
   const value = valueOf(r, metric);

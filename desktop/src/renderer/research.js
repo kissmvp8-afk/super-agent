@@ -57,7 +57,7 @@
           + (r.run.words ? ' · ' + r.run.words : '');
       } else if (v.running) words = '正在准备……';
       else if (v.ask) words = (v.ask.kind === 'stuck' && trouble ? '卡住了' : '等你：' + v.ask.words);
-      else words = '停着';
+      else words = v.early?.waiting ? '等' + v.early.name + '定稿' : '停着';
       line.append(el('span', 'rs-dot-live' + (v.running ? ' on' : v.ask ? ' ask' : '')), el('span', '', words));
       if (v.running) line.append(button('停下', 'link', () => act(() => api.researchStop(request))));
       else if (v.status !== 'done' && !v.ask && (!v.evidenceReview || v.status === 'stopped')) {
@@ -144,6 +144,7 @@
       const rm = v.roadmap;
       if (!draft) draft = { collection: rm.collection || null, instrument: rm.instrument || '', thresholds: rm.thresholds.map(t => ({ ...t })), train: rm.train, eval: rm.eval, machine: v.machine || (v.machines[0] && v.machines[0].id) || null, autoRounds: v.autoRounds, targetSeeds: rm.targetSeeds || null, route: {} };
       const card = el('section', 'card rs-ask rs-route'), manual = draft.collection === 'manual', pro = Boolean(rm.professional);
+      if (v.ask?.relay) card.append(el('p', 'rr-q', v.ask.relay));
       const stop = question => { const box = el('div'); if (question) box.append(el('p', 'rr-q', question)); return box; };
       const data = stop(), base = stop('第一轮照原样跑，后面都和它比'), again = stop(), gate = stop('做到什么程度算成'), seed = stop('达标后换随机种子再跑，看看是不是碰巧'), versus = stop('达标以后和谁比'), where = stop('在哪台电脑上训练');
       const machine = () => v.machines.find(m => m.id === draft.machine);
@@ -426,6 +427,7 @@
       if (c) {
         const opts = el('div', 'rs-options');
         c.options.forEach((o, i) => {
+          if (o.stop && v.early) return;
           const b = el('button', 'rs-option' + (i === c.recommended ? ' rec' : ''));
           b.type = 'button';
           b.append(el('b', '', o.title + (i === c.recommended ? '（推荐）' : '')), el('span', '', o.what));
@@ -441,7 +443,7 @@
       const send = el('button', 'secondary small', '按我说的试'); send.type = 'submit';
       own.append(ta, send);
       own.addEventListener('submit', e => { e.preventDefault(); if (ta.value.trim()) act(() => api.researchChoose(request, { title: '你的方案', what: ta.value })); });
-      card.append(own, endButton());
+      card.append(own); if (!v.early) card.append(endButton());
       return card;
     }
 
@@ -498,7 +500,7 @@
         collect = null;
         return out;
       }));
-      const bar = el('div', 'rs-actions'); bar.append(go, endButton());
+      const bar = el('div', 'rs-actions'); bar.append(go); if (!v.early) bar.append(endButton());
       card.append(bar);
       return card;
     }
@@ -560,7 +562,7 @@
       const card = el('article', 'rs-round' + (r.n === v.best ? ' best' : '') + (open ? ' open' : '') + (own ? ' is-own' : ''));
       const head = el(own ? 'header' : 'button', 'rs-round-head');
       if (!own) { head.type = 'button'; head.setAttribute('aria-expanded', String(open)); }
-      head.append(el('span', 'rs-round-n', '第 ' + r.n + ' 轮'), el('span', 'rs-round-title', r.title));
+      head.append(el('span', 'rs-round-n', '第 ' + r.n + ' 轮'), el('span', 'rs-round-title', r.title + (r.basisChanged ? ' · 依据已改：' + r.basisChanged : '')));
       const marks = el('span', 'rs-round-marks');
       // on its own leaf the card below draws these numbers
       if (r.verdict && own && r.card) { /* drawn */ } else if (r.verdict) for (const t of r.verdict) marks.append(el('span', 'rs-mark' + (t.pass ? ' pass' : ''), (t.pass ? '✓ ' : '✗ ') + t.label + ' ' + num(t.value)));

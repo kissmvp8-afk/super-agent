@@ -79,9 +79,9 @@ function topicManager({ floors, backend, startFloor, notify, attachRefs = () => 
     floors.save();
     return resume(folder);
   }
-  async function advance(folder) {
+  async function advance(folder, target) {
     const p = floors.data.projects[folder];
-    const floor = p?.floors.find((f) => f.state === 'active' && f.seed && !f.dispatched);
+    const floor = target || p?.floors.find((f) => f.state === 'active' && f.seed && !f.dispatched);
     if (!floor) return;
     return dispatching.run(floor, async () => {
       if (floor.state !== 'active' || floor.dispatched) return;

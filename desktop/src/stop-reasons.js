@@ -128,6 +128,8 @@ function make({ requests, floorOf, live, held = () => false, documentOf, researc
     if (!lines.length && trouble) lines = ['停下的原因：' + cut([trouble.head, trouble.note].filter(Boolean).join('。'), 600)];
     const reach = ask && lab && lines.length ? cut(await Promise.resolve(reachOf(lab)).catch(() => ''), 400) : '';   // right after what it waits for
     lines = [...own, ...lines.slice(0, 1), ...(reach ? [reach] : []), ...lines.slice(1), ...troubleFacts(trouble)];
+    const early = require('./early-handoff').note(doc || lab);
+    if (early) lines.unshift(early);
     if (!lines.length) return null;
     return { floor: floor?.name || '', does: doc ? 'document' : lab ? 'research' : 'build', lines };
   }
@@ -136,10 +138,10 @@ function make({ requests, floorOf, live, held = () => false, documentOf, researc
     let left = ALL;
     for (const r of await requests(folder)) {
       if (floor && floorOf(folder, r.id)?.id !== floor) continue;
-      if (live(folder, r.id)) continue;
+      if (live(folder, r.id) && !floorOf(folder, r.id)?.early) continue;
       const got = await facts(folder, r, { ask: !summary }).catch(() => null);
       if (!got) continue;
-      if (summary) got.lines = [got.does === 'research' ? '研究已暂停或待决定' : got.lines[0], '详情见 tasks/' + r.id + (got.does === 'research' ? '（读它会现试训练机连不连得上）' : '')];
+      if (summary) got.lines = [got.does === 'research' && !floorOf(folder, r.id)?.early ? '研究已暂停或待决定' : got.lines[0], '详情见 tasks/' + r.id + (got.does === 'research' ? '（读它会现试训练机连不连得上）' : '')];
       const block = cutLines('[' + r.id + '] ' + cut(r.text, 60) + (got.floor ? '（' + got.floor + '）' : '') + '\n' + got.lines.map(x => '- ' + x).join('\n'), Math.min(ONE, left));
       if (!block) break;
       blocks.push(clean(block)); does.add(got.does); left -= block.length;

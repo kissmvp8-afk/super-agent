@@ -86,6 +86,21 @@ function make({ held, requests, floorFor, template, building, worker, planning, 
     changed(folder);
   }
 
+  // 研究层负责人核对新结论后，认为这次训练不必跑了（early-handoff.js）。只问训练这一件：
+  // 点停就按新依据接着做，不点就照常跑完再接着做，都不用用户再说「继续」。
+  async function offerStop(folder, id) {
+    const [r] = await scope(folder, { request: id });
+    const { response } = await ask({ type: 'question', buttons: ['停掉，按新结论接着做', '让它跑完'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '上一层的结论变了，这次训练还要跑完吗？', detail: names([r]) + '的负责人认为不必再跑。\n\n停掉：这一轮已经跑的时间作废，按新结论接着做。\n让它跑完：照常计费，跑完再按新结论调整。' });
+    if (response !== 0 || held.has(id) || !trained(folder, id)) return;   // 等回答时跑完了，或者用户自己说了停下
+    halt(folder, id, { training: true });
+    const late = await settle(folder, [r], settleMs);
+    if (late.length) { void follow(folder, null, late); return; }
+    held.release(id);
+    building().research.goOn(id);
+    changed(folder);
+  }
+
   async function stop(folder, where = {}) {
     const all = await scope(folder, where), here = where.floor ? '这一层' : '这个项目';
     const mine = all.filter(r => (going(folder, r.id) || (pending(folder, r.id) && !held.has(r.id))) && !(held.has(r.id) && !where.training && trained(folder, r.id)));
@@ -114,7 +129,7 @@ function make({ held, requests, floorFor, template, building, worker, planning, 
     if (kind === 'research') { const s = building().research.get(id); return Boolean(s && s.status === 'stopped' && !s.ask); }
     if (!DOC.has(kind)) return false;
     const d = building().documents.get(id);
-    return Boolean(d && !['done', 'setup'].includes(d.status) && !['asked', 'stopped'].includes(d.field?.status) && !d.waitingForTicket && d.deep?.status !== 'waiting');
+    return Boolean(d && !d.early?.waiting && !['done', 'setup'].includes(d.status) && !['asked', 'stopped'].includes(d.field?.status) && !d.waitingForTicket && d.deep?.status !== 'waiting');
   }
   async function resume(folder, where = {}) {
     const all = await scope(folder, where);
@@ -162,7 +177,7 @@ function make({ held, requests, floorFor, template, building, worker, planning, 
   // anything being done here now (the whole project without a floor)
   const anyGoing = async (folder, floor = null) => (await scope(folder, { floor })).some(r => going(folder, r.id));
 
-  return { stop, resume, live, standing, going: anyGoing };
+  return { stop, offerStop, resume, live, standing, going: anyGoing };
 }
 
 module.exports = { make, SETTLE_MS };

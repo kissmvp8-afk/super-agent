@@ -97,7 +97,7 @@ function pastRounds(s) {
   const first = r => (Array.isArray(r.verdict) ? r.verdict.find(t => t && t.key && numOf(t.value) !== null) : null);
   return rounds.slice(-8).map(r => {
     const t = first(r);
-    return { n: Number.isSafeInteger(r.n) ? r.n : 0, title: clip(r.title || r.plan?.title || '', 24), ...(t ? { label: clip(t.label || t.key, 16), value: numOf(t.value), pass: Boolean(t.pass),
+    return { n: Number.isSafeInteger(r.n) ? r.n : 0, title: (r.basisChanged ? '依据已改 · ' : '') + clip(r.title || r.plan?.title || '', 24), ...(t ? { label: clip(t.label || t.key, 16), value: numOf(t.value), pass: Boolean(t.pass),
       ...(numOf(t.target) !== null ? { target: numOf(t.target) } : {}) } : {}), ...(s.best === r.n ? { best: true } : {}), ...pickOf(r, all[all.indexOf(r) + 1]) };
   });
 }
@@ -160,9 +160,9 @@ function research(s, running) {
   const ask = s.ask?.kind;
   running = running || lookingUp(s);   // the step that sent for papers is still on: it goes on by itself when they come
   if (!s.roadmap || !s.confirmed) {
-    const head = [STEP_WORDS.roadmap, '你确认路线图'];
+    const head = [STEP_WORDS.roadmap, s.early?.waiting && !ask ? '等' + s.early.name + '定稿' : '你确认路线图'];
     const at = s.roadmap ? 1 : 0;
-    const now = ask === 'stuck' ? 'stuck' : s.roadmap || ask === 'roadmap' ? 'wait' : (running ? 'doing' : 'todo');
+    const now = ask === 'stuck' ? 'stuck' : s.early && !ask ? 'todo' : s.roadmap || ask === 'roadmap' ? 'wait' : (running ? 'doing' : 'todo');
     const steps = walk([...head, ...(s.roadmap?.collection === 'manual' ? MANUAL_ROUND : ROUND).map(k => STEP_WORDS[k])], at, now);
     if (at === 0) steps[at].progressLabel = '起草实验路线图';
     else if (s.roadmap.compliance) {
@@ -197,7 +197,7 @@ function research(s, running) {
   const step = r.step === 'stuck' ? r.stuckAt : r.step;
   const at = step === 'decided' ? names.length - 1 : Math.max(0, order.indexOf(step));
   const now = r.step === 'stuck' || ask === 'stuck' ? 'stuck' : ask === 'paid' && step === 'run' ? 'wait'
-    : ask === 'choose' || ask === 'transfer' || ask === 'collect' || (step === 'decided' && ask) ? 'wait' : (running || s.status === 'running' ? 'doing' : step === 'decided' ? 'wait' : 'todo');
+    : ask === 'choose' || ask === 'transfer' || ask === 'collect' || (step === 'decided' && ask) ? 'wait' : (running || s.status === 'running' ? 'doing' : step === 'decided' && !s.early ? 'wait' : 'todo');
   const steps = walk(names, at, now);
   steps.forEach((st, i) => {   // what each step of this round did (or is doing): the plan, the change, seeds and settings, the result
     if (i > at) return;
@@ -1399,9 +1399,12 @@ function mergeActivityLive(template, steps, room, machine = null) {
 // How the request in hand stands when nothing waits for you, one answer for everywhere that says it in a word (board-feed.js STANDING)
 function standingOf(template, room, steps, trouble) {
   if (room.paused || (template === 'research' && room.research?.status === 'stopped')) return 'paused';
-  if (room.running) return 'work';
+  const early = (room.research || room.document)?.early;
+  if (early?.waiting) return 'preliminary';
+  if (room.running) return early ? 'early' : 'work';
   if (trouble?.quiet) return 'retry';
   if (room.document?.waitingForTicket || lookingUp(room.research)) return 'ticket';
+  if (early) return 'early';
   return steps.some(s => s.state !== 'todo') ? 'rest' : 'todo';
 }
 
@@ -1450,6 +1453,9 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
         research: other.research, machine: om, running: other.running, usage: other.swarmUsage || null, scope: other.swarmScope || null });
       if (ov) swarms.push({ request: other.id, title: titleOf(other), view: ov });
     }
+    const state = room.research || room.document;
+    const early = state?.early;
+    const detail = require('./early-handoff').note(state);
     const decided = decisionsOf(template, room);
     const spent = spentOf(room.view?.spentAI);
     // /swarm N（swarm-view.js）和 /model /effort /plan（request-tuning.js label）由页面以徽章与并行轨道呈现
@@ -1458,6 +1464,7 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       title: (out.title || (text.length > 24 ? text.slice(0, 23) + '…' : text)) + (room.paused && !/（已暂停）$/.test(out.title || '') ? '（已暂停）' : ''),
       ...(room.paused || (template === 'research' && room.research?.status === 'stopped') ? { paused: true } : {}),
       standing: standingOf(template, room, out.steps, troubleOf(room.id)),
+      ...(early ? { earlyLead: early.waiting ? (early.blocked ? '先歇一下，在等' : '先做的做完了，在等') + early.name + '定稿' : '先做着', earlyDetail: detail } : {}),
       steps: out.steps,
       ...(room.swarm ? { swarm: room.swarm } : {}),
       ...(sv ? { swarmView: sv } : {}),
@@ -1471,6 +1478,10 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
     };
   }
   out.lead = lead(out.steps, out.standing === 'ticket').replace(/^还没开始：先/, out.paused ? '暂停在这里：下一步' : '$&');
+  if (out.earlyLead) {
+    out.lead = out.earlyLead + (out.standing === 'early' ? ' · ' + out.lead : '');
+    out.about = [fact('初步结论', out.earlyDetail), ...(out.about || [])].filter(Boolean);
+  }
   return key ? track(String(key), out, now) : out;
 }
 
