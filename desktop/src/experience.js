@@ -402,15 +402,6 @@ function rankLessons(list, { query = '', category = null, moduleName = '', limit
   return [...matched, ...backfill].slice(0, limit).map(s => s.item);
 }
 
-// Read exactly the same verified lessons for a preview and a real task.
-function taskLessons(memory, folder, query, stage, { moduleName = '', recordHit = false } = {}) {
-  if (!memory || !folder || stage === 'survey') return [];
-  if (stage === 'planning' && !query) return memory.listGotchas(folder).slice(0, 4);
-  const limit = stage === 'coordinator' || stage === 'planning' ? 4 : 5;
-  const category = CATEGORIES.includes(stage) ? stage : null;
-  return memory.matchGotchas(folder, query, { category, limit, moduleName, recordHit });
-}
-
 function formatForPrompt(lessons, { heading = '本项目自动积累的已验证经验（开工前请先避开这些坑）' } = {}) {
   if (!Array.isArray(lessons) || !lessons.length) return '';
   const lines = lessons.map(g => {
@@ -434,7 +425,7 @@ module.exports = {
   extractFromResearchRound,
   extractFromDocumentReview,
   extractFailureSignature,
-  rankLessons, taskLessons,
+  rankLessons,
   formatForPrompt,
   OBJECT_TEXT,
 };

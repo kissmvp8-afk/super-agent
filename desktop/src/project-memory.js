@@ -10,16 +10,6 @@ const MAX_MEMORY_BYTES = 25 * 1024;
 const MAX_TOPICS = 24;
 const MAX_TOPIC_BYTES = 8 * 1024;
 const MAX_PINS = 3;
-
-// The preview and live prompts read the same budgets. Scientific work never
-// backfills an unrelated recent decision when there is room left.
-const science = { limit: 6, chars: 1000, recent: 0 };
-const budgets = {
-  worker: { limit: 8, chars: 1600, perLine: 320, recent: 2 },
-  coordinator: { limit: 12, chars: 2400, recent: 4 },
-  planning: { limit: 4, perLine: 175 },
-  survey: science, research: science, paper: science,
-};
 const PIN_LENGTH = 160;
 const POINTER = /^\s*[-*]?\s*\[归档主题:([^\]]+)\]/;
 const hash = text => crypto.createHash('sha256').update(text).digest('hex').slice(0, 32);
@@ -275,8 +265,7 @@ function excerpt(text, hit, limit) {
   return (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
 }
 
-function recall(memory, query, options = {}) {
-  let { limit, chars, perLine, recent } = { ...budgets.worker, ...options };
+function recall(memory, query, { limit = 8, chars = 1600, perLine = 320, recent = 2 } = {}) {
   if (!memory) return [];
   const match = matcher(query);
   const ranked = [];
@@ -292,10 +281,10 @@ function recall(memory, query, options = {}) {
     if (selected.length >= limit || chars < 20) break;
     const text = excerpt(row.text, hit, Math.min(chars, perLine));
     chars -= text.length;
-    selected.push({ id: row.id, text, pinned: row.pinned, archived: row.archived, reason: row.pinned ? '置顶' : hit ? '命中「' + hit.slice(0, 24) + '」' : '最近记录' });
+    selected.push({ id: row.id, text, archived: row.archived, reason: row.pinned ? '置顶' : hit ? '命中「' + hit.slice(0, 24) + '」' : '最近记录' });
   }
   return selected;
 }
 
-module.exports = { budgets, excerpt, MAX_MEMORY_LINES, MAX_MEMORY_BYTES, MAX_PINS, PIN_LENGTH,
+module.exports = { excerpt, MAX_MEMORY_LINES, MAX_MEMORY_BYTES, MAX_PINS, PIN_LENGTH,
   enforceMemoryBounds, matchTopics, revision, entries, restore, change, recall };

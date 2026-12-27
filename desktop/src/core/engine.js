@@ -1,5 +1,4 @@
 'use strict';
-const { taskLessons } = require('../experience');
 function create(services) {
   const { callIn, intents, send, projectHubView, appState, HANDS_OFF, tellPhone, swarmPlan, openForRouting, swarmMark, across,
     doing, snooze, snoozeTurn, pendingCards, pendingScopeOf, ideas, projectId, stopReasons, pendingTurn,
@@ -401,7 +400,7 @@ function create(services) {
           overview,
           rules: teamRules(),
           projectFiles: listProjectFilesShallow(project.folder),
-          gotchas: taskLessons(services.memory, project.folder, cleanText, 'coordinator'),
+          gotchas: services.memory.matchGotchas(project.folder, cleanText, { limit: 4 }),
           floors,
         });
         const expert = guideExperts.guidance(services.building.experts,guideExperts.PROJECT,services.building.experts.projectLabel(project.folder));

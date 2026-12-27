@@ -119,7 +119,8 @@ class Memory {
     }
     const gotchaLines = [];
     if (folder) {
-      for (const g of experience.taskLessons(this, folder, query, 'planning')) gotchaLines.push('本项目避坑经验：' + g.text);
+      const picked = query ? this.matchGotchas(folder, query, { limit: 6 }) : this.listGotchas(folder);
+      for (const g of picked.slice(0, 4)) gotchaLines.push('本项目避坑经验：' + g.text);
     }
     const prefLines = [];
     for (const i of this.items) {

@@ -220,38 +220,6 @@ test('复用检索索引后仍可纠错、忘掉和隔离项目，返回值不�
   assert.equal(read(b).length, 1);
 });
 
-test('六个环节预览使用真实检索预算，避坑不增加使用次数，失效页面不得跨项目操作', async t => {
-  const { a, b, store, file, save, view } = fixture(t);
-  const memory = new Memory(file + '.prefs');
-  const calls = {};
-  let current = a;
-  const page = require('../src/memory-page').register({
-    memory, projectStore: store, projectInfo: () => ({ folder: current }),
-    handle: (key, fn) => { calls[key] = fn; }, send: () => {},
-  });
-  const query = '校准轮速传感器';
-  save({ index: Array.from({ length: 15 }, (_, i) => '- 校准轮速传感器时保留样本 ' + i).join('\n') });
-  memory.noteGotcha(a, '校准轮速传感器时记录室温');
-  memory.noteGotcha(b, '校准轮速传感器只参考乙项目');
-  const revision = view().revision;
-  const preview = stage => calls['memory:page']({ stage, query, revision });
-  for (const [stage, size] of Object.entries({ worker: 8, coordinator: 12, planning: 4, survey: 6, research: 6, paper: 6 })) {
-    const { entries, gotchas } = await preview(stage);
-    assert.equal(entries.length, size, stage);
-    assert.deepEqual(gotchas.map(g => g.text), stage === 'survey' ? [] : ['校准轮速传感器时记录室温']);
-    if (stage === 'planning') assert.deepEqual(entries.map(r => '项目决策：' + r.text), store.planningLines(a, 7, query));
-    if (stage === 'worker') assert.ok(entries.every(r => store.workerBrief(a, query).includes(r.text)));
-  }
-  assert.equal(memory.listGotchas(a)[0].hits, 0);
-  await assert.rejects(preview('constructor'), /refused/);
-  current = b;
-  assert.throws(() => page.checkProject(revision), /刷新/);
-  await assert.rejects(preview('worker'), /刷新/);
-  current = a;
-  save({ addDecision: '新的记录' });
-  await assert.rejects(preview('worker'), /刷新/);
-});
-
 test('自动积累的经验也识别不同写法的变量名和互斥的实验编号', t => {
   const { a, file } = fixture(t);
   const memory = new Memory(file + '.prefs');

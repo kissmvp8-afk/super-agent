@@ -636,8 +636,7 @@ class ProjectStore {
     if (p.brief.goal) out.push('项目目标：' + clean(p.brief.goal, 160));
     if (p.brief.verify) out.push('完工自检：' + clean(p.brief.verify, 160));
     if (p.brief.redlines) out.push('项目红线：' + clean(p.brief.redlines, 160));
-    const budget = projectMemory.budgets.planning;
-    const rows = this.recallMemory(folder, query, { ...budget, limit: Math.min(budget.limit, maxLines - out.length) });
+    const rows = this.recallMemory(folder, query, { limit: Math.min(4, maxLines - out.length), perLine: 175 });
     for (const row of rows) out.push('项目决策：' + row.text);
     return out.slice(0, maxLines);
   }
@@ -660,7 +659,7 @@ class ProjectStore {
     const sections = [];
     const briefText = formatBrief(p.brief);
     if (briefText) sections.push('【项目常驻简报】\n' + briefText.slice(0, 4000));
-    const memory = this.memoryContext(folder, query, projectMemory.budgets.coordinator);
+    const memory = this.memoryContext(folder, query, { limit: 12, chars: 2400, recent: 4 });
     if (memory) sections.push(memory);
     const gotchaTexts = (Array.isArray(gotchas) ? gotchas : [])
       .map(g => (typeof g === 'string' ? g : g && g.text ? g.text : ''))

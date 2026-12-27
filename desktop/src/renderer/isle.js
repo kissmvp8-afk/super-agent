@@ -205,18 +205,15 @@
   const flash = (root, text, onOpen, action = null) => say(root, { text, tone: 'ask', keep: true, onOpen, ...(action ? { action } : {}) });
   // Memory (2026-12-22): something was remembered without a question; one tap takes it back
   function learned(root, text, takeBack) {
-    async function run() {
+    const m = { text, tone: 'learned', keep: true, action: { label: '撤掉', run: async () => {
       const undo = root.querySelector('.isle-undo');
       undo.disabled = true;
-      try {
-        const done = await takeBack();
-        queue.unshift({ text: done ? '撤掉了' : '这条记录已变动，请到 Memory 查看', tone: done ? 'ok' : 'warn' });
-      } catch {
-        queue.unshift({ text: '撤掉时出错，请检查写入权限或磁盘空间', tone: 'warn', keep: true, action: { label: '重试撤掉', run } });
-      }
+      let done = false;
+      try { done = await takeBack(); } catch { /* said below */ }
+      queue.unshift({ text: done ? '撤掉了' : '没能撤掉，可以去 Memory 里忘掉', tone: done ? 'ok' : 'warn' });
       next(root);
-    }
-    say(root, { text, tone: 'learned', keep: true, action: { label: '撤掉', run } });
+    } } };
+    say(root, m);
   }
 
   // ---- 等你定 ----

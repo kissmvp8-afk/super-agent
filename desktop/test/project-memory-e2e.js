@@ -7,15 +7,13 @@ const path = require('node:path');
 const { _electron } = require('playwright');
 const { ProjectStore } = require('../src/project-store');
 const { Memory } = require('../src/memory');
-const { writeLesson, readLessons, lessonDir } = require('../src/obsidian');
 const { PermitStore } = require('../src/permits');
 
 async function run() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'project-memory-'));
   const dir = path.join(work, 'data'), folder = path.join(work, '制动距离与路况分析');
-  const vault = path.join(work, 'vault');
-  for (const d of [dir, folder, vault]) fs.mkdirSync(d);
-  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ project: folder, projects: [folder], notesVaults: { [folder]: vault } }));
+  for (const d of [dir, folder]) fs.mkdirSync(d);
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ project: folder, projects: [folder] }));
   const file = path.join(dir, 'projects-coord.json');
   const index = ['- 排除未校准的传感器记录', '- 雨天制动距离按路面材质分组', '- 基线只使用干燥路面数据'].join('\n');
   const topics = [{ id: 't-1', title: '早期约定', content: '- 室温实验先校准轮速传感器\n- 使用旧版采样方案', updatedAt: Date.now() }];
@@ -59,10 +57,6 @@ async function run() {
     // 本项目避坑 is on this page (2026-12-26; it was a strip over the message box): searched with the rest, read by the project, forgotten here
     const pits = panel.locator('.mem-pits');
     assert.equal(await pits.locator('.mem-pit').count(), 4, 'the rest behind a tap');
-    await search.fill('磁盘剩余空间');
-    await panel.getByText('找到 0 条约定，1 条避坑').waitFor();
-    assert.equal(await panel.locator('.mem-list .mem-empty').count(), 0);
-    await search.clear();
     await button('再看 1 条', pits).click();
     assert.equal(await pits.locator('.mem-pit').count(), 5);
     if (process.env.MEMORY_SCREENSHOTS) { await pits.scrollIntoViewIfNeeded(); await page.waitForTimeout(400); await page.screenshot({ path: path.join(process.env.MEMORY_SCREENSHOTS, 'pits.png') }); }
@@ -70,9 +64,6 @@ async function run() {
     await button('确认忘掉', pits).click();
     await panel.getByText('已忘掉这条避坑。').waitFor();
     assert.equal(await pits.locator('.mem-pit').count(), 4);
-    await panel.locator('.mem-filters .is-pit').click();
-    assert.equal(await panel.locator('.mem-entry').count(), 4);
-    await panel.locator('.mem-filters .is-all').click();
     await search.fill('校准轮速');
     assert.equal(await pits.isVisible(), false, 'none of them matches');
     assert.equal(await panel.locator('.mem-entry').count(), 1);
@@ -82,29 +73,6 @@ async function run() {
     assert.match(await row('校准轮速').innerText(), /命中.*来自归档/s);
     assert.match(await row('每张结果图').innerText(), /置顶/);
     if (process.env.MEMORY_SCREENSHOTS) await page.locator('#memory-page').screenshot({ path: path.join(process.env.MEMORY_SCREENSHOTS, 'preview.png') });
-    for (const stage of ['总管', '规划', '调研', '实验', '写作', '开发']) {
-      await button(stage).click();
-      await panel.locator('.mem-feedback').filter({ hasText: stage + '预览' }).waitFor();
-      assert.match(await row('校准轮速').innerText(), /来自归档/);
-      const totals = await panel.evaluate(el => {
-        const count = selector => el.querySelectorAll(selector).length;
-        return ['pin', 'current', 'archive', 'pit'].map(key => [
-          Number(el.querySelector('.mem-filters .is-' + key + ' span').textContent),
-          count(key === 'pit' ? '.mem-pit' : '.mem-entry.is-' + key),
-        ]);
-      });
-      assert.equal(totals[0][0], 1, stage + '包含一条置顶');
-      for (const [shown, actual] of totals) assert.equal(shown, actual, stage + '图例与列表一致');
-      if (['调研', '实验', '写作'].includes(stage)) assert.doesNotMatch(await panel.innerText(), /最近记录/);
-    }
-    await button('实验').click();
-    await panel.locator('.mem-feedback').filter({ hasText: '实验预览' }).waitFor();
-    await search.fill('轮速');
-    await search.fill('合并路况数据时检查重复的时间戳');
-    await pits.getByText('合并路况数据前去掉重复的时间戳').waitFor();
-    assert.equal(await row('校准轮速').count(), 0);
-    assert.equal(await pits.getByRole('button').count(), 0);
-    if (process.env.MEMORY_SCREENSHOTS) await page.locator('#memory-page').screenshot({ path: path.join(process.env.MEMORY_SCREENSHOTS, 'research.png') });
     await button('返回搜索').click();
     await search.clear();
     await panel.locator('.is-archive[aria-pressed]').click();
@@ -125,19 +93,6 @@ async function run() {
     await page.locator('.mem-said').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('#memory-page').waitFor({ state: 'hidden' });
-    // The main-process failure/retry is covered in memory-page.test.js. Exercise
-    // the capsule separately so the same action remains reachable after an error.
-    await page.evaluate(() => {
-      let attempts = 0;
-      window.Isle.learned(document.getElementById('isle'), '记下了：蓝色系', async () => {
-        if (++attempts === 1) throw new Error('写入失败');
-        return true;
-      });
-    });
-    const isle = page.locator('#isle');
-    await button('撤掉', isle).click();
-    await button('重试撤掉', isle).click();
-    await isle.getByText('撤掉了', { exact: true }).waitFor();
     await page.locator('#nav-memory').click();
     await button('取消置顶', row('每张结果图')).waitFor();
     assert.equal(new Memory(path.join(dir, 'memory.json')).listGotchas(folder).length, 4);
@@ -145,18 +100,6 @@ async function run() {
     assert.equal(reloaded.length, 6);
     assert.equal(reloaded.some(r => r.archived || r.text.includes('旧版采样') || r.text.includes('17')), false);
     assert.equal(reloaded.filter(r => r.pinned).length, 1);
-    // A separate note may be unwritable even after the local deletion succeeded.
-    const name = path.basename(folder), text = '夜里跑批要先检查磁盘剩余空间';
-    writeLesson(vault, name, text);
-    const note = readLessons(vault, name).find(item => item.text === text);
-    fs.mkdirSync(path.join(lessonDir(vault, name), note.id + '.md.super-agent-tmp'));
-    await search.fill('磁盘剩余空间');
-    await button('忘掉「' + text + '」', pits).click();
-    await button('确认忘掉', pits).click();
-    await panel.getByText(/Obsidian 笔记未能停用/).waitFor();
-    assert.equal(await pits.isVisible(), false);
-    assert.equal(new Memory(path.join(dir, 'memory.json')).listGotchas(folder).length, 3);
-    assert.ok(readLessons(vault, name).some(item => item.text === text));
     assert.deepEqual(errors, []);
     console.log('项目记忆通过桌面窗口与磁盘回读验证');
   } finally {
