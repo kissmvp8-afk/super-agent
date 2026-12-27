@@ -110,11 +110,12 @@ const { HeldWork } = require('./held-work');
 const stopWords = require('./stop-words');
 // The person started this request again (a button, a choice made, 「继续」): nothing holds it any more.
 function goAhead(request) { heldWork?.release(request); }
-const { SwarmRouter, effectiveParallel } = require('./swarm-router');
+const { SwarmRouter, effectiveParallel, guardedSwarm } = require('./swarm-router');
 const swarmRouter = new SwarmRouter();
 let swarmStore = null;   // which requests were sent with /swarm, and how many at once (swarm.js)
 // scope: the step asking ('modules', 'chapters', 'forks', 'seeds'); a swarm said for one step only is not used by the others (swarm.js)
 const swarmFor = (id, scope = null) => (swarmStore ? swarmStore.get(id, scope) : null);
+const runSwarmFor = guardedSwarm(swarmFor, swarmResources);
 const requestTuning = require('./request-tuning');
 let quotaPlan = null;     // 额度够不够做完、提前换谁 (quota-plan.js, drawn by renderer/quota-river.js)
 let tuningStore = null;   // /model /effort /plan on one request (request-tuning.js)
@@ -348,6 +349,18 @@ function throttledProviders() {
   }
   const available = quota.LIVE.filter(id => settings.available.includes(id));
   return liveQuota.throttled(available, id => permits.lifted(id), tellThrottled);
+}
+
+// The board and the dispatchers use the same live quota and monthly budget, including reservations.
+function swarmResources() {
+  const held = throttledProviders();
+  const quotas = liveQuota.forRouting(quota.LIVE);
+  const available = agents().map(a => a.id);
+  const hasMetered = available.some(id => costs.billingOf(id) === 'metered');
+  const bt = hasMetered && budget && !budget.error ? budget.totals() : null;
+  const budgetRatio = bt && Number.isFinite(bt.limit) && bt.limit > 0 ? (bt.spent + bt.reserved) / bt.limit : 0;
+  const budgetExceeds = hasMetered && (Boolean(budget?.error) || Boolean(bt && bt.limit !== null && (bt.reached || bt.spent + bt.reserved >= bt.limit)));
+  return { quotas, available, held, budgetRatio, budgetExceeds };
 }
 
 function broadcastThrottleChange() {
@@ -940,7 +953,7 @@ function registerActions() {
       await aligner?.clashed({ ...clash, title: item?.text || '这条需求' });
     },
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),   // the project's cap on work at once
-    swarmFor,   // /swarm N on a request: chapters / seeds side by side (paper-work.js, research-seed-batch.js)
+    swarmFor: runSwarmFor,   // /swarm N on a request: chapters / seeds side by side (paper-work.js, research-seed-batch.js)
     swarmRouter,
     quickJob: quickFloorJob,   // who answers a question one floor asks another first (floor-ask.js)
     held: throttledProviders,
@@ -1754,17 +1767,11 @@ function registerActions() {
   function projectBrief(folder, items, unavailable = false, office = false, enrich = true, board = null) {
     const live = [...activeOfficeSteps, ...(office && board ? building.documentActivity : [])].filter(s => s.folder === folder);
     const maxParallel = projectStore ? projectStore.get(folder).pacing.maxParallel : null;
-    const heldIds = throttledProviders();
-    const throttledInfo = heldIds.map(id => {
+    const resources = swarmResources();
+    const throttledInfo = resources.held.map(id => {
       const low = liveQuota.low(id);
       return low ? { provider: id, left: low.left } : id;
     });
-    const routingQuotas = liveQuota.forRouting(quota.LIVE);
-    const availableIds = agents().map(a => a.id);
-    const hasMetered = availableIds.some(id => costs.billingOf(id) === 'metered');
-    const bt = hasMetered && budget && !budget.error ? budget.totals() : null;
-    const budgetRatio = bt && Number.isFinite(bt.limit) && bt.limit > 0 ? (bt.spent + bt.reserved) / bt.limit : 0;
-    const budgetExceeds = hasMetered && (Boolean(budget?.error) || Boolean(bt && bt.limit !== null && (bt.reached || bt.spent + bt.reserved >= bt.limit)));
     const activeByReq = new Map((worker ? worker.current() : []).filter(a => a.folder === folder).map(a => [a.request, a.steps.length]));
     const totalActiveInProject = [...activeByReq.values()].reduce((sum, n) => sum + n, 0);
     const views = items.map(item => {
@@ -1777,11 +1784,7 @@ function registerActions() {
         asked: sw,
         projectCap: maxParallel,
         activeInProject: otherActive,
-        quotas: routingQuotas,
-        available: availableIds,
-        held: heldIds,
-        budgetRatio,
-        budgetExceeds,
+        ...resources,
       }) : null;
       return {
         ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
@@ -3963,7 +3966,7 @@ app.whenReady().then(async () => {
     selfLook: true,   // 界面做完自己看一眼截图再改 (2026-12-23, the user)
     finalCheck: true,   // 成品检查: a fresh AI looks at the whole finished product (2026-12-22, the user)
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
-    swarmFor,   // /swarm N: N modules of one request at once; without it one at a time
+    swarmFor: runSwarmFor,   // /swarm N: N modules of one request at once; without it one at a time
     // 写代码的 AI 发现的别的事（request-scope.js）：不塞进这条需求，合成总管对话里的一张勾选卡片，人勾了才另开
     onOutOfScope: async ({ request, folder, name, items }) => {
       if (!folder || !projectStore) return;

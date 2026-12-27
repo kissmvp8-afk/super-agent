@@ -130,6 +130,17 @@ function toIdSet(list) {
   return out;
 }
 
+// Re-read resources at dispatch, without changing the stored /swarm preference or local training concurrency.
+function guardedSwarm(swarmFor, resources) {
+  return (request, scope = null, { planning = false } = {}) => {
+    const asked = swarmFor(request, scope);
+    // A temporary limit must not remove candidates from a research comparison.
+    if (planning && scope === 'forks') return asked;
+    if (!asked || !['modules', 'chapters', 'forks'].includes(scope)) return asked;
+    return effectiveParallel({ ...resources(), asked }).limit;
+  };
+}
+
 function effectiveParallel({
   asked = 1,
   projectCap = null,
@@ -429,5 +440,6 @@ module.exports = {
   classifyChapterDifficulty,
   classifyResearchTask,
   effectiveParallel,
+  guardedSwarm,
   SwarmRouter,
 };

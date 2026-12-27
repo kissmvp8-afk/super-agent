@@ -1675,7 +1675,7 @@ class Research extends FloorRuns {
       state.ask = null;
       this.save(state);
       try {
-        if (action.kind === 'begin' && fork.eligible(state, action, this._swarm(state, 'forks'), machine)) await this._fork(state, action, signal);
+        if (action.kind === 'begin' && fork.eligible(state, action, this._swarm(state, 'forks', { planning: true }), machine)) await this._fork(state, action, signal);
         else if (action.kind === 'begin') this._begin(state, action);
         else if (action.kind === 'fork') await this._forkWait(state, signal);
         else if (action.kind === 'replicate') this._replicate(state);
@@ -2685,8 +2685,8 @@ class Research extends FloorRuns {
   // /swarm N on this request (swarm.js): how many at once, or null
   // How many at once this request asked for with /swarm, within the project's own limit on parallel work (pacing.maxParallel).
   // scope: 'forks' (several plans in one round) or 'seeds' (several seeds of a replication): 「/swarm 3 多种子」 is only for seeds.
-  _swarm(state, scope = null) {
-    const n = typeof this.swarmFor === 'function' ? this.swarmFor(state.request, scope) : null;
+  _swarm(state, scope = null, options = undefined) {
+    const n = typeof this.swarmFor === 'function' ? this.swarmFor(state.request, scope, options) : null;
     if (!Number.isInteger(n)) return null;
     const cap = Number(typeof this.maxParallelFor === 'function' ? this.maxParallelFor(state.folder) : null);
     return Number.isInteger(cap) && cap >= 1 ? Math.min(n, cap) : n;
@@ -2701,7 +2701,7 @@ class Research extends FloorRuns {
     const commit = await ws.head();
     const factors = await this._factorTree(state, action, signal);
     const plans = factors ? [{ ...action.plan, factor: null }, ...factors.factors.flatMap(f => f.directions.map(d => ({ title: d.title, what: d.what, newSeed: false, stop: false, factor: f.name })))]
-      : fork.plans(state, action, this._swarm(state, 'forks'));
+      : fork.plans(state, action, this._swarm(state, 'forks', { planning: true }));
     const kids = plans.map(({ factor, ...plan }, i) => ({ id: fork.childId(state.request, action.n, i), title: plan.title, plan, ...(factor ? { factor } : {}) }));
     for (const k of kids) {
       this._branches.set(k.id, state.request);

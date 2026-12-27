@@ -317,3 +317,104 @@ test('with real FloorOrders, chapters draft concurrently without being downgrade
   assert.deepEqual({ pid: method.pid, model: method.model, level: method.level, effort: method.effort }, { pid: 'claude', model: 'claude-opus-4-6', level: 'hard', effort: 'high' });
 });
 
+
+test('review scopes originals to body, captions and argument, and checks repeats separately', async t => {
+  const { s, engine } = setup({ chapters: ['引言'], swarm: null });
+  t.after(() => fs.rmSync(s.folder, { recursive: true, force: true }));
+  const original = await engine.paperEvidence();
+  const caption = '控制道路坡度后测量制动距离。';
+  const basis = '这项工作只针对受控仿真中的制动距离。';
+  const unused = '没有引用的第三篇全文不应出现在复核提示中。';
+  engine.paperEvidence = async () => ({ ...original, sources: ['论文A', '论文B', '论文C', '论文D'],
+    texts: { ...original.texts, S2: caption, S3: unused, S4: basis } });
+  const prompts = [];
+  engine.runAI = async (pid, prompt, options) => {
+    prompts.push(prompt);
+    if (options.stage === 'draft') return reply({ body: BODY + BODY, captions: [caption.slice(0, -1) + '[[S2]]。'],
+      argument: { claim: '固定起始速度', reason: '受控仿真', warrant: '控制变量', qualification: '限定条件', sources: ['S4'] } });
+    const first = REVIEW.sourceChecks[0];
+    return reply({ ...REVIEW, sourceChecks: prompts.length === 2 ? [first] : [first, first, { id: 'S2', supported: true, evidence: caption }] });
+  };
+  await paperWork.advance(engine, s, new AbortController().signal);
+  assert.equal(prompts.length, 3);
+  assert.ok(prompts[0].includes(unused));
+  for (const prompt of prompts.slice(1)) {
+    assert.ok(prompt.includes(original.texts.S1) && prompt.includes(caption) && prompt.includes(basis));
+    assert.ok(prompt.includes('S3 论文C') && !prompt.includes(unused));
+  }
+  assert.match(prompts[2], /全部 3 处引用/);
+  assert.equal(s.paper.sections[0].attempt, 1);
+  assert.equal(s.paper.sections[0].sourceChecks.length, 3);
+  assert.equal(s.status, 'done');
+});
+
+test('repeated missing checks pause with the draft intact, then a valid review resumes without a rewrite', async t => {
+  const { s, engine } = setup({ chapters: ['引言'], swarm: null });
+  t.after(() => fs.rmSync(s.folder, { recursive: true, force: true }));
+  const grades = [];
+  engine.manager.grade = (...args) => grades.push(args.at(-1));
+  engine.runAI = async (pid, prompt, options) => {
+    if (options.stage === 'draft') return reply({ body: BODY });
+    return reply(prompt.includes('上一轮复核漏交') ? { pass: true, note: '通过' }
+      : { ...REVIEW, sourceChecks: [{ id: 'S1', supported: true, evidence: ' ' }] });
+  };
+  const advance = () => paperWork.advance(engine, s, new AbortController().signal);
+  await assert.rejects(advance(), /两次复核均漏交/);
+  const c = s.paper.sections[0];
+  assert.deepEqual(c.aiCalls.map(call => call.step), ['draft', 'review', 'review']);
+  assert.equal(c.body, BODY);
+  assert.ok(!c.reviewer && !c.proofIdentity && !c.graded);
+  assert.deepEqual(grades, []);
+  engine.runAI = async () => reply(REVIEW);
+  await advance();
+  assert.equal(c.attempt, 1);
+  assert.deepEqual(grades, ['success']);
+  assert.equal(s.status, 'done');
+});
+
+test('reviewer rejection and expert objections still reject a draft even with missing source checks', async t => {
+  for (const expert of [false, true]) {
+    const { s, engine } = setup({ chapters: ['引言'], swarm: null });
+    t.after(() => fs.rmSync(s.folder, { recursive: true, force: true }));
+    const grades = [];
+    engine.manager.grade = (...args) => grades.push(args.at(-1));
+    if (expert) engine.manager.inspect = () => ({ problems: ['结论需要重写'], advice: [] });
+    engine.runAI = async (pid, prompt, options) => reply(options.stage === 'draft'
+      ? { body: BODY } : { pass: expert, note: '材料不足', sourceChecks: [] });
+    await assert.rejects(paperWork.advance(engine, s, new AbortController().signal));
+    const c = s.paper.sections[0];
+    assert.deepEqual(grades, ['failure']);
+    assert.ok(c.rejectedBodies.length);
+    assert.deepEqual(c.aiCalls.slice(0, 3).map(call => call.step), ['draft', 'review', 'draft']);
+  }
+});
+
+test('a fabricated quotation never earns success, nor can an override review its own work', async t => {
+  for (const override of [false, true]) {
+    const { s, engine } = setup({ chapters: ['引言'], swarm: null });
+    t.after(() => fs.rmSync(s.folder, { recursive: true, force: true }));
+    const grades = [];
+    engine.manager.grade = (...args) => grades.push(args.at(-1));
+    engine.runAI = async (pid, prompt, options) => {
+      if (options.stage === 'draft') return reply({ body: BODY });
+      if (override) return { ...reply(REVIEW), actualProvider: 'a' };
+      return reply({ ...REVIEW, sourceChecks: [{ ...REVIEW.sourceChecks[0], evidence: '原始资料没有出现过这段引文。' }] });
+    };
+    await assert.rejects(paperWork.advance(engine, s, new AbortController().signal),
+      override ? /实际复核者参与了起草/ : /原文未能证实/);
+    assert.deepEqual(grades, []);
+    assert.ok(!s.paper.sections[0].reviewer);
+    assert.notEqual(s.status, 'done');
+  }
+});
+
+test('live budget pressure serializes dispatch without altering chapter quality checks or the stored width', async t => {
+  const { guardedSwarm } = require('../src/swarm-router');
+  const job = setup({ chapters: ['引言', '实验', '讨论'], swarm: 3 });
+  t.after(() => fs.rmSync(job.s.folder, { recursive: true, force: true }));
+  job.engine.swarmFor = guardedSwarm(job.engine.swarmFor, () => ({ available: ['deepseek', 'claude'], budgetRatio: 0.93 }));
+  await paperWork.advance(job.engine, job.s, new AbortController().signal);
+  assert.equal(job.most(), 1);
+  assert.equal(job.engine.swarmFor('w1'), 3);
+  assert.ok(job.s.paper.sections.every(c => c.author !== c.reviewer && c.proofIdentity));
+});

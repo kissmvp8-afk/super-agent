@@ -8,6 +8,7 @@
 
 | 用户在做什么 | 从哪读，改哪里 |
 | --- | --- |
+| 设了蜂群但模块仍在排队 | [Worker.nextStep](../../../desktop/src/worker.js) 读[主进程](../../../desktop/src/main.js) 的 `runSwarmFor`，新模块受[额度与预算](../../../desktop/src/swarm-router.js)及项目槽位限制。见[派单测试](../../../desktop/test/swarm-router.test.js)。 |
 | 「提交需求」「直接改个小地方」 | [主进程](../../../desktop/src/main.js) 搜 `requests:submit` → `submitRequest`、`laneFor`。后者决定能否走快车道。[本地收件箱](../../../super_agent/local_channel.py) 的 `LocalChannel.submit` 登记需求。参考图的校验、暂存与放进工作副本在 [attachments.js](../../../desktop/src/attachments.js)。 |
 | 「出大纲」「改一下」「拆得再细些」 | 主进程搜 `runOutline`、`refineArea`、`outline:fast`。[local_planner.py](../../../super_agent/local_planner.py) 的 `draft_prompt`、`revise_prompt`、`parse_outline` 处理模型输入和输出。[planning-review.js](../../../desktop/src/planning-review.js) 的 `convene` 组织会审。[outline_plans.py](../../../super_agent/outline_plans.py) 的 `validate` 检查模块、依赖及接口，`OutlineLedger.approve` 把批准绑定到具体版本和指纹。 |
 | 「开工」「并行做」「卡住了，继续」 | 主进程搜 `outline:approve`、`work:start`、`work:state`。[Worker.begin / recover / nextStep](../../../desktop/src/worker.js) 准备工作副本并请求下一步。[WorkLedger.next / finish](../../../super_agent/local_work.py) 判断前置依赖、授权和模块状态，按步骤号收回执。`Worker.perform` 执行账本指定的岗位。 |
