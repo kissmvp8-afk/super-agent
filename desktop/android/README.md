@@ -4,7 +4,7 @@ A small app around the phone page the computer serves (`desktop/src/phone.js`, `
 remote control as the page in a phone browser; the app only adds an icon on the home screen, a full-screen window, and its own
 QR scanner, so nobody has to find the page again or add it to the home screen by hand.
 
-- **First time:** the app's own page (`assets/setup.html`) asks to scan the QR code from 「用手机连接」 on the computer, or to type
+- **First time:** the app's own page (`assets/setup.html`) asks to scan the QR code from 「设置 → 手机」 on the computer, or to type
   the address. The app remembers that computer (scheme, host and port only) and opens its page; the one-time `#pair=` code
   goes along once, and the page keeps its own token, as in a browser.
 - **After that:** it opens the computer's page straight away. If the computer does not answer and the page was never cached,

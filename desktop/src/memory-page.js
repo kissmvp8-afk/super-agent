@@ -1,7 +1,7 @@
 'use strict';
 // Memory 页（2026-12-22，用户：「我们对用户选择的习惯、喜好的收集，用户在哪里能直接看到呢？」）: everything the app keeps about what the
 // user likes, gathered from the six places it lives in, and one way to forget any of it. Nothing is stored here.
-//   project    project-store.js    decisions in the current project, kept apart from personal preferences
+//   project    project-store.js    decisions in the current project, kept apart from personal preferences; and its 避坑 (memory.js gotchas)
 //   looks      memory.js          colours, look, platform, technology, learned from the user's words and projects
 //   scenes     experts.js         tastes for an occasion (做海报时…), learned from a project's choice
 //   said       habits.js          the team's rules, and the wishes still being counted

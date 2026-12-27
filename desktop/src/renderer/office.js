@@ -13,33 +13,7 @@
   const calm = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 
-  // A seated person (an expert role): 12×14 pixels, hair and shirt coloured from the name, so the same role looks the same everywhere.
-  const SHIRTS = ['#c0674a', '#4f7a5a', 'var(--art-blue, #3f7fd0)', 'var(--art-violet, #8a64c0)', '#c49a4a', '#3d9a7a', '#b5583a', 'var(--art-blue-2, #6d87a6)'];
-  const HAIR = ['#3b2f26', '#6b4a2f', '#1f1d1a', '#8a6a4a', '#4a453f'];
-  function hash(text) { let h = 7; for (const c of String(text)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h; }
-  function person(name) {
-    const h = hash(name);
-    const shirt = SHIRTS[h % SHIRTS.length], hair = HAIR[(h >>> 4) % HAIR.length];
-    const rows = [
-      ['....HHHH....', '...HHHHHH...', '...HSSSSH...', '...SSSSSS...', '...SESSES...', '...SSSSSS...', '....SSSS....',
-        '..CCCCCCCC..', '.CCCCCCCCCC.', '.CCCCCCCCCC.', '.SCCCCCCCCS.', '.SCCCCCCCCS.', '..CCCCCCCC..', '..CCCCCCCC..'],
-    ][0];
-    const fill = { H: hair, S: '#f1c9a5', E: '#1f1d1a', C: shirt };
-    const paths = {};
-    rows.forEach((row, y) => [...row].forEach((c, x) => { if (fill[c]) (paths[c] = paths[c] || []).push('M' + x + ' ' + y + 'h1v1h-1z'); }));
-    const pic = document.createElementNS(SVG, 'svg');
-    pic.setAttribute('viewBox', '0 0 12 14');
-    pic.setAttribute('class', 'office-person');
-    pic.setAttribute('shape-rendering', 'crispEdges');
-    pic.setAttribute('aria-hidden', 'true');
-    for (const [c, d] of Object.entries(paths)) {
-      const p = document.createElementNS(SVG, 'path');
-      p.setAttribute('d', d.join(''));
-      p.setAttribute('fill', fill[c]);
-      pic.append(p);
-    }
-    return pic;
-  }
+  const person = name => window.Mascots.person(name, 'office-person');   // an expert role, coloured from its name (mascots.js)
 
   // A little notepad with a pen that writes, shown while the planning AI stops beside an expert.
   function notes() {

@@ -23,7 +23,7 @@
     $('hint').hidden = true;
     $('retry').addEventListener('click', () => shell.retry());
   } else if (why && why !== 'offline' && !/再用手机相机扫/.test(why)) {
-    say(why + '。在电脑上重新点「用手机连接」，再扫一次。', true);
+    say(why + '。在电脑上重新打开「设置 → 手机」，再扫一次。', true);
   }
 
   // ---- typing the address ----------------------------------------------------------------------------------------------------
@@ -37,7 +37,7 @@
   $('form').addEventListener('submit', event => {
     event.preventDefault();
     const url = address($('address').value);
-    if (!url) { say('这个地址不对。电脑上「用手机连接」里写着地址，照着输进来就行。', true); return; }
+    if (!url) { say('这个地址不对。电脑上「设置 → 手机」里写着地址，照着输进来就行。', true); return; }
     shell.connect(url);
   });
 
@@ -99,7 +99,7 @@
     if (!found || !found.data) return;
     const url = address(found.data);
     if (!url || !/^https?:\/\//i.test(found.data.trim())) {
-      say('这不是 Super Agent 的二维码。在电脑上点「用手机连接」，扫出现的那个。', true);
+      say('这不是 Super Agent 的二维码。在电脑上打开「设置 → 手机」，扫那里的那个。', true);
       stop();
       return;
     }

@@ -306,6 +306,27 @@ test('without a card on the books the steps are drawn from the floor; a plan of 
   assert.equal(host.querySelector('.rn-chip').textContent, '1 / 3');
 });
 
+test('floor and written fallback plans use the same request folding as a live report', () => {
+  const env = createDom();
+  env.run('renderer/run-card.js');
+  env.run('renderer/answer-blocks.js');
+  const cards = env.window.RunCard;
+  const report = (id, at, floorSteps) => draw(env, id, ':::steps 进度 request=req-9\n整理资料 | 在做\n:::', {
+    floorSteps,
+    planCard(run, key, request) {
+      assert.ok(run.plain);
+      assert.equal(request, 'req-9');
+      cards.told(request, id, at);
+      return { isFolded: cards.newest(request) !== id };
+    },
+  });
+  const old = report('one', 1, () => ({ request: 'req-9', steps: [{ name: '整理资料', state: 'doing' }] }));
+  const next = report('two', 2, () => null);
+  old.inst.sync();
+  assert.ok(old.host.querySelector('.rn-card').classList.contains('is-folded'));
+  assert.ok(!next.host.querySelector('.rn-card').classList.contains('is-folded'));
+});
+
 test('BoardFeed.steps forwards live object cleanly while omitting it when absent', () => {
   const live = { step: '主判断与四维价值评估', basis: '已读 4 篇论文', action: '评估可行性', who: 'Codex', trail: [{ id: 'a', label: '查趋势', state: 'done' }] };
   const out = BoardFeed.steps({

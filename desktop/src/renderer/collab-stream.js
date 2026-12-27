@@ -6,12 +6,7 @@
   const MAX_EVENTS = 40;
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
-  const TOOL_LABELS = {
-    agent: '派生帮手', task: '委派任务', websearch: '联网检索', web_search: '联网检索', search: '检索',
-    webfetch: '读取网页', fetch: '读取网页', edit: '编辑', multiedit: '批量编辑', write: '写入',
-    read: '读取', grep: '检索内容', glob: '查找文件', shell: '运行命令', bash: '运行命令',
-    exec: '执行', todowrite: '更新计划',
-  };
+  const toolWord = name => (typeof window !== 'undefined' && window.ToolWords ? window.ToolWords : require('../tool-words')).wordOf(name);
 
   const STATE_BADGE = {
     working: '进行中', doing: '进行中', done: '已推进', returned: '已交回',
@@ -250,7 +245,7 @@
       (data.history || []).forEach((h, i) => {
         const st = normalizeStatus(h.status);
         const tools = (h.actions || []).reduce((acc, a) => {
-          const label = TOOL_LABELS[String(a.name || '').toLowerCase()] || '工具调用';
+          const label = toolWord(a.name);
           const prev = acc.find(x => x.label === label);
           if (prev) prev.count += (a.count || 1);
           else acc.push({ label, count: a.count || 1 });

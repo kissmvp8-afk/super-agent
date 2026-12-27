@@ -182,6 +182,11 @@
 .mem-tools button:not(.mem-primary) { color: var(--accent); }
 .mem-feedback { margin: 12px 0 0; color: var(--accent); font-size: var(--fs-s); line-height: 1.7; }
 .mem-list { padding: 0; margin: 0; list-style: none; }
+.mem-pits { margin-top: 30px; }
+.mem-pits[hidden] { display: none; }
+.mem-pits h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); font: 400 var(--fs-l) var(--font-serif); letter-spacing: .04em; }
+.mem-pits h3 small { font: var(--fs-xs) var(--font-sans); letter-spacing: 0; }
+.mem-pit p { font-size: var(--fs-s); }
 .mem-entry, .mem-editor { padding: 16px 0 10px; border-bottom: 1px solid var(--line); }
 .mem-entry p { margin: 0 0 6px; line-height: 1.65; font-size: var(--fs-m); overflow-wrap: anywhere; }
 .mem-entry mark { background: color-mix(in srgb, var(--gold) 30%, transparent); color: inherit; }
@@ -201,3 +206,10 @@
   .mem-filters { grid-template-columns: 1fr; }
   .mem-ops small { flex-basis: 100%; }
 }
+
+/* 「不用再问你」和设置里的「点头」是同一份：一句话加一条过去的路 */
+.mem-same { margin: -6px 0 6px; }
+.mem-same .link { margin-left: 8px; font-size: var(--fs-s); }
+.mem-part.is-called h3 { animation: mem-called calc(var(--motion-slow) * 3) var(--ease-out); }
+@keyframes mem-called { 0%, 40% { color: var(--accent); border-color: var(--accent); } }
+@media (prefers-reduced-motion: reduce) { .mem-part.is-called h3 { animation: none; } }

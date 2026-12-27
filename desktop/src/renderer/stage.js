@@ -253,7 +253,7 @@
       hide.type = 'button'; hide.title = '收起侧栏，只看聊天'; hide.setAttribute('aria-label', '收起侧栏，只看聊天');
       hide.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-chevrons-right"/></svg>';
       hide.addEventListener('click', () => choose(null));
-      head.replaceChildren(who, title, sub, tabs, ...((ctx.headExtras && ctx.headExtras()) || []), hide);
+      head.replaceChildren(who, title, sub, tabs, hide);
       if (list.length < 2) tabs.hidden = true;
       // (2026-12-17) with tabs, a title that only repeats the lit tab (「版本墙」 over 「实验曲线 | 版本墙」) goes; a floor's own name stays
       else if (!f) { title.hidden = true; who.hidden = true; }

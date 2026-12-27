@@ -95,6 +95,7 @@ async function main() {
     const item = page.locator('#projects-list').getByText('tita-论文', { exact: true });
     if (await page.locator('#left-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#left-toggle').click();
     await item.waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#left-close').isVisible(), false);
     await item.click();
     // (2026-12-02) 研究课题 is said to the project assistant; it opens the same form, filled in
     await page.locator('#input').fill('研究课题：让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
@@ -103,6 +104,8 @@ async function main() {
     await page.getByRole('button', { name: '查看三层安排' }).click();
     await page.getByRole('button', { name: '确认并从调研开始' }).click();
     await page.locator('#mention-chips .mention-chip.t-writing').waitFor();
+    assert.equal(await page.locator('.composer-tools [data-insert="@"]').isVisible(), false);
+    assert.equal(await page.locator('.composer-tools [data-insert="/"]').isVisible(), true);
     await page.waitForTimeout(1500);
     // picking a floor that is already picked unpicks it (the survey floor is picked when the topic is confirmed)
     const pick = async (template, on = true) => {
@@ -144,6 +147,7 @@ async function main() {
     await map.locator('.sf-sheet .sf-back').click();
     await map.locator('.sf-sheet').waitFor({ state: 'detached' });
     await leaves.filter({ hasText: '独立复核' }).click();
+    assert.equal(await page.locator('#request-list').evaluate(n => n.open), false);
     await map.locator('.wb-detail .wb-detail-go.is-request').click();
     await page.locator('#messages li.message.fs-flash').waitFor();
     await shot('1-调研层在做');
@@ -210,11 +214,22 @@ async function main() {
     const positive = team.getByRole('button', { name: '满意', exact: true });
     await positive.click();
     await team.locator('.co-vote[aria-pressed=true]').waitFor();
-    await team.getByRole('button', { name: '模型体验', exact: true }).click();
-    await team.locator('.sw-info', { hasText: '1 / 1 次满意' }).waitFor();
+    assert.equal(await team.getByRole('button', { name: '模型体验', exact: true }).count(), 0, 'on 排行榜 now');
     await team.getByRole('button', { name: '执行回放', exact: true }).click();
     await team.locator('.sw-lane').first().waitFor();
     await team.getByRole('button', { name: '任务关系', exact: true }).click();
+    await positive.click();
+    await team.locator('.co-vote[aria-pressed=true]').waitFor({ state: 'detached' });
+    await positive.click();
+    await team.locator('.co-vote[aria-pressed=true]').waitFor();
+    // the vote counts in 排行榜 → 研究实测, which adds up every project
+    await page.locator('#rank-open').evaluate(b => b.click());   // the floating 白板 may lie over it
+    const field = page.locator('#rank-sheet');
+    await field.getByRole('tab', { name: '研究实测', exact: true }).click();
+    await field.locator('.sw-info', { hasText: '1 / 1 次满意' }).waitFor();
+    await shot('4b-研究实测');
+    await page.keyboard.press('Escape');
+    await field.waitFor({ state: 'hidden' });
     await positive.click();
     await team.locator('.co-vote[aria-pressed=true]').waitFor({ state: 'detached' });
     await page.locator('#board-notes').click();

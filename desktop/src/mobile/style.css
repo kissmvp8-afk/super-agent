@@ -530,14 +530,16 @@ html.sheet-up, html.sheet-up body { background: #000; }
 .isle .if-cell.done { fill: #f5f4f2; }
 /* 点开：每个项目一行 */
 .isle-body { display: flex; flex-direction: column; gap: 2px; }
-.isle-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 4px; border: 0; border-bottom: .5px solid var(--sep); background: none;
+.isle-line { display: flex; align-items: center; gap: 10px; border-bottom: .5px solid var(--sep); }
+.isle-line:last-child { border-bottom: 0; }
+.isle-row { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 10px 4px; border: 0; background: none;
   color: var(--text); font: inherit; text-align: left; }
-.isle-row:last-child { border-bottom: 0; }
 .isle-row-words { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .isle-row-words b { font-size: 16px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .isle-row-words small { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .isle-row-fig { flex: none; display: inline-flex; }
-.isle-row-tail { flex: none; padding: 3px 9px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 600; }
+.isle-row-tail { position: relative; flex: none; padding: 5px 11px; border: 0; font-family: inherit; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 600; }
+.isle-row-tail::after { content: ''; position: absolute; inset: -11px -8px; }   /* a finger needs more than the little label */
 .isle-sheet .if-track { fill: none; stroke: var(--soft); stroke-width: 3.5; }
 .isle-sheet .if-arc { fill: none; stroke: var(--text); stroke-width: 3.5; stroke-linecap: round; }
 .isle-sheet .k-ring.t-ask .if-arc { stroke: var(--accent); }

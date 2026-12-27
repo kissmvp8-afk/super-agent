@@ -6,6 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright');
 const { ProjectStore } = require('../src/project-store');
+const { Memory } = require('../src/memory');
+const { PermitStore } = require('../src/permits');
 
 async function run() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'project-memory-'));
@@ -18,6 +20,11 @@ async function run() {
   fs.writeFileSync(file, JSON.stringify({ [folder]: { memory: { index, topics } } }));
   const store = new ProjectStore(file);
   store.saveMemory(folder, { addDecision: '每张结果图都附上实验编号和原始数据链接', source: 'confirmed' });
+  const learned = new Memory(path.join(dir, 'memory.json'));
+  for (const text of ['导出图片前先等字体加载完，否则中文会变成方块', '轮速单位换算要先除以 3.6，否则制动距离会大一个数量级', '读取表格时按列名取值，列的顺序每批都不一样',
+    '夜里跑批要先检查磁盘剩余空间', '合并路况数据前去掉重复的时间戳']) learned.noteGotcha(folder, text);
+  const permits = new PermitStore(path.join(dir, 'permits.json'));
+  for (const id of ['r1', 'r2', 'r3']) permits.record('network', folder, id, true, '联网查资料');
   const desktop = path.resolve(__dirname, '..');
   const app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox', desktop], cwd: desktop,
     env: { HOME: work, PATH: process.env.PATH, SHELL: '/bin/sh', LANG: 'C.UTF-8', DISPLAY: process.env.DISPLAY || '',
@@ -47,7 +54,18 @@ async function run() {
     await button('保存').click();
     await row('种子为 42').waitFor();
     if (process.env.MEMORY_SCREENSHOTS) await page.locator('#memory-page').screenshot({ path: path.join(process.env.MEMORY_SCREENSHOTS, 'memory.png') });
+    // 本项目避坑 is on this page (2026-12-26; it was a strip over the message box): searched with the rest, read by the project, forgotten here
+    const pits = panel.locator('.mem-pits');
+    assert.equal(await pits.locator('.mem-pit').count(), 4, 'the rest behind a tap');
+    await button('再看 1 条', pits).click();
+    assert.equal(await pits.locator('.mem-pit').count(), 5);
+    if (process.env.MEMORY_SCREENSHOTS) { await pits.scrollIntoViewIfNeeded(); await page.waitForTimeout(400); await page.screenshot({ path: path.join(process.env.MEMORY_SCREENSHOTS, 'pits.png') }); }
+    await button('忘掉「轮速单位换算要先除以 3.6，否则制动距离会大一个数量级」', pits).click();
+    await button('确认忘掉', pits).click();
+    await panel.getByText('已忘掉这条避坑。').waitFor();
+    assert.equal(await pits.locator('.mem-pit').count(), 4);
     await search.fill('校准轮速');
+    assert.equal(await pits.isVisible(), false, 'none of them matches');
     assert.equal(await panel.locator('.mem-entry').count(), 1);
     await search.fill('检查制动实验是否校准轮速传感器');
     await button('预览匹配').click();
@@ -66,10 +84,18 @@ async function run() {
     await panel.getByText(/已从项目记忆中删除/).waitFor();
     await page.getByRole('button', { name: '偏好与习惯' }).click();
     await page.locator('.mem-said').waitFor();
+    // 不用再问你 here and 点头 in 设置 are one list: the page says so and leads there
+    if (process.env.MEMORY_SCREENSHOTS) { await page.locator('.mem-same').scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(process.env.MEMORY_SCREENSHOTS, 'same.png') }); }
+    await page.locator('.mem-same').getByRole('button').click();
+    await page.locator('#permits-drawer:not([hidden]) .permit-same, #settings:not([hidden]) .permit-same').first().waitFor();
+    if (process.env.MEMORY_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.MEMORY_SCREENSHOTS, 'permits.png') });
+    await page.locator('.permit-same').getByRole('button').click();
+    await page.locator('.mem-said').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('#memory-page').waitFor({ state: 'hidden' });
     await page.locator('#nav-memory').click();
     await button('取消置顶', row('每张结果图')).waitFor();
+    assert.equal(new Memory(path.join(dir, 'memory.json')).listGotchas(folder).length, 4);
     const reloaded = new ProjectStore(file).memoryView(folder).entries;
     assert.equal(reloaded.length, 6);
     assert.equal(reloaded.some(r => r.archived || r.text.includes('旧版采样') || r.text.includes('17')), false);

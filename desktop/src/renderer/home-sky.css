@@ -481,7 +481,6 @@
   .hs-tools .home-nudge { transition: opacity var(--motion-base) var(--ease), translate var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
   .hs-tools .home-nudge[hidden] { display: none; opacity: 0; translate: 0 -4px; }
   @starting-style { .hs-tools .home-nudge:not([hidden]) { opacity: 0; translate: 0 6px; } }
-  .stage-head #design-entry { animation: hub-back-in var(--motion-base) var(--ease-spring) both; }
   /* the street rises and sinks with the hand on it, and the city draws back while you talk: everything on it moves together */
   .home.sky-home:has(.hs.risen) > .home-hero { transition: height calc(var(--motion-slow) * 1.4) var(--ease-flow); }
   .hs.risen :is(.hs-row, .hs-ground, .hs-lamps, .sky-far, .hs-mist) { transition: bottom calc(var(--motion-slow) * 1.4) var(--ease-flow), height calc(var(--motion-slow) * 1.4) var(--ease-flow),

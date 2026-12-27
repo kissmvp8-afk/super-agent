@@ -4,9 +4,12 @@
 // 每一行是一个「模型 · 思考强度」组合，一根横条分两段：淡色是公共评分（各地真实使用评价 + 评测网站）占的份，
 // 酒红是你自己的使用（你改模型、改强度）占的份，两段加起来就是总分。你的偏好改得越多占得越重，最多八成。
 // 数据只在本机（model-choices.js leaderboard），这里只管画：切换时行按 FLIP 滑到新名次，横条依次长出来。
+// 「研究实测」页签（2026-12-26 从「蜂群协作」移来）：各项目科研任务里每个模型的满意率、耗时、复核和费用，图是 swarm-figures.js 的 field；
+// 只作比较，不进综合排名。「重置个人偏好」不在这里动数据，跳到 Memory「派活你爱用谁」，在那里一条条忘掉。
+//   open(api, from, { page: 'rank' | 'field', nameOf, onReset })
 (function () {
   const EFFORT_BARS = { low: 1, medium: 2, high: 3, xhigh: 4 };
-  let data = null, role = 'write', kind = '', sortBy = 'score', expandedKey = '', compareKeys = [], root = null, opener = null, closing = 0;
+  let data = null, options = {}, page = 'rank', role = 'write', kind = '', sortBy = 'score', expandedKey = '', compareKeys = [], root = null, opener = null, closing = 0;
 
   const make = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -215,6 +218,23 @@
     return li;
   }
 
+  const PAGES = [{ id: 'rank', word: '派活排名' }, { id: 'field', word: '研究实测' }];
+  const SUBS = { rank: '公共评分打底，你的使用说了算', field: '各项目科研任务的实际表现，只作比较，不进综合排名' };
+  const nameOf = id => options.nameOf?.(id) || Object.values(data?.boards || {}).flatMap(b => b.rows).find(r => r.provider === id)?.name || id;
+  // which of the two pages is up; the ranking stays as it was left while the other one shows
+  function turn() {
+    const has = Boolean(options.samples && window.SwarmFigures);
+    if (!has) page = 'rank';
+    root.querySelector('.lb-pages').replaceWith(segments('lb-pages', PAGES, page, id => { page = id; turn(); root.querySelector('.lb-pages [data-id="' + id + '"]').focus({ preventScroll: true }); }));
+    root.querySelector('.lb-pages').hidden = !has;
+    root.querySelector('.lb-sub').textContent = SUBS[page];
+    root.querySelector('.lb-panel').dataset.page = page;
+    const field = root.querySelector('.lb-field');
+    field.hidden = page !== 'field';
+    if (page === 'field') window.SwarmFigures.field(field, { samples: options.samples, who: a => [nameOf(a.provider), a.model].filter(Boolean).join(' · ') });
+    else { field.replaceChildren(); if (data) paint(false); }
+  }
+
   // painting makes every button and row anew: the one the keyboard was on gets the focus back
   function heldFocus() {
     const on = document.activeElement;
@@ -242,6 +262,7 @@
     root.querySelector('.lb-note').textContent = board.changes
       ? '这一栏你改过 ' + Math.round(board.changes) + ' 次模型或强度，排名里你的使用占 ' + Math.round(board.weight * 100) + '%。'
       : '你还没在这类任务上改过模型或强度，现在全按公共评分排；在大纲里改派或用 /model /effort，这里就跟着你变。';
+    root.querySelector('.lb-reset').hidden = !options.onReset || !Object.values(data.boards).some(b => b.changes);
     const sorted = [...board.rows].sort((a, b) => (sortBy === 'real' ? rateOf(realOf(b)) - rateOf(realOf(a)) : b[sortBy] - a[sortBy]) || a.rank - b.rank);
     const topScore = Math.max(...board.rows.map(r => r.score));
     renderCompare(sorted);
@@ -297,7 +318,15 @@
     compare.hidden = true;
     const cols = make('div', 'lb-cols');
     cols.append(make('span', '', '#'), make('span', '', '模型'), make('span', '', '思考强度'), make('span', '', '实际成绩'), make('span', '', '公共评分 + 你的使用'), make('span', 'lb-col-score', '总分'));
-    panel.append(head, make('div', 'lb-roles'), controls, legend, compare, cols, make('ol', 'lb-list'));
+    const reset = make('button', 'lb-reset link', '重置个人偏好 ›');
+    reset.type = 'button';
+    reset.title = '到 Memory「派活你爱用谁」，点 × 忘掉一类，那一类就重新按公共评分派';
+    reset.hidden = true;
+    reset.addEventListener('click', () => { const go = options.onReset; opener = null; close(); go(); });
+    legend.append(reset);
+    const field = make('div', 'lb-field sw sw-ground');
+    field.hidden = true;
+    panel.append(head, make('div', 'lb-pages'), make('div', 'lb-roles'), controls, legend, compare, cols, make('ol', 'lb-list'), field);
     root.append(make('div', 'lb-scrim'), panel);
     root.querySelector('.lb-scrim').addEventListener('click', close);
     root.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
@@ -305,8 +334,10 @@
     return root;
   }
 
-  async function open(api, from) {
+  async function open(api, from, more = {}) {
     if (!build()) return;
+    options = { samples: api.modelSamples, ...more };
+    page = more.page || 'rank';
     opener = from || null;
     if (closing) { clearTimeout(closing); closing = 0; root.classList.remove('closing'); }
     // the sheet grows out of the button that opened it
@@ -319,12 +350,14 @@
     from?.setAttribute('aria-expanded', 'true');
     void root.offsetWidth;
     root.classList.add('open');
+    data = null;
+    turn();
     try { data = await api.modelLeaderboard(); } catch { data = null; }
     if (!data) {
       root.querySelector('.lb-list').replaceChildren(make('li', 'lb-empty muted', '排行榜还没准备好，稍后再打开看看。'));
       return;
     }
-    paint(false);
+    if (page === 'rank') paint(false);
     root.querySelector('.lb-close').focus({ preventScroll: true });
   }
 
