@@ -89,7 +89,7 @@ async function run(browser, scheme) {
   await page.locator('#isle-paused .isle-go').first().click();
   await page.waitForFunction(() => w.held.length === 1);
   await page.locator('#isle-paused .isle-row-line').waitFor({ state: 'detached' });
-  assert.ok(await go.isVisible());
+  await go.waitFor();   // 「接着做了」 is being said in the capsule: the button is back once it has been
   assert.deepEqual(await calls(), [['r1', '/demo/a']]);
   await page.keyboard.press('Escape');
 
