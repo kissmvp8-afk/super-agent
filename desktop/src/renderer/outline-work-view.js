@@ -579,8 +579,8 @@
         if (result.applied) {
           services.workLogBuffer = '';
           ui.workLog.textContent = '';
-          services.applyNote = result.auto ? '这次按你的习惯自动放行，没有再问你（可以在「授权记录」里撤销）。'
-            : result.learned ? '你已经连续 ' + PERMIT_LEARN_AFTER + ' 次同意「' + result.learned + '」，这个项目以后自动放行。不想这样可以在「授权记录」里撤销。' : '';
+          services.applyNote = result.auto ? '这次按你的习惯自动放行，没有再问你（可以在「设置 → 点头」里撤销）。'
+            : result.learned ? '你已经连续 ' + PERMIT_LEARN_AFTER + ' 次同意「' + result.learned + '」，这个项目以后自动放行。不想这样可以在「设置 → 点头」里撤销。' : '';
         }
       }));
     } else {

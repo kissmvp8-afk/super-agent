@@ -751,7 +751,8 @@
         el('div', 'hub-suggest-actions'),
       );
       box.querySelectorAll('.hub-suggest-actions')[0].append(briefSave);
-      box.querySelectorAll('.hub-suggest-actions')[1].append(memSave, link('查找与管理记忆', () => window.MemoryPage.open('project')));
+      const pits = (services.state.gotchas || []).length;
+      box.querySelectorAll('.hub-suggest-actions')[1].append(memSave, link('查找与管理记忆' + (pits ? '（含避坑 ' + pits + ' 条）' : ''), () => window.MemoryPage.open('project')));
 
       if (mem.topics && mem.topics.length) {
         const topicsBox = el('div', 'hub-topics');

@@ -146,7 +146,7 @@ function create(services) {
       // Something has stopped there: the cards alone cannot say what it waits for, so the 总管 is asked, shown the ledger, and they hang under its answer.
       if (!floor && !elsewhere.length && pendingCards.isPendingAsk(cleanText)) {
         const at = await pendingScopeOf(project.folder, cleanText);
-        if (at.missing || ideas.pending(projectId(project.folder)) || !(await stopReasons.text(project.folder, { floor: at.floor?.id || null }).catch(() => ''))) return pendingTurn(project, cleanText);
+        if (at.missing || ideas.pending(projectId(project.folder)) || !(await stopReasons.text(project.folder, { floor: at.floor?.id || null, summary: true }).catch(() => ''))) return pendingTurn(project, cleanText);
         waiting = await pendingCardsOf(project.folder, at.floor || null);
       }
       // 「你好」「谢谢」「好的」: answered at once, no AI (coordinator.smallTalk; an 「好的」 to a question still goes to the AI)
@@ -378,7 +378,7 @@ function create(services) {
     const turnRoute = coordinator.classifyCoordinatorTurn(cleanText, { hasImages: Boolean(attachmentKey && services.attachments.hasImages(attachmentKey)), turns: pState.messages.length });
     const routeOpts = { tier: turnRoute.tier, preferFast: turnRoute.tier !== 'deep', vision: turnRoute.vision };
     // something has stopped: 「卡在哪了」 is answered by the AI that is shown why, not by counting requests
-    const stopped = await stopReasons.text(project.folder).catch(() => '');
+    const stopped = await stopReasons.text(project.folder, { summary: true }).catch(() => '');
     // 「进度怎么样」 too: the AI that answers decides what to show (2026-12-25); without one, heuristicTriage counts what the records say
     const job = coordinatorJobFor(project.folder, [], routeOpts);
     // Standing in for Gemini (not connected, or its quota nearly used up): said once per project and reason while the app runs.
@@ -412,15 +412,18 @@ function create(services) {
           proposeFirst: pState.pacing.proposeFirst,
           others: across.directory(project.folder, cleanText),
         }) + '\n软件查到的实情：' + await stopWork.standing(project.folder) + (stopped ? '\n' + stopped : '') + (waiting ? '\n' + pendingCards.askNote(waiting) : '') + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
-        // One run per message. When this AI cannot answer, the next coordinator answers the same message (replyWithRelay), and the person is told who did.
+        const reporter = doing.current();
+        const answer = require('../coordinator-lookup').forTurn({
+          folder: project.folder, requests: before, building: services.building, projectStore: services.projectStore,
+          decisionLog: services.decisionLog, stopReasons, callIn,
+        }, words => reporter?.say(words));
         doing.say('在想怎么回你');
         const got = await replyWithRelay(job, failed => coordinatorJobFor(project.folder, [failed], routeOpts), async j => {
-          const result = await runAI(j.provider,prompt,{folder:project.folder,purpose:project.name + ' · 项目总管回复',...chatReferenceOptions(attachmentKey,j.provider),
+          const said = await answer(runAI,j.provider,prompt,{folder:project.folder,signal:doing.signal(),serverTalk:cleanText,purpose:project.name + ' · 项目总管回复',...chatReferenceOptions(attachmentKey,j.provider),
             model:j.model,...(j.effort ? {effort:j.effort} : {}),secret:secretOf(j.provider),timeout:CHAT_MS,silence:turnRoute.tier === 'deep' ? 90000 : 60000})
             .catch(error => { coordinator.noteRefusal(j, error); throw error; });
           doing.say('马上好');
-          const said = coordinator.parseCoordinatorOutput(result.tail);
-          return said && { ...said, known: prompt };
+          return said;
         });
         decision = got ? got.value : null;
         if (got?.from) services.projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'note',

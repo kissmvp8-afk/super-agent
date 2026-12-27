@@ -111,6 +111,47 @@ run
     await page.waitForTimeout(600);
     await shoot(page, 'three');
 
+    // 就是这台电脑 is on the same list (the research floor trains there): the form then asks for nothing about SSH or money
+    await page.locator('.sv-add').click();
+    await page.locator('.sv-form [name="kind"]').selectOption('local');
+    assert.equal(await page.locator('.sv-form [name="host"]').isVisible(), false);
+    assert.equal(await page.locator('.sv-form [name="paid"]').isVisible(), false);
+    await shoot(page, 'add-local');
+    await page.locator('.sv-form button[type="submit"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('.sv-card').length === 4);
+    const here = page.locator('.sv-card', { hasText: '这台电脑' });
+    await shoot(page, 'four');
+    await here.locator('.sv-off').click();
+    await ask.waitFor(); await page.waitForTimeout(400);
+    await page.locator('#ask-dock .ask-btn.is-main').click();
+    await page.waitForFunction(() => document.querySelectorAll('.sv-card').length === 3);
+
+    // a rented machine its platform switches on and off: the token is asked for first, and a token not kept does not add the machine twice
+    await page.locator('.sv-add').click();
+    const cloud = page.locator('.sv-form');
+    await cloud.locator('[name="host"]').fill('me@old');
+    await cloud.locator('.mf-more > summary').click();
+    await cloud.locator('[name="folder"]').fill(path.join(server, 'cloud'));
+    await cloud.locator('[name="paid"]').click();
+    assert.equal(await cloud.locator('[name="cloudKey"]').isVisible(), false);
+    await cloud.locator('[name="platform"]').selectOption('runpod');
+    await cloud.locator('[name="instance"]').fill('abc123def456');
+    await shoot(page, 'add-cloud');
+    await cloud.locator('button[type="submit"]').click();
+    await page.locator('.sv-say.bad', { hasText: '请填平台令牌' }).waitFor();
+    for (let i = 0; i < 2; i++) {
+      await cloud.locator('[name="cloudKey"]').fill('token-e2e');
+      await cloud.locator('button[type="submit"]').click();
+      await ask.waitFor(); await page.waitForTimeout(400);
+      await page.locator('#ask-dock .ask-btn:not(.is-main)').first().click();
+      await page.locator('.sv-say.bad', { hasText: '未保存令牌' }).waitFor();
+      assert.equal(await cloud.locator('[name="cloudKey"]').inputValue(), '');
+    }
+    const rented = (await page.evaluate(() => window.superAgent.listServers())).machines.filter(m => m.platform === 'runpod');
+    assert.deepEqual(rented.map(m => [m.host, m.paid]), [['me@old', true]]);
+    await cloud.getByRole('button', { name: '取消' }).click();
+    await cloud.waitFor({ state: 'detached' });
+
     // stop the task, take the permission back
     await page.locator('.sv-job button').click();
     await page.locator('.sv-job').waitFor({ state: 'detached' });
@@ -124,7 +165,7 @@ run
     await third.locator('.sv-off').click();
     await ask.waitFor(); await page.waitForTimeout(400);
     await page.locator('#ask-dock .ask-btn.is-main').click();
-    await page.waitForFunction(() => document.querySelectorAll('.sv-card').length === 2);
+    await page.waitForFunction(() => document.querySelectorAll('.sv-card').length === 3);
     assert.doesNotMatch(fs.readFileSync(path.join(server, '.ssh', 'authorized_keys'), 'utf8'), /super-agent/);
     assert.deepEqual(errors, []);
     console.log('servers e2e ok');

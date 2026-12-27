@@ -147,6 +147,7 @@ class ServerTools {
 
   // ---- what a run is given -----------------------------------------------------------------------------------------------------
   toolsFor(run) {
+    if (run.lookup) return [...(run.access === 'look' ? LOOKING : []), ...run.lookup.tools];
     if (run.access !== 'act') return LOOKING;
     const files = run.cwd ? DOING : DOING.filter(t => !['server_upload', 'server_download'].includes(t.name));
     return [...LOOKING, ...(this.handing(run) ? [HANDING] : []), ...files];
@@ -166,7 +167,7 @@ class ServerTools {
   // Which runs get the tools (main.js runAI): work that writes may act; checks, plans and chats may look, once this project uses a server or the words ask for one.
   accessOf(id, options = {}) {
     const folder = options.folder || options.activity?.folder;
-    if (this.closing || !folder || options.browser || options.serverRun || ['text', 'search'].includes(options.mode) || !canUse(id) || !this.usable().length) return null;
+    if (this.closing || !folder || options.browser || options.serverRun || options.mode === 'search' || (options.mode === 'text' && !options.projectLookup) || !canUse(id) || !this.usable().length) return null;
     if (options.mode === 'write' || options.stage === 'draft') return 'act';
     const known = options.request || options.activity?.request;
     if (!known && !options.serverTalk) return null;
@@ -180,14 +181,15 @@ class ServerTools {
   // One step of work: the AI runs; when it leaves something running on a server (or a question unanswered), the step is put down until that
   // ends, and the same AI takes it up again with the result. once(id, prompt, options): one run (main.js).
   async run(id, prompt, options, once) {
+    const lookup = !this.closing && canUse(id) && ['plan', 'text'].includes(options.mode || 'plan') && options.projectLookup;
     const access = this.accessOf(id, options);
-    if (!access) return once(id, prompt, options);
+    if (!access && !lookup) return once(id, prompt, options);
     const scope = this.scopeOf(options);
     const one = async (text, more = {}) => {
       const stop = new AbortController();
       const signal = options.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal;
-      const run = { by: id, access, scope, signal, folder: options.folder || options.activity?.folder, request: options.request || options.activity?.request || null, cwd: options.cwd || null, options, once };
-      run.note = this.noteFor(run);
+      const run = { by: id, access, lookup, scope, signal, folder: options.folder || options.activity?.folder, request: options.request || options.activity?.request || null, cwd: options.cwd || null, options, once };
+      if (access) run.note = this.noteFor(run);
       const door = await this.bridge.open(run);
       try { return await once(id, text, { ...options, ...more, servers: door.spec }); } finally { door.close(); stop.abort(); }
     };
@@ -254,6 +256,7 @@ class ServerTools {
 
   // ---- the tools --------------------------------------------------------------------------------------------------------------
   async act(run, tool, args) {
+    if (run.lookup?.tools?.some(t => t.name === tool)) return { text: await run.lookup.call(tool, args, run.signal) };
     if (tool === 'server_list') return { text: this.listing(run) };
     if (tool === 'server_job_status' || tool === 'server_job_stop') {
       const job = this.data.jobs.find(j => j.id === args.job && j.scope === run.scope);

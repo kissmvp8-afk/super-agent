@@ -4,12 +4,13 @@
 (() => {
   const api = window.superAgent;
   // 模型排行榜（leaderboard.js）：顶栏按钮打开
-  document.getElementById('rank-open')?.addEventListener('click', e => window.Leaderboard?.open(api, e.currentTarget));
+  const openRanking = page => window.Leaderboard.open(api, document.getElementById('rank-open'), { page, nameOf: id => nameOf(id), onReset: () => { room.close(); window.MemoryPage.open('personal', '.mem-who'); } });
+  document.getElementById('rank-open')?.addEventListener('click', () => openRanking());
   const $ = id => document.getElementById(id);
   const ui = {
     home: $('home'), homeHero: $('home-hero'), homeNudge: $('home-nudge'), chat: $('chat'), pageTitle: $('page-title'), navHome: $('nav-home'),
     handsWrap: $('hands-wrap'),
-    helpersButton: $('helpers-button'), settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), helpers: $('helpers'), 
+    settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), helpers: $('helpers'),
     connectHint: $('connect-hint'), connectNow: $('connect-now'), note: $('status-note'), messages: $('messages'), empty: $('empty'),
     composer: $('composer'), rings: $('quota-rings'), input: $('input'), send: $('send'), error: $('error'),
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
@@ -38,7 +39,7 @@
     decisions: $('decisions'),
     permits: $('permits'), permitsError: $('permits-error'),
     permitsBody: $('permits-body'),
-    delivery: $('delivery'), memoryLine: $('memory-line'),
+    delivery: $('delivery'),
     composerRefs: $('composer-refs'), refPicker: $('ref-picker'), refAdd: $('ref-add'),
     outlineRefs: $('outline-refs'), outlineFast: $('outline-fast'),
     shotModal: $('shot-modal'), shotTitle: $('shot-title'), shotImg: $('shot-img'), shotClose: $('shot-close'),
@@ -178,7 +179,7 @@
   let projectsCache = [];
   let projectsLoaded = false;
   let projectsSig = '';
-  let messagesSig = '';
+  let messagesSig = '', checklistFolder = null, waitingHere = new Set();
   let projectQuery = '';
   const SEARCH_FROM = 6;     // more projects than this: the projects panel shows its search box
   const retryDrafts = new Map();   // 'req|mod' -> { note, handoff }
@@ -277,7 +278,6 @@
     show($('direct-start'), !chosen().some(p => p.ready));
     renderAutopilot();
     renderHabits();
-    renderMemory();
     renderTeamCard();
     const home = atHome || !state.project;
     ui.pageTitle.textContent = home ? '首页' : state.project.name;
@@ -345,7 +345,9 @@
       onOpen: () => { closeAttention(); goTo(x.folder, x.request); } })));
     if (isleAsk?.startsWith('held:') && isleAsk !== window.Isle.heldCard(halted)?.id) closeIsleAsk();
     window.Isle.working($('isle-working'), stopping);
-    window.Isle.projects($('isle-projects'), projectsCache.length ? isleProjects() : []);
+    const projects = projectsCache.length ? isleProjects() : [];
+    $('isle-project-list').hidden = !projects.length;
+    window.Isle.projects($('isle-projects'), projects);
     window.Isle.sync(root);
     tellDesk();
   }
@@ -409,6 +411,9 @@
     catch (error) { openIsleAsk(isleCard(id) || c, { error: plainError(error) }); }
   }
   function isleNews(it) {
+    // The hand holds at most seven cards. A newly dealt card starts at zero opacity.
+    const dealt = atHome && document.querySelector('.home:not(.talking) .hs-deck [data-card="' + CSS.escape(it.id) + '"]');
+    if (dealt && dealt.checkVisibility()) return;
     if (it.kind === 'choice' && !atHome && document.hasFocus() && it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId) return;   // the question itself just appeared in the conversation in front
     const c = isleCard(it.id), inView = atHome || it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId;
     if (c && !c.trouble && !inView && document.hasFocus() && !isleAsk && !window.ShareIsle?.isOpen() && ui.attentionPop.hidden) { openIsleAsk(c, { brief: true }); return; }
@@ -558,13 +563,10 @@
           ui.input.focus();
           ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length);
         },
-        // the 版本墙 entry rides in the main area's head; without the main area it is on the chat's top line (placeDesignEntry)
-        // (2026-12-17) only where there is a design or the project is about one: an empty 「设计稿」 on every project was noise; the first
-        // design still comes from a picture in the chat (存成设计稿)
-        headExtras: () => (stageOn && $('design-entry') && (designData.length || /设计|海报|标志|画册|界面/.test(state.project?.name || '')) ? [$('design-entry')] : []),
         onLayout: on => {
           if (on === stageOn) return;
           stageOn = on;
+          placeDesignEntry();
           document.querySelector('.shell > main').classList.toggle('staged', on);
           renderSides();
         },
@@ -578,12 +580,7 @@
   }
   // no main area (a window too narrow for it): 设计稿 opens from the chat's top line, only while there is a design to see
   function placeDesignEntry() {
-    const entry = $('design-entry') || syncStage.entry;
-    if (!entry) return;
-    syncStage.entry = entry;   // the main area may have dropped it with its old head
-    const bar = document.querySelector('#chat .project-bar');
-    if (!stageOn && entry.parentNode !== bar) bar.append(entry);
-    entry.hidden = !stageOn && !(state.project && designFolder === state.project.folder && designData.length);
+    $('design-entry').hidden = stageOn || !(state.project && designFolder === state.project.folder && designData.length);
   }
   stageRoom.addEventListener('change', () => syncStage());
   // the side panel's left edge drags it wider or narrower (2026-12-16 用户：侧栏要大一点); a double click goes back to the default
@@ -655,10 +652,13 @@
   const leftShown = () => (narrow.matches ? leftOver : leftOpen);
   function renderSides() {
     const left = leftShown();
+    const changed = ui.sideLeft.classList.contains('over') !== narrow.matches || ui.leftToggle.getAttribute('aria-expanded') !== String(left);
     glide(ui.sideLeft, left);
     ui.sideLeft.classList.toggle('over', narrow.matches);
+    ui.leftClose.hidden = !narrow.matches;
     ui.sideLeft.classList.toggle('slim', middling.matches && stageOn);
     ui.leftToggle.setAttribute('aria-expanded', String(left));
+    if (changed) $('isle-project-list').open = narrow.matches || !left;
     renderEmptyQuick();
   }
   const toggleLeft = () => {
@@ -811,6 +811,7 @@
     event.stopPropagation();
     if (!ui.attentionPop.hidden) { closeAttention(); return; }
     closeIsleAsk();
+    $('isle-project-list').open = narrow.matches || !leftShown();
     glide(ui.attentionPop, true);
     from.setAttribute('aria-expanded', 'true');
     renderAttention();
@@ -1367,7 +1368,7 @@
     if (page.isOpen()) { room.close(); for (const p of overPages) if (p.page !== page) p.page.close(); }
     renderMain();
   };
-  window.MemoryPage.mount({ api, root: $('memory-page'), opener: $('nav-memory'), onToggle: turned(window.MemoryPage) });
+  window.MemoryPage.mount({ api, root: $('memory-page'), opener: $('nav-memory'), onToggle: turned(window.MemoryPage), toast: showToast, openPermits: () => openPermits() });
   window.WorksPage.mount({ api, root: $('works-page'), opener: $('nav-works'), onToggle: turned(window.WorksPage), toast: showToast, plain: plainError, enterSends,
     goTo: (folder, request) => goTo(folder, request), github: () => { closePages(); openGithub(true); } });
   document.addEventListener('click', event => {
@@ -1380,7 +1381,6 @@
       if (!await api.memoryUndo(id)) return false;
       window.MemoryPage.refresh();
       state = await api.state();
-      renderMemory();
       return true;
     });
   });
@@ -1669,10 +1669,29 @@
     }, 1000));
   }
 
+  // 需求清单: folded, except that a request whose next step is a press in this list (开始规划, a research question) opens it once.
+  // Folding it again is the person's choice: only another request that starts waiting opens it anew.
+  function waitsHere(item) {
+    const f = floorOf.get(item.id), research = f?.research?.[item.id];
+    if (f?.template === 'research' && research) return Boolean(research.ask) && research.ethics !== 'judging';
+    if (f?.state === 'shell' || f?.template === 'survey' || f?.template === 'writing') return false;
+    return !item.planning && !item.work && !item.outline?.versions && !item.outline?.approved;
+  }
+  function foldRequests(items) {
+    const list = $('request-list'), folder = state.project?.folder;
+    list.hidden = !items.length;
+    list.querySelector('summary').textContent = '需求清单 · ' + items.length;
+    if (checklistFolder !== folder) { checklistFolder = folder; waitingHere = new Set(); list.open = false; }
+    if (floorsFolder !== folder) return;   // which floor a request is on decides whether it waits here
+    const now = new Set(items.filter(waitsHere).map(i => i.id));
+    if ([...now].some(id => !waitingHere.has(id))) list.open = true;
+    waitingHere = now;
+  }
   const seenMessages = new Set();   // only a message that is new rises in; redrawing the list must not replay it (no flicker)
   function renderMessages(items) {
     // (2026-12-11) what is said to a floor is in the project's one chat room now (renderProjectHub), not under its requests
     const sig = JSON.stringify([items.map(i => [i.id, i.text, i.plain, i.outline, i.work, (floorOf.get(i.id) || {}).research ? floorOf.get(i.id).research[i.id] : null])]);
+    foldRequests(items);
     if (sig === messagesSig) return;
     messagesSig = sig;
     const firstDraw = seenMessages.size === 0;
@@ -1928,7 +1947,7 @@
       host.replaceChildren(el('p', 'co-meta', '正在读取任务分工…'));
     }
     if (!teamView) teamView = window.Collaboration.mount(host, {
-      nameOf, samples: api.modelSamples, open: id => { closeBoard(); void openById(id); },
+      nameOf, open: id => { closeBoard(); void openById(id); },
       cards: teamCards, onPick: pickTeamCard, notify: showToast,
       onDrop: async (request, lane) => { await api.dropLane(request, lane); await loadTeam(); },
       rate: async (request, key, vote) => {
@@ -2021,6 +2040,7 @@
   // a step's request in the chat (the 白板 详情「在聊天里看」, what a click on the old step checklist did); not drawn there: its own view
   function showRequest(request) {
     if (stageMapNode && boardFull && !boardFull.hidden) closeBoard();
+    if (ui.messages.querySelector('[data-id="' + CSS.escape(request) + '"]')) $('request-list').open = true;
     if (!window.FloorSteps?.jump?.(request, stageMapNode || document.createElement('div'))) void openById(request);
   }
   // where the 白板 opens from and pinned cards fly to: the round button
@@ -2391,14 +2411,18 @@
   // 过程卡（run-card.js）只在回答里：放不放由回答的 AI 判断（roles/answers.md）。做完以后你又说了别的，它自己折成一行；点开过的不再折
   const runPinned = new Map();   // key -> 你点开（true）还是折起（false）的
   // m: the answer it is drawn in (:::steps); none while that answer is still being written. One task has one card open: the newest report of it.
-  function runActions(run, key, f, m = null) {
-    const id = run.request, pin = runPinned.get(key), when = m ? window.TalkBreak.timeOf(m) : 0;
+  function runFold(run, key, m, id) {
+    const pin = runPinned.get(key), when = m ? window.TalkBreak.timeOf(m) : 0;
     const said = Math.max(0, ...[...roomRecords(), ...(projectHubView.projectHub?.messages || [])].filter(x => x.role === 'user').map(x => window.TalkBreak.timeOf(x) || 0));
     if (m && window.RunCard.told(id, m.id, when)) setTimeout(() => { if (state.project) renderProjectHub(); window.AnswerView.refresh(); });   // the one before folds
     const stale = Boolean(m) && window.RunCard.newest(id) !== m.id;
-    const act = async fn => { try { await fn(); await loadFloors(); } catch (error) { showToast(plainError(error)); } };
     return { isFolded: pin === undefined ? stale || (said > when && window.RunCard.folded(run, said)) : !pin,
-      fold: yes => { runPinned.set(key, !yes); renderProjectHub(); window.AnswerView.refresh(); }, stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
+      fold: yes => { runPinned.set(key, !yes); renderProjectHub(); window.AnswerView.refresh(); } };
+  }
+  function runActions(run, key, f, m = null) {
+    const id = run.request;
+    const act = async fn => { try { await fn(); await loadFloors(); } catch (error) { showToast(plainError(error)); } };
+    return { ...runFold(run, key, m, id), stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
       ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true, true) };
   }
   // 你这句补进了哪一层的哪条任务（main.js landedAt）：点一下打开那条任务
@@ -2709,6 +2733,7 @@
     if (decision !== 'REVIEW' || !c.signoff) return true;
     return !c.proof.results.filter(r => r.decision === 'REVIEW').every(r => (c.signoff.clauses || []).includes(r.text));
   }
+  let docSupply = {};   // what is being written in the 补充资料 box of the open report: it stays when the page is drawn again
   async function renderDocument(action = 'view', input) {
     const id = documentOpen;
     if (!id) return;
@@ -3053,48 +3078,13 @@
       const canSupplyDoc = !memberReport && ((d.error && !['setup', 'queued', 'done'].includes(d.status))
         || (!d.paper && ['waiting', 'idle', 'done'].includes(d.status) && !d.waitingForTicket));
       if (canSupplyDoc) {
-        const files = [];
+        const draft = docSupply.id === id ? docSupply.draft : (docSupply = { id, draft: { note: '', files: [] } }).draft;
         const wrap = d.error ? el('section', 'card') : el('details', 'doc-revise');
         if (d.error) wrap.append(el('div', 'tag', '补充资料后重跑'));
-        else wrap.append(el('summary', '', '补充资料或提意见重做这一版'));
-        const bodyBox = el('div', 'material-supply');
-        const noteTa = el('textarea');
-        noteTa.rows = 2;
-        noteTa.maxLength = 2000;
-        noteTa.placeholder = '输入需要参考的出处链接、补充背景或修改要求……';
-        noteTa.setAttribute('aria-label', '给当前文档补充资料或要求');
-        const chipsRow = el('div', 'material-files');
-        const submitBtn = docAct(d.status === 'done' ? '带着新资料重做' : '带着补充继续这一步', 'secondary', 'supply', () => ({ note: noteTa.value, files: [...files] }));
-        submitBtn.disabled = true;
-        const syncDocSupply = () => { submitBtn.disabled = docBusy || (!noteTa.value.trim() && !files.length); };
-        const drawDocChips = () => {
-          chipsRow.replaceChildren(...files.map((rel, i) => {
-            const chip = el('span', 'material-chip', rel);
-            const del = button('', 'chip-x', () => { files.splice(i, 1); drawDocChips(); syncDocSupply(); });
-            del.append(ico('x', '×'));
-            del.setAttribute('aria-label', '移除 ' + rel);
-            chip.append(del);
-            return chip;
-          }));
-        };
-        noteTa.addEventListener('input', syncDocSupply);
-        const sActs = el('div', 'doc-actions');
-        if (api.importFloorMaterial) {
-          sActs.append(button('导入本地资料（PDF/文档/数据）', 'link', async () => {
-            try {
-              const res = await api.importFloorMaterial();
-              if (res?.note) showToast(res.note);
-              if (res && !res.canceled && res.relPath && !files.includes(res.relPath)) {
-                files.push(res.relPath);
-                drawDocChips();
-                syncDocSupply();
-              }
-            } catch (e) { showToast(plainError(e)); }
-          }));
-        }
-        sActs.append(submitBtn);
-        bodyBox.append(noteTa, chipsRow, sActs);
-        wrap.append(bodyBox);
+        else { wrap.append(el('summary', '', '补充资料或提意见重做这一版')); wrap.open = !window.MaterialSupply.empty(draft); }
+        const submit = docAct(d.status === 'done' ? '带着新资料重做' : '带着补充继续这一步', 'secondary', 'supply', () => { docSupply = {}; return { note: draft.note, files: [...draft.files] }; });
+        wrap.append(window.MaterialSupply.box({ api, el, button, draft, placeholder: '输入需要参考的出处链接、补充背景或修改要求……', label: '给当前文档补充资料或要求',
+          busy: () => docBusy, submit, onNote: showToast, onError: e => showToast(plainError(e)) }));
         shell.append(wrap);
       }
       const foot = el('div', 'doc-actions');
@@ -3199,13 +3189,13 @@
     get clock() { return clock; }, talkDraft, get renderOutline() { return renderOutline; },
     get STEP_WORDS() { return STEP_WORDS; }, get openGithub() { return openGithub; },
     get agentList() { return agentList; }, afterMotion, openSettings, get room() { return room; }, goTo,
-    get roomLoading() { return roomLoading; }, closeOver, get term() { return term; },
+    get roomLoading() { return roomLoading; }, closeOver, openRanking, openPart, get term() { return term; },
     set term(value) { term = value; }, get fit() { return fit; }, set fit(value) { fit = value; },
     get terminalFor() { return terminalFor; }, set terminalFor(value) { terminalFor = value; },
     get terminalId() { return terminalId; }, set terminalId(value) { terminalId = value; },
     get githubLoginWatch() { return githubLoginWatch; }, githubLoggedIn, mendAfter
   });
-  const { renderHabits, renderTeamCard, button, openHelpers, jumpToModule, openCosts, renderProfessionalSettings,
+  const { renderHabits, renderTeamCard, button, openHelpers, openTeam, jumpToModule, openCosts, renderProfessionalSettings,
     docMemberPanel, renderMemberPanel, refreshMemberConnection, refreshRings, loadHelpers, readRiver, loadRiver,
     directPanel, directKey, closeTerminal, papersDo, renderCost, renderRoles, professionalOffer, effortOf,
     modelLabel, extraOf, roleTask, whoLabel, roleAi, aiWords, STEP_NAMES, writerLabel, scoreKind, renderWorkTeam,
@@ -3247,16 +3237,19 @@
     if (roomLoading) await roomLoading;
   }
   const openPermits = () => room.open('permits'), openPhone = () => room.open('phone');
+  async function openPart(id) { await openSettings(); room.go(id); }
   ui.settingsButton.addEventListener('click', () => { closeOver(); if (room.isOpen) room.close(); else openSettings(); });
   ui.settingsClose.addEventListener('click', () => room.close());
 
-  // ---- 授权记录 & 用手机连接 (permits-drawer.js, phone-drawer.js) ---------------------------------------------------------------
+  // ---- 设置 → 点头、手机 (permits-drawer.js, phone-drawer.js) ---------------------------------------------------------------
   const { loadPermits } = window.createPermitsDrawer({
     ui, api, el, button, plainError,
     dayTime: ms => dayTime(ms),   // dayTime is defined further down: looked up when used, not here
     getRequest: id => requestsById.get(id),
     refreshHeader: (...args) => refreshHeader(...args), showToast,
+    openMemory: () => { room.close(); window.MemoryPage.open('personal', '.mem-allow'); },
   });
+  api.onPermitsChanged(() => window.MemoryPage.refresh());   // the same rules on two pages: taken back on one, gone from the other
 
   const servers = window.createServersPanel({ body: document.getElementById('servers-body'), api, el, button, plainError });
 
@@ -3318,14 +3311,26 @@
         })),
       );
     }
+    // the pages first, by the names they have on screen; then each part of 设置. The names of the four old drawers (AI 助手, 授权记录,
+    // 用手机连接, 派活和花钱) are still found when typed.
+    const page = (label, keywords, run) => ({ cat: '页面', label, hint: '', keywords, run });
+    const part = (label, id, keywords, run = () => openPart(id)) => ({ cat: '设置', label, hint: '', keywords: 'settings 设置 ' + keywords, run });
     items.push(
+      page('作品', 'works artifacts 作品 成品 交付', () => window.WorksPage.open()),
+      page('Memory', 'memory 记忆 项目记忆 偏好 习惯 避坑 规矩', () => window.MemoryPage.open()),
+      page('模型排行榜', 'ranking leaderboard models 排行榜 模型 思考强度', () => openRanking()),
+      page('研究实测', 'samples 模型体验 排行榜 满意率 耗时 同伴', () => openRanking('field')),
+      { ...part('打开设置', null, 'preferences ⌘, 专业模式', () => openSettings()), hint: '⌘,' },
+      part('AI 班底', 'helpers', 'ai helpers providers AI 助手 登录 连接', () => openHelpers()),
+      part('花销', 'cost-step', 'budget dispatch spending 花钱 派活 预算 额度 账单'),
+      part('点头', 'permits', 'permits rules throttle 授权记录 要不要你点头 批准', () => openPermits()),
+      part('手机', 'phone', 'phone qr mobile 用手机连接 配对 二维码', () => openPhone()),
+      part('服务器', 'servers-step', 'server ssh machine gpu 训练机 机器'),
+      part('笔记', 'notes-step', 'notes papers 笔记和论文 文献'),
+      part('团队', 'custom-roles-step', 'team roles 角色 岗位 规划由谁做', () => openTeam()),
       { cat: '操作', label: leftShown() ? '收起项目栏' : '展开项目栏', hint: '⌘B', keywords: 'sidebar left projects', run: () => toggleLeft() },
-      { cat: '操作', label: '打开 AI 助手', hint: '', keywords: 'ai helpers providers roles', run: () => openHelpers() },
-      { cat: '操作', label: '打开设置', hint: '⌘,', keywords: 'settings preferences budget dispatch 设置 花钱 派活 预算 专业模式', run: () => openSettings() },
       { cat: '操作', label: '打开专家公寓', hint: '', keywords: 'expert office apartment 专家 公寓 规范', run: () => openExperts('all') },
       { cat: '操作', label: '浏览器小窗', hint: '', keywords: 'browser preview window 浏览器 小窗 网页', run: () => { closeOver(); window.superAgent.openBrowser(); } },
-      { cat: '操作', label: '打开授权记录', hint: '', keywords: 'permits rules throttle', run: () => openPermits() },
-      { cat: '操作', label: '用手机连接', hint: '', keywords: 'phone qr mobile', run: () => openPhone() },
       ...HANDS.map(h => ({ cat: '托管', label: '切到「' + h.name + '」', hint: h.id === handsOf().id ? '现在' : '',
         keywords: 'autopilot handsfree auto 省心 托管 免打扰 盯着 全交给 ' + h.name, run: () => setHands(h.id) })),
     );
@@ -3717,35 +3722,6 @@
     return box;
   }
 
-  // 经验证的项目避坑账本: what this project learned the hard way; one click forgets one, or shares it. What the user likes is on the
-  // Memory page (memory-page.js) only.
-  function renderMemory() {
-    if (!ui.memoryLine) return;
-    const gotchas = state.gotchas || [];
-    show(ui.memoryLine, gotchas.length > 0);
-    ui.memoryLine.replaceChildren(...(gotchas.length ? [el('span', 'memory-title', '本项目避坑'), ...gotchas.slice(0, 4).map(g => {
-        const chip = el('span', 'memory-chip gotcha-chip');
-        const x = el('button', 'memory-x');
-        x.append(ico('x', '×'));
-        x.type = 'button';
-        x.title = '删掉这条避坑经验';
-        x.setAttribute('aria-label', '删掉「' + g.text + '」');
-        x.addEventListener('click', async () => {
-          try { state = await api.forgetGotcha(g.text); renderMemory(); } catch (error) { ui.error.textContent = plainError(error); }
-        });
-        chip.append(el('span', null, g.text), x);
-        const send = button('分享', 'link', async () => {
-          send.disabled = true;
-          showToast('正在去掉隐私、写好说明，好了会出一张卡请你点一下');
-          try { const r = await api.shareLesson(g.text); if (r.held) showToast('先没有分享：' + r.held); }
-          catch (e) { showToast(plainError(e)); }
-          send.disabled = false;
-        });
-        chip.append(send);
-        return chip;
-      }), el('span', 'note memory-note', '后续规划和开发会自动参考，点 × 随时忘掉')] : []));
-  }
-
   // ---- Files and photos: one bounded draft per project/floor conversation -------------------
   const updateProjectSend = () => { ui.send.disabled = projectFiles?.reading()
     || (!window.Room.parse(ui.input.value, floorsData.floors).text && !projectFiles?.items().length); };
@@ -3892,7 +3868,9 @@
       picked: lead => saidAfter(m, floor).find(t => t.startsWith(lead))?.slice(lead.length) ?? null,
       pills: node => window.ThreadLinks?.pillsIn(node, [...requestsById.values()], openById),
       series: seriesOf,
-      floorSteps: ref => liveFloorSteps(ref, floor, m?.request || null), runCard: (run, key) => runActions(run, key, floorOf.get(run.request) || f || null, m) };
+      floorSteps: ref => liveFloorSteps(ref, floor, m?.request || null),
+      planCard: (run, key, request, level) => runFold(run, key, m, request || m.request || JSON.stringify(['plan', state.project?.folder, level || floor, run.title])),
+      runCard: (run, key) => runActions(run, key, floorOf.get(run.request) || f || null, m) };
   }
   const answersMet = new Set();   // answers already on the page: one that came whole a moment ago is written out, once
   // The words of one answer. The bubble it was being written in hands its view over, so nothing on it starts again.

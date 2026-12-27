@@ -9,6 +9,7 @@ const planner = require('../src/planner');
 const PROGRAM = `#!/usr/bin/env node
 const kind = process.env.FAKE_KIND, fs = require('fs'), log = m => fs.appendFileSync(process.env.FAKE_LOG, m + '\\n');
 log(process.argv[2]);
+if (process.env.FAKE_ARGS) fs.writeFileSync(process.env.FAKE_ARGS, JSON.stringify(process.argv.slice(2)));
 if (process.argv[2] === 'exec') { const q = fs.readFileSync(0, 'utf8'); console.log('exec:' + q); process.exit(0); }
 if (kind === 'old') { console.error('unrecognized subcommand'); process.exit(2); }
 const say = m => process.stdout.write(JSON.stringify(m) + '\\n');
@@ -71,4 +72,26 @@ test('a refused question fails with the reason and is not asked twice; silence e
 test('without onText nothing changes: codex exec', { skip }, async () => {
   const { log } = await ask('live', { onText: null });
   assert.deepEqual(log, ['exec']);
+});
+
+// 2026-12-27 对着真 codex 0.180 试过：现在的型号都经 code_mode_host 调 MCP 工具，关了它就一样也查不了
+test('project lookup keeps the words coming, with only the tools the app gives', { skip }, async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-')), seen = path.join(home, 'args');
+  fs.writeFileSync(path.join(home, 'config.toml'), '[mcp_servers.mine]\ncommand = "x"\n[mcp_servers.mine.env]\nA = "1"\n[mcp_servers."my tool"]\ncommand = "y"\n');
+  const servers = { lookup: true, node: 'node', script: 'mcp.js', tools: ['project_read'], env: {}, note: '' };
+  process.env.FAKE_ARGS = seen; process.env.CODEX_HOME = home;
+  try {
+    for (const onText of [undefined, null]) {
+      const { result, log } = await ask('live', { servers, ...(onText === null ? { onText } : {}) });
+      const args = JSON.parse(fs.readFileSync(seen, 'utf8')), off = args.filter((_, i) => args[i - 1] === '--disable');
+      assert.equal(log[0], onText === null ? 'exec' : 'app-server');
+      assert.ok(off.includes('shell_tool') && !off.includes('code_mode_host'));
+      assert.ok(args.includes('mcp_servers.servers.enabled_tools=["project_read"]'));
+      if (onText === null) assert.ok(args.includes('--ignore-user-config'));
+      else {
+        assert.equal(result.output, '一段两段');
+        assert.deepEqual(args.filter(a => a.endsWith('.enabled=false')), ['mcp_servers.mine.enabled=false', 'mcp_servers."my tool".enabled=false']);
+      }
+    }
+  } finally { delete process.env.FAKE_ARGS; delete process.env.CODEX_HOME; fs.rmSync(home, { recursive: true, force: true }); }
 });
