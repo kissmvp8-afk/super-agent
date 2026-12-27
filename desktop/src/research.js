@@ -70,7 +70,7 @@ function replicationPlan(state, r) {
 // One displayable quote for both devices, bound to the machine, commands, code and budget.
 function rentalQuote(state, machine, budget) {
   const r = state.rounds.at(-1);
-  if (state.early || !machine?.paid || !r || !Number.isFinite(machine.price) || !(machine.maxHours > 0)) return null;
+  if (state.early || !machine?.paid || !r || r.basisChanged || !Number.isFinite(machine.price) || !(machine.maxHours > 0)) return null;
   const amount = maximum(machine.price / 60, machine.maxHours * 3600000);
   const terms = budget ? budget.terms(amount) : { key: '', words: '' };
   if (budget && terms.key === null) return null;
@@ -468,7 +468,7 @@ function envelopeValid(state, machine, budget) {
 function history(state, upTo) {
   const done = state.rounds.filter(r => r.n < upTo && r.verdict);
   if (!done.length) return '';
-  return '前面几轮：\n' + done.map(r => '第 ' + r.n + ' 轮「' + r.title + '」：' + r.verdict.map(t => t.label + ' ' + fmt(t.value)).join('，')
+  return '前面几轮：\n' + done.map(r => '第 ' + r.n + ' 轮「' + r.title + '」' + (r.basisChanged ? '（依据已改，结果作废：' + r.basisChanged + '）' : '') + '：' + r.verdict.map(t => t.label + ' ' + fmt(t.value)).join('，')
     + (r.conclusion ? '。结论：' + r.conclusion.text.slice(0, 200) : '')).join('\n');
 }
 
@@ -1662,9 +1662,8 @@ class Research extends FloorRuns {
         state.status = 'waiting';
         if (!state.ask || state.ask.kind !== action.ask) state.ask = { kind: action.ask, words: this._askWords(state, action.ask, machine) };
         if (action.ask === 'roadmap' && (state.early || state.reconfirm)) {
-          const detail = [...(state.reconfirm || []), ...(state.early ? ['调研还在复核，可能变的是' + state.early.version.rows.map(x => x.changing).join('；')] : [])].join('。');
-          state.ask.relay = detail;
-          state.ask.words = detail;
+          state.ask.relay = require('./early-handoff').relayWords(state);
+          state.ask.words = (state.reconfirm ? '依据变了，请重新确认路线图：' : '请确认实验路线图。') + state.ask.relay;
         }
         this.save(state);
         if (!wasWaiting) this.onEvent('research:ask', { request, ask: state.ask });
@@ -3223,7 +3222,7 @@ class Research extends FloorRuns {
       r.statisticsByMetric = byMetric;
     }
     // Compare against Round 0 baseline for statistical significance when available.
-    const baseRound = r.n > 0 ? state.rounds.find(x => x.n === 0 && x.data?.metrics) : null;
+    const baseRound = r.n > 0 ? state.rounds.find(x => x.n === 0 && !x.basisChanged && x.data?.metrics) : null;
     if (baseRound && measured.length && (!objective || baseRound.comparison?.scope === r.comparison.scope)) {
       r.baselineComparison = {};
       for (const t of measured) {

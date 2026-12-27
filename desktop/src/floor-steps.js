@@ -1400,10 +1400,11 @@ function mergeActivityLive(template, steps, room, machine = null) {
 function standingOf(template, room, steps, trouble) {
   if (room.paused || (template === 'research' && room.research?.status === 'stopped')) return 'paused';
   const early = (room.research || room.document)?.early;
-  if (early) return early.waiting ? 'preliminary' : 'early';
-  if (room.running) return 'work';
+  if (early?.waiting) return 'preliminary';
+  if (room.running) return early ? 'early' : 'work';
   if (trouble?.quiet) return 'retry';
   if (room.document?.waitingForTicket || lookingUp(room.research)) return 'ticket';
+  if (early) return 'early';
   return steps.some(s => s.state !== 'todo') ? 'rest' : 'todo';
 }
 

@@ -147,6 +147,17 @@ test('stop: a training is asked about once; not answered or 「跑完再停」 l
   assert.equal(g.asked.length, 1);
 });
 
+test('offerStop: only the training is asked about, and either answer goes on by itself', async t => {
+  const f = engine(t, { live: ['r1', 's1'], training: true, answer: 0 });
+  await f.w.offerStop('/p', 'r1');
+  assert.match(f.asked[0].detail, /事情r1/);
+  assert.ok(f.log.includes('stop r1') && f.log.includes('go r1'));
+  assert.ok(!f.held.has('r1') && f.live.has('s1'));
+  const g = engine(t, { live: ['r1'], training: true, answer: 1 });
+  await g.w.offerStop('/p', 'r1');
+  assert.ok(!g.held.has('r1') && !g.log.length, 'let run: nothing is held');
+});
+
 test('stop: a training whose machine cannot be reached is not called stopped; it is called off again until it is', async t => {
   let left = true;
   const f = engine(t, { live: ['r1'], training: true });

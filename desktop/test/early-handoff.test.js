@@ -378,3 +378,67 @@ test('只改调研出处时，写作负责人核对直接引用，不重拟研�
   assert.equal(lab.state,'active');
   assert.ok(s.early);
 });
+
+test('作废的一轮是对比实验的完整方法时整组作废，历史和成绩都不再当它有效',async t=>{
+  const a=await setup(t), [survey]=a.list();
+  await a.give(a.states.q1,offer);
+  const r=a.states.q2;
+  await a.early.sync(r,signal);
+  r.roadmap=roadmap(); r.confirmed=true; r.study={status:'started'};
+  r.rounds=[{n:0,step:'decided',verdict:[],run:{ok:true},data:{metrics:{error:0.5}}},
+    {n:1,step:'decided',verdict:[],run:{ok:true},data:{metrics:{error:0.4}},ablationId:'A1'}];
+  r.ablation={status:'running',seeds:[1],variants:[{id:'A0',role:'full',round:0,status:'done'},{id:'A1',role:'ablation',round:1,status:'done'}]};
+  await a.finish(survey,'改用乙');
+  a.answers.push({items:[keep('roadmap'),{id:0,action:'discard',reason:'数据集换了'},keep(1)],changes:[],summary:'基线重做'});
+  await a.early.sync(r,signal);
+  assert.ok(!r.ablation && !r.study);
+  assert.deepEqual(r.rounds.map(x=>x.basisChanged),['数据集换了','数据集换了']);
+  assert.equal(nextAction(r,{handsOff:'easy'}).kind,'begin');
+  assert.equal(require('../src/research-cycles').cycles(r)[0].best,null);
+  assert.deepEqual(require('../src/research-report').mainSeries(r).points,[]);
+  assert.equal(require('../src/research').rentalQuote(r,{paid:true,price:1,maxHours:1}),null);
+});
+
+test('提前确认时卡上照样有目标，定稿后去掉还在复核的话',async t=>{
+  const a=await setup(t), [survey]=a.list();
+  a.states.q1.draft={chosen:'甲',options:[],reason:'齐',sources:[]};
+  await a.give(a.states.q1,offer);
+  const r=a.states.q2;
+  await a.early.sync(r,signal);
+  const {relayWords}=require('../src/early-handoff');
+  r.roadmap=roadmap(); r.ask={kind:'roadmap',relay:relayWords(r),words:'x'};
+  assert.match(r.ask.relay,/^调研还在复核，可能变的是还在核对采集许可$/);
+  await a.finish(survey,'甲',{...a.states.q1.draft});
+  await a.early.sync(r,signal);
+  assert.ok(!r.ask.relay);
+  assert.doesNotMatch(r.ask.words,/还在复核/);
+  assert.equal(a.calls.length,0);
+});
+
+test('上一层停住又恢复，结论没变也接着做没做完的；改口不用等定稿后，之前交的那份接着用',async t=>{
+  const a=await setup(t);
+  a.early.preference(a.folder,false);
+  a.early.record(a.states.q1,offer);
+  a.early.preference(a.folder,true);
+  await a.early.deliver(a.states.q1);
+  assert.equal(a.list()[1].state,'shell');
+  a.early.preference(a.folder,false);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(a.list()[1].state,'active');
+  const r=a.states.q2;
+  await a.early.sync(r,signal);
+  r.status='idle';
+  a.states.q1.status='stopped'; a.early.sourceChanged(a.states.q1);
+  a.resumed.length=0;
+  a.states.q1.status='running'; a.early.sourceChanged(a.states.q1);
+  assert.deepEqual(a.resumed,['q2']);
+});
+
+test('补的单子递不成也不耽误交付论文，单子不重复递',async t=>{
+  const s={folder:'f',request:'w',deferredTickets:[{text:'一'},{text:'二'}],paper:{sections:[]}}, tried=[];
+  const engine={save(){},manager:{ticket:async(_f,_r,x)=>{ tried.push(x.text); if(x.text==='一')throw Error('写不清'); },waitingTickets:()=>true}};
+  await work.advance(engine,s,signal);
+  assert.deepEqual(tried,['一','二']);
+  assert.ok(!s.deferredTickets);
+  assert.equal(s.status,'waiting');
+});

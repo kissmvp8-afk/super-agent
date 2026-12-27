@@ -14,7 +14,7 @@ const MOST = 12, POINTS = 24;
 function scoreOf(state) {
   const metric = primaryMetric(state);
   if (!metric || !Array.isArray(state?.rounds)) return null;
-  const points = state.rounds.filter(r => r && !r.ablationId && Number.isInteger(r.n)).map(r => ({ n: r.n, v: valueOf(r, metric) })).filter(p => p.v !== null);
+  const points = state.rounds.filter(r => r && !r.ablationId && !r.basisChanged && Number.isInteger(r.n)).map(r => ({ n: r.n, v: valueOf(r, metric) })).filter(p => p.v !== null);
   if (!points.length) return null;
   const picked = points.find(p => p.n === state.best), values = points.map(p => p.v);
   return { ...metric, best: picked ? picked.v : metric.op === '>=' ? Math.max(...values) : Math.min(...values), points: points.slice(-POINTS) };

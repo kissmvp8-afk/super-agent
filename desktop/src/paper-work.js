@@ -769,8 +769,11 @@ const sourcesText = (p) => p.evidence.sources
 async function advance(engine, s, signal) {
   const p = s.paper;
   if (!s.early && s.deferredTickets?.length) {
-    for (const ticket of s.deferredTickets) await engine.manager.ticket(s.folder, s.request, ticket);
+    const tickets = s.deferredTickets;
     delete s.deferredTickets;
+    for (const t of tickets) {
+      try { await engine.manager.ticket(s.folder, s.request, t); } catch { /* 和起草时一样：单子没递成，不耽误正文 */ }
+    }
     if (engine.manager.waitingTickets(s.folder, s.request)) {
       s.waitingForTicket = true;
       s.status = 'waiting';

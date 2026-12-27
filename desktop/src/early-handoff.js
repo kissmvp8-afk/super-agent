@@ -43,7 +43,7 @@ function report(draft) {
 function version(from, survey) {
   const final = from.state === 'done';
   const rows = final ? [{ fixed: from.handoff, ...(from.template === 'research' && from.requests.length > 1 ? { directions: from.deliveries } : {}) }] : preview(from);
-  const reportBody = from.template === 'survey' ? (final ? report(from.package) : from.previews?.[from.seed]?.original) : null;
+  const reportBody = from.template === 'survey' ? (final ? report(from.package) : from.previews?.[from.seed]?.original ?? null) : null;
   return { final, rows, reportBody, sources: survey?.state === 'done' ? survey.package?.sources || [] : [] };
 }
 function unchanged(old, next, from, s) {
@@ -128,10 +128,23 @@ function revise(s, result, { reopen, validate }) {
     const round = s.rounds.find(r => r.n === item.id);
     if (round && item.action === 'discard') {
       round.basisChanged = item.reason;
+      // 对比实验拿这一轮当完整方法，这一轮作废，整组对比就没有意义了。达标后按新的一轮重开。
+      if (s.ablation?.variants[0].round === round.n) {
+        for (const v of s.ablation.variants.slice(1)) {
+          const compared = s.rounds.find(r => r.n === v.round);
+          if (compared) compared.basisChanged ??= item.reason;
+        }
+        delete s.ablation;
+        delete s.study;
+      }
       if (s.relayOffer?.round === round.n) s.relayOffer = { seq:s.relayOffer.seq + 1, value:false };
     }
   }
   if (roadmap && s.ask?.kind === 'roadmap') s.ask = null;
+}
+// 路线图确认卡上要多说的：重新确认时只写变了的几处，上一层没定稿时写明还可能变什么。
+function relayWords(s) {
+  return [...(s.reconfirm || []), ...(s.early ? [s.early.name.replace(/层$/, '') + '还在复核，可能变的是' + s.early.version.rows.map(r => r.changing).join('；')] : [])].join('。');
 }
 
 class EarlyHandoff {
@@ -263,10 +276,11 @@ class EarlyHandoff {
     if (next.final) {
       delete s.early;
       s.relayChecked = from.id;
+      // 卡上「还在复核」的话不再成立，只留变了的几处
       if (s.ask?.relay && !s.reconfirm) {
         delete s.ask.relay;
-        s.ask.words = '请确认实验路线图';
-      }
+        s.ask.words = '调研已经定稿，请确认实验路线图';
+      } else if (s.ask?.relay) s.ask.relay = relayWords(s);
       if (!s.paper && !checkedBefore) s.stairs = [base, this.floors.stairs(folder, f.id)].filter(Boolean).join('\n');
     } else {
       s.early = { ...s.early, base, name: from.name, from: from.id, version: next, waiting: false, blocked: false,
@@ -298,9 +312,9 @@ class EarlyHandoff {
     if (blocked === this.paused.has(to.id)) return;
     if (blocked) this.paused.add(to.id);
     else this.paused.delete(to.id);
-    this.wake(s.folder, to);
+    this.wake(s.folder, to, !blocked);
   }
-  wake(folder, f) {
+  wake(folder, f, resumed = false) {
     const engine = this.engine(f);
     for (const id of f.requests) {
       const s = engine.peek(id);
@@ -317,7 +331,8 @@ class EarlyHandoff {
       engine.resume(id, () => {
         const current = engine.peek(id);
         if (!f.early || f.early.checked.includes(id) || current.status === 'stopped') return false;
-        return !current.early || this.stale(current) || current.early.blocked || current.status === 'running';
+        // 停在半路又恢复的也算：手上能先做的可能还没做完
+        return !current.early || this.stale(current) || current.early.blocked || current.status === 'running' || resumed;
       });
     }
   }
@@ -345,8 +360,13 @@ class EarlyHandoff {
     if (typeof wait !== 'boolean') return;
     p.waitForFinal = wait;
     this.floors.save();
-    for (const f of p.floors) if (f.early) this.wake(folder, f);
+    for (const f of p.floors) if (f.early) this.wake(folder, f, !wait);
+    // 等定稿期间交来的那一份还在源任务里，改口后接着用
+    if (!wait) for (const f of p.floors.filter(x => x.seed)) for (const id of f.requests) {
+      const s = this.engine(f).peek(id);
+      if (s?.relayOffer) void this.deliver(s).catch(error => this.floors.say(folder, f.id, { text: '没能提前叫起下一层：' + error.message }));
+    }
   }
 }
 
-module.exports = { EarlyHandoff, proposal, context, note, unchanged };
+module.exports = { EarlyHandoff, proposal, context, note, relayWords, unchanged };

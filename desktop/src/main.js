@@ -557,8 +557,8 @@ function questionsNow() {
     },
     roadOf: request => {
       const state = lab(request), r = state?.roadmap;
-      if (state?.ask?.relay) return state.ask.relay;
-      return r ? [r.goal, r.thresholds?.length ? '做到算成：\n' + thresholdLines(r.thresholds) : ''].filter(Boolean).join('\n') : null;
+      if (state?.reconfirm && state.ask?.relay) return state.ask.relay;   // 确认过一次的只写变了的几处
+      return r ? [state.ask?.relay, r.goal, r.thresholds?.length ? '做到算成：\n' + thresholdLines(r.thresholds) : ''].filter(Boolean).join('\n') : null;
     } };
 }
 
@@ -1025,7 +1025,7 @@ function registerActions() {
         .then(() => send('floors:changed', { folder, request })).catch(e => calmNotify(folder, 'wait_person', '补充需求已登记，大纲待拟定', e.message));
     },
     // a survey, research or writing floor reached its conclusion: the floors above read it anyway, the work already going on is told
-    stopEarlyTraining: (folder, request) => stopWork.stop(folder, { request }),
+    stopEarlyTraining: (folder, request) => stopWork.offerStop(folder, request),
     floorDone: (folder, floor, request, text, checked) => {
       if (floor && floor.template !== 'build') aligner?.changed(folder, { request, checked, what: '交了结论', title: floor.name, detail: text });
     },
