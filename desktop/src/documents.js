@@ -662,6 +662,7 @@ class Documents extends FloorRuns {
     let handed = null;   // what the AI of this step gave back, until it has been taken
     try {
       s.status = 'running'; s.error = null; delete s.badAnswer; s.runStartedAt = Date.now(); this.save(s);   // the page shows only this run's hand-overs
+      if (this.manager.early && !await this.manager.early.sync(s, signal)) return;
       if (s.paper) return await paperWork.advance(this,s,signal);
       const t = templates.load(s.template);
       const survey = s.template === 'survey';
@@ -721,6 +722,7 @@ class Documents extends FloorRuns {
           + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) + exp : '')
           + (survey && s.step === 'draft' ? ledger.forWriter(s, this.manager.papers?.(s) || []) : '')
           + (survey && s.step === 'draft' && s.revise ? reviseNote(s.revise) : '') + this._repairNote(s)
+          + (survey ? this.manager.early?.instruction(s) || '' : '')
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
         const exclude = s.step === 'review' ? [s.author] : [];
         let usedModel;
@@ -749,6 +751,13 @@ class Documents extends FloorRuns {
         handed = { text: match?.[1] || report.clean, by: provider, step: s.step };
         if (!match) throw unusable('没有收到完整报告，可从这一步重试');
         const answer = JSON.parse(match[1]);
+        if (survey && answer?.early != null && this.manager.early?.instruction(s)) {
+          const read = text => require('./early-handoff').proposal(JSON.parse(text.match(/<<<DOCUMENT_JSON\s*([\s\S]*?)\s*DOCUMENT_JSON>>>/)?.[1] || text).early);
+          answer.early = (await require('./answer-repair').usable(match[1], read, async words => {
+            const fixed = await this.runAI(provider, words, { mode: 'plan', signal, model: usedModel, activity: { folder: s.folder, request: id, step: s.step, name: '改初步结论格式' } });
+            return fixed.tail || fixed.output;
+          }, { signal, task: prompt })).value;
+        }
         if (!answer || typeof answer !== 'object' || Array.isArray(answer)) throw unusable('报告格式不完整，交回的不是一份报告');
         const parsed = survey && s.step === 'draft' ? revised(s.revise?.draft, answer) : answer;
         const packed = d => packageOf(s.template, d, { unsourced: survey && s.unverified?.length > 0 });
@@ -856,8 +865,10 @@ class Documents extends FloorRuns {
           if (!parsed.pass && s.drafts >= 3) { s.drafts = 0; delete s.revise; delete s.keptChecks; throw new Error('三稿仍未通过复核：' + s.feedback); }
         }
         handed = null;
+        if (survey && answer.early != null) this.manager.early?.record(s, answer.early, s.draft);
         if (parsed.expertCandidate) this.manager.suggest?.(s.folder, id, parsed.expertCandidate);
         this.save(s);
+        if (survey && answer.early != null) await this.manager.early?.deliver(s);
         if (report.messages.length) await this.manager.deliver(s.folder, id, report.messages);
       }
       if(this.manager.waitingTickets?.(s.folder,id)){s.waitingForTicket=true;s.status='waiting';this.save(s);return;}

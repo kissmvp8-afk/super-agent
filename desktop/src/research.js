@@ -70,7 +70,7 @@ function replicationPlan(state, r) {
 // One displayable quote for both devices, bound to the machine, commands, code and budget.
 function rentalQuote(state, machine, budget) {
   const r = state.rounds.at(-1);
-  if (!machine?.paid || !r || !Number.isFinite(machine.price) || !(machine.maxHours > 0)) return null;
+  if (state.early || !machine?.paid || !r || !Number.isFinite(machine.price) || !(machine.maxHours > 0)) return null;
   const amount = maximum(machine.price / 60, machine.maxHours * 3600000);
   const terms = budget ? budget.terms(amount) : { key: '', words: '' };
   if (budget && terms.key === null) return null;
@@ -328,10 +328,10 @@ function better(a, b, thresholds = []) {
 }
 function best(state) {
   if (state.roadmap?.optimization) return comparison.ranking(state)?.round || null;
-  let top = state.rounds.find(r=>r.imported && r.n===state.resume?.n) || null;
+  let top = state.rounds.find(r=>!r.basisChanged && r.imported && r.n===state.resume?.n) || null;
   for (const r of state.rounds) {
     // a re-run of the same settings with other seeds shows how much seeds move the number, it is not a better method
-    if (r.ablationId || r.seedOnly || (r.step && r.step !== 'decided')) continue;
+    if (r.basisChanged || r.ablationId || r.seedOnly || (r.step && r.step !== 'decided')) continue;
     if (r.verdict && !direction.rejected(r) && !r.expertProblems?.length && (top === null || better(r, top, state.roadmap?.thresholds || []))) top = r;
   }
   return top;
@@ -340,7 +340,7 @@ function best(state) {
 // Whether the latest completed round in the current cycle strictly improved over the previous completed round.
 function isImproving(state) {
   const curCycle = state.cycleStarts?.at(-1)?.n || 1;
-  const done = (state.rounds || []).filter(r => r.verdict && !r.imported && (r.cycle || 1) === curCycle);
+  const done = (state.rounds || []).filter(r => !r.basisChanged && r.verdict && !r.imported && (r.cycle || 1) === curCycle);
   if (done.length < 2) return false;
   const prev = score(done[done.length - 2]), last = score(done[done.length - 1]);
   return prev !== null && last !== null && last > prev + 1e-9;
@@ -505,7 +505,15 @@ function studyWords(state, study, machine, cap) {
 // ---- the next step, from the state alone ------------------------------------------------------------------------------------
 //   {kind: 'ai', step}  {kind: 'run'}  {kind: 'begin', n, plan, auto}  {kind: 'replicate'}  {kind: 'study'}  {kind: 'skip'}  {kind: 'finish'}  {kind: 'ask', ask}  {kind: 'done'}
 const DEFAULT_SEEDS = 3;
-function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = false, planOnly = false } = {}) {
+function nextAction(state, options = {}) {
+  const action = nextStep(state, options);
+  if (!state.early) return action;
+  if (state.early.blocked || action.kind === 'finish' || action.ask === 'paid' ||
+      (options.paid && ['run','replicate','study','fork'].includes(action.kind))) return { kind: 'early-wait' };
+  if (action.ask === 'roadmap' && !state.early.readyToConfirm) return { kind: 'early-wait', preview: true };
+  return action;
+}
+function nextStep(state, { paid = false, handsOff = 'watch', envelopeOk = false, planOnly = false } = {}) {
   if (state.status === 'done') return { kind: 'done' };
   if (state.pivot?.status === 'judging' || state.pivot?.status === 'asked') return { kind: 'ask', ask: 'pivot' };
   if (state.pivotTransfer) return { kind: 'ask', ask: state.pivotTransfer.error ? 'stuck' : 'transfer' };
@@ -517,6 +525,10 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
   if (state.forkOf && r && r.n >= state.forkOf.n && r.step === 'decided') return { kind: 'done' };
   if (!r) return { kind: 'begin', n: 0, plan: state.roadmap.collection === 'manual' ? { title: '第一批实测', what: '按确认的采集方式录入第一批数据，看现在的水平。' }
     : { title: '基线', what: '先不改训练配置，写好评估脚本，跑一次看现在的水平。' }, auto: false };
+  if (r.basisChanged) {
+    if (!r.next && r.step === 'decided' && (planOnly || handsOff === 'watch')) return { kind:'ask', ask:'choose' };
+    return { kind:'begin', n:r.n + 1, auto:!r.next, plan:r.next || { title:'按新依据重做', what:r.basisChanged } };
+  }
   if(r.step==='joint-stopped') return {kind:'begin',n:r.n+1,auto:false,plan:{title:'继续本房方向',what:'联合方案已停止，按本房已确认的目标继续。'}};
   if(r.imported) return {kind:'begin',n:r.n+1,auto:false,plan:{title:state.resume?.reproduce?'按用户要求复现':state.resume?.n>=0?'接着第 '+state.resume.n+' 轮的最好结果':'从已确认的进度继续',what:'使用已选配置与权重，验证尚未完成的目标。'}};
   const canAutoSpend = !paid || envelopeOk;
@@ -776,7 +788,7 @@ class Research extends FloorRuns {
       mockVenue:require('./research-mock-review').planVenue(state) || require('./research-mock-review').DEFAULT_VENUE,
       availableProtocols: registry.matchGoal(state.goal).map(registry.metadata), ask, quote, envelopeActive: envelopeOk, envelopeRoundMax: bound?.roundMax ?? null, running: this.running(request), next, best: top ? top.n : null,
       // Ending is offered whenever the floor is paused with a finished round to hand over; _finish still checks the review.
-      canEnd: state.status !== 'done' && !state.publicationPending && state.rounds.some(r => r.step === 'decided' && r.verdict),
+      canEnd: !state.early && state.status !== 'done' && !state.publicationPending && state.rounds.some(r => !r.basisChanged && r.step === 'decided' && r.verdict),
       machineInfo: machine, machines: this.machineStore.list(), who, curveLabels: require('./metric-names').curveLabels(state.rounds),
       steps: this.template.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name })), stepWords: STEP_WORDS, recordKinds: records.KINDS };
   }
@@ -1043,6 +1055,7 @@ class Research extends FloorRuns {
     if (this.recoverEvidence(state)) this.resume(request);
     if (state?.evidenceReview || (state && this.manager?.waitingTickets?.(state.folder, request))) throw new ResearchError('先等补充资料返回并核对路线图');
     if (!state || !state.roadmap) throw new ResearchError('还没有路线图');
+    if (state.early && (!state.early.readyToConfirm || this.manager?.early?.stale(state))) throw new ResearchError('等调研定稿或核对完再确认路线图');
     const awaitingRoadmap = state.status === 'waiting' && state.ask?.kind === 'roadmap';
     if ((this.running(request) && !awaitingRoadmap) || state.pivotTransfer || ['judging', 'asked'].includes(state.pivot?.status)) throw new ResearchError('请先等这一轮处理完');
     if (state.roadmap.review?.items.some(pendingOpinion)) throw new ResearchError('请先选定路线图会审中的关键分歧');
@@ -1216,6 +1229,7 @@ class Research extends FloorRuns {
         (state.designAudit ??= {}).preregistration = { status: 'unavailable', at: this.now() };
       }
     }
+    delete state.reconfirm;
     this._recordAnswer(state, '确认了路线图');
     if (firstConfirmation && submitted.by) {
       const unchanged = ['goal', 'thresholds', 'train', 'eval', 'professional', 'direction', 'shared', 'affects', 'checkpoint', 'optimization']
@@ -1235,7 +1249,7 @@ class Research extends FloorRuns {
     const state = this.get(request);
     const r = state && state.rounds[state.rounds.length - 1];
     const seedReplay = Boolean(pick && typeof pick === 'object' && pick.newSeed === true);
-    if (!r || r.step !== 'decided' || direction.rejected(r) || (r.passed && !state.roadmap.optimization && !seedReplay) || (state.roadmap.optimization && comparison.exhausted(state) && !seedReplay) || state.pivotTransfer || ['asked', 'judging'].includes(state.pivot?.status)) throw new ResearchError('现在不用选方案');
+    if (!r || r.step !== 'decided' || direction.rejected(r) || (!r.basisChanged && r.passed && !state.roadmap.optimization && !seedReplay) || (state.roadmap.optimization && comparison.exhausted(state) && !seedReplay) || state.pivotTransfer || ['asked', 'judging'].includes(state.pivot?.status)) throw new ResearchError('现在不用选方案');
     let plan;
     if (typeof pick === 'number') {
       plan = r.conclusion && r.conclusion.options[pick];
@@ -1425,6 +1439,7 @@ class Research extends FloorRuns {
   async end(request) {
     const state = this.get(request);
     if (!state) throw new ResearchError('找不到这一层');
+    if (state.early) throw new ResearchError('等调研定稿并核对后再交付');
     if (state.publicationPending) return this._publish(state);
     if (state.status === 'done') return;
     if (this.running(request)) throw new ResearchError('正在做，请先停下');
@@ -1551,7 +1566,7 @@ class Research extends FloorRuns {
     const round = state.rounds.at(-1);
     const transfer = state.pivotTransfer && !state.pivotTransfer.floor;
     const batchLive = Boolean(round?.step === 'run' && Array.isArray(round.run?.batch) && round.run.batch.some(it => it.job && !it.job.ended && !it.data && !it.failed));
-    if ((state.evidenceReview && state.status !== 'stopped' && state.ask?.kind !== 'stuck') || round?.publishingOffice || state.resumeAfterDecision || state.pivot?.status === 'judging' || jointRunning ||
+    if (((state.early || state.relayChecked) && state.status === 'running') || (state.evidenceReview && state.status !== 'stopped' && state.ask?.kind !== 'stuck') || round?.publishingOffice || state.resumeAfterDecision || state.pivot?.status === 'judging' || jointRunning ||
         state.waitingSlot || (state.status === 'running' && (round?.step === 'fork' || (round?.step === 'run' && (round.run?.job || batchLive))))) {
       await this.start(request);
     } else if (state.status === 'running') {
@@ -1595,6 +1610,7 @@ class Research extends FloorRuns {
       if (signal.aborted) return;
       const state = this.get(request);
       if (!state) throw new ResearchError('找不到这一层');
+      if (this.manager?.early && !(state.early && this.training(request)) && !await this.manager.early.sync(state, signal)) return;
       if (state.publicationPending) { await this._publish(state); return; }
       const completed=state.rounds.at(-1);
       if(completed?.publishingOffice && !direction.rejected(completed)){await this.manager?.roundDecided?.(state,completed,best(state)?.n);delete completed.publishingOffice;this.save(state);}
@@ -1615,9 +1631,25 @@ class Research extends FloorRuns {
         state.ask={kind:'roadmap',words:'开跑前先答一下数据从哪来，再定要不要正式伦理批件'};
         this.save(state); return;
       }
+      if (state.reviewAdjustment && this.manager?.roadmapPanel) {
+        const { by: provider, model } = state.roadmap;
+        const panel = await this.manager.roadmapPanel(state, { provider, model }, signal, []);
+        Object.assign(state.roadmap, panel.proposal, { review: panel.review });
+        state.roadmapAlternatives = panel.changes;
+        delete state.reviewAdjustment;
+        this.save(state);
+        continue;
+      }
       const envelopeOk = this._envelopeOk(state, machine);
       const normal = nextAction(state, { paid: Boolean(machine && machine.paid), handsOff: this._handsOff(request), envelopeOk, planOnly: Boolean(this.planOnlyFor?.(request)) });
-      const action = normal.ask === 'stuck' ? normal : this.manager?.officeNext?.(state, normal) || normal;
+      const action = normal.kind === 'early-wait' || normal.ask === 'stuck' ? normal : this.manager?.officeNext?.(state, normal) || normal;
+      if (action.kind === 'early-wait') {
+        if (action.preview && await this._autoMockReview(state, signal)) continue;
+        state.ask = null;
+        this.manager.early.wait(state);
+        this.save(state);
+        return;
+      }
       if(action.kind==='joint-wait') return;
       if (action.kind === 'done') return;
       if (action.kind === 'ask' && action.ask === 'roadmap' && !state.pivotStop && !state.cycleCommandNeeded &&
@@ -1627,6 +1659,11 @@ class Research extends FloorRuns {
         const wasWaiting = state.status === 'waiting' && state.ask && state.ask.kind === action.ask;
         state.status = 'waiting';
         if (!state.ask || state.ask.kind !== action.ask) state.ask = { kind: action.ask, words: this._askWords(state, action.ask, machine) };
+        if (action.ask === 'roadmap' && (state.early || state.reconfirm)) {
+          const detail = [...(state.reconfirm || []), ...(state.early ? ['调研还在复核，可能变的是' + state.early.version.rows.map(x => x.changing).join('；')] : [])].join('。');
+          state.ask.relay = detail;
+          state.ask.words = detail;
+        }
         this.save(state);
         if (!wasWaiting) this.onEvent('research:ask', { request, ask: state.ask });
         return;
@@ -1876,6 +1913,10 @@ class Research extends FloorRuns {
     if (stepId === 'analyze') prompt += '\n方案只是换随机种子重跑、代码和参数都不动时写 newSeed:true，软件会给那一轮一个之前没用过的随机种子'
       + '（环境变量 SUPER_AGENT_SEED），不要在方案里自己指定种子号。建议到此为止、把现有结果交给下一层时写 stop:true，由用户决定是否结束。';
     if (state.protocol) prompt += '\n固定评测协议：' + (registry.get(state.protocol.type)?.runInstructions || '') + '\n' + JSON.stringify(state.protocol);
+    if (state.early && stepId !== 'roadmap') prompt += require('./early-handoff').context(state);
+    if (state.relayAdjustment) prompt += '\n按新依据需要调整：' + state.relayAdjustment;
+    if (state.early && stepId === 'roadmap') prompt += '\n你判断先做哪些准备。仅在数据、基线、指标都不会变时在 JSON 给 readyToConfirm:true，才会提前请用户确认；否则等定稿。';
+    if (stepId === 'critique' && !state.forkOf) prompt += this.manager?.early?.instruction(state) || '';
     if (this.manager) prompt += this.manager.context(state.folder, state.request, state.goal, state.roadmap ? Boolean(state.roadmap.professional) : undefined);
     if (state.userNotes?.length) {
       const { formatNotesPrompt, stageMaterials } = require('./floor-materials');
@@ -1950,6 +1991,7 @@ class Research extends FloorRuns {
     const readable = async said => {
       const value = between(said, MARKS[stepId]) || {};
       if (READ[stepId]) READ[stepId](said);
+      if (stepId === 'critique' && this.manager?.early?.instruction(state)) require('./early-handoff').proposal(value.early);
       if (opts.check) await opts.check(value);
       return value;
     };
@@ -2125,6 +2167,7 @@ class Research extends FloorRuns {
       }
       this._prefillGates(state, reviewed, raw);
       state.roadmap = reviewed;
+      if (state.early) state.early.readyToConfirm = raw.readyToConfirm === true;
       state.roadmapRouting = got.reason || null;
       this._log(state, { who: provider, step: 'roadmap', text: '拟好了路线图' });
     } finally { this.discard(snap); }
@@ -3268,11 +3311,18 @@ class Research extends FloorRuns {
       r.critiques += 1;
       return;
     }
+    const preview = !state.forkOf && !r.expertProblems?.length && this.manager?.early?.instruction(state)
+      ? between(output, MARKS.critique).early : undefined;
     r.flaws = v.problems;
     r.step = 'decided';
     r.endedAt = this.now();
     if (r.ablationId) {
       ablations.recordResult(state.ablation, r);
+      if (preview != null) {
+        this.manager.early.record(state, preview);
+        this.save(state);
+        await this.manager.early.deliver(state);
+      }
       await this.notes(state.request, r, state).catch(() => {});
       return;
     }
@@ -3292,6 +3342,7 @@ class Research extends FloorRuns {
       Promise.resolve().then(() => this.onExperience(state, r)).catch(() => {});
     }
     if(this.manager?.roundDecided){
+      this.manager.early?.record(state, preview);
       r.publishingOffice=true;this.save(state);
       await this.manager.roundDecided(state,r,best(state)?.n);
       delete r.publishingOffice;this.save(state);
@@ -3552,7 +3603,8 @@ class Research extends FloorRuns {
   }
 
   async _finish(state, why) {
-    const accepted = state.rounds.filter(r => r.step==='decided' && r.verdict && !direction.rejected(r) && !r.expertProblems?.length);
+    if (state.early) throw new ResearchError('等调研定稿并核对后再交付');
+    const accepted = state.rounds.filter(r => !r.basisChanged && r.step==='decided' && r.verdict && !direction.rejected(r) && !r.expertProblems?.length);
     if ((this.manager?.inspect || state.rounds.some(direction.rejected)) && !accepted.some(r=>!r.imported)) {
       throw new ResearchError(state.rounds.some(direction.rejected) && !this.manager?.inspect
         ? '还没有通过独立复核的一轮结果。可以暂停训练，或完成本轮复核后交付。'
@@ -3565,7 +3617,7 @@ class Research extends FloorRuns {
     }
     if (state.ablation?.status === 'running' && ablations.missingVariants(state.ablation).length) state.ablation.status = 'incomplete';
     const delivery = handoff({ ...state, rounds: accepted });
-    delivery.method = require('./research-method').ledger(state);
+    delivery.method = require('./research-method').ledger({ ...state, rounds: state.rounds.filter(r => !r.basisChanged) });
     const doneAt = this.now();
     let ws;
     try { ws = this.workspaceFor?.(state.request); if (!ws?.exists?.()) ws = null; }

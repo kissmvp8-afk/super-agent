@@ -439,6 +439,7 @@ function create(services) {
       decision = coordinator.heuristicTriage({ text: cleanText, overview, proposeFirst: pState.pacing.proposeFirst });
       if (stopped && decision.action === 'answer') decision.reply += '\n停着的：\n' + await stopReasons.plain(project.folder);
     }
+    if (typeof decision.waitForFinal === 'boolean') services.building.early.preference(project.folder, decision.waitForFinal);
     if (decision.action === 'ask_project') {
       const { ids, all, question } = decision.across;
       return acrossTurn(project, cleanText, { ids, all, question: question || cleanText, attachmentKey }, { said: true, tuned: tuning.descriptions });

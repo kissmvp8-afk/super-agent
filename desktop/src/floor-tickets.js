@@ -26,7 +26,7 @@ function publicTicket(t) {
 }
 function measurement(s, r, request) {
   if (
-    r.sharedResult ||
+    r.basisChanged || r.sharedResult ||
     r.step !== 'decided' ||
     !r.run?.ok ||
     (request.room && s.request !== request.room) ||

@@ -112,7 +112,7 @@ function seedFactMap(options = {}) {
 // 实验设定. Each fact keeps the F number it gets here, also when the evidence is put together again.
 function addAsked(data, asks) {
   data.factMap ??= {};
-  for (const a of asks) for (const f of a.facts || []) {
+  for (const a of asks) for (const f of a.preliminary ? [] : a.facts || []) {
     const info = { type: 'setting', request: 'ask', key: f.label + ' ' + f.name + ' ' + f.value, unit: f.unit, scope: '实验设定', origin: 'machine' };
     const key = factKey(info, ''), text = f.label + '的实验设定：' + f.name + '为 ' + f.value + f.unit;
     let fid = data.factMap[key];
@@ -163,6 +163,7 @@ function evidence(floors, folder, id, research, options = {}) {
     // Joint runs are measured: they are numbered after every older fact, so a chapter already written keeps its F numbers.
     for (const j of [...(researchFloor?.jointHistory || []), researchFloor?.joint].filter(Boolean)) {
       for (const jr of j.results || []) {
+        if (jr.room && research.get(jr.room)?.rounds.some(r => r.n === jr.round && r.basisChanged)) continue;
         for (const [k, v] of Object.entries(jr.metrics || {})) {
           if (!Number.isFinite(v)) continue;
           jointFacts.push(['', '联合实验 ' + (j.id || '') + '（' + (jr.stage || '联合') + '）的 ' + k + ' 实测为 ' + v,
@@ -171,8 +172,10 @@ function evidence(floors, folder, id, research, options = {}) {
       }
     }
     for (const req of researchFloor.requests) {
-      const state = research.get(req);
-      if (!state) continue;
+      const stored = research.get(req);
+      if (!stored) continue;
+      const state = { ...stored, rounds: (stored.rounds || []).filter(r => !r.basisChanged),
+        invalidRounds: new Set((stored.rounds || []).filter(r => r.basisChanged).map(r => r.n)) };
       methods.push({ request: req, rounds: require('./research-method').ledger(state) });
       for (const r of state.rounds || []) {
         if(r.sharedResult)continue;
@@ -303,6 +306,7 @@ function evidence(floors, folder, id, research, options = {}) {
     const { measuredSeeds, summaryTable, planTitle, published, rowName, rowScope, resultKey } = require('./research-ablation');
     const variants = plan.variants.map(v => {
       const r = state.rounds.find(round => round.n === v.round);
+      if (state.invalidRounds.has(v.round)) return { id:v.id, role:v.role, status:'pending' };
       const samples = measuredSeeds(r, plan.primaryKey);
       const locked = v.role === 'full' ? r?.change?.commit === plan.baseCommit :
         r?.ablationId === v.id && r.baseCommit === plan.baseCommit && r.evaluatorDigest === plan.evaluatorDigest;

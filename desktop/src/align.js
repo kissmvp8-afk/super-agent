@@ -93,7 +93,7 @@ class Aligner {
   }
 
   async _align(folder, change) {
-    const targets = (await this.targets(folder)).filter(t => t.id !== change.request).slice(0, MAX_TARGETS);
+    const targets = (await this.targets(folder)).filter(t => t.id !== change.request && !change.checked?.includes(t.id)).slice(0, MAX_TARGETS);
     const told = new Map();
     const of = t => { if (!told.has(t.id)) told.set(t.id, { title: t.title, id: t.id, says: [], later: t.kind === 'later' }); return told.get(t.id); };
     if (change.files?.length || change.since) {

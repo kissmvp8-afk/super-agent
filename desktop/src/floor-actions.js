@@ -93,7 +93,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', projectMemoryFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null, tokensOf = null, quickJob = null }) {
+function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, stopEarlyTraining, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', projectMemoryFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null, tokensOf = null, quickJob = null }) {
   const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -346,8 +346,15 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   const asking=run=>asks.wrap(run,(folder,source,evidence)=>{if(evidence)askedFacts(folder,source,evidence);});
   // only what the research floor said about its own experiments is a 实验设定 of the paper
   const askedFacts=(folder,source,evidence)=>paper.addAsked(evidence,asks.mine(folder,source).filter(a=>a.status==='done' && floors.floor(folder,a.to)?.template==='research'));
+  const early = new (require('./early-handoff').EarlyHandoff)({
+    floors, advance: topics.advance, engine: f => f.template === 'research' ? research : documents,
+    ask: async (s, words, signal) => (await offices.draft(s.paper ? 'plan' : 'research', words, s.folder, s.request,
+      s.early ? '核对楼下的新结论' : '安排先写的章节', signal)).text,
+    reopen: require('./paper-work').reopen, validate: require('./research').normalizeRoadmap,
+    stop: stopEarlyTraining, changed: folder => send('floors:changed', { folder }),
+  });
   const manager = {
-    orders,
+    early, orders,
     powerForRound:(m,s,signal)=>platform.start(m,signal),
     ticket:(folder,req,raw)=>tickets.request(folder,req,raw),
     literature:(s,raw)=>tickets.request(s.folder,s.request,{...raw,kind:'literature'}),
@@ -443,6 +450,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           else tickets.delivered(s.folder,t.id,(result || '办公室 '+s.request+' 第 '+r.n+' 轮，'+JSON.stringify(values))+'。'+(r.conclusion?.text||''));
         }
       }
+      await early.deliver(s);
       const row=models.record(s,r,best);
       if(row) await models.fetch(s.folder,s.request,r.n);
       await offices.decided(s,r,best);
@@ -797,6 +805,10 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
   async function reviewPaper(folder, request, { force = false } = {}) {
     const pmr = require('./paper-mock-review'), panel = require('./paper-review-panel');
+    if (floors.floorOf(folder, request)?.early) {
+      if (force) throw Error('等研究层正式交付并核对完再审整篇');
+      return null;
+    }
     if (paperReviews.has(request)) { if (force) throw Error('专家团正在审这篇论文'); return null; }
     let s;
     try { s = documents.get(request); } catch { return null; }
@@ -1086,7 +1098,9 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       return copy;
     };
     floors.finish(folder, floor, fitPkg(pkg), text);
-    if (text) floorDone(folder, floors.floor(folder, floor), requests.at(-1) || null, text);
+    const delivered = floors.floor(folder, floor);
+    const checked = early.delivered(folder, delivered);
+    if (text) floorDone(folder, delivered, requests.at(-1) || null, text, checked);
     for (const t of returning) returnHandoff(folder, t);
     await topics.advance(folder);
   }
@@ -1353,7 +1367,13 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const have=agents().map(a=>a.id).filter(reviewAvailable), sees=id=>have.includes(id) && providers.provider(id).vision===true;
       return sees(settings.roles?.ui) ? settings.roles.ui : providers.recommend(have).ui.provider;
     },
-    paperEvidence:(folder,id,options)=>{
+    paperEvidence:async (folder,id,options)=>{
+      if (!floors.floorOf(folder,id).early && asks.mine(folder,id).some(a => a.preliminary)) {
+        await asks.settled(folder,id,options.signal);
+        for (const a of asks.mine(folder,id).filter(a => a.preliminary)) {
+          await asks.ask(folder,id,{floor:a.to,text:a.text},{signal:options.signal});
+        }
+      }
       const evidence=paper.evidence(floors,folder,floors.floorOf(folder,id).id,research,options);
       for(const t of tickets.all(folder).filter(t=>t.status==='done'))
         for(const p of t.papers||[])if(!evidence.sources.includes(p.link))evidence.sources.push(p.link);
@@ -2076,6 +2096,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if (s.paper) documents.resume(s.request, () => followPaper(s.folder, s.request) || (void reviewPaper(s.folder, s.request), false));
     },
     changed: s => {
+      early.sourceChanged(s);
       member?.track(s);
       const mending = trouble?.document(s);   // trying again by itself (trouble-actions.js): nobody is told yet
       send('floors:changed', { folder: s.folder, request: s.request });
@@ -2123,7 +2144,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     onEvent: (kind, payload) => {
       const mending = kind !== 'research:output' && trouble?.research(research.peek(payload.request));   // trying again by itself (trouble-actions.js)
       if (kind === 'research:output') send('research:output', payload);
-      else { send('research:changed', payload); reportRound(payload.request); }
+      else { early.sourceChanged(research.peek(payload.request)); send('research:changed', payload); reportRound(payload.request); }
       board(payload.request);
       if (kind === 'research:ask' && !mending && payload.ask?.kind !== 'transfer') {
         const state = research.get(payload.request);
@@ -2729,7 +2750,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     if (floor.template === 'research') {
       const state = research.create(item.id, folder, item.text);
       takeover.importResearch(takeover.get(folder),state);
-      const stairs = floors.stairs(folder, floor.id);
+      const stairs = !floor.early && floors.stairs(folder, floor.id);
       if (stairs && !state.stairs?.includes(stairs)) state.stairs=(state.stairs||'')+'\n下面几层交上来的：\n'+stairs;
       research.save(state);
       if (who().maker) research.start(item.id);   // the roadmap is drafted at once; nothing runs on a machine before the user confirms
@@ -2737,12 +2758,12 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
 
   for (const [folder, p] of Object.entries(floors.data.projects)) {
-    if (p.topic && !asleep.has(folder) && fs.existsSync(folder)) topics.resume(folder).catch(err => notify(folder, '研究课题等待恢复', err.message));
+    if (p.topic && !asleep.has(folder) && fs.existsSync(folder)) topics.resume(folder).then(() => early.restore(folder)).catch(err => notify(folder, '研究课题等待恢复', err.message));
   }
   function wakeProject(folder) {
     if (!asleep.delete(folder)) return;
     const p = floors.data.projects[folder];
-    if (p?.topic && fs.existsSync(folder)) topics.resume(folder).catch(err => notify(folder, '研究课题等待恢复', err.message));
+    if (p?.topic && fs.existsSync(folder)) topics.resume(folder).then(() => early.restore(folder)).catch(err => notify(folder, '研究课题等待恢复', err.message));
     for (const t of p?.tickets || []) if (t.status === 'asked' && !t.needsUser && !t.decision) tickets.prepare(folder, t, floors.floor(folder, t.to)).catch(() => {});
   }
   const briefRoot = path.join(dataDir, 'briefs');
@@ -3371,7 +3392,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
   const seriesOf = id => { const state = research.get(id); return state ? require('./research-report').mainSeries(state) : null; };
-  return { published: publishedOn, answerEthics, wakeProject, dropLane, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, asks, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { early, published: publishedOn, answerEthics, wakeProject, dropLane, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, asks, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor, finalSummaries };

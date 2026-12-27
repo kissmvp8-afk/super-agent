@@ -210,6 +210,7 @@ class FloorStore {
   finish(folder, id, pkg = null, text = '') {
     const p = this._project(folder);
     const f = this.floor(folder, id);
+    if (f.early) throw new FloorError('初步结论还在核对，等上一层正式交付再交付这一层');
     if (typeof pkg === 'string' && !text) { text = pkg; pkg = null; }
     if (pkg !== null && (typeof pkg !== 'object' || JSON.stringify(pkg).length > (['survey', 'writing'].includes(f.template) ? LIMITS.document : LIMITS.package))) throw new FloorError('这一层的交接包太大了');
     f.state = 'done';
@@ -228,7 +229,7 @@ class FloorStore {
     // A floor delivered again (reopened, 补测, 重做综合): drafts made from its earlier handoff that nobody used follow the new one.
     for (const x of p.floors) if (x !== f && x.relayDraft?.fromFloorId === f.id && !x.requests.length) x.relayDraft = relay(f, x);
     this.save();
-    return next ? next.id : null;
+    return next?.state === 'active' ? next.id : null;
   }
 
   // The floor's own scope in the shared room (floor-talk.js); chat is a read-only
