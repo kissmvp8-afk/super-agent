@@ -1,5 +1,5 @@
 'use strict';
-const { files, scanFile } = require('./project-files');
+const { files, scanFile, BUILT } = require('./project-files');
 const { sections, records } = require('./project-records');
 
 const PAGE = 8000;
@@ -15,7 +15,7 @@ function tool(name, description, required = []) {
 }
 const tools = [
   tool('project_list', '列本项目的目录、记录编号或文件夹内容'),
-  tool('project_find', '在本项目指定范围递归找原文，返回路径、位置和上下文', ['query']),
+  tool('project_find', '在本项目指定范围递归找原文，返回路径、位置和上下文。文件夹 ' + [...BUILT].join('、') + ' 是装来或构建出来的，默认不进去，要查就把 path 指到里面', ['query']),
   tool('project_read', '按具体路径读一条记录或一段文件原文', ['path']),
 ];
 

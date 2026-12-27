@@ -93,12 +93,13 @@ const REVIEW = Object.freeze({
   glm: { args: ['run', '-m', providers.MODELS.glm.hard, CHECK_ATTACHED, '-f', TASK_FILE], input: 'file' },
 });
 
+// Codex without its own tools. code_mode_host is left out here: its current models reach every MCP tool through it.
+const CODEX_BARE = Object.freeze([...['shell_tool','unified_exec','apps','plugins','view_image','image_generation','multi_agent'].flatMap(feature => ['--disable',feature]), '-c', 'web_search="disabled"']);
 // For memory maintenance the input is text, with no project, shell, plugins or model tools.
 const TEXT = Object.freeze({
   claude: { args: ['-p', ...CLAUDE_STREAM, '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence'], input: 'stdin' },
   codex: { args: ['exec', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only',
-    ...['shell_tool','unified_exec','apps','plugins','view_image','image_generation','multi_agent','code_mode_host'].flatMap(feature => ['--disable',feature]),
-    '-c', 'web_search="disabled"', '-'], input: 'stdin' },
+    ...CODEX_BARE, '--disable', 'code_mode_host', '-'], input: 'stdin' },
   kimi: { args: ['--print', '--agent-file', 'agent.yaml'], input: 'stdin' },
 });
 // The 调研层's AI web search (ai-web-search.js): read-only like plan mode, in a new empty folder, with each program's own web search
@@ -669,6 +670,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   const lookupText = servers?.lookup && !stageRefs && TEXT[id];
   let args = argsFor(id, lookupText ? 'text' : mode, model, effort, resume);
   if (lookupText && id === 'claude') args.splice(args.indexOf('--mcp-config'), 2);
+  if (lookupText && id === 'codex') args.splice(args.indexOf('code_mode_host') - 1, 2);
   // onText: what the program writes (stdout only), as it writes it. Claude is asked for its text piece by piece for that.
   const live = typeof onText === 'function';
   if (live && id === 'claude' && args.includes('--verbose')) args.splice(args.indexOf('--verbose') + 1, 0, '--include-partial-messages');
@@ -735,9 +737,12 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       fs.writeFileSync(path.join(dir,'agent.yaml'), 'version: 1\nagent:\n  name: cleaner\n  system_prompt_path: ./system.md\n  tools: []\n  subagents: {}\n');
       fs.writeFileSync(path.join(dir,'system.md'), '只整理输入的文字，按要求返回结果。');
     }
-    if (!lookupText && live && LIVE[id] && mode === 'plan' && !resume && !notLive.has(id + ' ' + where.file)) {
+    if (live && LIVE[id] && mode === 'plan' && !resume && !notLive.has(id + ' ' + where.file)) {
+      let more = wired?.front || [];
+      if (lookupText && id === 'codex') more = [...CODEX_BARE, ...codexLive.withoutOwn(childEnv), ...more];
+      if (where.shell && platform === 'win32') more = more.map(winShellArg);
       const said = await liveChat({ id, where, dir, childEnv, platform, prompt: id === 'antigravity' ? finalPrompt + '\n\n' + NO_COMMANDS : finalPrompt,
-        model: OPENCODE_PREFIX[id] ? args[args.indexOf('-m') + 1] : modelWithEffort(id, model, effort), effort: sentEffort.sent, limit, silence, signal, onText, onStep, onExecuted, onProgress, rest, more: wired?.front });
+        model: OPENCODE_PREFIX[id] ? args[args.indexOf('-m') + 1] : modelWithEffort(id, model, effort), effort: sentEffort.sent, limit, silence, signal, onText, onStep, onExecuted, onProgress, rest, more });
       if (said) return { output: said.answer, tail: said.answer.slice(-SEND_TAIL), model: modelWithEffort(id, model, effort) ?? null, effort: sentEffort,
         tokens: said.tokens, promptChars: finalPrompt.length, session: null, resumed: false };
     }

@@ -56,8 +56,8 @@ cd desktop && xvfb-run -a node test/idea-intake-e2e.js
 
 项目卡由用户点确认按钮交给规划。`apply` 根据用户原话和上轮提议核对确认字段与数字，并按真实缺项修正交接文案。`IdeaInbox.turn` 在空回复、解析或校验失败后，以主力模型重试一次。[字段与引文](../../../desktop/src/idea-guide.js) · [整理与重试](../../../desktop/src/idea-inbox.js) · [项目卡回归](../../../desktop/test/project-intake.test.js)
 
-**项目总管翻资料**　模型自行决定是否调用 `project_list`、`project_find`、`project_read`。用 `path` 选目录或记录，`query` 找原文，有 `next` 就用它作下一页的 `offset`。一次用户提问合计最多查 24 次。换家重新授权，不沿用上家的资料。进度通过当轮捕获的 [doing](../../../desktop/src/doing.js) 报给原来那一行。模型读到的内容仅作证据，查后只能回答或列建议。原文参与当轮数字核对，不另存进聊天。
+**项目总管翻资料**　模型自行决定是否调用 `project_list`、`project_find`、`project_read`。用 `path` 选目录或记录，`query` 找原文，有 `next` 就用它作下一页的 `offset`。一次用户提问合计最多查 24 次。换家重新授权，不沿用上家的资料。进度通过当轮捕获的 [doing](../../../desktop/src/doing.js) 报给原来那一行。模型读到的内容仅作证据，查完仍按用户这次的话决定动作，继续、停下、开任务都照旧。交回的查询前后多说一句、一次写几条都算，写坏的让它重写。原文参与当轮数字核对，不另存进聊天。
 
-[project-records.js](../../../desktop/src/project-records.js) 经项目已有模块读任务、楼层、归档聊天、决定和记忆。[project-files.js](../../../desktop/src/project-files.js) 从绑定的项目根目录逐段检查，不跟随链接，按 [github.js](../../../desktop/src/github.js) 的 `looksSecret` 排除密钥。工具没有切换项目的参数，也没有增加手机成员或团队共享入口。
+[project-records.js](../../../desktop/src/project-records.js) 经项目已有模块读任务、楼层、归档聊天、决定和记忆。[project-files.js](../../../desktop/src/project-files.js) 从绑定的项目根目录逐段检查，不跟随链接，按 [github.js](../../../desktop/src/github.js) 的 `looksSecret` 排除密钥，递归搜索不进依赖和构建目录（`BUILT`）。单读 `tasks/编号` 时才试训练机连不连得上。工具没有切换项目的参数，也没有增加手机成员或团队共享入口。
 
 **总管上下文的各层实时进度**　[main.js](../../../desktop/src/main.js) 的 `coordinatorTurn` 将轻量 `projectBrief(folder, requests, false, false, false).floors` 传入 [project-store.js](../../../desktop/src/project-store.js) 的 `buildRollingContext`，在有楼层步骤时追加「各楼层当前步骤与实时判断」段落及 `:::steps <标题> floor=<楼层id> request=<任务id>` 绑定提示（未传 `floors` 时输出不变）。测试见 [live-ai-progress.test.js](../../../desktop/test/live-ai-progress.test.js)。

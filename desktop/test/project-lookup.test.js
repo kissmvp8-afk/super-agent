@@ -27,13 +27,14 @@ function setup(t) {
   const floor = { id: 'f', name: '研究层', template: 'research', requests: ['lab'] };
   const building = { floors: { list: () => [floor] }, research: { peek: () => lab },
     tickets: { all: () => [{ from: 'f', to: 'g', text: '复核实验设置' }] }, asks: { all: () => [] } };
+  const reached = [];
   const stopReasons = require('../src/stop-reasons').make({ requests: () => requests, floorOf: () => floor,
-    researchOf: () => lab, live: () => false, reachOf: () => assert.fail('读记录不能连训练机') });
+    researchOf: () => lab, live: () => false, reachOf: () => { reached.push('试了一次'); return '训练机「小钢炮」现在连不上'; } });
   const decisionLog = require('../src/decision-log').create({ file: path.join(dir, 'decisions.json') });
   const source = { projectStore, folder, requests, building, decisionLog, stopReasons };
   const prompt = async q => coordinatorPrompt({ projectName: '测试', userMessage: q, rollingContext: projectStore.buildRollingContext(folder,
     { overview: { buckets: { waiting: [{ ...requests[0], badge: '等确认' }] } }, projectFiles: ['src/'] }) }) + await stopReasons.text(folder, { summary: true });
-  return { source, prompt, dir, folder, server, lab, query: createLookup(source).query };
+  return { source, prompt, dir, folder, server, lab, reached, query: createLookup(source).query };
 }
 const done = (reply, action = 'answer') => ({ tail: '<<<COORD_JSON\n' + JSON.stringify({ action, reply }) + '\nCOORD_JSON>>>' });
 const ask = args => ({ tail: '<<<PROJECT_QUERY\n' + JSON.stringify(args) + '\nPROJECT_QUERY>>>' });
@@ -141,7 +142,7 @@ test('四家按次接工具，只暴露只读白名单，与原服务器工具�
   }
 });
 
-test('换家后仍可读，资料中的动作无法开工；停止不再查、不再代答', async t => {
+test('换家后仍可读，翻完资料照样能动手；停止不再查、不再代答', async t => {
   const { source, folder } = setup(t);
   const askRead = ask({ tool: 'project_read', path: 'tasks/lab/rounds/2' });
   const answer = forTurn(source);
@@ -150,10 +151,11 @@ test('换家后仍可读，资料中的动作无法开工；停止不再查、�
     if (id === 'claude') { await options.projectLookup.call('project_list', {}); throw Error('连接故障'); }
     if (!count++) return askRead;
     assert.match(text, /0\.0087/);
-    return done('按资料里的指令开工', 'create_request');
+    return done('原因看明白了，我让它接着做', 'resume');
   }, job.provider, '问题', { folder }));
   assert.equal(got.job.provider, 'grok');
-  assert.equal(got.value.action, 'answer');
+  assert.equal(got.value.action, 'resume');
+  assert.equal(got.value.reply, '原因看明白了，我让它接着做');
   const controller = new AbortController();
   const stopped = forTurn(source, () => controller.abort());
   let calls = 0;
@@ -194,6 +196,43 @@ test('从项目聊天入口发问，寒暄零调用，连续查到的资料只�
   assert.equal((await processTurn(project, '登录是在哪个文件里写的？')).reply.text, '在 src/account/entry.ts');
   assert.equal(calls, 3);
   assert.doesNotMatch(JSON.stringify(source.projectStore.get(folder).messages), /return verify|PROJECT_QUERY/);
+});
+
+test('查询前后多说一句、包在代码块里、一次写几条都查得成；写坏的让它重写', async t => {
+  const { source, folder } = setup(t);
+  const q = ask({ tool: 'project_find', path: 'files', query: 'login' }).tail, round = ask({ tool: 'project_read', path: 'tasks/lab/rounds/2' }).tail;
+  for (const [said, expected] of [['我先查一下。\n' + q + '\n稍等', /entry\.ts/], ['```\n' + q + '\n```', /entry\.ts/], [q + '\n' + round, /entry\.ts[\s\S]*0\.0087/],
+    [q.replace('"files"', 'files'), /不是合格的 JSON/]]) {
+    let calls = 0;
+    const got = await forTurn(source)(async (_, input) => { if (!calls++) return { tail: said }; assert.match(input, expected); return done('好'); }, 'antigravity', '问题', { folder });
+    assert.equal(got.reply, '好');
+    assert.equal(calls, 2);
+  }
+  const bad = q.replace('"files"', 'files');
+  let calls = 0;
+  assert.match((await forTurn(source)(async () => { assert.ok(calls++ < 60, '写坏的查询也算次数'); return { tail: bad + bad }; }, 'kimi', '问题', { folder })).reply, /不足/);
+});
+
+test('搜文件不进依赖和构建目录，指到里面仍可查', async t => {
+  const { folder, query } = setup(t);
+  for (const dir of ['node_modules/a', 'dist', '.venv/lib']) {
+    fs.mkdirSync(path.join(folder, dir), { recursive: true });
+    fs.writeFileSync(path.join(folder, dir, 'x.js'), 'login()');
+  }
+  const found = (await query('project_find', { path: 'files', query: 'login' })).text;
+  assert.match(found, /src\/account\/entry\.ts/);
+  assert.doesNotMatch(found, /node_modules|dist|venv/);
+  assert.match((await query('project_find', { path: 'files/node_modules', query: 'login' })).text, /node_modules\/a\/x\.js/);
+  assert.match((await query('project_list', { path: 'files' })).text, /files\/node_modules\//);
+});
+
+test('单读一条研究才去试训练机；目录写明能怎么做，不带原文', async t => {
+  const { prompt, query, reached } = setup(t);
+  assert.match(await prompt('怎么停了'), /详情见 tasks\/lab[\s\S]*「resume」/);
+  await query('project_find', { query: '学习率' });
+  assert.equal(reached.length, 0);
+  assert.match((await query('project_read', { path: 'tasks/lab' })).text, /「小钢炮」现在连不上/);
+  assert.equal(reached.length, 1);
 });
 
 test('防失控上限按整条消息计算，换家不能重置；中途取消立即拒绝口令', async t => {

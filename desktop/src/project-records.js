@@ -17,7 +17,7 @@ const sections = {
 
 function records({ folder, requests, building, projectStore, decisionLog, stopReasons, callIn }) {
   const floors = () => building.floors.list(folder, requests.map(r => r.id));
-  async function task(r, floor, round) {
+  async function task(r, floor, round, exact) {
     const id = r.id, template = floor?.template;
     const lab = template === 'research' && building.research.peek(id);
     const doc = ['survey', 'writing'].includes(template) && building.documents.peek(id);
@@ -25,7 +25,7 @@ function records({ folder, requests, building, projectStore, decisionLog, stopRe
     const document = doc?.folder === folder ? doc : null;
     if (round) return research?.rounds?.find(x => String(x.n) === round);
     const steps = floorSteps({ template, routine: floor?.routine, rooms: [{ id, text: r.text, view: { ...requestView(r), modules: r.modules }, research, document }] });
-    const stopped = await stopReasons.record(folder, r);
+    const stopped = await stopReasons.record(folder, r, { ask: exact });   // 单读这一条才去试训练机，搜一遍不试
     const base = { task: r, floor: floor?.name, steps, stopped };
     if (research) {
       const { ask, mockReviews, designAudit, report, evidenceReview } = research;
@@ -43,7 +43,7 @@ function records({ folder, requests, building, projectStore, decisionLog, stopRe
       for (const r of requests) {
         const key = 'tasks/' + r.id, f = list.find(x => x.requests.includes(r.id));
         const round = path.startsWith(key + '/rounds/') && path.slice((key + '/rounds/').length);
-        yield [round ? path : key, [f?.name, r.text].filter(Boolean).join(' · '), () => task(r, f, round)];
+        yield [round ? path : key, [f?.name, r.text].filter(Boolean).join(' · '), () => task(r, f, round, path === key)];
       }
     } else if (section === 'floors') {
       const related = (rows, id) => rows.filter(x => x.from === id || x.to === id);

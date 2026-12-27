@@ -4,6 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { looksSecret } = require('./github');
 
+// 装来的依赖和构建出来的东西：目录照列，从上面往下搜时不进去，要查就把 path 指到里面。
+const BUILT = new Set(['node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build', 'target']);
+
 function allowed(name) {
   return Boolean(name && name !== '.' && name !== '..' && !/[\\/:\0]|[. ]$|^\.(git|super-agent|super-agent-run)$|\.(lnk|url|webloc|alias)$/i.test(name) && !looksSecret(name));
 }
@@ -36,7 +39,7 @@ async function* files(folder, rel, recursive, signal) {
       if (!allowed(name)) continue;
       const item = await inspect(root, dir.relative ? dir.relative + '/' + name : name);
       if (!item) continue;
-      if (recursive && item.stat.isDirectory()) dirs.push(item);
+      if (recursive && item.stat.isDirectory()) { if (!BUILT.has(name)) dirs.push(item); }
       else yield item;
     }
   }
@@ -58,4 +61,4 @@ async function scanFile({ file, stat }, signal, take) {
   } finally { await handle.close(); }
 }
 
-module.exports = { files, scanFile, allowed };
+module.exports = { files, scanFile, allowed, BUILT };

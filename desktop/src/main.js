@@ -2046,14 +2046,14 @@ function registerActions() {
   // ---- 持续项目总管、常驻简报、防膨胀项目记忆与 Overview 分桶 (project-store.js + coordinator.js) ---------------------------------
   function listProjectFilesShallow(folder, limit = 40) {
     const out = [];
-    const skip = new Set(['node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build', 'target']);
+    const { allowed, BUILT } = require('./project-files');
     function walk(dir, depth) {
       if (out.length >= limit || depth > 2) return;
       let entries;
       try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
       for (const e of entries) {
         if (out.length >= limit) break;
-        if (e.name.startsWith('.') || skip.has(e.name) || e.isSymbolicLink() || !require('./project-files').allowed(e.name)) continue;
+        if (e.name.startsWith('.') || BUILT.has(e.name) || e.isSymbolicLink() || !allowed(e.name)) continue;
         const full = path.join(dir, e.name);
         const rel = path.relative(folder, full);
         if (e.isDirectory()) walk(full, depth + 1);
