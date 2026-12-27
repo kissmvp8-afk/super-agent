@@ -41,6 +41,8 @@
 
 **提问还是要改（2026-12-24）。** 靠 AI 读整段话判断。`coordinator.js` 的 `mayBeAsking` 只认“可能是在问”的字眼，作用是不走没人读的直建捷径，交给总管（楼层里是那一层的 AI）；`routeRequest` 的轻量判断多一个 `talk`，也转给总管回答。`onlyAsks` 只在整句就是一个短问句或一句“继续”时才推翻 AI 的建任务决定。漏判时先改提示词，别往字眼表里堆规则。测试见 [ask-not-change.test.js](../../../desktop/test/ask-not-change.test.js)。
 
+**说了就办（2026-12-27）。** 路线图停着等用户时，用户在总管或研究层对话里说「直接开始吧，就用公开数据集」，由 AI 在动作里写 `gate`（数据来源、要开始、要重拟），[roadmap-gate.js](../../../desktop/src/roadmap-gate.js) 照着替他答，再把真实结果接在回答后面；这时不走没人读的直建捷径。AI 判断必须有批件或拿不准的仍问用户，开跑永远由用户点卡片。`route_existing` 没有真的转过去（整句只是一个问句、那条已收尾）时，回答后面照实说没转。`parseTuning` 只把说成「以后都直接开始」的当习惯。测试 `desktop/test/roadmap-gate.test.js`。
+
 **排查例子。** 项目里的补充被当成新需求时，先在 `routeRequest` 看输入的未完成需求，再看 `coordinatorTurn` 选中的分支，最后核对 `ProjectStore` 中的提问是否仍绑定原消息。
 
 **定向验证。** 从仓库根目录按改动选择。

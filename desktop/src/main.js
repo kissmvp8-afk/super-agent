@@ -1317,7 +1317,7 @@ function registerActions() {
       },
       road: async (folder, { request }) => {
         if (building.research.peek(request)?.folder !== folder) throw new Error('这个项目里找不到这轮实验');
-        goAhead(request); building.research.confirm(request, {}); building.research.resume(request);
+        goAhead(request); building.research.confirm(request, building.research.startDefaults(request)); building.research.resume(request);
       },
       ethics: async (folder, { request, act }) => {
         if (building.research.peek(request)?.folder !== folder) throw new Error('这个项目里找不到这轮实验');
@@ -2852,7 +2852,7 @@ function registerActions() {
     projectBrief, teamRules, listProjectFilesShallow, decisionLog, get memory() { return memory; }, guideExperts, stopWork,
     replyWithRelay, runAI, chatReferenceOptions, secretOf, CHAT_MS, standInWords, stopDecision, spoken, calmNotify,
     floorTalk, serverless, quickFloorJob, routineWork, floorLevel, get prState() { return prState; }, realFloor,
-    requestScope, requireBackend, swarmPending, get swarmStore() { return swarmStore; }, noteQuotaStart, swarmSay
+    requestScope, requireBackend, swarmPending, get swarmStore() { return swarmStore; }, noteQuotaStart, swarmSay, goAhead
   });
   handle('assistant:prep', async (messageId, pick) => {
     const project = projectInfo();

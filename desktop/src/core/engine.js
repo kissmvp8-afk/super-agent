@@ -7,7 +7,17 @@ function create(services) {
     projectOverview, agents, standInTold, providers, coordRunning, projectBrief, teamRules, listProjectFilesShallow,
     guideExperts, stopWork, replyWithRelay, runAI, chatReferenceOptions, secretOf, CHAT_MS, standInWords,
     stopDecision, spoken, calmNotify, floorTalk, serverless, quickFloorJob, routineWork, floorLevel, realFloor,
-    requestScope, requireBackend, swarmPending, noteQuotaStart, swarmSay } = services;
+    requestScope, requireBackend, swarmPending, noteQuotaStart, swarmSay, goAhead } = services;
+  const gates = require('../roadmap-gate').make({ research: () => services.building.research, goAhead });
+  // The AI sent the words to a study whose roadmap waits for the person: done here, and what was really done goes under its answer.
+  async function throughGate(folder, target, decision, cleanText, messageId) {
+    const asks = coordinator.onlyAsks(cleanText), said = decision.instruction || cleanText;
+    if (!asks || decision.gate) services.projectStore.attachSupplement(folder, target.id, { id: messageId, text: said });
+    doing.say('正在照你说的办');
+    const done = await gates.take(target.id, decision.gate, { instruction: asks ? '' : said });
+    tellPhone('requests', target.id);
+    return done;
+  }
 
   // ---- the project assistant doing what buttons used to do ---------------------------------------------------------------
   // Words → assistant-intents.parse → done here (adding a floor, lowering 托管), offered with a button when it cannot be taken back
@@ -277,7 +287,9 @@ function create(services) {
     // An option picked answers the 总管's own question: the 总管 hears it, nobody asks 「补充还是新需求」 about it.
     // A sentence that may be a question goes to the 总管 too, and so does one the quick look below takes for talk (route 'talk').
     let route = null, splitEarly = null;
-    if (!picked && !waiting && !elsewhere.length && !require('../design-chat').feedback(project.folder) && ((withImages && !coordinator.mayBeAsking(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
+    // While a roadmap waits for the person, 「直接开始吧」 is about that: the 总管 reads it, nothing is guessed into a request.
+    const gateNote = services.building?.research ? gates.note(open) : '';
+    if (!gateNote && !picked && !waiting && !elsewhere.length && !require('../design-chat').feedback(project.folder) && ((withImages && !coordinator.mayBeAsking(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
       doing.say('正在判断这是补充还是新需求');
       // When the AI has to say whether this adds to an open request, how many things the sentence holds is asked at the same time
       // (two short runs side by side, not one after the other); its answer is only used if the sentence turns out to be new.
@@ -411,7 +423,7 @@ function create(services) {
           userMessage: cleanText,
           proposeFirst: pState.pacing.proposeFirst,
           others: across.directory(project.folder, cleanText),
-        }) + '\n软件查到的实情：' + await stopWork.standing(project.folder) + (stopped ? '\n' + stopped : '') + (waiting ? '\n' + pendingCards.askNote(waiting) : '') + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
+        }) + '\n软件查到的实情：' + await stopWork.standing(project.folder) + (stopped ? '\n' + stopped : '') + (gateNote ? '\n' + gateNote : '') + (waiting ? '\n' + pendingCards.askNote(waiting) : '') + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
         const reporter = doing.current();
         const answer = require('../coordinator-lookup').forTurn({
           folder: project.folder, requests: before, building: services.building, projectStore: services.projectStore,
@@ -447,7 +459,9 @@ function create(services) {
       const { ids, all, question } = decision.across;
       return acrossTurn(project, cleanText, { ids, all, question: question || cleanText, attachmentKey }, { said: true, tuned: tuning.descriptions });
     }
-    decision = await stopDecision(project.folder, cleanText, decision, floor, requests, stopped);
+    const gated = ['route_existing', 'resume'].includes(decision.action) && open.find(r => r.id === decision.targetRequestId && gates.waiting(r.id));
+    if (gated) decision = { ...decision, action: 'route_existing' };
+    else decision = await stopDecision(project.folder, cleanText, decision, floor, requests, stopped);
     // A pure question or a bare 「继续」 is answered, never written down as a new task; polite requests ("能不能帮我把按钮改成蓝色？")
     // are allowed through when the coordinator AI decides create_request.
     if (decision.action === 'create_request' && coordinator.onlyAsks(cleanText)) {
@@ -469,7 +483,12 @@ function create(services) {
         if (images?.length) services.attachments.save(target.id,images);
         // Still being done: the words go into it, as they do from its floor. Before 2026-12-24 only the reply said so and nothing was kept.
         const still = openForRouting(project.folder, requests).some(r => r.id === target.id);
-        if (still && !(coordinator.isQuestion(cleanText) && !coordinator.isPoliteRequest(cleanText)) && !coordinator.bareGoOn(cleanText)) {
+        const kept = still && !coordinator.onlyAsks(cleanText);
+        const through = gated ? await throughGate(project.folder, target, decision, cleanText, source.id) : null;
+        // what the AI said it would do is never left standing when it was not done (2026-12-27: 「我现在就转给研究层」, and nothing went)
+        if (through) decision.reply += '\n\n' + through.text;
+        else if (!kept) decision.reply += still ? '\n（这句没有往那边转。要我转，说一声「转过去」。）' : '\n（那条已经收尾了，没有再转过去。要接着改，说一声我另开一条。）';
+        else {
           services.projectStore.attachSupplement(project.folder, target.id, { id: source.id, text: decision.instruction || cleanText });
           await supplyFloor(project.folder, target.id, decision.instruction || cleanText);
           tellPhone('requests', target.id);
@@ -480,7 +499,8 @@ function create(services) {
           requestId: target.id,
           ...spoken(tuningPrefix, decision),
           ...offers,
-          route: { requestId: target.id, title: target.text.slice(0, 60), instruction: decision.instruction || cleanText },
+          route: { requestId: target.id, title: target.text.slice(0, 60), ...(through || kept ? { instruction: decision.instruction || cleanText } : {}) },
+          ...(through?.same ? await pendingCardsOf(project.folder, null).then(p => p.cards.filter(c => c.request === target.id)).then(needs => (needs.length ? { needs } : {})).catch(() => ({})) : {}),
           tuningApplied: tuning.descriptions,
         });
       }
@@ -611,7 +631,7 @@ function create(services) {
     doing.say('正在看这一层的进度');
     const view = projectBrief(folder, before.map(item => ({ ...item, pr: services.prState(item.id) }))).floors.find(x => x.id === f.id) || null;
     const stopped = await stopReasons.text(folder, { floor: f.id }).catch(() => '');
-    const standing = '软件查到的实情：' + await stopWork.standing(folder, f.id);
+    const standing = ['软件查到的实情：' + await stopWork.standing(folder, f.id), gates.note(open)].filter(Boolean).join('\n');
     const got = await floorAnswer(project, f, { text: cleanText, attachmentKey, open, label: '层内对话',
       promptOf: mayHandUp => floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, standing, stopped, userMessage: cleanText, roomLog: services.projectStore.roomLog, folder, mayHandUp }) });
     let decision = got ? got.value : null;
@@ -619,14 +639,17 @@ function create(services) {
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
     const who = got ? providers.provider(got.job.provider).name : '';
     const mine = services.building.floors.say(folder, f.id, { role: 'user', text: cleanText, attachmentKey });
-    decision = await stopDecision(folder, cleanText, decision, f.id, open, stopped);
+    const gated = decision && ['route_existing', 'resume'].includes(decision.action) && open.find(r => r.id === decision.targetRequestId && gates.waiting(r.id));
+    const through = gated ? await throughGate(folder, gated, decision, cleanText, mine.id) : null;
+    if (through) decision = { ...decision, action: 'answer', reply: decision.reply + '\n\n' + through.text };
+    else decision = await stopDecision(folder, cleanText, decision, f.id, open, stopped);
     // A pure question or a bare 「继续」 said on a floor is only answered; polite actionable requests are allowed through.
     if (decision && (decision.action === 'create_request' || decision.action === 'route_existing')
         && coordinator.onlyAsks(cleanText)) {
       const claims = /已(?:经)?(?:补进|补充|记下|记进|新建|新开|创建|加进|另起)/.test(decision.reply || '');
       decision = { ...decision, action: 'answer', reply: decision.reply && !claims ? decision.reply : floorTalk.plainStatus(view) };
     }
-    let created = null, request = null, landed = null, reply = decision ? decision.reply : floorTalk.plainStatus(view) + (stopped ? '\n' + await stopReasons.plain(folder, { floor: f.id }) : '');
+    let created = null, request = gated?.id || null, landed = null, reply = decision ? decision.reply : floorTalk.plainStatus(view) + (stopped ? '\n' + await stopReasons.plain(folder, { floor: f.id }) : '');
     if (decision?.action === 'create_request') {
       created = await submitRequest(folder, decision.requestText || cleanText, images, f.id, cleanText, null, decision.mode === 'fast' ? 'fast' : 'plan');
       request = created.id;
