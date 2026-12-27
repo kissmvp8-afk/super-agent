@@ -1612,6 +1612,8 @@ class Research extends FloorRuns {
       if (!state) throw new ResearchError('找不到这一层');
       if (this.manager?.early && !(state.early && this.training(request)) && !await this.manager.early.sync(state, signal)) return;
       if (state.publicationPending) { await this._publish(state); return; }
+      // 已跨过核对落盘和下一步之间的恢复点，后续中断仍按普通实验处理。
+      delete state.relayChecked;
       const completed=state.rounds.at(-1);
       if(completed?.publishingOffice && !direction.rejected(completed)){await this.manager?.roundDecided?.(state,completed,best(state)?.n);delete completed.publishingOffice;this.save(state);}
       if(this.manager?.receiveOffice?.(state))this.save(state);

@@ -41,7 +41,6 @@ async function researchRecords(state, diff = async () => null) {
   const name = '「' + short(state.goal) + '」', out = [];
   out.push({ label: name + '的目标、路线图和评测协议', text: write(pick(state, ['goal', 'status', 'roadmap', 'protocol', 'ethics', 'handoff', 'userNotes'])) });
   for (const r of state.rounds || []) {
-    if (r.basisChanged) continue;
     const change = await diff(state, r);
     out.push({ label: name + '第 ' + r.n + ' 轮' + (r.title ? '（' + short(r.title, 30) + '）' : ''), metrics: r.data?.metrics,
       text: '第 ' + r.n + ' 轮' + (r.step === 'decided' ? '' : '（还没做完，结论未定）') + '\n' + write(r) + (change ? '\n这一轮的代码改动：\n' + change : '') });

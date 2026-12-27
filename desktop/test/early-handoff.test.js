@@ -198,7 +198,7 @@ test('撤回、停住、换方向时静候，未确认不跑、提前不付费�
   assert.equal(a.calls.length,0);
 });
 
-test('真实分章流程先写两章，定稿后只重写、重审方法，补实验单不阻塞研究交付', async t => {
+test('真实分章流程先写两章，定稿后只重写方法并完成独立复核，补实验单不阻塞研究交付', async t => {
   const a = await setup(t), [survey,lab] = a.list();
   await a.finish(survey,'调研已完成');
   await a.give(a.states.q2,{fixed:'分组评估',changing:'对照方案',start:'先写背景'});
@@ -228,7 +228,8 @@ test('真实分章流程先写两章，定稿后只重写、重审方法，补�
   assert.equal(s.status,'idle');
   assert.ok(!s.paper.bundle);
   const intro = s.paper.sections[0].body;
-  assert.deepEqual(log,['a','b','a','b']);
+  assert.deepEqual(log,['a','b','a']);
+  assert.ok(!s.paper.sections[1].reviewer);
   await a.finish(lab,'采用新的对照方案');
   a.answers.push({items:[keep(1),{id:2,action:'edit',reason:'对照方法换了'}],ready:[2],summary:'方法改一处'});
   await a.early.sync(s,signal);
@@ -237,7 +238,8 @@ test('真实分章流程先写两章，定稿后只重写、重审方法，补�
   assert.equal(s.paper.sections[0].body,intro);
   assert.match(s.paper.sections[1].body,/配对试验/);
   assert.equal(published,1);
-  assert.deepEqual(log,['a','b','a','b','a','b']);
+  assert.deepEqual(log,['a','b','a','a','b']);
+  assert.equal(s.paper.sections[1].reviewer,'b');
 });
 
 test('训练中只有负责人要求停止才请用户决定，继续跑的进度不会被核对覆盖',async t => {
@@ -271,4 +273,108 @@ test('等待定稿在步骤树中不是等人拍板',async t=>{
   assert.match(steps.lead,/等调研层定稿/);
   assert.ok(steps.steps.every(x=>x.state!=='wait'));
   assert.match(steps.about[0].v,/还可能变/);
+});
+
+test('研究驱动用假 AI 拟路线图，没确认不跑，确认后租机仍不出付费卡',async t => {
+  const a = await setup(t);
+  await a.give(a.states.q1,offer);
+  const events = [], calls = [];
+  const {Research} = require('../src/research');
+  const lab = new Research({
+    dir:path.join(a.folder,'实验'), manager:{early:a.early,context:()=>''},
+    machineStore:{get:()=>({id:'rent',paid:true,price:10,maxHours:1})},
+    onEvent:(kind,payload)=>{ if (kind==='research:ask') events.push(payload.ask); },
+  });
+  a.early.engine = f => f.template === 'research' ? lab : a.engine;
+  lab.create('q2',a.folder,'评估误差');
+  lab._roadmap = async s => {
+    calls.push('路线图');
+    assert.match(s.stairs,/初步结论/);
+    s.roadmap=roadmap();
+    s.early.readyToConfirm=true;
+  };
+  lab._run=async()=>{calls.push('训练'); throw Error('不应开机');};
+  await lab.start('q2');
+  const s=lab.get('q2');
+  assert.equal(s.ask.kind,'roadmap');
+  assert.match(s.ask.words,/调研还在复核.*采集许可/);
+  assert.equal(s.rounds.length,0);
+  s.confirmed=true; s.machine='rent'; s.ask=null; s.rounds=[{n:0,step:'run'}];
+  lab.save(s);
+  await lab.start('q2');
+  assert.equal(lab.get('q2').status,'idle');
+  assert.equal(lab.get('q2').ask,null);
+  assert.deepEqual(events.map(e=>e.kind),['roadmap']);
+  assert.deepEqual(calls,['路线图']);
+  await assert.rejects(lab.end('q2'),/核对/);
+});
+
+test('换方向后等新依据，签过的目标和门槛没变时只带入下一轮',async t=>{
+  const a=await setup(t);
+  await a.give(a.states.q1,offer);
+  const r=a.states.q2;
+  await a.early.sync(r,signal);
+  r.roadmap=roadmap(); r.confirmed=true;
+  a.states.q1.goal='改从采集方式比较';
+  assert.equal(await a.early.sync(r,signal),false);
+  await a.give(a.states.q1,{...offer,changing:'还在核对采样方式'});
+  a.answers.push({items:[{id:'roadmap',action:'edit',patch:{train:'其他命令'},reason:'下一轮补采样记录'}],changes:[],summary:'补采样记录，指标不变'});
+  assert.equal(await a.early.sync(r,signal),true);
+  assert.equal(r.confirmed,true);
+  assert.equal(r.roadmap.train,'train');
+  assert.equal(r.relayAdjustment,'下一轮补采样记录');
+  assert.ok(!r.reconfirm);
+});
+
+test('互问拿到的初步设定没有事实编号，正式交接后即使材料哈希不变也重新核对',async t=>{
+  const a=await setup(t), [survey,lab,w]=a.list();
+  await a.finish(survey,'调研结论');
+  await a.give(a.states.q2,offer);
+  const s=a.states.q3;
+  a.answers.push({items:[],ready:[]});
+  await a.early.sync(s,signal);
+  const {FloorAsks}=require('../src/floor-ask');
+  let asked=0;
+  const asks=new FloorAsks({
+    floors:a.floors, quick:()=>({provider:'quick'}),lead:()=>null,
+    records:async()=>[{label:'基线',text:'学习率为 0.001'}],
+    run:async()=>{
+      asked++;
+      return '<<<FLOOR_ANSWER\n'+JSON.stringify({found:true,answer:'学习率为 0.001',quotes:[{record:'R1',quote:'学习率为 0.001'}],
+        settings:[{name:'学习率',value:'0.001',unit:''}]})+'\nFLOOR_ANSWER>>>';
+    },
+  });
+  const question={floor:lab.id,text:'基线的学习率是多少'};
+  const pending=await asks.ask(a.folder,w.seed,question);
+  assert.equal(pending.status,'done');
+  assert.equal(pending.preliminary,true);
+  const data=paper.addAsked({facts:{},values:{}},[pending]);
+  assert.deepEqual(data.facts,{});
+  assert.throws(()=>paper.checkBody('学习率为 0.001。',data),/手写的数字/);
+  assert.throws(()=>paper.checkBody('学习率为 {{F1}}。',data),/实验记录没有/);
+  await a.finish(lab,offer.fixed);
+  await a.early.sync(s,signal);
+  const verified=await asks.ask(a.folder,w.seed,question);
+  assert.equal(asked,2);
+  assert.equal(paper.addAsked(data,[verified]).values.F1,'0.001');
+});
+
+test('只改调研出处时，写作负责人核对直接引用，不重拟研究结论',async t=>{
+  const a=await setup(t), [survey,lab]=a.list();
+  await a.finish(survey,'调研依据',{sources:['文献甲']});
+  await a.give(a.states.q2,offer);
+  const s=a.states.q3;
+  a.answers.push({items:[],ready:[1]});
+  await a.early.sync(s,signal);
+  const c=s.paper.sections[0];
+  Object.assign(c,{body:'先前的依据[[S1]]。',sourceChecks:[{id:'S1'}]});
+  survey.package.sources=['文献乙'];
+  a.early.delivered(a.folder,survey);
+  a.answers.push({items:[{id:1,action:'edit',reason:'直接引用的文献甲已撤回'}],ready:[1]});
+  await a.early.sync(s,signal);
+  assert.equal(c.previousBody,'先前的依据[[S1]]。');
+  assert.equal(a.calls.length,2);
+  assert.match(a.calls[1],/文献甲.*\n.*文献乙/);
+  assert.equal(lab.state,'active');
+  assert.ok(s.early);
 });

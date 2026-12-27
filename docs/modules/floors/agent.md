@@ -61,3 +61,11 @@ python3 -m unittest tests.test_step_templates
 不放开的：真人点头、预算和时长、不编数据、引文和数字核对、写和查两家、改动只在允许的文件夹、三轮不过换人、同时跑几路。改格式时检查结论里的「不通过」不许变少，否则不算数。
 
 **新加上限前**：先想超了能不能截或只改一处；真要退，错误里写清是哪一项、现在多少、最多多少。测试 `self-fix-limits.test.js`、`tests/test_self_fix_limits.py`。
+
+## 预设课题的提前接力
+
+- [EarlyHandoff](../../../desktop/src/early-handoff.js) 只对带 `seed` 的调研、研究、写作层生效。源任务把 `relayOffer` 随成果保存，`deliver` 把各方向版本记到源层 `previews`。下一层沿用 `active`，由 [topicManager.advance](../../../desktop/src/research-topic.js) 按 `startedRooms` 和 `dispatched` 派工。项目总管从用户指示中提取 `waitForFinal`，保存在本项目。
+- 任务的 `early.version` 是实际采用的版本。每步之间由 `sync` 对照新版本和已有工作，内容不变免核对。核对决定先写到楼层的 `early.plans`，采用后随任务保存。重开时 `restore` 重放未送达的版本，唤醒已派工的层。上一步停住或撤回时保留已有成果。
+- [FloorStore.finish](../../../desktop/src/floors.js) 拒绝提前交付。正式交付后 [handOver](../../../desktop/src/floor-actions.js) 唤醒接手层，已经核对的需求不再由 [align.js](../../../desktop/src/align.js) 提醒。白板、左栏和手机共用 [floor-steps.js](../../../desktop/src/floor-steps.js) 与 [board-feed.js](../../../desktop/src/renderer/board-feed.js)，总管从 [stop-reasons.js](../../../desktop/src/stop-reasons.js) 查原因。
+
+定向测试见 [early-handoff.test.js](../../../desktop/test/early-handoff.test.js)。在 `desktop/` 运行 `node --test test/early-handoff.test.js`。

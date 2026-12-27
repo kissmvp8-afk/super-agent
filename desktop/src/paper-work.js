@@ -610,7 +610,9 @@ async function writeChapters(engine, s, signal, sourceList) {
     active.add(i); mark(); engine.save(s);
     const c = p.sections[i];
     try {
-      while (!(await chapterRound(engine, s, i, signal, sourceList, pool))) {
+      // 方法章可先写，独立复核等正式交付时拿获胜轮代码一起对。保留原稿也不会漏掉这一步。
+      while (!(s.early && c.body && codeText.isMethod(c.title))) {
+        if (await chapterRound(engine, s, i, signal, sourceList, pool)) break;
         chapterStep(c, 'end');
         signal.throwIfAborted();
         if (stale()) return;

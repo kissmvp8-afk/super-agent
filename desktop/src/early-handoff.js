@@ -104,15 +104,14 @@ function revise(s, result, { reopen, validate }) {
   }
   const roadmap = affected.find(i => i.id === 'roadmap');
   const changes = result.changes;
-  if (roadmap?.action === 'discard') {
+  // 已签字且验收条件不变时，只有下一轮的调整，不替换签过的执行命令。
+  const updatePlan = !s.confirmed || changes.length > 0;
+  if (updatePlan && roadmap?.action === 'discard') {
     s.previousRoadmap = s.roadmap;
     s.roadmap = null;
-  } else if (roadmap?.patch && s.roadmap) {
+  } else if (updatePlan && roadmap?.patch && s.roadmap) {
     const clean = validate({ ...s.roadmap, ...roadmap.patch });
-    // 已签字的命令和机器配置不接受后台替换。无需重新签字的小改随下一轮执行。
-    if (!s.confirmed || changes.length) {
-      for (const k of Object.keys(roadmap.patch)) if (Object.hasOwn(clean, k)) s.roadmap[k] = clean[k];
-    }
+    for (const k of Object.keys(roadmap.patch)) if (Object.hasOwn(clean, k)) s.roadmap[k] = clean[k];
   }
   if (s.confirmed && (changes.length || !s.roadmap)) {
     s.confirmed = false;
@@ -155,7 +154,8 @@ class EarlyHandoff {
   record(s, raw, original) {
     if (raw == null || !this.instruction(s)) return;
     const value = proposal(raw);
-    s.relayOffer = { seq: (s.relayOffer?.seq || 0) + 1, value, original: report(original), round: s.rounds?.at(-1)?.n };
+    s.relayOffer = { seq: (s.relayOffer?.seq || 0) + 1, value, original: report(original),
+      round: s.rounds?.at(-1)?.n, goal: s.goal, pivot: s.pivot?.id };
   }
   async deliver(s) {
     const { folder, request, relayOffer } = s;
@@ -195,7 +195,10 @@ class EarlyHandoff {
     const engine = this.engine(from);
     return from.requests.some(id => {
       const s = engine.peek(id);
-      return engine.resting(id) || s?.status === 'stopped' || s?.error || s?.ask?.kind === 'stuck' || s?.pivotTransfer ||
+      const used = from.previews[id];
+      const redirected = used?.value && (used.goal !== s?.goal ||
+        (s.pivot?.status === 'accepted' && s.pivot.id !== used.pivot));
+      return redirected || engine.resting(id) || s?.status === 'stopped' || s?.error || s?.ask?.kind === 'stuck' || s?.pivotTransfer ||
         ['judging','asked'].includes(s?.pivot?.status) || ['asked','stopped'].includes(s?.field?.status) || s?.early?.blocked;
     });
   }
@@ -304,7 +307,8 @@ class EarlyHandoff {
       if (!s || engine.resting(id) || s.status === 'stopped' || s.status === 'done' || s.status === 'setup') continue;
       if (engine.training?.(id) && s.early?.version && !this.blocked(folder, f)) {
         const next = this.snapshot(folder, f);
-        if (!unchanged(s.early.version, next, this.source(folder, f)) && !same(f.early.plans?.[id]?.next, next) && !this.checking.has(id)) {
+        if (!unchanged(s.early.version, next, this.source(folder, f)) &&
+            !same(f.early.plans?.[id]?.next, next) && !same(this.checking.get(id)?.next, next)) {
           void this.plan(folder, f, s, next).then(result => {
             if (result.stopTraining && engine.training(id) && f.early && same(next, this.snapshot(folder, f))) return this.stop(folder, id);
           }).catch(error => this.floors.say(folder, f.id, { request: id, text: '训练仍在继续，结束后重试核对。' + error.message }));

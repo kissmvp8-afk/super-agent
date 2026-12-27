@@ -79,3 +79,11 @@ node --test desktop/test/scientific-engine.test.js desktop/test/training-storage
 
 ## 云训练机启停
 [研究页](../../../desktop/src/renderer/research.js) 在付费 SSH 训练机表单中选平台、填已有实例 ID 和令牌。[驱动注册表](../../../desktop/src/cloud-drivers/index.js) 负责实例格式、凭据槽、固定动作和 SSH 端点检查。[AutoDL](../../../desktop/src/cloud-drivers/autodl.js) 使用带请求体的 HTTPS GET，[RunPod](../../../desktop/src/cloud-drivers/runpod.js) 和 [Vast.ai](../../../desktop/src/cloud-drivers/vastai.js) 使用平台 REST 接口。[MachinePlatform](../../../desktop/src/machine-platform.js) 统一处理逐轮批准后的启动、重启核对及模型取回后的空闲关机。平台密钥只进钥匙串。用 [cloud-drivers.test.js](../../../desktop/test/cloud-drivers.test.js) 和 [training-storage.test.js](../../../desktop/test/training-storage.test.js) 做离线验证。
+
+## 提前拟路线图与逐项返工
+
+[Research.advance](../../../desktop/src/research.js) 在步骤边界采用新依据，替换旧的 `stairs`。拟稿的 AI 判断数据、基线、指标是否稳定，只有 `readyToConfirm` 才提前发确认卡。未确认不能训练，提前阶段不报价、不跑付费训练、不交付。独立复核通过的轮次可把本方向的初步结论交给写作层，整层交付仍等所有方向和综合。
+
+[EarlyHandoff.sync](../../../desktop/src/early-handoff.js) 让负责人逐项核对。原稿局部修订仍走会审和预审，验收条件变化用 `reconfirm` 只列差异。已签字且验收条件没变时，调整带到下一轮。作废的轮次用 `basisChanged` 留下原因，不进最佳轮次或论文证据。正在跑的训练只通过 [stop-work.js](../../../desktop/src/stop-work.js) 请用户决定是否终止。
+
+定向测试见 [early-handoff.test.js](../../../desktop/test/early-handoff.test.js)。在 `desktop/` 运行 `node --test test/early-handoff.test.js`。

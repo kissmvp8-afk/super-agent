@@ -334,7 +334,10 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       for(const id of f.requests) {
         const s=f.template==='research'?research.get(id):documents.get(id);
         if(s?.folder!==folder) continue;
-        out.push(...(f.template==='research'?await floorAsk.researchRecords(s,codeOf):floorAsk.documentRecords(s,manager.papers(s))));
+        if (f.template === 'research') {
+          // 互问只引用有效实验。总管查原始记录时仍能看到作废轮和原因。
+          out.push(...await floorAsk.researchRecords({ ...s, rounds:s.rounds.filter(r => !r.basisChanged) }, codeOf));
+        } else out.push(...floorAsk.documentRecords(s,manager.papers(s)));
       }
       return out;
     },

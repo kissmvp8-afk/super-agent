@@ -60,3 +60,11 @@ node --test desktop/test/paper-submission-rebuttal.test.js desktop/test/paper-fi
 **证据追溯图**　[claim-links.js](../../../desktop/src/claim-links.js) 的 `claimLinks` 按已有正文核查分句映射引用、核对摘录和事实编号。没有编号的句子不反推证据，不把材料全文发往白板。
 
 **按难度写**（2026-12-23，用户选定）　周报、简报这类轻的稿子由便宜模型写，其余初稿和论文的难章由强模型直接写（`FloorOrders.direct`），普通章节仍走执行单。
+
+## 先写能独立完成的章
+
+[EarlyHandoff](../../../desktop/src/early-handoff.js) 让写作负责人从大纲中挑出不需要最终数字的章节。`early.ready` 用从 1 开始的章节号。[paper-work.advance](../../../desktop/src/paper-work.js) 只写这些章，在组稿、整篇审稿和交付前停下。一般章节直接独立复核，方法章的独立复核留到研究交付后，保留原稿时也要对照获胜轮的代码。向研究层递的补实验单保存在 `deferredTickets`，正式核对后再走原递单入口。
+
+依据变更只对负责人指出的章节调用 `reopen`，原文留在 `previousBody`。[floor-ask.js](../../../desktop/src/floor-ask.js) 把提前问到的研究设定标成 `preliminary`，正式交接后重新提问核实。[paper.evidence 和 addAsked](../../../desktop/src/paper.js) 排除作废的轮次和未确认的互问设定，正文数字仍须对应有效事实编号。
+
+定向测试见 [early-handoff.test.js](../../../desktop/test/early-handoff.test.js)。在 `desktop/` 运行 `node --test test/early-handoff.test.js`。
