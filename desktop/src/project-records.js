@@ -29,7 +29,9 @@ function records({ folder, requests, building, projectStore, decisionLog, stopRe
     const base = { task: r, floor: floor?.name, steps, stopped };
     if (research) {
       const { ask, mockReviews, designAudit, report, evidenceReview } = research;
-      return { ...base, ask, mockReviews, designAudit, report, evidenceReview, records: await researchRecords(research) };
+      // 等用户定的和最近一次预审放最前，第一页就读得到；更早的预审垫底，免得和现在这份混在一起
+      return { task: r, floor: base.floor, stopped, ask, latestReview: mockReviews?.at(-1), designAudit, steps, report, evidenceReview,
+        records: await researchRecords(research), earlierReviews: mockReviews?.slice(0, -1) };
     }
     if (document) return { ...base, error: document.error, review: document.review, records: documentRecords(document, building.manager.papers(document)) };
     if (r.outline?.versions) base.outline = await callIn(folder, 'outline.state', { request: id });
