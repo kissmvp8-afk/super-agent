@@ -1,6 +1,6 @@
 'use strict';
 // 2026-12-15 用户：白板「做成那种思维导图一样的形式吧，然后点开能看详情」，并且「训练什么，分开的三路分别改了什么参数，这些都要展示」。
-// 导图的布局（board.js mapLayout）、研究层每一路的细节（floor-steps.js facts / about）、分支并回前留下的快照（research-fork.js snapshot）。
+// 导图的布局（board.js webLayout）、研究层每一路的细节（floor-steps.js facts / about）、分支并回前留下的快照（research-fork.js snapshot）。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Board = require('../src/renderer/board.js');
@@ -8,33 +8,6 @@ const { floorSteps } = require('../src/floor-steps');
 const fork = require('../src/research-fork');
 
 const floor = (id, steps) => ({ id, name: id, steps: { title: id, steps } });
-
-test('the 导图 hangs floors off the project and steps off their floor, with no two steps on top of each other', () => {
-  const lay = Board.mapLayout([
-    floor('b', [{ name: '做模块 1', state: 'done' }, { name: '做模块 2', state: 'doing', who: 'Claude 在写', tag: 'Claude Opus · xhigh' }, { name: '做模块 3', state: 'todo' }]),
-    floor('r', [{ name: '试「A」', state: 'doing', facts: [{ k: '方案', v: 'horizon 20' }, { k: '参数', v: 'lr 0.001' }, { k: '种子', v: '种子 7' }] }]),
-  ], { name: '项目' });
-  const kinds = k => lay.nodes.filter(n => n.kind === k);
-  assert.equal(kinds('root').length, 1);
-  assert.equal(kinds('floor').length, 2);
-  assert.equal(kinds('leaf').length, 4);
-  assert.equal(kinds('fact').length, 3);
-  assert.equal(lay.edges.length, 2 + 4 + 3);
-  const leaves = kinds('leaf').sort((a, b) => a.y - b.y);
-  for (let i = 1; i < leaves.length; i++) assert.ok(leaves[i].y - leaves[i - 1].y >= 46, 'steps must not overlap');
-  // a step with a second and a third line gets a taller row than a bare one
-  const bare = Board.mapLayout([floor('b', [{ name: '1' }, { name: '2' }, { name: '3' }])]).nodes.filter(n => n.kind === 'leaf');
-  assert.ok(leaves[2].y - leaves[0].y > bare[2].y - bare[0].y);
-  assert.equal(kinds('fact')[0].leaf, leaves[3].id);
-  assert.ok(lay.width > 0 && lay.height > 0);
-  assert.equal(Board.mapLayout([]), null);
-});
-
-test('the 导图 shows at most 24 steps of a floor and says how many more', () => {
-  const lay = Board.mapLayout([floor('w', Array.from({ length: 30 }, (_, i) => ({ name: '第 ' + i + ' 步', state: 'todo' })))]);
-  assert.equal(lay.nodes.filter(n => n.kind === 'leaf').length, 24);
-  assert.equal(lay.nodes.find(n => n.kind === 'more').more, 6);
-});
 
 test('a branch keeps what it changed, its settings and its seed when it is folded back', () => {
   const snap = fork.snapshot({ step: 'analyze', change: { summary: '把 horizon 改成 20', files: ['config.yaml'], by: 'claude' },
@@ -88,7 +61,7 @@ test('not only training: each module, chapter and survey step says what it was f
   assert.deepEqual(words(survey.steps[0]), { 方案: 'MPC / PID', 推荐: 'MPC：能提前看路况', 出处: '3 条', 写的: 'Claude' });
 });
 
-test('蜂群: the steps it runs side by side are marked, boxed together on the 导图, and only the running ones flow', () => {
+test('蜂群: the steps it runs side by side are marked, hang off one hub on the 导图, and only the running ones flow', () => {
   // 2026-12-15 用户：「哪里用了蜂群？应该标记得明显一点，然后就是可以加一点动效」
   const view = { stage: 'working', done: 1, total: 3, modules: [{ index: 0, name: 'A', state: 'done' }, { index: 1, name: 'B', state: 'waiting' }, { index: 2, name: 'C', state: 'waiting' }] };
   const s = floorSteps({ template: 'build', rooms: [{ id: 'b1', text: '记账', running: true, swarm: 2, swarmScope: 'modules', view,
@@ -96,16 +69,14 @@ test('蜂群: the steps it runs side by side are marked, boxed together on the �
   assert.deepEqual(s.steps.map(x => x.swarm || 0), [0, 0, 1, 2, 3, 0]);
   const plain = floorSteps({ template: 'build', rooms: [{ id: 'b2', text: '记账', running: true, view }] });
   assert.ok(plain.steps.every(x => !x.swarm), 'no /swarm, no marks');
-  const lay = Board.mapLayout([{ id: 'b', name: '开发层', steps: { swarmLive: true, swarmRun: [1, 2], swarmScope: '开发多模块',
+  const lay = Board.webLayout([{ id: 'b', name: '开发层', steps: { swarmLive: true, swarmRun: [1, 2], swarmScope: '开发多模块',
     steps: s.steps.map(x => ({ ...x, lane: x.swarm || 0 })) } }]);
   assert.equal(lay.bands.length, 1);
   const lanes = lay.nodes.filter(n => n.lane);
   assert.equal(lanes.length, 3);
-  const band = lay.bands[0];
-  for (const l of lanes) assert.ok(l.y - l.h / 2 >= band.y && l.y + l.h / 2 <= band.y + band.h + 1, 'every lane sits inside its band');
-  const others = lay.nodes.filter(n => n.kind === 'leaf' && !n.lane);
-  for (const o of others) assert.ok(o.y + o.h / 2 <= band.y || o.y - o.h / 2 >= band.y + band.h, 'other steps stay outside the band');
-  assert.deepEqual(lay.edges.filter(e => e.swarm).map(e => e.live), [false, true, false]);
+  const hub = lay.bands[0], fromHub = lay.edges.filter(e => e.d.startsWith('M' + hub.cx + ' ' + hub.cy));
+  assert.deepEqual(fromHub.map(e => e.to), lanes.map(l => l.key), 'every lane hangs off the hub, no other step does');
+  assert.deepEqual(fromHub.map(e => e.live), [false, true, false]);
   assert.equal(lay.nodes.find(n => n.kind === 'floor').swarm, 3);
 });
 
@@ -155,15 +126,15 @@ test('the web: the project in the middle, its floors in a ring, every step on th
 });
 
 test('every node and branch carries a key that stays the same when a step is put in before it, so the 导图 can grow the new one', () => {
-  const one = Board.mapLayout([floor('b', [{ name: '模块 1', part: 'module:0' }, { name: '放进项目' }])]);
-  const two = Board.mapLayout([floor('b', [{ name: '模块 1', part: 'module:0' }, { name: '模块 2', part: 'module:1' }, { name: '放进项目' }])]);
+  const one = Board.webLayout([floor('b', [{ name: '模块 1', part: 'module:0' }, { name: '放进项目' }])]);
+  const two = Board.webLayout([floor('b', [{ name: '模块 1', part: 'module:0' }, { name: '模块 2', part: 'module:1' }, { name: '放进项目' }])]);
   const keys = lay => lay.nodes.map(n => n.key);
   const added = keys(two).filter(k => !keys(one).includes(k));
   assert.deepEqual(added, ['f:b|module:1']);
   const leaf = two.nodes.find(n => n.key === 'f:b|module:1');
   assert.equal(leaf.parent, 'f:b');
   assert.ok(two.edges.some(e => e.to === 'f:b|module:1'), 'its branch is found by the same key');
-  assert.ok(two.edges.every(e => e.to), 'every branch says where it goes');
+  assert.ok(two.edges.filter(e => !e.rail).every(e => e.to), 'every branch says where it goes');
 });
 
 test('the 详情 draws settings against the other lanes, rings and bars from plain numbers', () => {
@@ -193,78 +164,6 @@ test('the facts carry their numbers too, so the 详情 can draw them', () => {
   const lane = Object.fromEntries(r.steps[0].facts.map(f => [f.k, f.data]));
   assert.deepEqual(lane.参数, { kind: 'pairs', items: [['horizon', '20']] });
   assert.deepEqual(lane.结果, { kind: 'bars', items: [{ label: '刹车距离', value: 0.49, target: 0.5, op: '<=', pass: true }] });
-});
-
-test('the main area reads the map top-down: a title plate, a column per floor, steps down a spine, facts counted not drawn', () => {
-  const Board = require('../src/renderer/board.js');
-  const floors = [
-    { id: 'a', name: '1F 开发层', template: 'build', steps: { request: 'ra', steps: [{ name: '写大纲', state: 'done' }, { name: '做模块 1', state: 'doing', facts: [{ k: '文件', v: 'a.js' }, { k: '查出', v: '空值' }] }] } },
-    { id: 'b', name: '2F 研究层', template: 'research', steps: { steps: [{ name: '改配置', state: 'wait' }] } },
-  ];
-  const lay = Board.columnLayout(floors, { name: 'x' });
-  assert.equal(lay.columns, true);
-  const root = lay.nodes.find(n => n.kind === 'root'), fa = lay.nodes.find(n => n.key === 'f:a'), fb = lay.nodes.find(n => n.key === 'f:b');
-  assert.ok(fa.y > root.y && fa.y === fb.y && fb.x > fa.x, 'floors side by side under the title');
-  const leaves = lay.nodes.filter(n => n.kind === 'leaf' && n.floor.id === 'a');
-  assert.ok(leaves[1].y > leaves[0].y && leaves[0].x > fa.x, 'steps go down the column, set in from its edge');
-  assert.equal(leaves[1].facts, 2);
-  assert.ok(!lay.nodes.some(n => n.kind === 'fact'), 'no fact column in the main area');
-  assert.ok(lay.edges.every(e => typeof e.d === 'string' && e.to), 'every branch has its own path and target');
-  assert.equal(Board.columnLayout([], {}), null);
-});
-
-// 2026-12-15 用户：「还是太挤了……让用户一眼能看出来哪些在干活，哪些在蜂群，在做什么，还有什么等待，还有几步要做」「横着来放」，
-// 「缩小到一定程度细小模块自动隐藏，放大到一定程度再展示出来」
-test('the main area reads across: four numbers on top, a row per floor from done to to-do, a swarm framed, and three zoom levels', () => {
-  const tree = [{ key: 'a', label: '升温', state: 'doing' }, { key: 'b', label: '降温', state: 'todo' }];
-  const floors = [
-    { id: 'r', name: '2F 研究层', template: 'research', steps: { swarmLive: true, steps: [
-      { name: '定路线图', state: 'done' }, { name: '改配置', state: 'done' }, { name: '跑基线', state: 'done' }, { name: '看结果', state: 'done' },
-      { name: '试「温度」', state: 'doing', lane: 1, tree }, { name: '试「环境」', state: 'wait', lane: 2 },
-      { name: '挑最好的', state: 'todo' }, { name: '定下一轮', state: 'todo' }, { name: '写结论', state: 'todo' }, { name: '交接', state: 'todo' }] } },
-    { id: 'w', name: '3F 写作层', template: 'writing', steps: { steps: [{ name: '写引言', state: 'doing' }, { name: '等你看大纲', state: 'wait' }] } },
-  ];
-  assert.equal(Board.levelOf(0.4), 'far'); assert.equal(Board.levelOf(0.9), 'mid'); assert.equal(Board.levelOf(1.4), 'near');
-  const mid = Board.laneLayout(floors, {}, { level: 'mid' });
-  assert.deepEqual({ ...mid.tally, waitOn: undefined }, { working: 2, floors: 2, swarms: 1, lanes: 1, swarmLanes: 2, swarmDone: 0, wait: 2, left: 8, done: 4, total: 12, waitOn: undefined });
-  assert.deepEqual(mid.labels.map(l => l.text), ['做完了', '正在干活', '等你拍板', '还要做']);
-  const x = c => mid.labels.find(l => l.col === c).x;
-  assert.ok(x('done') < x('now') && x('now') < x('wait') && x('wait') < x('todo'), 'left to right in the order of the work');
-  const leaves = mid.nodes.filter(n => n.kind === 'leaf' && n.floor.id === 'r');
-  assert.deepEqual(leaves.map(l => l.step.name), ['跑基线', '看结果', '试「温度」', '试「环境」', '挑最好的', '定下一轮']);
-  assert.equal(leaves.length, 6, 'four done and four to-do keep two each, the rest stack into 「+N」');
-  assert.deepEqual(mid.nodes.filter(n => n.kind === 'pile').map(n => [n.of, n.pile]), [['done:r', 2], ['todo:r', 2]]);
-  assert.ok(leaves.filter(l => l.cell).every(l => l.x >= x('now') && l.x < x('wait')), 'the swarm\'s lanes sit together in 正在干活');
-  assert.equal(mid.bands.length, 1);
-  assert.ok(!mid.nodes.some(n => n.kind === 'sub'), 'branches folded into their summary at 标准');
-  const w = mid.nodes.find(n => n.kind === 'leaf' && n.step.name === '等你看大纲');
-  assert.ok(w.x === x('wait'));
-  const near = Board.laneLayout(floors, {}, { level: 'near' });
-  assert.deepEqual(near.nodes.filter(n => n.kind === 'sub').map(n => n.node.label), ['升温', '降温'], 'zoomed in, the branches open');
-  assert.ok(!near.nodes.some(n => n.kind === 'pile'), 'and the piles fan out');
-  const far = Board.laneLayout(floors, {}, { level: 'far' });
-  assert.deepEqual(far.nodes.map(n => n.kind), ['floor', 'track', 'floor', 'track'], 'zoomed out, a bar per floor and nothing small');
-  assert.equal(far.nodes[1].segs.length, 10);
-  assert.equal(far.nodes[1].on.name, '试「环境」', 'the bar says what waits for you first');
-  // the steps keep the order of the work in the page (the chat's list, the e2e tests read them in order)
-  const order = mid.nodes.filter(n => n.kind === 'leaf' && n.floor.id === 'r').map(n => Number(n.id.split(':')[2]));
-  assert.deepEqual(order, [...order].sort((a, b) => a - b));
-});
-
-// 2026-12-16 用户：「蜂群显示 4/4，但如果一层有多个蜂群在跑怎么办」
-test('a floor with several swarms running shows each as its own group, named, with its own lanes, the one on hand first', () => {
-  const floors = [{ id: 'r', name: '2F 研究层', template: 'research', steps: { swarmLive: true, swarmRun: [2, 2], swarmScope: '多方案分叉',
-    swarmList: [{ request: 'a', title: '刹车距离', current: true, live: true, run: [2, 2], scope: '多方案分叉', lanes: null },
-      { request: 'b', title: '能耗', current: false, live: true, run: [1, 3], scope: '多种子', lanes: [{ key: '0', label: '种子 1', state: 'doing' }, { key: '1', label: '种子 2', state: 'todo' }, { key: '2', label: '空闲槽位', state: 'todo' }] },
-      { request: 'c', title: '旧的', current: false, live: false, run: [0, 2], lanes: [{ key: '0', label: 'x', state: 'done' }] }],
-    steps: [{ name: '试 A', state: 'doing', lane: 1 }, { name: '试 B', state: 'doing', lane: 2 }, { name: '挑最好的', state: 'todo' }] } }];
-  const lay = Board.laneLayout(floors, {}, { level: 'mid' });
-  assert.deepEqual(lay.bands.map(b => [b.index, b.title, b.run]), [[0, '刹车距离', [2, 2]], [1, '能耗', [1, 3]]], 'two groups; the finished swarm takes no room');
-  assert.ok(lay.bands[1].y >= lay.bands[0].y + lay.bands[0].h, 'stacked, not on top of each other');
-  const other = lay.nodes.filter(n => n.kind === 'sub' && n.cell).map(n => n.node.label);
-  assert.deepEqual(other, ['种子 1', '种子 2'], 'the other swarm\'s lanes, without the idle slot');
-  assert.equal(lay.tally.swarms, 2);
-  assert.equal(lay.tally.lanes, 3, 'lanes running across both swarms');
 });
 
 test('层间递单: several handoffs between two floors are one thread that carries what they are passing, for the hover card', () => {

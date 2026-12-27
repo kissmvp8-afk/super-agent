@@ -12,7 +12,6 @@ const { roundReport } = require('../src/research-report');
 const { swarmView } = require('../src/swarm-view');
 const Stage = require('../src/renderer/stage.js');
 const Board = require('../src/renderer/board.js');
-const BoardDetail = require('../src/renderer/board-detail.js');
 
 const data = { facts: { F1: '默认组第 2 轮的最低种子回报为 498.2' }, prose: {}, sources: [] };
 
@@ -110,6 +109,4 @@ test('4. a finished research floor\'s swarm reads 「蜂群完成」 on the whit
   assert.equal(Board.bandTag({ done: true, live: false, scope: '多种子复现', run: [0, 3], lanes: 3 }), '蜂群完成 · 多种子复现');
   assert.equal(Board.bandTag({ done: false, live: false, scope: '多种子复现', run: [0, 3], lanes: 3 }), '蜂群 · 多种子复现 · 3 路待命');
   assert.equal(Board.bandTag({ live: true, scope: '论文分章', run: [3, 3], lanes: 6 }), '蜂群 · 论文分章 · 3 / 3 路同时在跑');
-  assert.equal(BoardDetail.swarmHeading({ swarmDone: true, swarmScope: '多种子复现', swarmRun: [0, 3] }), '⬢ 蜂群完成 · 多种子复现');
-  assert.equal(BoardDetail.swarmHeading({ swarmScope: '论文分章', swarmRun: [2, 3], swarmLive: true }), '⬢ 蜂群 · 论文分章 · 2 / 3 路在跑');
 });

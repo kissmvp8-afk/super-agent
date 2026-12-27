@@ -10,9 +10,7 @@
 .floors-slot[hidden] { display: none; }
 .fl { display: grid; gap: 10px; }
 .floors-slot > .fl > .fl-banner { max-width: none; }
-/* the ways to start, in an empty chat */
-.empty-quick { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.empty-quick[hidden] { display: none; }
+/* adding a floor */
 .fl-add { display: grid; gap: 10px; max-width: 620px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-m, 14px); background: var(--panel);
   box-shadow: var(--rim), var(--shadow-1); animation: arrive var(--motion-base, 240ms) var(--ease-out, ease-out) both; }
 

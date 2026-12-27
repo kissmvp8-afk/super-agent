@@ -44,7 +44,7 @@ async function desktop(browser, scheme) {
   const { p, errors, shot } = await open(browser, scheme, { width: 1280, height: 820 }, 'renderer', ['motion.js', 'ai-face.js', 'line-compare.js', 'board-feed.js', 'step-flow.js', 'board-detail.js', 'board-section.js', 'board.js', 'research-peers.js'],
     '<div id="board-full" style="position:relative;height:820px"><div id="h" style="height:820px"></div></div>');
   await p.evaluate(floors => { window.live = { root: { name: '刹车控制' }, floors: window.BoardFeed.live(floors) };
-    window.board = window.Board.mount(document.getElementById('h'), { mapOnly: true, web: true, look: 'tower' }); window.board.update('p', window.live); }, brief.floors);
+    window.board = window.Board.mount(document.getElementById('h'), { look: 'tower' }); window.board.update('p', window.live); }, brief.floors);
   await p.waitForTimeout(900);
   const rows = p.locator('.r-line');
   assert.equal(await rows.count(), 4, '先露四排');

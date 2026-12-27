@@ -1,6 +1,6 @@
 'use strict';
-// 层层细分（swarm-tree.js）：写作「章 → 小节 → 更小的小节」、研究「一轮 → 影响因素 → 方向」，白板折叠成一行摘要、点开逐级展开、
-// 超过 4 个叠成一摞。/swarm N 管整棵树同时几路，一棵树最多 12 片叶子；「/swarm 细分 温度」「/swarm 不细分 温度」。
+// 层层细分（swarm-tree.js）：写作「章 → 小节 → 更小的小节」、研究「一轮 → 影响因素 → 方向」，白板折叠成一串珠子、点开逐级展开。
+// /swarm N 管整棵树同时几路，一棵树最多 12 片叶子；「/swarm 细分 温度」「/swarm 不细分 温度」。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -123,14 +123,14 @@ test('writing: a chapter split into small sections, drafted side by side within 
   assert.ok(c.reviewer && c.proofIdentity);
   assert.equal(t.s.paper.sections[0].tree.none, true, 'a chapter the 协调者 left whole is written whole');
   assert.equal(t.log.some(e => e.step === '2-split'), false, 'a summary chapter is never split');
-  // the board's steps carry the tree; folded by default once done, one line of summary
+  // the board's steps carry the tree; folded by default once done
   const steps = floorSteps({ template: 'writing', rooms: [{ id: 'w1', text: '写论文', document: t.s }] });
   const st = steps.steps.find(x => x.name === '写「实验」');
   assert.deepEqual(st.tree.map(n => [n.label, n.state]), [['实验的提出', 'done'], ['实验目的', 'done'], ['实验的进行', 'done'], ['实验结果', 'done']]);
   assert.deepEqual(st.tree[2].children.map(n => n.label), ['准备', '操作']);
-  const folded = Board.stepTree(st, 'k', { fold: {} });
-  assert.equal(folded.open, false, 'done: folded');
-  assert.match(folded.summary.text, /^5 路 · 都做完了/);
+  const folded = Board.webLayout([{ id: 'w', name: '写作层', steps: { steps: [st] } }]).nodes;
+  assert.equal(folded.find(n => n.step === st).treeOpen, false, 'done: folded');
+  assert.equal(folded.some(n => n.twig), false);
   fs.rmSync(t.dir, { recursive: true, force: true });
 });
 
@@ -231,27 +231,8 @@ test('integration: research splits a round by factors, runs at most /swarm N at 
   assert.equal(temp.state, 'doing');
   assert.deepEqual(temp.tree.map(d => [d.label, d.state, d.detail]), [['升温', 'doing', ''], ['降温', 'todo', '排队中']]);
   assert.equal(live.steps.find(x => x.name === '试「奖励函数」').state, 'stuck');
-  assert.equal(Board.stepTree(temp, 'k', { fold: {} }).open, true, 'a branch with work going on opens by itself');
-  assert.equal(Board.stepTree(temp, 'k', { fold: { k: false } }).open, false, 'and folds by hand');
+  const drawn = fold => Board.webLayout([{ id: 'f', name: '研究层', steps: { steps: [temp] } }], {}, { fold }).nodes.filter(n => n.twig).map(n => n.node.label);
+  assert.deepEqual(drawn({}), ['升温', '降温'], 'a branch with work going on opens by itself');
+  assert.deepEqual(drawn({ 'tree:f:f|试「温度」': false }), [], 'and folds by hand');
 });
 
-test('board: more than four under one branch stack into a pile 「+N」 until it is fanned out; layouts place every row', () => {
-  const kids = Array.from({ length: 6 }, (_, i) => ({ key: 'd' + i, label: '方向' + i, state: i === 0 ? 'doing' : 'todo', ...(i === 2 ? { best: true } : {}) }));
-  const st = { name: '试「温度」', state: 'doing', tree: kids };
-  const rows = Board.treeRows(kids, 'k', {});
-  assert.deepEqual(rows.map(r => r.pile ? '+' + r.pile : r.node.label), ['方向0', '方向1', '方向2', '+3']);
-  assert.equal(Board.treeRows(kids, 'k', { pile: { k: true } }).length, 6);
-  assert.match(Board.treeSummary(kids).text, /^6 路 · 1 在跑 · 最好：方向2$/);
-  const floors = [{ id: 'f1', name: '研究层', template: 'research', steps: { title: '第 1 轮', steps: [st, { name: '定下一轮', state: 'todo' }] } }];
-  for (const layout of [Board.columnLayout, Board.mapLayout]) {
-    const lay = layout(floors, { name: 'p' }, { fold: {}, pile: {} });
-    const subs = lay.nodes.filter(n => n.kind === 'sub' || n.kind === 'pile');
-    assert.equal(subs.length, 4);
-    assert.ok(lay.edges.some(e => e.best), 'the best direction\'s branch is gold');
-    const ys = lay.nodes.filter(n => n.kind === 'sub' || n.kind === 'pile' || n.kind === 'leaf').map(n => [n.x, n.y]);
-    assert.equal(new Set(ys.map(p => p.join(','))).size, ys.length, 'no two rows on top of each other');
-    const folded = layout(floors, { name: 'p' }, { fold: { 'f:f1|试「温度」': false } });
-    assert.equal(folded.nodes.filter(n => n.kind === 'sub').length, 0);
-    assert.equal(layout(floors.concat({ id: 'f2', name: '写作层', steps: { steps: [{ name: 'x', state: 'todo' }] } }), {}, { focus: 'f2' }).nodes.filter(n => n.kind === 'floor').length, 1, '聚焦: one floor');
-  }
-});

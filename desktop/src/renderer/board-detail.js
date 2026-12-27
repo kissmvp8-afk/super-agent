@@ -1,10 +1,9 @@
 // 白板导图的「详情」画成图（2026-12-15 用户：「点开某个模块能显示出具体内容，显示的内容要根据模块的等级来定：点层级模块显示这一层在
 // 干什么，点下几级的模块显示具体在干什么；要做好可视化，不能就显示一堆文本，做一个动画之类的」）。
-//   项目 → 每一层一行：小进度环 + 它现在在做什么
-//   层   → 「这一层在干什么」：大进度环和数字、每一步一格的进度条（在做的那格呼吸）、蜂群几路（在跑的那路有光点走）、谁在干、研究的目标和门槛
 //   步骤 → 「具体在干什么」：按细节的 data 画（floor-steps.js fact 的 data）：验收环和轮次点、文件卡、参数格（和同层其他几路不一样的那几项
 //          高亮，写出别的路是多少）、指标条对门槛、字数大数字和引用点、问题卡、候选方案卡（推荐的那张金边）
-// 动画只动 transform / opacity 和环的描边（CSS 在 board.css 的 .wbd-*）；数字从 0 数上去（Motion.calm() 时直接到终点）。
+//   层和项目不在这里画：点层打开步骤树（step-flow.js）。手机的步骤抽屉也用这一份（mobile/tree.js）。
+// 动画只动 transform / opacity 和环的描边（CSS 在 board-detail.css 的 .wbd-*）；数字从 0 数上去（Motion.calm() 时直接到终点）。
 // 纯函数 paramDiff、ringDash 可在 node 里测（test/board-map.test.js）。
 (function () {
   const AI = /^(Claude|Codex|Gemini|Grok|GLM|Kimi|DeepSeek|MiniMax)/;
@@ -31,19 +30,11 @@
     return { v: Math.min(1, Math.abs(value) / top), t: target == null ? null : Math.min(1, Math.abs(target) / top) };
   }
 
-  // The heading over a floor's swarm lanes. (11th CartPole run) a finished floor read 「0 / 3 路在跑」; it says 「蜂群完成」.
-  function swarmHeading(st) {
-    const [on, cap] = st.swarmRun || [0, 0];
-    if (st.swarmDone && !st.swarmLive) return '⬢ 蜂群完成' + (st.swarmScope ? ' · ' + st.swarmScope : '');
-    return '⬢ 蜂群' + (st.swarmScope ? ' · ' + st.swarmScope : '') + (cap ? ' · ' + on + ' / ' + cap + ' 路在跑' : '');
-  }
-
-  if (typeof document === 'undefined') { if (typeof module !== 'undefined') module.exports = { paramDiff, ringDash, barSpan, swarmHeading }; return; }
+  if (typeof document === 'undefined') { if (typeof module !== 'undefined') module.exports = { paramDiff, ringDash, barSpan }; return; }
 
   const NS = 'http://www.w3.org/2000/svg';
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function svg(tag, attrs) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
-  const STATE = { done: '做完了', doing: '在做', wait: '等你', stuck: '卡住了', todo: '还没做' };
 
   // A ring with a number in it; the arc draws itself (CSS .wbd-ring-arc) to n / of.
   function ring(n, of, size, label) {
@@ -79,59 +70,6 @@
     if (title) s.append(el('h4', null, title));
     s.append(...kids.filter(Boolean));
     return s;
-  }
-
-  // ---- 层：这一层在干什么 --------------------------------------------------------------------------------------------------------
-  function floorView(n) {
-    const st = n.floor.steps, steps = st.steps || [];
-    const out = [];
-    const hero = el('div', 'wbd-hero');
-    const said = el('div', 'wbd-hero-said');
-    said.append(el('span', 'wbd-eyebrow', st.title || n.floor.name), el('p', 'wbd-lead', st.lead || n.floor.words || ''));
-    hero.append(ring(n.done, n.total, 92, '步'), said);
-    out.push(hero);
-    // every step a segment, in order; the one being done breathes
-    const track = el('div', 'wbd-track');
-    track.setAttribute('role', 'list');
-    steps.forEach((s, i) => {
-      const seg = el('span', 'wbd-seg ' + (STATE[s.state] ? s.state : 'todo') + (s.lane ? ' lane' : ''));
-      seg.setAttribute('role', 'listitem');
-      seg.title = s.name + ' · ' + (STATE[s.state] || '');
-      seg.setAttribute('aria-label', seg.title);
-      seg.style.setProperty('--i', i);
-      track.append(seg);
-    });
-    const now = steps.find(s => s.state === 'doing' || s.state === 'wait' || s.state === 'stuck');
-    const under = el('div', 'wbd-track-say');
-    under.append(el('span', null, now ? (now.state === 'doing' && now.trouble?.quiet ? '重试中' : STATE[now.state]) + '：' + now.name : steps.every(s => s.state === 'done') ? '全部做完了' : '下一步：' + (steps.find(s => s.state === 'todo')?.name || '')));
-    out.push(section('每一步', track, under));
-    // the swarm: one track per lane, a light running along the ones going now
-    const lanes = steps.filter(s => s.lane);
-    if (lanes.length) {
-      const box = el('div', 'wbd-lanes');
-      lanes.forEach((s, i) => {
-        const l = el('div', 'wbd-lane ' + (STATE[s.state] ? s.state : 'todo') + (s.state === 'doing' && st.swarmLive ? ' live' : ''));
-        l.style.setProperty('--i', i);
-        const line = el('span', 'wbd-lane-line');
-        line.append(el('span', 'wbd-lane-spark'));
-        l.append(el('span', 'wbd-lane-name', s.name.replace(/^(做|写|试)/, '')), line, el('span', 'wbd-lane-end', s.state === 'done' ? '✓' : s.state === 'doing' ? '在跑' : '排队'));
-        box.append(l);
-      });
-      out.push(section(swarmHeading(st), box));
-    }
-    const ais = [...new Set(steps.map(s => (AI.exec(s.who || '') || [])[1]).filter(Boolean))];
-    if (ais.length) { const row = el('div', 'wbd-whos'); for (const a of ais) row.append(who(a)); out.push(section('谁在干', row)); }
-    const about = Array.isArray(st.about) ? st.about : [];
-    if (about.length) {
-      const goal = about.find(a => a.k === '目标'), gates = about.find(a => a.k === '门槛');
-      const card = el('div', 'wbd-goal');
-      if (goal) card.append(el('p', 'wbd-quote', goal.full || goal.v));
-      for (const a of about.filter(a => a !== goal && a !== gates)) { const r = el('div', 'wbd-pair'); r.append(el('span', null, a.k), el('b', null, a.full || a.v)); card.append(r); }
-      if (gates) { const g = el('div', 'wbd-gates'); for (const t of String(gates.full || gates.v).split('；')) g.append(el('span', 'wbd-gate', '◎ ' + t)); card.append(g); }
-      out.push(section('研究什么', card));
-    }
-    if (st.tuning) out.push(section('整条设定', el('span', 'wbd-tag', st.tuning)));
-    return out;
   }
 
   // ---- 步骤：具体在干什么 --------------------------------------------------------------------------------------------------------
@@ -261,20 +199,6 @@
     if (st.tag) out.push(section('只给这一步', el('span', 'wbd-tag', st.tag)));
     return out;
   }
-  function rootView(live) {
-    const box = el('div', 'wbd-floors');
-    (live.floors || []).forEach((f, i) => {
-      const steps = f.steps?.steps || [];
-      const r = el('div', 'wbd-floor t-' + (f.template || 'build'));
-      r.style.setProperty('--i', i);
-      const said = el('div', null);
-      said.append(el('b', null, f.name), el('span', null, f.steps?.lead || f.words || ''));
-      r.append(ring(steps.filter(s => s.state === 'done').length, steps.length || 1, 44), said);
-      box.append(r);
-    });
-    return [box];
-  }
-
   // Numbers count up, from 0, as the 详情 comes in.
   function play(box) {
     const M = window.Motion;
@@ -290,12 +214,12 @@
 
   // n: a 导图 node; ctx: { live, when }. → the 详情's body nodes (the head and the buttons stay in board.js).
   function render(n, ctx = {}) {
-    const kids = n.kind === 'root' ? rootView(ctx.live || {}) : n.kind === 'floor' ? floorView(n) : stepView(n, ctx);
+    const kids = stepView(n, ctx);
     const body = el('div', 'wbd ' + 'k-' + n.kind);
     kids.forEach((k, i) => { if (k) { k.style.setProperty('--n', i); body.append(k); } });
     requestAnimationFrame(() => play(body));
     return body;
   }
 
-  window.BoardDetail = { render, paramDiff, ringDash, barSpan, swarmHeading };
+  window.BoardDetail = { render, paramDiff, ringDash, barSpan };
 })();

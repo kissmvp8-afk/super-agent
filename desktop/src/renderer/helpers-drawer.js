@@ -4,7 +4,7 @@
   else root.HelpersDrawer = factory;
 })(globalThis, { mount: function mount(services) {
   const { chosen, show, ui, providerEdits, el, api, $, showToast, plainError, nameOf, renderAttention, loadProjects,
-    neighborhood, teamChanged, renderDocument, renderHeader, renderFloors, renderNudge, roleShares, remembered,
+    teamChanged, renderDocument, renderHeader, renderFloors, renderNudge, roleShares, remembered,
     pickedFloor, remember, openFloorBoard, talkDraft, afterMotion, openSettings, goTo, closeOver, githubLoggedIn,
     mendAfter } = services;
 
@@ -640,7 +640,6 @@
   });
   api.onPatrolChanged((_items,v) => {
     if (v.revised) loadProjects();
-    else { services.district = {...services.district,patrolAt:v.at}; neighborhood.update(services.projectsCache,services.district); }
     teamChanged();
   });
   api.onBudgetWarning(words => window.Isle.say($('isle'), { text: words, tone: 'coin', keep: true, onOpen: openCosts }));

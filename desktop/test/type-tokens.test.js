@@ -11,8 +11,6 @@ const SRC = path.join(__dirname, '..', 'src');
 const read = file => fs.readFileSync(path.join(SRC, file), 'utf8');
 const sheets = () => fs.readdirSync(path.join(SRC, 'renderer')).filter(f => f.endsWith('.css') && f !== 'tokens.css');
 const stripVars = s => { for (let i = 0; i < 3; i++) s = s.replace(/var\([^()]*(\([^()]*\))?[^()]*\)/g, ''); return s; };
-// the little city drawing on the home page keeps its own tiny lettering
-const DRAWING = /\.city-flag\b/;
 
 test('the type scale is five sizes and a badge size, none under 11px', () => {
   const css = read('renderer/tokens.css');
@@ -23,7 +21,6 @@ test('the type scale is five sizes and a badge size, none under 11px', () => {
 test('stylesheets take every font size from the tokens', () => {
   const bad = [];
   for (const file of sheets()) read('renderer/' + file).split('\n').forEach((line, i) => {
-    if (DRAWING.test(line)) return;
     const bare = stripVars(line);
     if (/font-size:\s*\d*\.?\d+(px|rem)\b/.test(bare) || /font:\s*(bold\s+|\d{3}\s+)?\d*\.?\d+(px|rem)\b/.test(bare) || /font-size:\s*clamp\(/.test(bare))
       bad.push(file + ':' + (i + 1));

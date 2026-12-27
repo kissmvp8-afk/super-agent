@@ -1,8 +1,6 @@
 /* 白板导图详情画成图（board-detail.js）。颜色、字号、圆角、时长只取令牌；动画只动 transform / opacity 和环的描边，
    一块接一块进来（--n 是第几块，--i 是块里第几个），减少动态效果时都不动。 */
-.wb-detail.k-floor { width: min(420px, calc(100% - 24px)); }
-.wb-detail.k-leaf, .wb-detail.k-fact, .wb-detail.k-root { width: min(380px, calc(100% - 24px)); }
-.wb-detail.k-floor, .wb-detail.k-leaf, .wb-detail.k-fact, .wb-detail.k-root { max-height: calc(100% - 32px); padding: 16px 18px; }
+.wb-detail.k-leaf { width: min(380px, calc(100% - 24px)); max-height: calc(100% - 32px); padding: 16px 18px; }
 .wbd { display: grid; gap: 14px; font-size: var(--fs-xs); line-height: 1.6; }
 .wbd-sec { display: grid; gap: 8px; }
 .wbd-sec > h4 { margin: 0; color: var(--muted); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: .04em; }
@@ -16,38 +14,10 @@
 .wbd-ring-mid b { font-family: var(--serif, inherit); font-size: var(--fs-l); font-variant-numeric: tabular-nums; }
 .wbd-ring-mid small { color: var(--muted); font-size: var(--fs-2xs); }
 
-/* 层 */
-.wbd-hero { display: flex; align-items: center; gap: 16px; }
-.wbd-hero .wbd-ring-mid b { font-size: var(--fs-hero); }
-.wbd-hero-said { display: grid; gap: 2px; min-width: 0; }
-.wbd-eyebrow { color: var(--gold, var(--accent)); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: .06em; }
-.wbd-lead { margin: 0; font-family: var(--serif, inherit); font-size: var(--fs-m); line-height: 1.5; }
-.wbd-track { display: flex; gap: 3px; }
-.wbd-seg { flex: 1; height: 10px; border-radius: 3px; background: color-mix(in srgb, var(--muted) 18%, transparent); transform-origin: left center; }
-.wbd-seg.done { background: var(--ok); }
-.wbd-seg.doing { background: var(--wait); }
-.wbd-seg.wait, .wbd-seg.stuck { background: var(--accent); }
-.wbd-seg.lane { box-shadow: inset 0 -2px 0 var(--accent); }
-.wbd-track-say { color: var(--ink-soft, var(--text)); }
-.wbd-lanes { display: grid; gap: 6px; }
-.wbd-lane { display: grid; grid-template-columns: 7.5em minmax(0, 1fr) 3em; align-items: center; gap: 8px; }
-.wbd-lane-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wbd-lane-line { position: relative; height: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--muted) 18%, transparent); }
-.wbd-lane.done .wbd-lane-line { background: var(--ok); }
-.wbd-lane.doing .wbd-lane-line { background: color-mix(in srgb, var(--accent) 30%, transparent); }
-.wbd-lane-spark { position: absolute; top: 0; bottom: 0; left: 0; width: 30%; border-radius: 2px; background: var(--accent); opacity: 0; }
-.wbd-lane-end { color: var(--muted); font-size: var(--fs-2xs); text-align: right; }
-.wbd-lane.doing .wbd-lane-end { color: var(--accent); font-weight: 600; }
 .wbd-whos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .wbd-who { display: inline-flex; align-items: center; gap: 6px; }
 .wbd-face { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font-size: var(--fs-2xs); font-weight: 700; }
 .wbd-note { color: var(--ink-soft, var(--text)); }
-.wbd-goal { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--r-m); background: color-mix(in srgb, var(--gold, var(--accent)) 7%, transparent); }
-.wbd-pair { display: grid; grid-template-columns: 4em minmax(0, 1fr); gap: 8px; }
-.wbd-pair span { color: var(--muted); }
-.wbd-pair b { font-weight: 500; }
-.wbd-gates { display: flex; flex-wrap: wrap; gap: 6px; }
-.wbd-gate { padding: 1px 8px; border-radius: var(--r-pill); border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 50%, transparent); color: var(--gold, var(--accent)); }
 .wbd-tag { justify-self: start; padding: 1px 8px; border-radius: var(--r-pill); border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 45%, transparent); color: var(--gold, var(--accent)); }
 
 /* 步骤 */
@@ -125,30 +95,17 @@
 .wbd-option.chosen { border: 1.5px solid var(--gold, var(--accent)); background: color-mix(in srgb, var(--gold, var(--accent)) 8%, transparent); }
 .wbd-stamp { position: absolute; right: 6px; top: -9px; padding: 0 7px; border-radius: var(--r-pill); background: var(--gold, var(--accent)); color: var(--panel); font-size: var(--fs-2xs); font-weight: 700; }
 
-/* 项目 */
-.wbd-floors { display: grid; gap: 10px; }
-.wbd-floor { display: flex; align-items: center; gap: 12px; }
-.wbd-floor > div:last-child { display: grid; min-width: 0; }
-.wbd-floor b { font-family: var(--serif, inherit); }
-.wbd-floor span { color: var(--ink-soft, var(--text)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wbd-floor .wbd-ring-mid b { font-size: var(--fs-xs); }
-
 @media (prefers-reduced-motion: no-preference) {
-  .wb-detail.k-floor:not([hidden]), .wb-detail.k-leaf:not([hidden]), .wb-detail.k-fact:not([hidden]), .wb-detail.k-root:not([hidden]) { animation: wbd-drawer var(--motion-slow) var(--ease-out) both; }
+  .wb-detail.k-leaf:not([hidden]) { animation: wbd-drawer var(--motion-slow) var(--ease-out) both; }
   @keyframes wbd-drawer { from { opacity: 0; transform: translateX(24px); } }
   .wbd > * { animation: wbd-in var(--motion-slow) var(--ease-out) both; animation-delay: calc(var(--n, 0) * 70ms); }
   @keyframes wbd-in { from { opacity: 0; transform: translateY(8px); } }
   .wbd-ring-arc { animation: wbd-ring var(--motion-draw) var(--ease-out) both; animation-delay: calc(var(--n, 0) * 70ms + 120ms); }
   @keyframes wbd-ring { from { stroke-dashoffset: var(--c); } }
-  .wbd-seg { animation: wbd-seg var(--motion-base) var(--ease-out) both; animation-delay: calc(var(--i, 0) * 35ms + 120ms); }
-  @keyframes wbd-seg { from { opacity: 0; transform: scaleX(.2); } }
-  .wbd-seg.doing { animation: wbd-seg var(--motion-base) var(--ease-out) both, wbd-breathe var(--motion-tide) var(--ease-flow) infinite; }
   @keyframes wbd-breathe { 50% { opacity: .55; } }
-  .wbd-lane.live .wbd-lane-spark { animation: wbd-spark var(--motion-flow) var(--ease-flow) infinite; animation-delay: calc(var(--i, 0) * 260ms); }
-  @keyframes wbd-spark { 0% { opacity: 0; transform: translateX(-100%); } 20% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateX(340%); } }
   .wbd-bar-fill { animation: wbd-grow var(--motion-draw) var(--ease-out) both; animation-delay: calc(var(--i, 0) * 80ms + 160ms); }
   @keyframes wbd-grow { from { transform: scaleX(0); } }
-  .wbd-chip, .wbd-param, .wbd-issue, .wbd-option, .wbd-floor { animation: wbd-pop var(--motion-base) var(--ease-out) both; animation-delay: calc(var(--i, 0) * 45ms + 140ms); }
+  .wbd-chip, .wbd-param, .wbd-issue, .wbd-option { animation: wbd-pop var(--motion-base) var(--ease-out) both; animation-delay: calc(var(--i, 0) * 45ms + 140ms); }
   @keyframes wbd-pop { from { opacity: 0; transform: translateY(4px) scale(.96); } }
   .wbd-marks i { animation: wbd-pop var(--motion-fast) var(--ease-out) both; animation-delay: calc(var(--i, 0) * 30ms + 200ms); }
   .wbd-param.diff { animation: wbd-pop var(--motion-base) var(--ease-out) both, wbd-mark var(--motion-tide) var(--ease-flow) 2; animation-delay: calc(var(--i, 0) * 45ms + 140ms), calc(var(--i, 0) * 45ms + 500ms); }

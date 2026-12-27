@@ -69,7 +69,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) { .fsteps-swarm.s-active .fs-swarm-dot, .fsteps-swarm.s-active { animation: none; } }
-/* decision buttons on a floor's conversation and in 待你处理 (the board's own, neighborhood.css, are inside its dialog) */
+/* decision buttons on a floor's conversation and in 待你处理 (decision-row.js) */
 .city-decide { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 0 10px; }
 .city-decide p { flex-basis: 100%; margin: 0; font-size: var(--fs-s); line-height: 1.55; color: var(--ink-soft, var(--text)); }
 :is(.floor-said, .attention-list) .city-decide-btn { min-height: 32px; padding: 4px 14px; border: 1px solid var(--line); border-radius: 999px;
@@ -94,15 +94,6 @@
 .project-bar > .team-card.folded .team-card-title { font-size: var(--fs-s, 13px); }
 .project-bar > .team-card:not(.folded) { flex-basis: 100%; }
 .project-bar > .team-card[hidden], .project-bar > .repo-strip[hidden] { display: none; }
-/* pinned one-line floor switcher: always visible above the scroll without squeezing the conversation */
-.floor-nav { flex-shrink: 0; display: flex; align-items: center; gap: 6px; margin: 0 0 10px; padding: 6px 8px;
-  border-radius: var(--r-pill, 999px); background: var(--glass, var(--panel));
-  backdrop-filter: var(--blur, blur(12px)); -webkit-backdrop-filter: var(--blur, blur(12px));
-  box-shadow: var(--rim, none), var(--shadow-1, none), inset 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent);
-  overflow-x: auto; scrollbar-width: none; }
-.floor-nav::-webkit-scrollbar { display: none; }
-.floor-nav[hidden] { display: none; }
-
 /* requests and the Project Assistant conversation scroll as one (2026-11-29) */
 #chat > .chat-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
   overscroll-behavior: contain; scrollbar-gutter: stable; padding: 2px 2px 10px; }

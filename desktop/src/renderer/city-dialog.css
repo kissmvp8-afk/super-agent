@@ -1,41 +1,5 @@
-
-.city-stage,.city-mini-stage { position:relative; }
-.city-mini-stage { padding:4px 10px; }
-.city-mini-stage .city-mini { display:block; cursor:pointer; }
-.city-mini-stage .city-preview { min-height:32px; padding:0; }
-.city-street { position:absolute; inset:0; pointer-events:none; }
-.city-mini-stage .city-street { inset:4px 10px auto; height:118px; }
-.city-street .city-sprite { position:absolute; transform:translate(-50%,-85%); display:grid; place-items:center; padding:0; border:0; border-radius:5px; width:34px; height:34px; min-height:0; background:transparent; cursor:pointer; pointer-events:auto; }
-.city-sprite svg { stroke:none; width:80%; height:80%; filter:drop-shadow(0 1px 0 rgb(47 37 27 / 23%)); }
-.city-street .city-cleaner { width:40px; }
-.city-street .city-board { width:42px; height:36px; }
-.city-street .city-flag { width:32px; height:32px; }
-.city-sprite:focus-visible { outline:2px solid var(--accent); }
-.city-flag span { position:absolute; left:29%; right:17%; top:24%; font:bold var(--fs-2xs)/1.1 system-ui; color:#fff7dd; }
-.city-mini-stage .city-sprite { width:22px; height:22px; }
-.city-mini-stage .city-cleaner,.city-mini-stage .city-board { width:26px; }
-.city-mini-stage .city-flag span { font-size:var(--fs-2xs); }
-.city-card { margin:4px 0 14px; padding:12px 14px; border:1px solid var(--line); border-radius:var(--r-m); background:var(--soft,var(--panel)); box-shadow:var(--rim,none),var(--shadow-1,none); }
-.city-card-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-.city-card h3,.city-card h4 { margin:0; font-weight:550; }
-.city-card h4 { font-size:var(--fs-s); margin:8px 0 2px; }
-.city-card p { margin:5px 0; font-size:var(--fs-s); }
-.city-card-close,.city-entry small,.city-note-name { color:var(--muted); font-size:var(--fs-xs); }
-.city-entry { display:grid; gap:3px; padding:8px 0; text-align:start; width:100%; font:inherit; color:inherit; white-space:normal; overflow-wrap:anywhere; }
-.city-card .city-entry { border-radius:0; border-top:1px solid var(--line); }
-.city-entry.seen > span { color:var(--muted); font-weight:inherit; }
-.city-note-name { display:block; overflow-wrap:anywhere; }
-.city-group:focus { outline:1px solid var(--accent); outline-offset:3px; border-radius:3px; }
-@media (max-width:600px) { .city-mini-stage .city-street { height:112px; } }
-
-/* The little neighborhood uses the paper, clay and type of its host. */
-.city-host { width: min(100%, 390px); margin-inline: auto; }
-.city-preview { display: grid; justify-items: center; width: 100%; min-height: 44px; padding: 4px 10px; border: 0; background: transparent; color: var(--muted); cursor: pointer; border-radius: var(--r-m);
-  transition: transform var(--motion-fast, 150ms) var(--ease-spring, ease), background-color var(--motion-fast, 180ms) var(--ease, ease); }
-.city-preview:hover { background: color-mix(in srgb, var(--soft, #f1ebe2) 55%, transparent); }
-.city-preview:active { transform: scale(.985); }
-.city-mini { width: 100%; height: 118px; }
-.city-caption { font: var(--fs-s)/1.55 var(--font-sans, system-ui); padding: 4px; }
+/* 弹出来的那张纸（.city-dialog）：灵感箱（idea-box.js）和专家公寓（expert-office.js）共用的外壳、抬头和关闭钮，加上首页的灵感箱胶囊。
+   2026-12-26 从旧 3D 小区的 neighborhood.css 留下来的部分；加载位置不变，层叠顺序和原来一样。 */
 .city-dialog { box-sizing: border-box; position: fixed; inset: 0; margin: auto; padding: 16px 22px 20px; width: min(620px, calc(100% - 28px)); max-height: 86dvh;
   border: 1px solid var(--line); border-radius: var(--r-m); background: var(--glass-strong, var(--panel, var(--bg)));
   backdrop-filter: var(--blur, blur(14px)); -webkit-backdrop-filter: var(--blur, blur(14px)); color: var(--text);
@@ -46,50 +10,19 @@
 .city-dialog::backdrop { background: rgba(0, 0, 0, .36); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
 .city-dialog[open] { animation: city-arrive var(--motion-base, 280ms) var(--ease-out, ease-out); }
 @keyframes city-arrive { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: none; } }
-.city-bar,.city-pages { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.city-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .city-bar h2 { font: 500 var(--fs-l)/1.3 var(--font-serif, serif); margin: 0; letter-spacing: .015em; }
-.city-dialog button,.city-levels summary { min-height: 44px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: var(--r-s);
+.city-dialog button { min-height: 44px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: var(--r-s);
   transition: background-color var(--motion-fast, 180ms) var(--ease, ease), color var(--motion-fast, 180ms) var(--ease, ease); }
-.city-dialog button:focus-visible,.city-preview:focus-visible,.city-levels summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.city-close,.city-pages button { padding: 4px 12px; color: var(--accent) !important; }
-.city-scene { display: block; width: 100%; height: clamp(180px, 35dvh, 300px); cursor: grab; touch-action: pan-y pinch-zoom; }
-.city-scene:active { cursor: grabbing; }
-.city-hint,.city-empty { margin: 2px auto 14px; text-align: center; color: var(--muted); font-size: var(--fs-s); }
-.city-directory { border-top: 1px solid var(--line); }
-.city-address { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-items: start; border-bottom: 1px solid var(--line); padding: 3px 0; }
-.city-address:has(details[open]) { display: block; }
-.city-name,.city-level { display: flex; align-items: center; gap: 12px; text-align: start; min-width: 0; }
-.city-name:hover,.city-level:hover { background: color-mix(in srgb, var(--soft, #f1ebe2) 65%, transparent); }
-.city-name { justify-content: space-between; padding: 6px 8px; }
-.city-name strong { color: var(--text); font-weight: 550; overflow-wrap: anywhere; }
-.city-name span,.city-level small,.city-pages span { color: var(--muted); font-size: var(--fs-xs); }
-.city-wait { color: var(--accent) !important; }
-.city-levels summary { color: var(--muted); padding: 12px 6px; font-size: var(--fs-s); }
-.city-level { width: 100%; justify-content: space-between; padding: 6px 10px; }
-.city-level small { text-align: end; }
-.city-pages button:disabled { opacity: .4; cursor: default; }
-.city-empty { margin-top: 16px; }
-.city-dialog [hidden],.city-preview [hidden] { display: none; }
+.city-dialog button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.city-close { padding: 4px 12px; color: var(--accent) !important; }
+.city-dialog [hidden] { display: none; }
 @media (max-width: 600px) {
   .city-dialog { padding: 12px 16px max(16px, env(safe-area-inset-bottom)); }
-  .city-mini { height: 112px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .city-dialog[open],.city-preview:active { animation: none; transform: none; }
+  .city-dialog[open] { animation: none; transform: none; }
 }
-
-/* 公告栏每栋楼一块，分界清楚 */
-.city-card .city-group { margin-top: 12px; padding: 4px 14px 2px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-m); box-shadow: var(--rim, none), var(--shadow-1, none); }
-.city-card .city-group h4 { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 4px; font-size: var(--fs-s); }
-.city-card .city-group h4 em { font-style: normal; font-size: var(--fs-2xs); font-weight: 500; color: var(--muted); background: var(--soft); border-radius: 999px; padding: 1px 8px; }
-.city-card .city-group .city-entry:first-of-type { border-top: 0; }
-.city-card .city-group .city-entry { padding: 10px 0; }
-/* 小区名字可改 */
-.city-named { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.city-named > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.city-dialog .city-rename { min-height: 36px; width: 36px; padding: 0; display: grid; place-items: center; color: var(--off); }
-.city-rename svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
-.city-name-input { font: inherit; width: 9.5em; max-width: 100%; border: 0; border-bottom: 1px solid var(--accent); background: transparent; color: var(--text); padding: 0 0 2px; outline: none; border-radius: 0; }
 /* 灵感箱：留白更足，主次分明 */
 .city-dialog.idea-box { padding: 20px 22px 20px; display: none; }
 .city-dialog.idea-box[open] { display: flex; flex-direction: column; gap: 10px; }
@@ -175,47 +108,11 @@
 .expert-dialog .eo-fieldset legend { padding: 0 6px; font-size: var(--fs-xs); color: var(--muted); }
 .expert-dialog .eo-choice { display: flex; align-items: flex-start; gap: 8px; font-size: var(--fs-s); line-height: 1.5; cursor: pointer; }
 .expert-dialog .eo-choice input { margin-top: 3px; accent-color: var(--accent); flex: none; }
-/* 灵感箱胶囊：和「等你看一眼」同一种胶囊，带一盏小灯 */
-.assistant-hint.idea-pill, .nudge-line.idea-pill { color: var(--text); border: 1px solid var(--line); background: var(--panel); padding: 7px 14px 7px 11px; box-shadow: var(--rim, none), var(--shadow-1); }
+/* 灵感箱胶囊：带一盏小灯 */
+.assistant-hint.idea-pill { color: var(--text); border: 1px solid var(--line); background: var(--panel); padding: 7px 14px 7px 11px; box-shadow: var(--rim, none), var(--shadow-1); }
 .idea-pill { display: inline-flex; align-items: center; gap: 6px; }
 .idea-pill svg { width: 16px; height: 16px; fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .idea-pill em { font-style: normal; color: var(--muted); font-size: var(--fs-xs); }
 .idea-pill em:empty { display: none; }
 .idea-pill em::before { content: '· '; }
 .city-dialog { will-change: clip-path; }
-/* 项目概览里的楼层 */
-.ofloors { margin: 4px 0 14px; display: flex; flex-direction: column; gap: 6px; }
-.ofloors .hhead { color: var(--muted); font-size: var(--fs-s); padding: 6px 0 4px; }
-.ofloors .hhead span { color: var(--off); font-size: var(--fs-xs); margin-left: 6px; }
-.ofloor { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 11px 12px; border: 1px solid var(--line); border-radius: var(--r-m);
-  background: var(--panel); box-shadow: var(--rim, none), var(--shadow-1); transition: scale var(--motion-press) var(--ease), border-color var(--motion-base) var(--ease), box-shadow var(--motion-fast) var(--ease); }
-.ofloor:hover { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); box-shadow: var(--rim, none), var(--shadow-2); }
-.ofloor:active { scale: .985; }
-.ofloor.here { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: var(--rim, none), 0 0 0 3px var(--focus), var(--shadow-1); }
-.ofloor .lv { flex: none; width: 34px; height: 34px; border-radius: var(--r-s); display: grid; place-items: center; background: var(--soft); color: var(--ink-soft);
-  font: 600 var(--fs-s)/1 var(--font-sans); font-variant-numeric: tabular-nums; }
-.ofloor.here .lv { background: var(--accent); color: var(--accent-text); }
-.ofloor .t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.ofloor .t b { font-weight: 550; font-size: var(--fs-m); }
-.ofloor .t small { color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ofloor em { flex: none; font-style: normal; font-size: var(--fs-xs); color: var(--muted); }
-.ofloor em.need { color: var(--accent); }
-.ofloor em.work { color: var(--wait-line); }
-.ofloor em.done { color: var(--ok); }
-.ofloor .chev { width: 14px; height: 14px; color: var(--off); flex: none; }
-.ofloor.whole { background: transparent; box-shadow: none; border-style: dashed; }
-.ofhint { font-size: var(--fs-s); margin: 4px 0 6px; }
-/* 确认弹层由脚本播放进出，这里关掉原来的过渡 */
-.veil, .veil[hidden], .confirm, .confirm[hidden] { transition: none !important; translate: none !important; }
-.confirm { will-change: transform; backface-visibility: hidden; contain: layout paint; }
-.veil { will-change: opacity; }
-/* 收起时不拆掉，留在屏幕外，下次弹出不用重新建图层 */
-.confirm[hidden] { display: block !important; visibility: hidden; transform: translate3d(0, 100%, 0); pointer-events: none; }
-.veil[hidden] { display: block !important; visibility: hidden; opacity: 0; pointer-events: none; }
-
-/* 公告栏上的二选一 */
-.city-decide { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 0 12px; }
-.city-decide p { flex-basis: 100%; margin: 0; font-size: var(--fs-s); line-height: 1.55; color: var(--ink-soft, var(--text)); }
-.city-dialog .city-decide-btn { min-height: 38px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; font-size: var(--fs-s); }
-.city-dialog .city-decide-btn.main { background: var(--text); color: var(--panel); border-color: var(--text); }
-.city-dialog .city-decide-btn:disabled { opacity: .5; }
