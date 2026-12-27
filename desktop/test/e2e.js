@@ -339,6 +339,8 @@ read answer
     const words = '做一个记录每天花销的小工具，能按月份看总数。';
     await page.locator('#input').fill(words);
     await page.locator('#send').click();
+    // the list folds, but not over a request whose next step is a press in it
+    await page.locator('.message .plan button', { hasText: '开始规划' }).waitFor();
     await page.locator('.message .text', { hasText: words }).waitFor();
     await page.getByText('还没有连接 AI 助手。').waitFor();
     await page.getByText('每条需求先规划：你确认大纲、同意开工后，AI 才会动手；随时可以停下。').waitFor();
@@ -373,12 +375,13 @@ read answer
     await page.locator('#settings').waitFor({ state: 'hidden' });
 
     // 4. ① Which AI services the user has: Claude, Codex, Antigravity and DeepSeek.
-    await fromSide(page.locator('#settings-button'));
     // The existing three cover the usual default roles. Add DeepSeek during the first paint, before the opening IPC reply.
+    // One step: once the reply is in, the saved choices fold away and there is no box left to tick.
     await page.evaluate(async () => {
       await window.superAgent.chooseProviders(['claude', 'codex', 'antigravity']);
-      document.querySelector('#helpers-button').click();
+      document.querySelector('#settings-button').click();
       document.querySelector('.choice[data-id="deepseek"] input').click();
+      document.querySelector('#helpers-button').click();
     });
     await page.locator('.helper[data-id="codex"]').waitFor();   // the drawer has received the newer saved choices
     for (const id of ['claude', 'codex', 'antigravity', 'deepseek']) {
@@ -805,12 +808,12 @@ read answer
     await shot('7-tree.png');
     if (motion) {
       const report = await motion.bench(page, [['still (all done)', null], ['open 设置', '#settings-button'], ['close 设置', '#settings-close'],
-        ['open 项目栏', '#left-toggle'], ['close 项目栏', '#left-close'],
+        ['open 项目栏', '#left-toggle'], ['close 项目栏', width >= 1000 ? '#left-toggle' : '#left-close'],
         ['to the conversation', '#outline-back'], ['back to the request', '#messages .message:last-child .plan button']]);
       for (const [name, css] of Object.entries(JSON.parse(process.env.SUPER_AGENT_E2E_VARIANTS || '{}'))) {   // the same steps with one change
         await page.evaluate(([name, css]) => { const s = document.createElement('style'); s.id = 'variant'; s.textContent = css; document.head.append(s); }, [name, css]);
         report.push({ variant: name }, ...await motion.bench(page, [['still', null], ['open 设置', '#settings-button'], ['close 设置', '#settings-close'],
-          ['open 项目栏', '#left-toggle'], ['close 项目栏', '#left-close']]));
+          ['open 项目栏', '#left-toggle'], ['close 项目栏', width >= 1000 ? '#left-toggle' : '#left-close']]));
         await page.evaluate(() => document.getElementById('variant').remove());
       }
       fs.writeFileSync(process.env.SUPER_AGENT_E2E_MOTION + '.bench.json', JSON.stringify(report, null, 1));
@@ -1094,7 +1097,8 @@ read answer
     await shot('9d-memory.png');
     // The left panel only finds the way: 首页, each project in one line (a dot for how it stands), the app's own things at its foot.
     if (width >= 1000) {
-      await page.locator('#left-close').click();
+      assert.equal(await page.locator('#left-close').isVisible(), false);
+      await page.locator('#left-toggle').click();
       await page.locator('#side-left').waitFor({ state: 'hidden' });   // it folds away first
     } else assert.equal(await page.locator('#side-left').isVisible(), false, 'a narrow window keeps the page: the panel comes when asked');
     await page.locator('#left-toggle').click();
@@ -1208,17 +1212,19 @@ read answer
       face: Boolean(li.querySelector('.helper-dial > .helper-face')),
       tall: [...li.querySelectorAll('.actions button')].filter(b => b.getBoundingClientRect().height > 48).map(b => b.textContent) })));
     assert.ok(cards.length && cards.every(c => c.face && c.tall.length === 0), JSON.stringify(cards));
-    await row('claude').locator('.helper-facts > summary').click();
-    await row('claude').locator('.usage', { hasText: /软件用它：今天 \d+ 次 · 最近 7 天 \d+ 次/ }).waitFor();
-    assert.match(await row('claude').locator('.usage').textContent(), /opus \d+ 次/);
+    assert.equal(await page.locator('#helpers .usage, #helpers .meters').count(), 0);
+    await page.locator('[data-to="cost-step"]').click();
+    const claudeCost = page.locator('#cost-providers [data-id="claude"]');
+    await claudeCost.locator('.usage', { hasText: /软件用它：今天 \d+ 次 · 最近 7 天 \d+ 次/ }).waitFor();
+    assert.match(await claudeCost.locator('.usage').textContent(), /opus \d+ 次/);
     await shot('11-usage.png');
     // What is left of the Claude subscription, read with Claude Code's own sign-in and shown as bars; the token never reaches the page.
-    const fiveHours = row('claude').locator('.meter', { hasText: '5 小时' });
+    const fiveHours = claudeCost.locator('.meter', { hasText: '5 小时' });
     await fiveHours.locator('.meter-left', { hasText: /^剩 75%$/ }).waitFor();
     await fiveHours.locator('.meter-reset', { hasText: /^(今天|明天) \d\d:\d\d 恢复$/ }).waitFor();
-    await row('claude').locator('.meter.low', { hasText: '本周' }).locator('.meter-left', { hasText: '剩 8%' }).waitFor();
+    await claudeCost.locator('.meter.low', { hasText: '本周' }).locator('.meter-left', { hasText: '剩 8%' }).waitFor();
     // A long pool name is cut short inside its own row, never drawn over the numbers or the buttons.
-    const fit = await row('claude').evaluate(li => {
+    const fit = await claudeCost.evaluate(li => {
       const meter = [...li.querySelectorAll('.meter')].find(m => m.textContent.includes('A very long'));
       const label = meter.querySelector('.meter-label').getBoundingClientRect();
       const left = meter.querySelector('.meter-left').getBoundingClientRect();
@@ -1230,7 +1236,7 @@ read answer
     let quotaAsked = await app.evaluate(() => globalThis.__quotaAsked);
     assert.ok(quotaAsked.length >= 1 && quotaAsked.every(a => a.url === 'https://api.anthropic.com/api/oauth/usage' && a.auth === 'Bearer oauth-e2e'));
     const before = quotaAsked.length;
-    await row('claude').getByRole('button', { name: '刷新额度' }).click();
+    await claudeCost.getByRole('button', { name: '刷新额度' }).click();
     for (let i = 0; i < 50 && (await app.evaluate(() => globalThis.__quotaAsked.length)) === before; i++) await page.waitForTimeout(100);
     quotaAsked = await app.evaluate(() => globalThis.__quotaAsked);
     assert.equal(quotaAsked.length, before + 1, '“刷新额度” reads again');

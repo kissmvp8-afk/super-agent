@@ -10,7 +10,7 @@
   const ui = {
     home: $('home'), homeHero: $('home-hero'), homeNudge: $('home-nudge'), chat: $('chat'), pageTitle: $('page-title'), navHome: $('nav-home'),
     handsWrap: $('hands-wrap'),
-    helpersButton: $('helpers-button'), settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), helpers: $('helpers'), 
+    settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), helpers: $('helpers'),
     connectHint: $('connect-hint'), connectNow: $('connect-now'), note: $('status-note'), messages: $('messages'), empty: $('empty'),
     composer: $('composer'), rings: $('quota-rings'), input: $('input'), send: $('send'), error: $('error'),
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
@@ -179,7 +179,7 @@
   let projectsCache = [];
   let projectsLoaded = false;
   let projectsSig = '';
-  let messagesSig = '';
+  let messagesSig = '', checklistFolder = null, waitingHere = new Set();
   let projectQuery = '';
   const SEARCH_FROM = 6;     // more projects than this: the projects panel shows its search box
   const retryDrafts = new Map();   // 'req|mod' -> { note, handoff }
@@ -345,7 +345,9 @@
       onOpen: () => { closeAttention(); goTo(x.folder, x.request); } })));
     if (isleAsk?.startsWith('held:') && isleAsk !== window.Isle.heldCard(halted)?.id) closeIsleAsk();
     window.Isle.working($('isle-working'), stopping);
-    window.Isle.projects($('isle-projects'), projectsCache.length ? isleProjects() : []);
+    const projects = projectsCache.length ? isleProjects() : [];
+    $('isle-project-list').hidden = !projects.length;
+    window.Isle.projects($('isle-projects'), projects);
     window.Isle.sync(root);
     tellDesk();
   }
@@ -409,6 +411,9 @@
     catch (error) { openIsleAsk(isleCard(id) || c, { error: plainError(error) }); }
   }
   function isleNews(it) {
+    // The hand holds at most seven cards. A newly dealt card starts at zero opacity.
+    const dealt = atHome && document.querySelector('.home:not(.talking) .hs-deck [data-card="' + CSS.escape(it.id) + '"]');
+    if (dealt && dealt.checkVisibility()) return;
     if (it.kind === 'choice' && !atHome && document.hasFocus() && it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId) return;   // the question itself just appeared in the conversation in front
     const c = isleCard(it.id), inView = atHome || it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId;
     if (c && !c.trouble && !inView && document.hasFocus() && !isleAsk && !window.ShareIsle?.isOpen() && ui.attentionPop.hidden) { openIsleAsk(c, { brief: true }); return; }
@@ -558,13 +563,10 @@
           ui.input.focus();
           ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length);
         },
-        // the 版本墙 entry rides in the main area's head; without the main area it is on the chat's top line (placeDesignEntry)
-        // (2026-12-17) only where there is a design or the project is about one: an empty 「设计稿」 on every project was noise; the first
-        // design still comes from a picture in the chat (存成设计稿)
-        headExtras: () => (stageOn && $('design-entry') && (designData.length || /设计|海报|标志|画册|界面/.test(state.project?.name || '')) ? [$('design-entry')] : []),
         onLayout: on => {
           if (on === stageOn) return;
           stageOn = on;
+          placeDesignEntry();
           document.querySelector('.shell > main').classList.toggle('staged', on);
           renderSides();
         },
@@ -578,12 +580,7 @@
   }
   // no main area (a window too narrow for it): 设计稿 opens from the chat's top line, only while there is a design to see
   function placeDesignEntry() {
-    const entry = $('design-entry') || syncStage.entry;
-    if (!entry) return;
-    syncStage.entry = entry;   // the main area may have dropped it with its old head
-    const bar = document.querySelector('#chat .project-bar');
-    if (!stageOn && entry.parentNode !== bar) bar.append(entry);
-    entry.hidden = !stageOn && !(state.project && designFolder === state.project.folder && designData.length);
+    $('design-entry').hidden = stageOn || !(state.project && designFolder === state.project.folder && designData.length);
   }
   stageRoom.addEventListener('change', () => syncStage());
   // the side panel's left edge drags it wider or narrower (2026-12-16 用户：侧栏要大一点); a double click goes back to the default
@@ -655,10 +652,13 @@
   const leftShown = () => (narrow.matches ? leftOver : leftOpen);
   function renderSides() {
     const left = leftShown();
+    const changed = ui.sideLeft.classList.contains('over') !== narrow.matches || ui.leftToggle.getAttribute('aria-expanded') !== String(left);
     glide(ui.sideLeft, left);
     ui.sideLeft.classList.toggle('over', narrow.matches);
+    ui.leftClose.hidden = !narrow.matches;
     ui.sideLeft.classList.toggle('slim', middling.matches && stageOn);
     ui.leftToggle.setAttribute('aria-expanded', String(left));
+    if (changed) $('isle-project-list').open = narrow.matches || !left;
     renderEmptyQuick();
   }
   const toggleLeft = () => {
@@ -811,6 +811,7 @@
     event.stopPropagation();
     if (!ui.attentionPop.hidden) { closeAttention(); return; }
     closeIsleAsk();
+    $('isle-project-list').open = narrow.matches || !leftShown();
     glide(ui.attentionPop, true);
     from.setAttribute('aria-expanded', 'true');
     renderAttention();
@@ -1668,10 +1669,29 @@
     }, 1000));
   }
 
+  // 需求清单: folded, except that a request whose next step is a press in this list (开始规划, a research question) opens it once.
+  // Folding it again is the person's choice: only another request that starts waiting opens it anew.
+  function waitsHere(item) {
+    const f = floorOf.get(item.id), research = f?.research?.[item.id];
+    if (f?.template === 'research' && research) return Boolean(research.ask) && research.ethics !== 'judging';
+    if (f?.state === 'shell' || f?.template === 'survey' || f?.template === 'writing') return false;
+    return !item.planning && !item.work && !item.outline?.versions && !item.outline?.approved;
+  }
+  function foldRequests(items) {
+    const list = $('request-list'), folder = state.project?.folder;
+    list.hidden = !items.length;
+    list.querySelector('summary').textContent = '需求清单 · ' + items.length;
+    if (checklistFolder !== folder) { checklistFolder = folder; waitingHere = new Set(); list.open = false; }
+    if (floorsFolder !== folder) return;   // which floor a request is on decides whether it waits here
+    const now = new Set(items.filter(waitsHere).map(i => i.id));
+    if ([...now].some(id => !waitingHere.has(id))) list.open = true;
+    waitingHere = now;
+  }
   const seenMessages = new Set();   // only a message that is new rises in; redrawing the list must not replay it (no flicker)
   function renderMessages(items) {
     // (2026-12-11) what is said to a floor is in the project's one chat room now (renderProjectHub), not under its requests
     const sig = JSON.stringify([items.map(i => [i.id, i.text, i.plain, i.outline, i.work, (floorOf.get(i.id) || {}).research ? floorOf.get(i.id).research[i.id] : null])]);
+    foldRequests(items);
     if (sig === messagesSig) return;
     messagesSig = sig;
     const firstDraw = seenMessages.size === 0;
@@ -2020,6 +2040,7 @@
   // a step's request in the chat (the 白板 详情「在聊天里看」, what a click on the old step checklist did); not drawn there: its own view
   function showRequest(request) {
     if (stageMapNode && boardFull && !boardFull.hidden) closeBoard();
+    if (ui.messages.querySelector('[data-id="' + CSS.escape(request) + '"]')) $('request-list').open = true;
     if (!window.FloorSteps?.jump?.(request, stageMapNode || document.createElement('div'))) void openById(request);
   }
   // where the 白板 opens from and pinned cards fly to: the round button
@@ -2390,14 +2411,18 @@
   // 过程卡（run-card.js）只在回答里：放不放由回答的 AI 判断（roles/answers.md）。做完以后你又说了别的，它自己折成一行；点开过的不再折
   const runPinned = new Map();   // key -> 你点开（true）还是折起（false）的
   // m: the answer it is drawn in (:::steps); none while that answer is still being written. One task has one card open: the newest report of it.
-  function runActions(run, key, f, m = null) {
-    const id = run.request, pin = runPinned.get(key), when = m ? window.TalkBreak.timeOf(m) : 0;
+  function runFold(run, key, m, id) {
+    const pin = runPinned.get(key), when = m ? window.TalkBreak.timeOf(m) : 0;
     const said = Math.max(0, ...[...roomRecords(), ...(projectHubView.projectHub?.messages || [])].filter(x => x.role === 'user').map(x => window.TalkBreak.timeOf(x) || 0));
     if (m && window.RunCard.told(id, m.id, when)) setTimeout(() => { if (state.project) renderProjectHub(); window.AnswerView.refresh(); });   // the one before folds
     const stale = Boolean(m) && window.RunCard.newest(id) !== m.id;
-    const act = async fn => { try { await fn(); await loadFloors(); } catch (error) { showToast(plainError(error)); } };
     return { isFolded: pin === undefined ? stale || (said > when && window.RunCard.folded(run, said)) : !pin,
-      fold: yes => { runPinned.set(key, !yes); renderProjectHub(); window.AnswerView.refresh(); }, stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
+      fold: yes => { runPinned.set(key, !yes); renderProjectHub(); window.AnswerView.refresh(); } };
+  }
+  function runActions(run, key, f, m = null) {
+    const id = run.request;
+    const act = async fn => { try { await fn(); await loadFloors(); } catch (error) { showToast(plainError(error)); } };
+    return { ...runFold(run, key, m, id), stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
       ask: () => addChatDraft('接着刚才的' + run.title + '，', f, null), read: () => openById(id), near: () => nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true, true) };
   }
   // 你这句补进了哪一层的哪条任务（main.js landedAt）：点一下打开那条任务
@@ -3843,7 +3868,9 @@
       picked: lead => saidAfter(m, floor).find(t => t.startsWith(lead))?.slice(lead.length) ?? null,
       pills: node => window.ThreadLinks?.pillsIn(node, [...requestsById.values()], openById),
       series: seriesOf,
-      floorSteps: ref => liveFloorSteps(ref, floor, m?.request || null), runCard: (run, key) => runActions(run, key, floorOf.get(run.request) || f || null, m) };
+      floorSteps: ref => liveFloorSteps(ref, floor, m?.request || null),
+      planCard: (run, key, request, level) => runFold(run, key, m, request || m.request || JSON.stringify(['plan', state.project?.folder, level || floor, run.title])),
+      runCard: (run, key) => runActions(run, key, floorOf.get(run.request) || f || null, m) };
   }
   const answersMet = new Set();   // answers already on the page: one that came whole a moment ago is written out, once
   // The words of one answer. The bubble it was being written in hands its view over, so nothing on it starts again.
