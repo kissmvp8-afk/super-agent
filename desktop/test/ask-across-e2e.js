@@ -142,7 +142,7 @@ let input = ''; process.stdin.on('data', d => { input += d; }).on('end', () => {
     // the other project is as it was: no request, no line left, nothing said in its conversation
     assert.deepEqual([await other(), kept()], before);
     assert.equal((rooms().match(/一月号哪天发出去/g) || []).length > 0, true);
-    await last.scrollIntoViewIfNeeded();
+    await last.evaluate(li => li.scrollIntoView({ block: 'nearest' }));   // in one go: the conversation may still be redrawn once, and waiting for this row to hold still loses it
     // the line above the answer goes there
     await hub.locator('.asked-across').first().click();
     await expect(page.locator('#project-hub')).not.toContainText('一月号哪天发出去');

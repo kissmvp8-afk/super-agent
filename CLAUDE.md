@@ -131,6 +131,8 @@ Python（仓库根目录，Python 3.10+）：
 - 版本号分散在：`desktop/package.json`（桌面）、`desktop/android/AndroidManifest.xml`（安卓，1.0.0 起与桌面版同号；之前公开的 apk 是 0.5.0）（2.0 之前的对外说明在 `super-agent-releases/README.md`）。
 - 改了界面/功能，对外更新记录写在本仓库 Release 的说明里（2.0 之前写在 `super-agent-releases/README.md`，格式看那边的 `CHANGELOG-GUIDE.md`）。
 
+项目总管把摘要当目录，按需通过 `desktop/src/project-lookup.js` 只读查本项目的账本和文件。两种接法、权限和测试见[总管地图](docs/modules/district/agent.md)。
+
 ## 近期新增模块（桌面端）
 
 * 论文数据图对照顶刊作图规范（2026-12-23，用户选「八处全改」）：`desktop/src/pdf-font.js` 把图里用到的字形做成子集嵌入 PDF（英文 Liberation Sans，`src/data/fonts/`，SIL OFL；中文用自带霞鹜新致宋），`paper-figures.js` 整齐刻度、竖排纵轴名、门槛线标注、记账指标不出图、图注自包含、Okabe–Ito 黄色放最后、同一实验多个逐轮指标拼成 (a)(b)（`composite`），训练曲线一族一张、画种子均值和 95% 区间（`curve-seeds.js`：评估脚本可按种子写曲线，并行种子合并也保留）；`paper.js` 的 `figurePlan`/`figureAudit` 让出图与投稿自检共用一套计划，版式多了 RA-L / T-RO / ICRA / IROS（IEEE 双栏）。测试 `test/paper-figure-standards.test.js`。

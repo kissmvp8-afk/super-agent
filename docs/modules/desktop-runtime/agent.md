@@ -6,6 +6,7 @@
 
 | 功能单元 | 维护入口、状态和边界 |
 | --- | --- |
+| 项目总管查询工具缺失或口令过期 | [server-tools.js](../../../desktop/src/server-tools.js) 的 `run` 用 [server-bridge.js](../../../desktop/src/server-bridge.js) 在一次调用中合并项目查询和原有的只读服务器工具。没有服务器也能查本地。按口令校验工具白名单，取消后拒绝请求，结束时撤销。见 [项目查询测试](../../../desktop/test/project-lookup.test.js)。 |
 | 启动、再点一次图标、恢复未完成的任务 | [main.js](../../../desktop/src/main.js) 顶层的 `requestSingleInstanceLock` 按 `userData` 区分实例，`second-instance` 把已有窗口带回前台。打开需求详情也可能进入 [Worker.recover](../../../desktop/src/worker.js)。排查重启时先核对数据目录，再核对正在运行的请求和账本里待恢复的步骤。 |
 | 页面动作收不到、调用被拒绝 | 在 [preload.js](../../../desktop/src/preload.js) 搜页面调用的方法（例如 `exportDiagnostics`）或 IPC 名，在 [main.js](../../../desktop/src/main.js) 查 `handle`、`fromOurPage`、对应领域的 `register`。页面来源校验、`createWindow` 的隔离设置与 `harden` 属于此层。手机请求另查[手机动作入口](../mobile/agent.md)。 |
 | 打不开后台、Python 请求超时 | [backend.js](../../../desktop/src/backend.js) 的 `findPython` 找解释器，`Backend.request` 经子进程标准输入输出发送带 ID 的请求。[local_backend.py](../../../super_agent/local_backend.py) 的 `serve` 读取请求，`handle` 分派到具体账本。安装版用哪个解释器由主进程 `useBundledRuntimes` 决定。 |

@@ -27,6 +27,8 @@ function host(url) { try { return new URL(String(url)).hostname.replace(/^www\./
 function fromTool(name, input = {}) {
   name = String(name || '');
   input = input && typeof input === 'object' ? input : {};
+  // 由本轮查询直接报出读的是哪份资料，不用服务器的通用工具名盖掉它。
+  if (/(?:^|_)project_(?:list|find|read)$/.test(name)) return null;
   if (/^web_?search$|google_web_search|^search$/i.test(name)) return input.query ? '正在查资料：' + clip(input.query) : '正在查资料';
   if (/^web_?fetch$|fetch_url|^fetch$/i.test(name)) { const h = host(input.url || input.prompt); return h ? '正在看网页：' + h : '正在看网页'; }
   if (/^(?:read|read_file|readfile|notebookread|view)$/i.test(name)) return input.file_path || input.path ? '正在看文件：' + base(input.file_path || input.path) : '正在看文件';

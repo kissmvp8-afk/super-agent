@@ -2046,14 +2046,14 @@ function registerActions() {
   // ---- 持续项目总管、常驻简报、防膨胀项目记忆与 Overview 分桶 (project-store.js + coordinator.js) ---------------------------------
   function listProjectFilesShallow(folder, limit = 40) {
     const out = [];
-    const skip = new Set(['node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build', 'target']);
+    const { allowed, BUILT } = require('./project-files');
     function walk(dir, depth) {
       if (out.length >= limit || depth > 2) return;
       let entries;
       try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
       for (const e of entries) {
         if (out.length >= limit) break;
-        if (e.name.startsWith('.') || skip.has(e.name) || e.isSymbolicLink()) continue;
+        if (e.name.startsWith('.') || BUILT.has(e.name) || e.isSymbolicLink() || !allowed(e.name)) continue;
         const full = path.join(dir, e.name);
         const rel = path.relative(folder, full);
         if (e.isDirectory()) walk(full, depth + 1);
@@ -2847,7 +2847,7 @@ function registerActions() {
     coordinatorJobFor, acrossTurn, handover, districtInquiry, floorFor, floorTemplate, requestSplit,
     get attachments() { return attachments; }, get worker() { return worker; },
     get habitStore() { return habitStore; }, projectOverview, agents, standInTold, providers, coordRunning,
-    projectBrief, teamRules, listProjectFilesShallow, get memory() { return memory; }, guideExperts, stopWork,
+    projectBrief, teamRules, listProjectFilesShallow, decisionLog, get memory() { return memory; }, guideExperts, stopWork,
     replyWithRelay, runAI, chatReferenceOptions, secretOf, CHAT_MS, standInWords, stopDecision, spoken, calmNotify,
     floorTalk, serverless, quickFloorJob, routineWork, floorLevel, get prState() { return prState; }, realFloor,
     requestScope, requireBackend, swarmPending, get swarmStore() { return swarmStore; }, noteQuotaStart, swarmSay

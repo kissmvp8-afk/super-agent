@@ -5,6 +5,10 @@
 //
 //   const s = session({ send, prompt, model, effort, cwd, onText, onStep, onDone })
 //   s.push(chunk) 读程序打印的内容，返回说出来的正文；s.end() 给最后的正文、token 数、出错的话；s.started 这一轮已经交给 AI 了
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
 const ARGS = Object.freeze(['app-server']);
 const HELLO_MS = 6000;   // no answer to the first message by then: not a program that speaks this
 
@@ -13,6 +17,14 @@ const tokensOf = u => {
   const n = v => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
   return t && (n(t.inputTokens) || n(t.outputTokens)) ? { input: n(t.inputTokens), output: n(t.outputTokens), cached: n(t.cachedInputTokens) } : null;
 };
+
+// app-server 没有 --ignore-user-config：用户自己配的 MCP 一个个关掉，这一次只用软件给的工具。
+function withoutOwn(env) {
+  let config = '';
+  try { config = fs.readFileSync(path.join(env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'config.toml'), 'utf8'); } catch { return []; }   // 没有设置文件
+  const names = new Set([...config.matchAll(/^\s*\[mcp_servers\.("[^"]+"|[\w-]+)/gm)].map(m => m[1]));
+  return [...names].flatMap(name => ['-c', 'mcp_servers.' + name + '.enabled=false']);
+}
 
 function session({ send, prompt, model = null, effort = null, cwd, version = '0', onText = null, onStep = null, onDone = () => {} }) {
   let id = 0, pending = '', thread = null, answer = '', failed = '', tokens = null, over = false;
@@ -66,4 +78,4 @@ function session({ send, prompt, model = null, effort = null, cwd, version = '0'
   return s;
 }
 
-module.exports = { ARGS, HELLO_MS, session };
+module.exports = { withoutOwn, ARGS, HELLO_MS, session };
