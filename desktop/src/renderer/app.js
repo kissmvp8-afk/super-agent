@@ -2119,7 +2119,11 @@
       floorsView = window.FloorsView.mount(slot, {
         onInventory: async(action,input)=>{const result=await api.takeover(action,input);if(action==='confirm') await loadFloors();return result;},
         onTopic: async (action, input) => { const result = await api.researchTopic(action, input); if (action === 'confirm') { selectedFloor = result.floors[0]; await loadFloors(); await refresh(); } return result; },
-        onShown: () => requestAnimationFrame(() => slot.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' })),
+        // Off the 「新消息」 line first (new-line.js), or the room pulls the form back out of view; a form taller than the room starts at its top.
+        onShown: () => requestAnimationFrame(() => {
+          roomLine.release();
+          slot.scrollIntoView({ block: slot.offsetHeight > ui.chatScroll.clientHeight ? 'start' : 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
+        }),
         onUseRelay: async f => {
           if (!f || !f.relayDraft || !f.relayDraft.prompt) return;
           try {

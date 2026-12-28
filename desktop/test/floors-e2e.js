@@ -607,7 +607,14 @@ async function main() {
     await page.evaluate(()=>window.superAgent.chooseProject());await page.reload();
     await page.locator('#projects-list').getByText('接手训练',{exact:true}).click();
     await say('接手已有进度');
-    await page.getByRole('button',{name:'对，就是这样'}).click();
+    const confirm=page.getByRole('button',{name:'对，就是这样'});
+    await confirm.waitFor();await page.waitForTimeout(800);
+    // the form the manager opened is what is on screen, and going down to its button is not undone by the 「新消息」 line
+    const seen=node=>node.evaluate(n=>{const a=n.getBoundingClientRect(),s=document.querySelector('#chat-scroll').getBoundingClientRect();return a.top>=s.top && a.bottom<=s.bottom;});
+    assert.ok(await seen(page.locator('.fl-intake-title').first()) && await page.locator('.fl-intake').evaluate(n=>n.getBoundingClientRect().top-document.querySelector('#chat-scroll').getBoundingClientRect().top<40),'the form opens at its top');
+    await confirm.evaluate(n=>n.scrollIntoView({block:'center'}));await page.waitForTimeout(300);
+    assert.ok(await seen(confirm),'the room does not pull the form out of view');
+    await confirm.click();
     await page.locator('.fl-intake').waitFor({ state: 'detached' });
     const intakeFloors=(await page.evaluate(()=>window.superAgent.listFloors())).floors;
     assert.deepEqual(intakeFloors.map(f=>f.template),['survey','research','writing']);
