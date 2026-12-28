@@ -162,6 +162,7 @@ function register(services) {
       return planningReview.amendOutline(plan, change);
     };
     const result = await planningReview.convene({ planner:plannerId, ...seat, proposal, context, outline:true, arbitrate:services.settings.autopilot,
+      onRepair: fixed => services.flowStats?.repaired(request, 'plan', fixed),
       validate: plan => Array.isArray(plan?.modules) && plan.modules.length > 0, apply,
       run: reviewRunner(runAI, progress, plannerId, provider => ({
         folder, signal, secret:secretOf(provider), model:provider===plannerId ? job.model : providers.modelFor(provider,'hard'),

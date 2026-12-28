@@ -28,6 +28,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     outline.approve {folder, request, version, digest}    -> freeze exactly that version (docs/desktop-planning-design.md)
     work.state  {folder, request}           -> the modules, their steps and acceptance, the grant (super_agent/local_work.py)
     work.story  {folder, request}           -> 过程回放: who did what when, from the first outline to the delivery (no texts)
+    work.flow_stats {folder, request}       -> 流程统计: how often formats and limits cost a step, and what the user was asked (counts only)
     work.start  {folder, request[, scope, seconds, defer_person, go_ahead]} -> a grant bound to the approved outline, for the scope the person picked (2 hours,
                                                until the request is finished, or the project's days); the
                                                first one also records who does each module, as the outline says
@@ -375,6 +376,8 @@ def _work(channel, method, params):
                 with _ledger(channel) as outlines:
                     story['outlines'], story['approved'] = outlines.times(rid)
             return story
+        if method == 'work.flow_stats':
+            return work.flow_stats(rid)
         if method == 'work.stop':
             return work.stop(rid, reason=params.get('reason', 'stopped'))
         if method == 'work.next':
@@ -428,7 +431,8 @@ def _work(channel, method, params):
         if method == 'work.feedback':
             return work.decide_many(rid, _int(params.get('module')), params.get('decisions'), review_step=_int(params.get('review_step')))
         if method == 'work.retry':
-            return work.retry(rid, _int(params.get('module')), note=params.get('note'), handoff=params.get('handoff'))
+            return work.retry(rid, _int(params.get('module')), note=params.get('note'), handoff=params.get('handoff'),
+                              by='ai' if params.get('by') == 'ai' else 'user')
         if method == 'work.message':
             to = params.get('module')
             reply = params.get('reply_to')

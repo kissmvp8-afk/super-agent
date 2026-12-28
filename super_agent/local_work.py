@@ -61,7 +61,7 @@ import re
 import sqlite3
 import time
 
-from . import local_score, professional, step_templates
+from . import flow_stats, local_score, professional, step_templates
 from .model_reply import MAX_OUTPUT, MarkedReply
 from .outline_plans import (CHECK_WORDS, CONTRACT_TEXT, FOLDER, MAX_CRITERIA, OutlineError, canonical, extra_step, fingerprint, job as validate_job,
                             LIMITS, MAX_MODULES, clip, module_after, module_extras, module_roles, outline_role, role_task, validate)
@@ -870,7 +870,7 @@ ADDED_COLUMNS = {
 # LIMIT 0 resolves the actual tables and columns without reading any project rows.
 SCHEMA_PROBE = 'SELECT ' + ', '.join(
     table + '.' + definition.split(' ', 1)[0] for table, additions in ADDED_COLUMNS.items() for definition in additions
-) + ' FROM ' + ', '.join(ADDED_COLUMNS) + ', work_contracts, work_pr_feedback, work_decisions, work_finals, work_proposals, work_marks LIMIT 0'
+) + ' FROM ' + ', '.join(ADDED_COLUMNS) + ', work_contracts, work_pr_feedback, work_decisions, work_finals, work_proposals, work_marks, work_stops LIMIT 0'
 
 
 # ---- the ledger -------------------------------------------------------------------------------------------------------------
@@ -886,7 +886,7 @@ class WorkLedger:
                 if not str(error).startswith(('no such table:', 'no such column:')):
                     raise
             with self.db:
-                self.db.executescript('BEGIN IMMEDIATE;\n' + SCHEMA)
+                self.db.executescript('BEGIN IMMEDIATE;\n' + SCHEMA + flow_stats.SCHEMA)
                 for table, additions in ADDED_COLUMNS.items():
                     columns = {row[0] for row in self.db.execute('SELECT name FROM pragma_table_info(?)', (table,))}
                     for declaration in additions:
@@ -1895,6 +1895,7 @@ class WorkLedger:
             self._module(request_id, module['idx'], now, state='waiting', failures=0, round=module['round'] + 1, problems=problems, phase=0,
                          rescues=module['rescues'] + 1, **extra)
         elif module['rescues'] == 0 and effective_round >= MAX_ROUNDS:   # first rescue: next() picks who takes it over
+            flow_stats.handed_over(self.db, request_id, module['idx'], now)
             self._module(request_id, module['idx'], now, state='waiting', failures=0, round=module['round'] + 1, problems=problems, phase=0,
                          rescues=1, rescue_provider=None, rescue_model=None, question=None, **extra)
         elif module['rescues'] >= MAX_RESCUES:
@@ -2179,6 +2180,7 @@ class WorkLedger:
                             (request_id, number, idx, 'write', module['round'], grant_no, provider, model, now, now, 'ok', text, commit,
                              json.dumps(list(files or [])[:5000], ensure_ascii=False)))
             ev = gate_evidence.strip() if isinstance(gate_evidence, str) and gate_evidence.strip() else None
+            flow_stats.went_on(self.db, request_id, idx, 'user', now)   # the person picked this version
             self._module(request_id, idx, now, state='reviewing', failures=0, problems=[], last_commit=commit, phase=0,
                          merged_commit=None, gate_evidence=ev, last_problem_sig=None, **review_override)
             if plan['finished_at'] is not None:
@@ -2227,13 +2229,20 @@ class WorkLedger:
                        for r in self.db.execute('SELECT provider, finished_at, outcome FROM work_finals WHERE request_id=? ORDER BY round', (request_id,)).fetchall()],
         }
 
+    def flow_stats(self, request_id):
+        """流程统计: what formats, limits and questions cost this request (flow_stats.py). Only counts, codes and times."""
+        return flow_stats.stats(self.db, request_id, recheck=RECHECK)
+
     def _module(self, request_id, idx, now, **fields):
         if not fields or not set(fields) <= self.MODULE_FIELDS:   # column names only from this constant set, values always bound
             raise WorkError('不支持的操作')
         for name in ('problems', 'waits'):
             if name in fields:
                 fields[name] = json.dumps(fields[name], ensure_ascii=False)
+        if fields.get('state') == 'failed':
+            flow_stats.stopped(self.db, request_id, idx, fields.get('reason'), now)
         if fields.get('state') not in (None, 'failed'):
+            flow_stats.went_on(self.db, request_id, idx, 'ai', now)   # retry() has already written down that it was the user
             fields.setdefault('reason', None)
         if fields.get('state') not in (None, 'accepting'):   # a card that waited for this module's acceptance is no longer asked
             self.db.execute("UPDATE work_decisions SET status='dropped', answered_at=? WHERE request_id=? AND idx=? AND status='waiting'",
@@ -2486,8 +2495,9 @@ class WorkLedger:
                     self._module(request_id, row['idx'], now, state='reviewing', failures=0, phase=0)
         return self.state(request_id, now=now)
 
-    def retry(self, request_id, idx, *, note=None, handoff=None, now=None):
-        """The user asks a module that needs them to be tried again (optionally with a note, or handed off to another AI)."""
+    def retry(self, request_id, idx, *, note=None, handoff=None, by='user', now=None):
+        """The user asks a module that needs them to be tried again (optionally with a note, or handed off to another AI). by='ai': the app
+        mends it on its own (desktop mender.js); only the count of stops tells the two apart."""
         now = time.time() if now is None else now
         if note is not None and (not isinstance(note, str) or len(note) > 500):
             raise WorkError('补充的话太长了（最多 500 字）')
@@ -2508,6 +2518,7 @@ class WorkLedger:
             }
             if clean_handoff is not None:
                 fields.update(rescue_provider=clean_handoff['provider'], rescue_model=clean_handoff['model'], rescues=0)
+            flow_stats.went_on(self.db, request_id, idx, 'ai' if by == 'ai' else 'user', now)
             self._module(request_id, idx, now, **fields)
         return self.state(request_id, now=now)
 
