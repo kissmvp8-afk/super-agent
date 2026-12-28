@@ -52,7 +52,7 @@
 .sl-name { font-size: var(--fs-s); font-weight: 600; color: #d6d9df; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 230px; }
 .sl-badge { flex: none; font-size: var(--fs-2xs); padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, .075); color: #9ea3ae; }
 .sl-matrix { display: grid; grid-template-columns: repeat(5, 4px); gap: 3px; }
-.sl-matrix i { width: 4px; height: 4px; border-radius: 1px; background: #2e3138; }
+.sl-matrix i { width: 4px; height: 4px; border-radius: 1px; background: #2e3138; transition: background-color var(--motion-fast) var(--ease); }
 .sl-matrix i.ok { background: #3ecf8e; }
 .sl-matrix i.hot { background: #e5a54b; }
 .sl-matrix i.bad { background: #e06c4f; }
@@ -74,12 +74,12 @@
 
 .sl-strip-wrap { position: relative; padding-top: 6px; margin-bottom: 4px; }
 .sl-strip { display: grid; grid-template-columns: repeat(36, minmax(0, 1fr)); gap: 3px; height: 16px; }
-.sl-strip .tk { height: 16px; border-radius: 1.5px; background: #2c2f36; transition: background-color var(--motion-base) var(--ease); }
+.sl-strip .tk { height: 16px; border-radius: 1.5px; background: #2c2f36; }
 .sl-strip .tk.ok { background: #2faf7c; }
 .sl-strip .tk.hot { background: #d9993b; }
 .sl-strip .tk.max { background: #e06648; }
 .sl-strip .tk.off { background: #5a3d38; }
-.sl-cursor { position: absolute; top: 0; width: 0; height: 0; margin-left: -4px; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 4.5px solid #e6e8ee; transition: left var(--motion-base) var(--ease); }
+.sl-cursor { position: absolute; top: 0; width: 0; height: 0; margin-left: -4px; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 4.5px solid #e6e8ee; }
 
 .sl-diagram { width: 100%; height: auto; display: block; margin: 2px 0 4px; overflow: visible; }
 .sl-diagram .node-ring { fill: none; stroke: #8e939d; stroke-width: 1.6; }
@@ -94,7 +94,7 @@
 .sl-flow.live { opacity: .95; animation: slFlowMove 1.1s linear infinite; }
 .sl-flow.idle { opacity: .42; }
 .sl-slot-shell { fill: #23262c; stroke: #4c505a; stroke-width: 1.2; }
-.sl-slot-fill { transition: y var(--motion-slow) var(--ease), height var(--motion-slow) var(--ease); }
+/* .sl-slot-fill 的 y/height 由页面 rAF 每帧补间写入，这里不叠 CSS transition，避免互相拖慢 */
 .sl-slot-vent { stroke: #191b1f; stroke-width: 1.6; opacity: .55; pointer-events: none; }
 .sl-slot-label { font-family: var(--font-mono); font-size: var(--fs-2xs); }
 .sl-slot-cap { fill: none; stroke: #7d828d; stroke-width: 1.3; }
@@ -145,7 +145,9 @@
 .sl-foot { margin-top: 10px; font-size: var(--fs-2xs); color: #757b86; }
 
 @keyframes slFlowMove { from { stroke-dashoffset: 14; } to { stroke-dashoffset: 0; } }
+@keyframes slGlowPulse { 0%, 100% { opacity: .16; } 50% { opacity: .38; } }
+.sl-card:not(.is-offline) .sl-pod-ico .glow { animation: slGlowPulse var(--motion-tide, 2.4s) linear infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .sl-flow.live { animation: none; }
-  .sl-slot-fill, .sl-strip .tk, .sl-cursor { transition: none; }
+  .sl-flow.live, .sl-card:not(.is-offline) .sl-pod-ico .glow { animation: none; }
+  .sl-matrix i { transition: none; }
 }

@@ -9,7 +9,8 @@ const { sshArgs, sshWords } = require('./machine');
 const { cpuSlots } = require('./training-slots');
 
 const LOCAL_ID = 'local-load';
-const HISTORY_MAX = 36;     // 槽位条与 Demand/Capacity 曲线的点数
+const HISTORY_MAX = 48;     // 槽位条与 Demand/Capacity 曲线的点数（约 1 分钟细粒度历史）
+const MIN_SAMPLE_GAP_MS = 1200;
 const HEALTH_MAX = 10;      // 右上角 2×5 状态格
 const EVENTS_MAX = 12;
 const MAX_SLOTS_DRAWN = 8;  // 蓝本卡片一排最多画 8 个实例槽
@@ -162,7 +163,7 @@ class ServerLoadMonitor {
   // 把一次真实探测结果记进历史/灯格/事件（两次轮询太近时不重复记点，只更新实时读数）
   _record(id, ok, sample, target, at) {
     const s = this._st(id);
-    const fresh = !s.last || at - s.lastSampleAt >= 2000;
+    const fresh = !s.last || at - s.lastSampleAt >= MIN_SAMPLE_GAP_MS;
     if (s.wasOk === null && ok) this._pushEvent(s, 'info', '开始实时观测', 'CPU ' + sample.cpu + '%', at);
     else if (s.wasOk === false && ok) this._pushEvent(s, 'up', '恢复连接', 'CPU ' + sample.cpu + '%', at);
     else if (ok === false && s.wasOk !== false) this._pushEvent(s, 'hot', '连接中断，读不到负载', '离线', at);
@@ -211,12 +212,16 @@ class ServerLoadMonitor {
       hostText: m.host + (m.port ? ':' + m.port : '') };
   }
 
-  async view({ target } = {}) {
+  // ids 可选：只探测指定机器（前端按机器各自节奏轮询，本机快、远端慢互不拖住），未传时探测全部。
+  // 只被探测的机器才推进它的历史、灯格与事件；只传本机 id 不会给远端机器多刷一次状态格。
+  async view({ target, ids } = {}) {
     const tNum = Number(target), safeTarget = Number.isInteger(tNum) && tNum >= 30 && tNum <= 90 ? tNum : 60;
+    const want = Array.isArray(ids) ? new Set(ids.filter(x => typeof x === 'string').slice(0, 64)) : null;
     const at = this.now();
     const all = this.store.list();
     const localEntry = all.find(m => m.kind === 'local') || null;
-    const entries = [this._entryLocal(localEntry), ...all.filter(m => m.kind === 'ssh').map(m => this._entryRemote(m))];
+    const allEntries = [this._entryLocal(localEntry), ...all.filter(m => m.kind === 'ssh').map(m => this._entryRemote(m))];
+    const entries = allEntries.filter(e => !want || want.has(e.id));
     const toolsJobs = this.tools?.view?.().jobs || [];
     const queueJobs = toolsJobs.filter(j => j.state === 'queued').length;
 
@@ -270,7 +275,7 @@ class ServerLoadMonitor {
         queueTotal: queueJobs, slotsLedger: { busy: last?.ledgerBusy ?? 0, total: entry.machine?.slots?.length || 0 },
       };
     }));
-    return { target: safeTarget, at, machines: cards };
+    return { target: safeTarget, at, machineIds: allEntries.map(e => e.id), machines: cards };
   }
 }
 

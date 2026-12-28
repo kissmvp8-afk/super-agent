@@ -157,7 +157,46 @@ test('server-actions registers servers:load and forwards the chosen target to th
   });
   const got = await calls['servers:load']({ target: 75 });
   assert.equal(got.target, 75);
-  assert.deepEqual(seen[0], { target: 75 });
+  assert.deepEqual(seen[0], { target: 75, ids: undefined });
+  await calls['servers:load']({ target: 60, ids: [LOCAL_ID] });
+  assert.deepEqual(seen[1], { target: 60, ids: [LOCAL_ID] }, 'per-machine id list is forwarded');
   await calls['servers:load'](null);
-  assert.deepEqual(seen[1], { target: undefined }, 'non-object payload is ignored safely');
+  assert.deepEqual(seen[2], { target: undefined, ids: undefined }, 'non-object payload is ignored safely');
+});
+
+test('ids subset probes only requested machines and does not advance others health or history', async () => {
+  let localCalls = 0, sshCalls = 0;
+  const monitor = new ServerLoadMonitor({
+    store: fakeStore([gpuMachine('m1', 'gpu-box', [{ name: '4090' }])]), machines: null, tools: null,
+    localProbe: async () => { localCalls++; return parseProbe('CPU 33\nCORES 8'); },
+    sshProbe: async () => { sshCalls++; return parseProbe(sampleProbe(CPU_A, CPU_B)); },
+  });
+  const v1 = await monitor.view({ ids: [LOCAL_ID] });
+  assert.deepEqual(v1.machines.map(m => m.id), [LOCAL_ID]);
+  assert.equal(localCalls, 1);
+  assert.equal(sshCalls, 0, 'polling only local never runs SSH probes');
+
+  await monitor.view({ ids: [LOCAL_ID] });
+  const remoteOnly = await monitor.view({ ids: ['m1'] });
+  assert.deepEqual(remoteOnly.machines.map(m => m.id), ['m1']);
+  assert.equal(localCalls, 2);
+  assert.equal(sshCalls, 1);
+  const full = await monitor.view();
+  assert.equal(full.machines[1].health.length, 2, 'remote health only recorded on the two times it was actually probed');
+});
+
+test('renderer motion helpers interpolate smoothly, handle length changes and colors', () => {
+  const R = require('../src/renderer/server-load.js');
+  assert.equal(R.easeOutCubic(0), 0);
+  assert.equal(R.easeOutCubic(1), 1);
+  assert.ok(R.easeOutCubic(0.5) > 0.5, 'ease-out covers more ground early');
+  assert.ok(R.easeOutCubic(-1) === 0 && R.easeOutCubic(2) === 1, 'progress clamped to 0..1');
+
+  const mid = R.lerpSeries([0, 10], [20, 30], 0.5);
+  assert.ok(Math.abs(mid[0] - 10) < 1e-9 && Math.abs(mid[1] - 20) < 1e-9, 'two points meet in the middle');
+  const grown = R.lerpSeries([10, 20], [10, 15, 20], 0.5);
+  assert.equal(grown.length, 3, 'resamples old series to the new point count without collapsing');
+  assert.ok(Math.abs(grown[0] - 10) < 1e-9 && Math.abs(grown[2] - 20) < 1e-9, 'endpoints stay anchored');
+  assert.deepEqual(R.lerpSeries([], [4, 5], 0.5), [4, 5], 'first sample appears directly instead of counting from 0');
+  assert.equal(R.mixHex('#000000', '#ffffff', 0.5), 'rgb(128, 128, 128)');
 });

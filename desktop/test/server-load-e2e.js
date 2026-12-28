@@ -1,7 +1,8 @@
 'use strict';
 // 「负载」页的真窗口检查：顶栏「负载」按钮一步打开，本机（真实本地探测）+ 两台替身 SSH 服务器一起出现。
-// GPU 服务器卡片按探测文本画 2 个显卡槽、显存、负载均值；切换目标水位后超过新目标会产生真实事件；
-// 连不上的服务器显示连接中断而不编造数字；暂停与关闭（关闭后不再发起 SSH）都会验证。不联网、用不到真账号。
+// GPU 服务器卡片按探测文本画 2 个显卡槽、显存、负载均值；挂起的慢/死服务器不会拖住本机和其他机器采样；
+// 数值、目标线与曲线用 rAF 连续补间（采样过程里能看到旧值与新值之间的中间值），流速随负载变化，关页即停 rAF 与 SSH；
+// 切换目标水位后超过新目标会产生真实事件；连不上的服务器显示连接中断而不编造数字。不联网、用不到真账号。
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -28,7 +29,7 @@ key=$(printf '%s' "$host" | tr -cd 'A-Za-z0-9')
 count=$(cat "${root}/calls_$key" 2>/dev/null || echo 0)
 echo $((count + 1)) > "${root}/calls_$key"
 case "$host" in
-  me@down-box) echo 'connect to host 10.9.9.9: Connection refused' >&2; exit 255 ;;
+  me@down-box) sleep 6; echo 'connect to host 10.9.9.9: Connection refused' >&2; exit 255 ;;
   me@gpu-box)
     case "$line" in
       *CPU_A*)
@@ -89,13 +90,13 @@ exit 0
     await page.locator('#load-open').click();
     await page.waitForFunction(() => document.getElementById('load-open').getAttribute('aria-expanded') === 'true');
     assert.equal(await page.locator('#load-open').getAttribute('aria-expanded'), 'true');
-    await page.waitForFunction(() => document.querySelectorAll('#load-page .sl-card').length === 3 && !document.getElementById('load-page').hidden);
     await page.locator(`.sl-card[data-id="${gpu.id}"] .sl-slot-label`).first().waitFor();
 
     const gpuCard = page.locator(`.sl-card[data-id="${gpu.id}"]`);
     await page.waitForFunction(id => {
       const c = document.querySelector(`.sl-card[data-id="${id}"]`);
-      return c && c.querySelectorAll('.sl-slot').length === 2 && c.querySelector('.sl-slot-label')?.textContent === '38%';
+      return c && c.querySelectorAll('.sl-slot').length === 2 && c.querySelector('.sl-slot-label')?.textContent === '38%'
+        && c.querySelector('.sl-metric strong')?.textContent === '45%';
     }, gpu.id);
     assert.equal(await gpuCard.locator('.sl-slot-label').allTextContents().then(a => JSON.stringify(a)), '["38%","42%"]');
     assert.equal(await gpuCard.locator('.sl-metric').nth(0).locator('strong').innerText(), '45%');
@@ -103,29 +104,75 @@ exit 0
     assert.equal(await gpuCard.locator('.sl-slot-label').count(), 2);
     assert.ok(await gpuCard.locator('.sl-flow.live').count() >= 1, 'active slots have animated flow lines');
     assert.equal(await gpuCard.locator('.sl-strip .tk').count(), 36);
+    const flowDurationOf = () => gpuCard.locator('.sl-flow.live').first().evaluate(el => parseFloat(getComputedStyle(el).animationDuration));
+    await page.waitForTimeout(650);
+    const lowFlowSec = await flowDurationOf();
 
     // Local machine card is there and measured from this real computer
     const localCard = page.locator('.sl-card[data-id="local-load"]');
     await localCard.locator('.sl-metric').first().locator('strong').filter({ hasText: '%' }).waitFor();
     assert.match(await localCard.locator('.sl-metric').nth(1).locator('span').innerText(), /内存|显存/);
 
-    // Unreachable server says so honestly, does not invent numbers
+    // Unreachable machine hangs 6s on its first probe, yet the GPU machine still gets its second independent poll while it hangs.
+    const counterFile = path.join(root, 'calls_megpubox');
     const downCard = page.locator('.sl-card', { hasText: '连不上的机器' });
+    let gpuCallsNow = 0, downStillPending = false;
+    for (let i = 0; i < 45; i++) {
+      gpuCallsNow = Number(fs.readFileSync(counterFile, 'utf8').trim());
+      downStillPending = !(await downCard.locator('.sl-state-chip.bad').count());
+      if (gpuCallsNow >= 2) break;
+      await page.waitForTimeout(100);
+    }
+    assert.ok(gpuCallsNow >= 2, 'a hanging server does not block polling of other machines');
+    assert.ok(downStillPending, 'GPU machine finished 2 probes before the hanging server even failed once');
+    await page.waitForFunction(() => document.querySelectorAll('#load-page .sl-card').length === 3 && !document.getElementById('load-page').hidden);
     await downCard.locator('.sl-state-chip.bad', { hasText: '连接中断' }).waitFor();
     assert.ok(await downCard.locator('.sl-err').innerText().then(t => t.length > 0));
 
-    // 2. Target switch to 70%, then load rises above target -> real event and amber slot labels
+    // 2. Target switch 60 -> 70: target readout glides through intermediate values (not a hard snap).
+    await page.evaluate(id => {
+      const tEl = document.querySelector(`.sl-card[data-id="${id}"] .sl-metric:last-child strong`);
+      window.__tTrace = [];
+      const t0 = performance.now();
+      const h = setInterval(() => {
+        const n = parseInt(tEl.textContent, 10);
+        if (Number.isFinite(n)) window.__tTrace.push(n);
+        if (performance.now() - t0 > 1500) clearInterval(h);
+      }, 20);
+    }, gpu.id);
     await page.locator('.sload-tbtn[data-target="70"]').click();
     await page.waitForFunction(id => document.querySelector(`.sl-card[data-id="${id}"] .sl-metric:last-child strong`)?.textContent === '70%', gpu.id);
+    await page.waitForTimeout(300);
+    const tTrace = await page.evaluate(() => window.__tTrace);
+    assert.ok(tTrace[0] === 60 && tTrace.includes(70), 'target trace starts at 60 and ends at 70: ' + tTrace.join(','));
+    assert.ok(tTrace.some(n => n > 60 && n < 70), 'target tween passes through intermediate numbers: ' + tTrace.join(','));
+
+    // 3. Load rises low -> high: CPU readout tweens smoothly; flow runs faster at high load.
+    await page.evaluate(id => {
+      const cEl = document.querySelector(`.sl-card[data-id="${id}"] .sl-metric strong`);
+      window.__cpuTrace = [];
+      const t0 = performance.now();
+      const h = setInterval(() => {
+        const n = parseInt(cEl.textContent, 10);
+        if (Number.isFinite(n)) window.__cpuTrace.push(n);
+        if (performance.now() - t0 > 2000) clearInterval(h);
+      }, 20);
+    }, gpu.id);
     fs.writeFileSync(path.join(root, 'mode'), 'high\n');
     await page.locator('.sload-refresh').click();
     await gpuCard.locator('.sl-events', { hasText: '负载升过目标 70%' }).waitFor();
-    assert.equal(await gpuCard.locator('.sl-metric').nth(0).locator('strong').innerText(), '91%');
+    await page.waitForFunction(id => document.querySelector(`.sl-card[data-id="${id}"] .sl-metric strong`)?.textContent === '91%', gpu.id);
+    await page.waitForTimeout(300);
+    const cpuTrace = await page.evaluate(() => window.__cpuTrace);
+    assert.ok(cpuTrace[0] === 45 && cpuTrace.at(-1) === 91, 'CPU trace goes 45 -> 91: ' + cpuTrace.slice(0, 8).join(',') + '...' + cpuTrace.at(-1));
+    assert.ok(cpuTrace.some(n => n > 45 && n < 91), 'CPU readout is interpolated rather than jumping: ' + cpuTrace.join(','));
+    assert.ok(cpuTrace.every((n, i) => i === 0 || n >= cpuTrace[i - 1] - 1), 'rising tween never jumps backwards');
+    const highFlowSec = await flowDurationOf();
+    assert.ok(highFlowSec < lowFlowSec, `flow runs faster at high load (${highFlowSec}s < ${lowFlowSec}s)`);
 
     // Screenshots for visual check (when asked)
     if (shots) {
       fs.mkdirSync(shots, { recursive: true });
-      await page.waitForTimeout(500);
       await page.screenshot({ path: path.join(shots, 'page-light.png') });
       await page.emulateMedia({ colorScheme: 'dark' });
       await page.waitForTimeout(400);
@@ -135,17 +182,22 @@ exit 0
       await page.emulateMedia({ colorScheme: 'light' });
     }
 
-    // 3. Pause & close: while closed no more SSH probes are sent even past a full polling interval
+    // 4. Pause & close: while closed no more SSH probes are sent; closing mid-tween stops rAF immediately.
     await page.locator('.sload-pause').click();
     assert.equal(await page.locator('.sload-pause').innerText(), '继续');
     await page.locator('.sload-pause').click();
     assert.equal(await page.locator('.sload-pause').innerText(), '暂停');
 
-    const counterFile = path.join(root, 'calls_megpubox');
-    await page.waitForTimeout(300);
+    await page.locator('.sload-tbtn[data-target="50"]').click();
     await page.locator('.sload-close').click();
     await page.waitForFunction(() => document.getElementById('load-page').hidden);
     assert.equal(await page.locator('#load-open').getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.evaluate(() => window.ServerLoadPage.animating()), false, 'closing page cancels requestAnimationFrame loop at once');
+    const frozenText = await page.evaluate(id => document.querySelector(`.sl-card[data-id="${id}"] .sl-metric strong`)?.textContent, gpu.id);
+    await page.waitForTimeout(650);
+    assert.equal(await page.evaluate(id => document.querySelector(`.sl-card[data-id="${id}"] .sl-metric strong`)?.textContent, gpu.id), frozenText,
+      'numbers do not keep changing behind the closed page');
+
     const beforeClose = Number(fs.readFileSync(counterFile, 'utf8').trim());
     await page.waitForTimeout(4600);
     const afterWait = Number(fs.readFileSync(counterFile, 'utf8').trim());
@@ -156,6 +208,7 @@ exit 0
     await page.waitForFunction(() => !document.getElementById('load-page').hidden);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.getElementById('load-page').hidden);
+    assert.equal(await page.evaluate(() => window.ServerLoadPage.animating()), false);
 
     assert.deepEqual(errors, [], 'no renderer page errors');
     console.log('server-load e2e ok');

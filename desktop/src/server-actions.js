@@ -16,7 +16,10 @@ function register({ handle, tools, store, machines, setup, listHosts = hosts, re
   };
   handle('servers:list', async () => view());
   // 顶栏「负载」页的实时工作负载（server-load.js）：本机总在列，外加已配的 SSH 服务器；只读探测，页面关了就不再轮询。
-  handle('servers:load', async (input = {}) => monitor.view({ target: input && typeof input === 'object' ? input.target : undefined }));
+  handle('servers:load', async (input = {}) => monitor.view({
+    target: input && typeof input === 'object' ? input.target : undefined,
+    ids: input && typeof input === 'object' && Array.isArray(input.ids) ? input.ids : undefined,
+  }));
   // What the form may add to a machine besides where it is (machine-form.js); machine.js normalize checks each of them.
   const settingsOf = input => ({ ...(input.paid === true ? { paid: true, ...(input.price == null ? {} : { price: input.price }), ...(input.maxHours == null ? {} : { maxHours: input.maxHours }) } : {}), ...(input.autoEarlyStop === true ? { autoEarlyStop: true } : {}),
     ...(cloud.managed(input) ? { platform: input.platform, instance: input.instance } : {}),
