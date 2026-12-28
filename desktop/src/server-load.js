@@ -417,26 +417,37 @@ function buildProjects(rawProcs, agentJobs, procProbed, procLogs) {
   for (const l of procLogs || []) if (l && Number.isInteger(l.pid) && l.line) logsByPid.set(l.pid, l);
 
   const groups = new Map();
+  const entries = [];
   for (const p of byPid.values()) {
     const isGpu = p.gpuMemMiB > 0 || p.kind === 'gpu';
     if (!isGpu && p.kind !== 'win' && !(p.cpu >= 5)) continue;
     const name = projectNameOf(p);
     if (!name) continue;
-    const st = projectStageOf(p, name, logsByPid.get(p.pid));
-    // 按「项目名 + 展示阶段」聚合：rank0 写日志（阶段来自日志）、其余 worker 只有 --task（同阶段译文）时合并成一组；
-    // 同一项目真正处于不同阶段时仍分成两行；组内优先保留日志来源的阶段详情。
-    const gk = name + '\u0000' + st.stage;
-    let g = groups.get(gk);
-    if (!g) { g = { name, ...st, count: 0, gpuCount: 0, gpuMemMiB: 0, cpu: null, isWin: p.kind === 'win', cmds: [], cwds: new Set() }; groups.set(gk, g); }
-    else if ((st.prio || 0) > (g.prio || 0)) {
-      const keep = { count: g.count, gpuCount: g.gpuCount, gpuMemMiB: g.gpuMemMiB, cpu: g.cpu, cmds: g.cmds, cwds: g.cwds, isWin: g.isWin };
-      Object.assign(g, st, keep);
-    }
+    entries.push({ p, isGpu, name, st: projectStageOf(p, name, logsByPid.get(p.pid)) });
+  }
+  const addToGroup = (g, item) => {
+    const { p, isGpu } = item;
     g.count++;
     if (isGpu) { g.gpuCount++; g.gpuMemMiB += p.gpuMemMiB || 0; }
     if (p.cpu != null) g.cpu = Math.max(g.cpu ?? 0, p.cpu);
     if (p.cwd) g.cwds.add(p.cwd);
     if (p.cmd && g.cmds.length < 2) g.cmds.push(p.cmd.replace(/\s+/g, ' ').trim().slice(0, 120));
+  };
+  // 两遍分组：先按各进程自己的日志阶段（prio 4）建组，再让只有启动参数或无阶段信息的同项目进程归入已有日志组。
+  // rank0 推进了日志阶段后，worker 不会拿着启动时的旧 --stage 拆出一行过时的阶段；
+  // 而两个进程各自日志明确写着不同阶段时（prio 4 且阶段名不同）仍分成两行。
+  const ordered = [...entries.filter(e => e.st.prio === 4), ...entries.filter(e => e.st.prio !== 4)];
+  for (const item of ordered) {
+    const { name, st } = item;
+    let gk = name + '\u0000' + st.stage;
+    if (st.prio !== 4) {
+      for (const cand of groups.values()) {
+        if (cand.name === name && cand.prio === 4) { gk = cand.gk; break; }
+      }
+    }
+    let g = groups.get(gk);
+    if (!g) { g = { gk, name, ...st, count: 0, gpuCount: 0, gpuMemMiB: 0, cpu: null, isWin: item.p.kind === 'win', cmds: [], cwds: new Set() }; groups.set(gk, g); }
+    addToGroup(g, item);
   }
 
   const activeJobs = agentJobs || [];

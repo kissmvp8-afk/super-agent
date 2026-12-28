@@ -347,6 +347,14 @@ test('buildProjects merges rank0 log stage with worker --task stage into one row
   assert.ok(brake.tip.includes('/root/tita_train/train.log') && brake.tip.includes('训练日志最新阶段行'));
   const jump = r.projects.find(x => x.name === 'tita训练' && x.stage !== '训练刹车速度');
   assert.ok(jump && jump.stage === '训练跳跃落地' && jump.count === 1, 'concurrent different stage gets its own row');
+  // worker 只有启动时的旧 --stage，而 rank0 日志已推进到新阶段：worker 归入日志组，不拆出过时阶段行
+  const staleWorker = buildProjects([
+    procs[0], procs[1],
+  ], [], true, [{ pid: 2101, file: '/root/tita_train/train.log', line: '当前阶段：训练高速巡航' }]);
+  assert.equal(staleWorker.projects.filter(x => x.name === 'tita训练').length, 1);
+  assert.equal(staleWorker.projects[0].stage, '训练高速巡航');
+  assert.equal(staleWorker.projects[0].count, 2);
+
   const vllm = r.projects.find(x => x.name === 'vllm');
   assert.equal(vllm.stageTag, '模型');
   assert.equal(vllm.stage, 'Qwen2.5-72B');
