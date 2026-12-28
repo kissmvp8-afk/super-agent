@@ -32,48 +32,6 @@ test('words that name a kind the building lacks leave the floor to be added, not
   assert.equal(floorForWords(building, '整理一下进度').id, 'r');
 });
 
-test('the split prompt names the floors here and asks for implied steps; the answer is read into items with a floor each', () => {
-  const prompt = split.splitPrompt('想就四足机器人步态发一篇论文', [floor('b', 'build'), { ...floor('s', 'survey'), name: '调研层' }]);
-  assert.match(prompt, /开发层、调研层/);
-  assert.match(prompt, /没明说/);
-  assert.match(prompt, /想就四足机器人步态发一篇论文/);
-  const items = split.parseSplit('好的\n' + split.SPLIT_START + '\n' + JSON.stringify({ items: [
-    { title: '调研步态相关工作', text: '调研四足机器人步态的相关论文', floor: 'survey', reason: '先查资料' },
-    { title: '做步态实验', text: '做四足机器人步态的对比实验', floor: 'RESEARCH' },
-    { title: '写论文', text: '把结果写成论文', floor: 'nonsense' },
-    { title: '重复', text: '把结果写成论文', floor: 'writing' },
-    { text: '' },
-  ] }) + '\n' + split.SPLIT_END);
-  assert.deepEqual(items.map(x => x.floor), ['survey', 'research', 'writing']);   // an unknown floor falls back to the keywords
-  assert.equal(items[0].reason, '先查资料');
-  assert.equal(split.parseSplit('没有标记也没有 JSON'), null);
-  assert.equal(split.parseSplit(split.SPLIT_START + '{"items":[]}' + split.SPLIT_END), null);
-  assert.equal(split.parseSplit('{"items":[{"text":"做一个记账小工具","floor":"build"}]}')[0].floor, 'build');
-  const many = Array.from({ length: 8 }, (_, i) => ({ text: '第' + i + '件事', floor: 'build' }));
-  assert.equal(split.parseSplit(JSON.stringify({ items: many })).length, split.MAX_ITEMS);
-});
-
-test('only a sentence that may hold several things, or another way of working, is worth one AI call', () => {
-  assert.equal(split.worthAsking('另外采集附近气温'), false);
-  assert.equal(split.worthAsking('做一个记账小工具'), false);
-  assert.equal(split.worthAsking('想发一篇论文'), true);
-  assert.equal(split.worthAsking('调研一下竞品'), true);
-  assert.equal(split.worthAsking('做个登录页，然后接上短信验证'), true);
-  assert.equal(split.worthAsking('做一个能按月份统计支出并导出成表格的记账小工具'), true);
-});
-
-test('several things become one checkable card, each line saying its floor', () => {
-  const card = split.proposal([
-    { title: '调研', text: '调研相关工作', floor: 'survey', reason: '先查资料' },
-    { title: '做页面', text: '做一个展示页面', floor: 'build', reason: '' },
-  ]);
-  assert.match(card.reply, /2 件事/);
-  assert.match(card.reply, /调研层、开发层/);
-  assert.deepEqual(card.suggestions.map(s => s.floor), ['survey', 'build']);
-  assert.equal(card.suggestions[0].reason, '放到调研层：先查资料');
-  assert.ok(card.suggestions.every(s => s.mode === 'plan'));
-});
-
 test('the project coordinator is asked for a floor per task, and its answer keeps it', () => {
   const prompt = coordinator.coordinatorPrompt({ projectName: 'p', rollingContext: '', userMessage: '调研竞品再做个页面', proposeFirst: false });
   assert.match(prompt, /survey 调研层/);

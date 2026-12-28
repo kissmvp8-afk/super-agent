@@ -6,6 +6,7 @@
 
 const assert = require('node:assert/strict');
 const { panelFixture } = require('./panel-fixture');
+const fakeCoordinator = require('./fake-coordinator');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -119,6 +120,7 @@ function fakeCli(bin, name, version, log, work) {
   case "$input" in *SHARE_CHECK_JSON*) ${marked('<<<SHARE_CHECK_JSON', { ok: true, why: '' }, 'SHARE_CHECK_JSON>>>')}; exit 0 ;; esac
   case "$input" in *SUBMISSION_JSON*) case "$input" in *'type 必须是 role'*) ${marked('<<<SUBMISSION_JSON', { submission: submission('role'), explanation: '分享核对方法。' }, 'SUBMISSION_JSON>>>')} ;; *) ${marked('<<<SUBMISSION_JSON', { submission: submission('module'), explanation: '分享稳定编号。' }, 'SUBMISSION_JSON>>>')} ;; esac; exit 0 ;; esac
   ${panelFixture('ledger')}
+  ${fakeCoordinator.shell(path.join(work, 'means.json'))}
   while [ -f '${work}/hold-planner' ]; do sleep 0.05; done
   case " $* " in
     *" acceptEdits "*) n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
@@ -143,6 +145,9 @@ function fakeCli(bin, name, version, log, work) {
   case "$input" in *SHARE_CHECK_JSON*) ${marked('<<<SHARE_CHECK_JSON', { ok: true, why: '' }, 'SHARE_CHECK_JSON>>>')}; exit 0 ;; esac
   case "$input" in *SUBMISSION_JSON*) case "$input" in *'type 必须是 role'*) ${marked('<<<SUBMISSION_JSON', { submission: submission('role'), explanation: '分享核对方法。' }, 'SUBMISSION_JSON>>>')} ;; *) ${marked('<<<SUBMISSION_JSON', { submission: submission('module'), explanation: '分享稳定编号。' }, 'SUBMISSION_JSON>>>')} ;; esac; exit 0 ;; esac
   ${panelFixture('ledger')}
+  case "$input" in *"<<<用户输入
+请问目前项目的进度怎么样"*) echo '没有按格式回答'; exit 0 ;; esac   # Claude answers this one instead (replyWithRelay)
+  ${fakeCoordinator.shell(path.join(work, 'means.json'))}
   if [ -f '${work}/fail-plan' ]; then ${marked('<<<OUTLINE_JSON', {goal:'导出 PDF',modules:[{name:'导出 PDF',folder:'pdf-export',what:'手机用蓝色按钮保存 PDF',criteria:[{text:'打开导出的 PDF 能看到已记的账',check:'auto'}],dispatch:SONNET}],questions:[]}, 'OUTLINE_JSON>>>')}; exit 0; fi
   case " $* " in *" workspace-write "*)   # an extra job that changes the module (the tester adds its tests)
     d=$(printf '%s\n' "$input" | sed -n 's/^这个模块的文件夹：\\(modules\\/[a-z0-9-]*\\)\\/$/\\1/p'); mkdir -p "$d"; echo "测试" >> "$d/index.txt"
@@ -260,6 +265,14 @@ read answer
       SUPER_AGENT_USER_DATA: userData, SUPER_AGENT_OFFLINE: '1', DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '', ...(process.env.TZ ? { TZ: process.env.TZ } : {}),
     },
   });
+  // What the 总管's AI takes a sentence of this walk to mean (fake-coordinator.js).
+  const said = {
+    '进度怎么样': { action: 'answer', reply: '眼下有一份大纲等你看。' },
+    '加一个深色模式': { action: 'answer', reply: '可以加。夜里自动切换，还是只放一个开关？' },
+    '- 订单页加一个导出按钮': { action: 'propose', reply: '我拆成了两条，勾上要做的。', suggestions: ['订单页加一个导出按钮', '首页加一个最近订单列表'].map(text => ({ title: text, text, mode: 'plan', floor: 'build' })) },
+  };
+  const means = more => fs.writeFileSync(path.join(work, 'means.json'), JSON.stringify(Object.assign(said, more)));
+  means({});
   const consoleLines = [];
   // what the main process itself prints (a crash, a warning), shown only if the walk fails
   let mainOutput = '';
@@ -340,6 +353,8 @@ read answer
     await page.locator('#input').fill(words);
     await page.locator('#send').click();
     // the list folds, but not over a request whose next step is a press in it
+    // (2026-12-27) with no AI to read it, nothing is decided for the person: one press makes the sentence a request
+    await page.getByRole('button', { name: '一键创建已选任务' }).click();
     await page.locator('.message .plan button', { hasText: '开始规划' }).waitFor();
     await page.locator('.message .text', { hasText: words }).waitFor();
     await page.getByText('还没有连接 AI 助手。').waitFor();
@@ -1415,7 +1430,7 @@ read answer
     await page.locator('#input').fill('现在进度怎么样');
     await page.waitForTimeout(20);
     await page.locator('#input').press('Enter');
-    await page.locator('#project-hub .hub-msg.coordinator', { hasText: /先说要紧的|眼下没有要你拍板|还没有在做的事/ }).waitFor();
+    await page.locator('#project-hub .hub-msg.coordinator', { hasText: '眼下有一份大纲等你看。' }).waitFor();
     // (2026-12-03) 「有什么要我处理的？」: what waits in 待你处理 comes back as cards under the words, each with what every option does
     // and the recommended one marked; asked of no AI.
     await page.locator('#input').fill('有什么要我处理的？');
@@ -1467,47 +1482,40 @@ read answer
     const beforeAsking = modelCalls();
     const statusReply = await page.evaluate(() => window.superAgent.sendCoordinator('请问目前项目的进度怎么样？'));
     assert.equal(statusReply.reply.kind, 'answer');
+    assert.equal(statusReply.reply.text, '眼下有一份大纲等你看。');
     assert.notEqual(modelCalls(), beforeAsking, 'the AI answers how it goes');
     const beforeStatus = modelCalls();
-    // An explicitly unrelated new request needs no classification call.
+    // (2026-12-27) every sentence is read by the AI before anything is done with it, a plain new request too
+    const send = text => page.evaluate(words => window.superAgent.sendCoordinator(words), text);
+    const requestNow = async id => (await page.evaluate(() => window.superAgent.listRequests())).find(r => r.id === id);
     const statusFeature = '另外采集附近气温';
-    const featureReply = await page.evaluate(text => window.superAgent.sendCoordinator(text), statusFeature);
+    const featureReply = await send(statusFeature);
     assert.ok(featureReply.created, 'a plain new request is written down');
-    assert.equal(modelCalls(), beforeStatus, 'the new request calls no model');
+    assert.notEqual(modelCalls(), beforeStatus, 'once the AI has read it');
     assert.equal((await page.evaluate(() => window.superAgent.listRequests())).filter(r => r.text === statusFeature).length, 1);
-    // The offline model has no route verdict. The same message id powers both clients' buttons.
-    const ask = await page.evaluate(() => window.superAgent.sendCoordinator('附近温度也用颜色区分'));
-    assert.equal(ask.reply.kind, 'route-ask');
-    const target = ask.reply.routeAsk;
-    assert.equal(target.request, featureReply.created.id);
-    const choose = (message, choice) => page.evaluate(data => window.superAgent.routeChoice(data), { message, choice });
-    assert.deepEqual(await choose(target.message, 'add'), { ok: true, request: target.request });
-    await assert.rejects(choose(target.message, 'new'), /已经选过了/);
-    assert.match((await page.evaluate(() => window.superAgent.listRequests())).find(r => r.id === target.request).text, /附近温度也用颜色区分/);
-    const second = await page.evaluate(() => window.superAgent.sendCoordinator('颜色能分四档显示'));
-    assert.equal(second.reply.kind, 'route-ask');
-    await page.evaluate(() => window.superAgent.sendCoordinator('现在进度怎么样'));
-    await assert.rejects(choose(second.reply.routeAsk.message, 'add'), /已经选过了/);
-    assert.equal((await page.evaluate(() => window.superAgent.projectHub())).messages.find(m => m.id === second.reply.id).routeAnswered, 'skipped');
-    const separate = await page.evaluate(() => window.superAgent.sendCoordinator('导出按周统计'));
-    assert.equal(separate.reply.kind, 'route-ask');
-    const picked = await choose(separate.reply.routeAsk.message, 'new');
-    await assert.rejects(choose(separate.reply.routeAsk.message, 'new'), /已经选过了/);
-    assert.equal((await page.evaluate(() => window.superAgent.listRequests())).find(r => r.id === picked.request).text, '导出按周统计');
+    const target = featureReply.created.id;
+    means({ '附近温度也用颜色区分': { action: 'route_existing', target_request_id: target, instruction: '附近温度也用颜色区分' } });
+    await send('附近温度也用颜色区分');
+    assert.match((await requestNow(target)).text, /附近温度也用颜色区分/);
+    // what started it: 「刚才」 in a sentence that only says what happened sent it to the newest request with nobody reading it
+    means({ '网络刚才断了': { action: 'answer', reply: '网络断过一下，在做的活都还在。' } });
+    const untouched = JSON.stringify(await page.evaluate(() => window.superAgent.listRequests().then(rows => rows.map(r => r.id + r.text))));
+    assert.equal((await send('网络刚才断了')).reply.text, '网络断过一下，在做的活都还在。');
+    assert.equal(JSON.stringify(await page.evaluate(() => window.superAgent.listRequests().then(rows => rows.map(r => r.id + r.text)))), untouched);
+    const picked = { request: (await send('导出按周统计')).created.id };
     // (2026-12-24) a question with more said after it is answered: no 「补进还是另起」 card, nothing written down
     const listed = () => page.evaluate(() => window.superAgent.listRequests().then(rows => rows.map(r => r.id + r.text)));
     const beforeAsk = await listed();
     const onlyAnswer = await page.evaluate(() => window.superAgent.sendCoordinator('「导出按周统计」的标题写了什么字？只回答我，不要改计划，也不要新开任务。'));
     assert.equal(onlyAnswer.reply.kind, 'answer', JSON.stringify(onlyAnswer.reply));
     assert.deepEqual(await listed(), beforeAsk);
-    // /swarm said where the assistant asks 「新开还是补充」: the request the answer picks gets it, and the assistant says so
-    const swarmAsk = await page.evaluate(() => window.superAgent.sendCoordinator('/swarm 9 导出也按月统计'));
-    assert.equal(swarmAsk.reply.kind, 'route-ask');
-    const swarmPicked = await choose(swarmAsk.reply.routeAsk.message, 'add');
+    // /swarm said with something that belongs to a request: the request the AI finds gets it, and the assistant says so
+    means({ '导出也按月统计': { action: 'route_existing', target_request_id: picked.request, instruction: '导出也按月统计' } });
+    await send('/swarm 9 导出也按月统计');
     const swarmSaid = (await page.evaluate(() => window.superAgent.projectHub())).messages.filter(m => m.kind === 'swarm').map(m => m.text);
     assert.equal(swarmSaid.length, 1, JSON.stringify(swarmSaid));
     assert.match(swarmSaid[0], /^好，「导出按周统计」分 \d 路同时做.*\/swarm off/);
-    assert.ok(swarmPicked.request);
+    assert.match((await requestNow(picked.request)).text, /导出也按月统计/);
     const swarmOff = await page.evaluate(() => window.superAgent.sendCoordinator('/swarm off'));
     assert.match(swarmOff.reply.text, /「导出按周统计」改回一件一件做/);
     // (2026-12-18) said in plain words, no /swarm: several things going and no 路数 said → a card; its button starts it; 「蜂群都停了吧」 stops it

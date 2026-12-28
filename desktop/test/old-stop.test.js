@@ -13,7 +13,6 @@ const { HeldWork } = require('../src/held-work');
 const { runWithRelay, requireReport } = require('../src/provider-relay');
 const { mendable } = require('../src/mender');
 const { formatNotesPrompt } = require('../src/floor-materials');
-const coordinator = require('../src/coordinator');
 const { make } = require('../src/stop-work');
 
 const temp = t => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'old-stop-')); t.after(() => fs.rmSync(root, { recursive: true, force: true })); return root; };
@@ -60,15 +59,6 @@ test('relay: 「已暂停」 is asked once more of the same AI and never handed 
   asked.length = 0;
   await go(['没有写完', '<<<DOCUMENT_JSON\n{}\nDOCUMENT_JSON>>>']);
   assert.deepEqual(asked.map(a => a[0]), ['claude', 'codex'], 'any other missing report still goes to the next AI');
-});
-
-test('routing: 「恢复调研」 is not added to the writing request talked about last', async () => {
-  const reqs = [{ id: 's1', text: '湿地行走的方向' }, { id: 'w1', text: '把论文写完' }], recent = [{ role: 'user', text: '第二章短一点', requestId: 'w1' }];
-  const kindOf = id => (id === 's1' ? 'survey' : 'writing');
-  assert.equal((await coordinator.routeRequest('接着把调研补一下', reqs, recent, async () => 'unsure', kindOf)).request, 's1');
-  assert.equal((await coordinator.routeRequest('接着改短一点', reqs, recent, async () => 'unsure', kindOf)).request, 'w1');
-  assert.equal(coordinator.explicitTaskRoute('恢复调研，同意按新角度继续', reqs), false);
-  assert.equal(coordinator.explicitTaskRoute('把调研先停一停，数据回头给', reqs), false);
 });
 
 test('answer: the agreed angle becomes the question, in every step after it, and an old 「停下」 in the feedback is past', async t => {

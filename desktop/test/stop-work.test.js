@@ -21,6 +21,7 @@ test('words: a short order to stop or go on is heard, a question or a task that 
   assert.equal(hear('怎么还在跑').after, true, 'only a complaint when something was told to stop before');
   for (const s of ['继续', '接着做', '好的，继续', '恢复']) assert.equal(hear(s)?.do, 'resume', s);
   for (const s of ['停了吗', '暂停了没有', '不要停', '别停', '做一个番茄钟，能暂停', '加一个暂停按钮', '停车场管理系统', '第三章先别写了', '为什么停了', '说说停的原因', '继续优化登录页', '继续吗', '恢复默认设置']) assert.equal(hear(s), null, s);
+  for (const s of ['训练停了', '实验中断了', '训练刚才停了', '调研恢复了', '实验又停了']) assert.equal(hear(s), null, s + '：在说发生了什么，由 AI 听');
   assert.equal(asksStopped('停了吗？'), true);
   assert.equal(claimsStopped('收到，暂停调研，保留当前进度。'), true, 'what the AI said on 2026-12-23 while the floor kept going');
   assert.equal(claimsStopped('还没停下来'), false);

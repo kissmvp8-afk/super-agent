@@ -117,4 +117,8 @@ function untilFor(days, now = Date.now()) {
   return d.getTime();
 }
 
-module.exports = { parse, pickTarget, untilFor, dayLabel, shortTitle, number, MAX_DAYS, DEFAULT_DAYS, DAY_MS };
+// what a parsed sentence would do, for the AI that says whether the person means it (heard-first.js)
+const words = aside => { const r = aside.title ? '「' + aside.title + '」' : aside.id ? '#' + aside.id + ' ' : '一条需求';
+  return aside.cancel ? '把先放着的' + r + '现在就拿回来' : '把' + r + '先放 ' + aside.days + ' 天，到时候再提醒他'; };
+
+module.exports = { parse, words, pickTarget, untilFor, dayLabel, shortTitle, number, MAX_DAYS, DEFAULT_DAYS, DAY_MS };

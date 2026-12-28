@@ -52,11 +52,10 @@ test('ProjectStore.buildRollingContext injects matched project gotchas', () => {
 
 test('coordinator.heuristicTriage does not route short high-impact refactors to fast lane', () => {
   const res = coordinator.heuristicTriage({ text: '重构一下鉴权系统', overview: null, proposeFirst: false });
-  assert.equal(res.action, 'create_request');
-  assert.equal(res.mode, 'plan');
+  assert.equal(res.suggestions[0].mode, 'plan');
 
   const small = coordinator.heuristicTriage({ text: '把首页按钮颜色改成蓝色', overview: null, proposeFirst: false });
-  assert.equal(small.mode, 'fast');
+  assert.equal(small.suggestions[0].mode, 'fast');
 });
 
 test('requestSplit.normalizeKind and coordinator accept ops floor consistently', () => {

@@ -108,6 +108,7 @@ const swarmIntent = require('./swarm-intent');   // 「第三章分头写」「�
 const { SwarmStore } = swarmPlan;
 const { HeldWork } = require('./held-work');
 const stopWords = require('./stop-words');
+const heardFirst = require('./heard-first');
 // The person started this request again (a button, a choice made, 「继续」): nothing holds it any more.
 function goAhead(request) { heldWork?.release(request); }
 const { SwarmRouter, effectiveParallel } = require('./swarm-router');
@@ -2318,21 +2319,31 @@ function registerActions() {
           answered: () => { if (way?.project) projectStore.answerChoice(project.folder, picked.message.id, picked.index); } });   // only once it was asked: until then the card can be pressed again
       } finally { routing.delete(project.folder); }
     }
-    if (picked) {
+    // 「对，就这么办」 / 「不是，别动」 on the card that came because no AI could read the sentence (heard-first.js)
+    const ordered = typeof way?.order === 'string';
+    if (ordered) {
+      projectStore.answerChoice(project.folder, picked.message.id, picked.index);
+      if (!way.order) return stopReply(project, String(text).trim(), null, '好，什么都没动。');
+      text = way.order;
+    } else if (picked) {
       projectStore.answerChoice(project.folder, picked.message.id, picked.index);
       if (!picked.message.choice.options[picked.index].say.startsWith('/')) text = coordinatorChoice.words(picked.message.choice, picked.index);
     }
     // 「/」命令（slash-commands.js）：/swarm 记下几路同时干，其余换成总管听得懂的一句话或直接执行
     let slash = slashCommands.expand(typeof text === 'string' ? text : '');
     // 「把这次的经验分享到愚公」（share-offers.js）：后台备好了，再出一张卡点一下
-    if (!slash.command && !images?.length && shareOffers?.heard(text)) return shareTurn(project, String(text).trim());
+    if (!slash.command && !images?.length && shareOffers?.heard(text)) {
+      const what = '把这个项目做出来的东西和经验分享到愚公公共库', yes = ordered || await meant(project, text, what, floor);
+      if (yes === null) return unsureTurn(project, String(text).trim(), what, floor);
+      if (yes) return shareTurn(project, String(text).trim());
+    }
     // 不打 /swarm，直接说「第三章分头写」「蜂群都停了吧」（swarm-intent.js）：听懂了就开/停，带着新的事就照常建需求再开
     if (!slash.command && !images?.length) {
-      const heard = await hearSwarm(project, text, floor);
+      const heard = ordered ? null : await hearSwarm(project, text, floor);
       if (heard?.result) return heard.result;
       if (heard?.slash) slash = heard.slash;
       // 「停下」「继续」（stop-words.js）：软件真的去停、真的接着做，不经过 AI
-      const said = !slash.command && !picked ? await hearStop(project, String(text || '').trim(), floor) : null;
+      const said = !slash.command && (!picked || ordered) ? await hearStop(project, String(text || '').trim(), floor, ordered) : null;
       if (said) return said;
     }
     if (slash.panel) throw new Error('「/' + slash.command + '」只在电脑上用');
@@ -2360,7 +2371,7 @@ function registerActions() {
       projectStore.skipRouteQuestions(project.folder);
       const before = slash.swarm || slash.modifiers?.length ? await callIn(project.folder, 'request.list', { all: true }).then(all => all.map(r => r.id), () => null) : null;
       const res = await require('./design-chat').run(project.folder, originalMessage,
-        () => processTurn(project, cleanText, images, floor, ref, attachmentKey, Boolean(picked)));
+        () => processTurn(project, cleanText, images, floor, ref, attachmentKey, { picked: Boolean(picked), ordered }));
       // 「/plan /model opus 写实验方案」: the modifiers said in front go on the requests this sentence made
       if (slash.modifiers?.length && before) {
         const parsedMods = slashActions().parseModifiers(slash.modifiers);
@@ -2496,7 +2507,25 @@ function registerActions() {
     send('coordinator:changed', { folder });
     return { created: null, hub: await projectHubView(folder), reply, state: appState(), action: null };
   }
-  async function hearStop(project, said, floor) {
+  // ---- 先听懂再动手 (heard-first.js) ----
+  // what: the thing the keywords guess the app is told to do → true, false, or null when no AI could read the sentence
+  async function meant(project, text, what, floor = null) {
+    const folder = project.folder, at = realFloor(folder, floor);
+    doing.say('正在听你的意思');
+    const yes = await heardFirst.judge({ project: project.name, what, text, messages: at ? projectStore.roomLog.recent(folder, { to: 'floor:' + floor, limit: 8 }) : projectStore.get(folder).messages,
+      ask: prompt => quickAnswer(prompt, { folder, purpose: project.name + ' · 听是不是要软件这么办', fallback: coordinatorJobFor(folder) }) });
+    if (doing.signal()?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true });
+    return yes;
+  }
+  async function unsureTurn(project, said, what, floor = null) {
+    const folder = project.folder;
+    if (realFloor(folder, floor)) return stopReply(project, said, floor, heardFirst.OFFLINE + '过一会儿再说一次就行。');
+    projectStore.appendMessage(folder, { role: 'user', text: said });
+    const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'answer', ...heardFirst.unsure(what, said) });
+    send('coordinator:changed', { folder });
+    return { created: null, hub: await projectHubView(folder), reply, state: appState(), action: null };
+  }
+  async function hearStop(project, said, floor, ordered = false) {
     const folder = project.folder, at = realFloor(folder, floor)?.template;
     if (at === 'ops') return null;   // a routine floor has its own 暂停 / 恢复
     const heard = stopWords.hear(said) || (stopWords.onlyStop(said) ? { do: 'stop', kind: stopWords.kindIn(said) } : null);
@@ -2504,6 +2533,11 @@ function registerActions() {
       // 「恢复调研……同意按新角度继续」: the kind of floor it names is the one it is for, whichever box it was typed in
       const on = stopWords.goesOn(said);
       if (!on) return null;
+      // words inside a longer sentence: 「等数据来了再恢复调研」 holds them too, so someone reads it first
+      const what = '让停着的' + ({ survey: '调研', research: '实验', writing: '写作', build: '开发' }[on.kind] || '活') + '现在接着做' + (on.angle ? '，按新的角度' : '');
+      const yes = ordered || await meant(project, said, what, floor);
+      if (yes === null) return unsureTurn(project, said, what, floor);
+      if (!yes) return null;
       const res = await stopWork.resume(folder, { floor: on.kind && at !== on.kind ? null : floor, kind: on.kind, angle: on.angle, note: said });
       return res.did ? stopReply(project, said, floor, res.text) : null;
     }
@@ -2853,13 +2887,13 @@ function registerActions() {
     openForRouting, swarmMark, get github() { return github; }, get budget() { return budget; }, across, doing,
     snooze, snoozeTurn, pendingCards, pendingScopeOf, ideas, projectId, stopReasons, pendingTurn, pendingCardsOf,
     coordinator, path, expertTastes, rememberFeedback, submitRequest, offerProfessional, askAcross, quickAnswer,
-    coordinatorJobFor, acrossTurn, handover, districtInquiry, floorFor, floorTemplate, requestSplit,
+    coordinatorJobFor, acrossTurn, handover, districtInquiry, floorFor, requestSplit,
     get attachments() { return attachments; }, get worker() { return worker; },
     get habitStore() { return habitStore; }, projectOverview, agents, standInTold, providers, coordRunning,
     projectBrief, teamRules, listProjectFilesShallow, decisionLog, get memory() { return memory; }, guideExperts, stopWork,
     replyWithRelay, runAI, chatReferenceOptions, secretOf, CHAT_MS, standInWords, stopDecision, spoken, calmNotify,
     floorTalk, serverless, quickFloorJob, routineWork, floorLevel, get prState() { return prState; }, realFloor,
-    requestScope, requireBackend, swarmPending, get swarmStore() { return swarmStore; }, noteQuotaStart, swarmSay, goAhead
+    requestScope, requireBackend, swarmPending, get swarmStore() { return swarmStore; }, noteQuotaStart, swarmSay, goAhead, meant, unsureTurn
   });
   handle('assistant:prep', async (messageId, pick) => {
     const project = projectInfo();
