@@ -99,7 +99,8 @@ class HubWorkerHTTP:
                 return value
         except HTTPError as exc:
             status=exc.code
-            exc.close()
+            try: exc.close()
+            except Exception: pass   # Python 3.10/3.11 HTTPError(fp=None).close() raises KeyError
             if not 400<=status<500:
                 raise TransportOutcomeUnknown(f'HTTP {status}; outcome unknown, no retry') from None
             raise HTTPRejected(status) from None
