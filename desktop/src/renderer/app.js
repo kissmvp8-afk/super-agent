@@ -1353,7 +1353,8 @@
 
   // Memory (memory-page.js): a page over the main area. While it is open the left panel and the title say so; going anywhere else closes it.
   // 作品 (works-page.js) is the other one like it; opening either closes the other.
-  const overPages = [{ nav: $('nav-memory'), page: window.MemoryPage, name: 'Memory' }, { nav: $('nav-works'), page: window.WorksPage, name: '作品' }];
+  const overPages = [{ nav: $('nav-memory'), page: window.MemoryPage, name: 'Memory' }, { nav: $('nav-works'), page: window.WorksPage, name: '作品' },
+    { nav: $('load-open'), page: window.ServerLoadPage, name: '服务器负载' }];
   function closePages() { for (const p of overPages) p.page.close(); }
   function markPages() {
     for (const { nav, page, name } of overPages) {
@@ -1374,6 +1375,11 @@
   window.MemoryPage.mount({ api, root: $('memory-page'), opener: $('nav-memory'), onToggle: turned(window.MemoryPage), toast: showToast, openPermits: () => openPermits() });
   window.WorksPage.mount({ api, root: $('works-page'), opener: $('nav-works'), onToggle: turned(window.WorksPage), toast: showToast, plain: plainError, enterSends,
     goTo: (folder, request) => goTo(folder, request), github: () => { closePages(); openGithub(true); } });
+  window.ServerLoadPage.mount({ api, root: $('load-page'), onToggle: () => {
+    $('load-open').setAttribute('aria-expanded', String(window.ServerLoadPage.isOpen()));
+    turned(window.ServerLoadPage)();
+  }, onOpenServers: () => openPart('servers-step') });
+  $('load-open').addEventListener('click', () => { if (window.ServerLoadPage.isOpen()) window.ServerLoadPage.close(); else window.ServerLoadPage.open(); });
   document.addEventListener('click', event => {
     if (event.target.closest?.('#projects-list button, #attention-pop button, #palette button')) closePages();
   }, true);
@@ -3336,6 +3342,7 @@
       page('Memory', 'memory 记忆 项目记忆 偏好 习惯 避坑 规矩', () => window.MemoryPage.open()),
       page('模型排行榜', 'ranking leaderboard models 排行榜 模型 思考强度', () => openRanking()),
       page('研究实测', 'samples 模型体验 排行榜 满意率 耗时 同伴', () => openRanking('field')),
+      page('服务器负载', 'server load cpu gpu workload monitor 负载 显卡 占用 工作负载 监控', () => window.ServerLoadPage.open()),
       { ...part('打开设置', null, 'preferences ⌘, 专业模式', () => openSettings()), hint: '⌘,' },
       part('AI 班底', 'helpers', 'ai helpers providers AI 助手 登录 连接', () => openHelpers()),
       part('花销', 'cost-step', 'budget dispatch spending 花钱 派活 预算 额度 账单'),

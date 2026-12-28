@@ -1,0 +1,163 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { ServerLoadMonitor, parseProbe, remoteCommand, cpuDeltaPct, LOCAL_ID } = require('../src/server-load');
+const { MachineStore } = require('../src/machine');
+
+const sampleProbe = (cpuA, cpuB, extra = '') => [
+  'CORES 8', 'LOAD 2.35 1.80 1.20', 'MEM 32768000 16384000', `CPU_A ${cpuA}`, `CPU_B ${cpuB}`,
+  'GPU 0, NVIDIA GeForce RTX 4090, 54, 12000, 24564', 'GPU 1, NVIDIA A100, 82, 30000, 40960', extra,
+].filter(Boolean).join('\n');
+
+// 两次 cpu 行：user nice system idle iowait irq softirq steal；user+20 nice+0 sys+20 idle+10 => total+50, busy+40 => 80%
+const CPU_A = '100 0 100 700 50 10 10 5';
+const CPU_B = '120 0 120 710 50 10 10 5';   // deltas: user20 sys20 idle10 -> total50 idle10 => cpu 80%
+
+test('parses /proc/stat delta, loadavg, meminfo and nvidia-smi rows (commas in names included)', () => {
+  const p = parseProbe(sampleProbe(CPU_A, CPU_B));
+  assert.equal(p.cpu, 80);
+  assert.equal(p.cores, 8);
+  assert.equal(p.load1, 2.35);
+  assert.equal(p.memPct, 50);
+  assert.ok(Math.abs(p.memTotalGiB - 31.25) < 1e-6);
+  assert.equal(p.gpus.length, 2);
+  assert.deepEqual([p.gpus[0].name, p.gpus[0].util, p.gpus[0].memPct], ['NVIDIA GeForce RTX 4090', 54, Math.round(12000 / 24564 * 100)]);
+  assert.equal(p.gpus[1].index, 1);
+
+  const comma = parseProbe('CORES 4\nCPU 37\nGPU 0, Some GPU, Special Edition, 42, 1000, 2000\n');
+  assert.equal(comma.cpu, 37, 'direct CPU line (Windows fallback) also read');
+  assert.equal(comma.gpus[0].name, 'Some GPU, Special Edition');
+  assert.equal(comma.gpus[0].util, 42);
+  assert.equal(cpuDeltaPct([100, 0, 0, 100], [100, 0, 0, 100]), null, 'zero elapsed jiffies is unknown, not NaN');
+  assert.equal(parseProbe('CORES 4\nCPU_A 1 2 3 4\n').cpu, null, 'missing second sample keeps cpu unknown');
+});
+
+test('remote probe command is read-only and properly quoted for sh and PowerShell', () => {
+  const unix = remoteCommand({ os: 'unix' });
+  assert.match(unix, /^sh -c '/);
+  assert.ok(unix.includes('CPU_A') && unix.includes('nvidia-smi') && unix.includes('/proc/meminfo'));
+  assert.doesNotMatch(unix, /\b(rm|kill|pkill|shutdown|reboot|sudo)\b/);
+  const win = remoteCommand({ os: 'windows' });
+  assert.match(win, /powershell -NoProfile -Command/);
+  assert.ok(win.includes('Win32_Processor'));
+});
+
+function fakeStore(list = []) {
+  return { list: () => list.map(m => ({ ...m, slots: m.slots || [] })) };
+}
+
+function gpuMachine(id, name, gpus) {
+  return { id, name, kind: 'ssh', host: 'me@' + name, os: 'unix', slots: gpus.map((g, i) => ({ id: String(i), gpu: i, busy: null })), gpus };
+}
+
+test('local machine is always observed once; GPU slots show real per-card utilization; target is validated', async () => {
+  const store = fakeStore([gpuMachine('m1', 'gpu-box', [{ name: '4090' }, { name: '4090' }])]);
+  const monitor = new ServerLoadMonitor({
+    store, machines: null, tools: { view: () => ({ jobs: [{ machine: 'm1', name: '训练任务', state: 'running', project: 'p' }] }) },
+    localProbe: async () => parseProbe('CORES 8\nLOAD 1.2 1.0 0.8\nMEM 8000 4000\nCPU 42\n'),
+    sshProbe: async m => parseProbe(sampleProbe(CPU_A, CPU_B)),
+  });
+  const v = await monitor.view({ target: 70 });
+  assert.equal(v.target, 70);
+  assert.deepEqual(v.machines.map(m => [m.id, m.kind]), [[LOCAL_ID, 'local'], ['m1', 'ssh']]);
+  const local = v.machines[0], remote = v.machines[1];
+  assert.equal(local.cpu, 42);
+  assert.equal(local.slots.length, 4, 'CPU-only card uses CPU training slots');
+  assert.ok(local.slots.every(s => s.util === 42), 'CPU slots all say the honest whole-machine CPU figure');
+  assert.equal(remote.slots.length, 2);
+  assert.deepEqual(remote.slots.map(s => s.util), [54, 82]);
+  assert.equal(remote.activeCount, 2, 'both GPUs above 10% count as working');
+  assert.equal(remote.demand, 68, 'demand on GPU server follows average GPU utilization');
+  assert.equal(remote.target, 70);
+  assert.equal(remote.jobs.length, 1);
+  assert.equal(remote.jobs[0].name, '训练任务');
+
+  assert.equal((await monitor.view({ target: 'bad' })).target, 60);
+  assert.equal((await monitor.view({ target: 500 })).target, 60);
+  assert.equal((await monitor.view({ target: 30 })).target, 30);
+
+  // A store entry of kind local never draws a second local card
+  const store2 = fakeStore([{ id: 'loc1', name: '这台电脑', kind: 'local' }]);
+  const m2 = new ServerLoadMonitor({ store: store2, machines: null, tools: null, localProbe: async () => parseProbe('CPU 20') });
+  const v2 = await m2.view();
+  assert.equal(v2.machines.filter(c => c.kind === 'local').length, 1);
+  assert.equal(v2.machines.length, 1);
+});
+
+test('events come only from real observed transitions; failure shows last known values marked stale', async () => {
+  let now = 100000;
+  let cpuVal = 30, fail = false;
+  const monitor = new ServerLoadMonitor({
+    store: fakeStore([]), machines: null, tools: null, now: () => now,
+    localProbe: async () => {
+      if (fail) throw new Error('Connection timed out with token secret');
+      return parseProbe(`CORES 8\nLOAD 0.5 0.4 0.3\nMEM 1000 800\nCPU ${cpuVal}\n`);
+    },
+  });
+  const texts = v => v.machines[0].events.map(e => e.text);
+  const v1 = await monitor.view({ target: 60 });
+  assert.deepEqual(texts(v1), ['开始实时观测']);
+
+  now += 3000; cpuVal = 85;
+  const v2 = await monitor.view({ target: 60 });
+  assert.ok(texts(v2).includes('负载升过目标 60%'));
+  assert.ok(texts(v2).includes('算力接近满载') === false, '85% is over target but below the 92% saturation line');
+  assert.equal(v2.machines[0].health.at(-1), 'hot');
+
+  now += 3000; cpuVal = 40;
+  const v3 = await monitor.view({ target: 60 });
+  assert.ok(texts(v3).includes('负载回落到目标内'));
+
+  now += 3000; fail = true;
+  const v4 = await monitor.view({ target: 60 });
+  assert.equal(v4.machines[0].ok, false);
+  assert.equal(v4.machines[0].cpuFresh, false);
+  assert.equal(v4.machines[0].cpu, 40, 'offline card keeps last reading rather than inventing 0');
+  assert.ok(v4.machines[0].error.length <= 90);
+  assert.ok(texts(v4).includes('连接中断，读不到负载'));
+  assert.ok(v4.machines[0].history.every(h => h.capacity === 0), 'capacity curve drops to zero while unreachable');
+
+  now += 3000; fail = false; cpuVal = 35;
+  const v5 = await monitor.view({ target: 60 });
+  assert.equal(v5.machines[0].ok, true);
+  assert.ok(texts(v5).includes('恢复连接'));
+});
+
+test('overlapping polls share one in-flight SSH probe per machine (never stack SSH sessions)', async () => {
+  let calls = 0, release;
+  const gate = new Promise(r => { release = r; });
+  const monitor = new ServerLoadMonitor({
+    store: fakeStore([gpuMachine('m1', 'slow', [])]), machines: null, tools: null,
+    localProbe: async () => parseProbe('CPU 10'),
+    sshProbe: async () => { calls++; await gate; return parseProbe('CPU 25'); },
+  });
+  const p1 = monitor.view(), p2 = monitor.view();
+  // let microtasks start probes before resolving the gate
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(calls, 1, 'second overlapping view reuses the same in-flight SSH probe');
+  release();
+  const [v1, v2] = await Promise.all([p1, p2]);
+  assert.equal(v1.machines[1].cpu, 25);
+  assert.equal(v2.machines[1].cpu, 25);
+});
+
+test('server-actions registers servers:load and forwards the chosen target to the monitor', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'server-load-ipc-'));
+  const calls = {};
+  const seen = [];
+  require('../src/server-actions').register({
+    handle: (name, fn) => { calls[name] = fn; },
+    store: new MachineStore(path.join(dir, 'machines.json')),
+    tools: { usable: () => [], view: () => ({ jobs: [], grants: [] }), forget() {}, data: { jobs: [] } },
+    machines: {}, setup: {}, listHosts: () => [], removeMachine: async () => {}, confirm: async () => true,
+    loadMonitor: { view: async input => { seen.push(input); return { target: input.target ?? 60, machines: [] }; } },
+  });
+  const got = await calls['servers:load']({ target: 75 });
+  assert.equal(got.target, 75);
+  assert.deepEqual(seen[0], { target: 75 });
+  await calls['servers:load'](null);
+  assert.deepEqual(seen[1], { target: undefined }, 'non-object payload is ignored safely');
+});

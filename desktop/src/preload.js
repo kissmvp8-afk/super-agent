@@ -171,6 +171,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   academicKeySet: (id,key,options) => ipcRenderer.invoke('academic-keys:set',id,key,options),
   academicKeyRemove: (id,options) => ipcRenderer.invoke('academic-keys:remove',id,options),
   listServers: () => ipcRenderer.invoke('servers:list'),
+  serverLoad: target => ipcRenderer.invoke('servers:load', { target: target ?? null }),
   addServer: input => ipcRenderer.invoke('servers:add', JSON.parse(JSON.stringify(input || {}))),
   checkServer: id => ipcRenderer.invoke('servers:check', String(id)),
   revokeServer: input => ipcRenderer.invoke('servers:revoke', JSON.parse(JSON.stringify(input || {}))),
