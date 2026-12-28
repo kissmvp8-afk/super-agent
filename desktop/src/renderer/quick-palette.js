@@ -41,10 +41,10 @@ window.createQuickPalette = function ({ ui, el, glide, closeAttention, buildItem
     ui.paletteList.replaceChildren(frag);
   }
 
-  function openPalette() {
+  function openPalette(query = '') {
     if (!ui.palette) return;
     closeAttention();
-    ui.paletteInput.value = '';
+    ui.paletteInput.value = query;
     paletteIndex = 0;
     renderPalette();
     glide(ui.palette, true);

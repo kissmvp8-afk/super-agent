@@ -63,6 +63,7 @@
   <link rel="stylesheet" href="share-isle.css">
   <link rel="stylesheet" href="project-shelf.css">
   <link rel="stylesheet" href="chat-paper.css">
+  <link rel="stylesheet" href="radial-menu.css">
 </head>
 <body>
   <!-- (2026-12-11, 简洁不简陋) one set of line icons instead of typed glyphs (☰ « » ＋ ↑ ↓ ×): drawn once here, used as
@@ -88,6 +89,9 @@
     <div class="brand">Super Agent</div>
     <div id="page-title" class="page-title" aria-live="polite">首页</div>
     <div class="spacer"></div>
+    <button id="radial-trigger" class="chip radial-trigger" type="button" aria-haspopup="dialog" aria-controls="radial-menu" aria-expanded="false" title="环形快捷导航（⌘/Ctrl+Shift+K）">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/><path d="M12 3v5M21 12h-5M12 21v-5M3 12h5"/></svg>快捷导航
+    </button>
     <!-- (2026-12-19) 模型排行榜: every model at every thinking level, per kind of task, the public score and your own use (leaderboard.js) -->
     <button id="rank-open" class="chip lb-open" type="button" aria-haspopup="dialog" aria-controls="rank-sheet" aria-expanded="false" title="各家模型和思考强度按任务类型的排名">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>排行榜</button>
@@ -647,6 +651,13 @@
     </div>
   </div>
 
+  <dialog id="radial-menu" class="radial-menu" aria-label="环形快捷导航">
+    <div class="radial-head"><strong>快捷导航</strong><button type="button" class="icon-btn radial-close" aria-label="关闭环形菜单"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <svg class="radial-stage" viewBox="0 0 440 440" aria-label="选择分类及操作"></svg>
+    <p class="radial-status" aria-live="polite"></p>
+    <p class="radial-foot">从中心按住拖向分类，再向外拖到操作后松手；也可点击或使用 Tab / Enter。</p>
+  </dialog>
+
   <div id="palette" class="palette" hidden role="dialog" aria-modal="true" aria-label="快速跳转">
     <div class="palette-panel">
       <div class="palette-head">
@@ -686,6 +697,7 @@
   <script src="permits-drawer.js"></script>
   <script src="phone-drawer.js"></script>
   <script src="quick-palette.js"></script>
+  <script src="radial-menu.js"></script>
   <script src="code-viewer.js"></script>
   <script src="floors.js"></script>
   <script src="floor-steps.js"></script>

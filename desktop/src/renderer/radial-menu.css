@@ -1,0 +1,30 @@
+/* A compact capsule expands into a two-ring gesture navigator, using the app's theme. */
+.radial-trigger { display: inline-flex; align-items: center; flex: none; gap: var(--sp-1); cursor: pointer; -webkit-app-region: no-drag; }
+.radial-trigger .ico { width: 16px; height: 16px; }
+.radial-menu { width: min(500px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 24px); padding: var(--sp-3);
+  border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); color: var(--text);
+  box-shadow: var(--shadow-3); overflow: auto; text-align: center; }
+.radial-menu::backdrop { background: color-mix(in srgb, var(--text) 20%, transparent); }
+.radial-menu[open] { animation: radial-arrive var(--motion-base) var(--ease-out) both; }
+@keyframes radial-arrive { from { opacity: 0; transform: scale(.92); } to { opacity: 1; transform: scale(1); } }
+.radial-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.radial-head .radial-close { flex: none; width: 32px; height: 32px; }
+.radial-head strong { font-size: var(--fs-m); }
+.radial-stage { display: block; width: min(100%, 440px, calc(100vh - 110px)); height: auto; margin: 0 auto;
+  font-family: var(--font-sans); touch-action: none; user-select: none; }
+.radial-ticks { stroke: var(--line); stroke-width: 1; pointer-events: none; }
+.radial-wedge { cursor: pointer; outline: none; }
+.radial-wedge .radial-sector, .radial-center circle { fill: var(--soft); stroke: var(--panel); stroke-width: 3; stroke-linejoin: round;
+  transition: fill var(--motion-fast) var(--ease); }
+.radial-wedge text { fill: var(--text); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.radial-wedge .radial-label { font-size: var(--fs-s); font-weight: 600; }
+.radial-wedge .radial-symbol { fill: none; stroke: var(--text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.radial-wedge.on .radial-sector, .radial-wedge:hover .radial-sector { fill: var(--accent); }
+.radial-wedge.on text, .radial-wedge:hover text { fill: var(--accent-text); }
+.radial-wedge.on .radial-symbol, .radial-wedge:hover .radial-symbol { stroke: var(--accent-text); }
+.radial-wedge:focus-visible .radial-sector, .radial-center:focus-visible circle { stroke: var(--gold); stroke-width: 4; }
+.radial-center .radial-center-title { font-size: var(--fs-l); font-weight: 700; }
+.radial-center .radial-center-hint { font-size: var(--fs-xs); fill: var(--muted); }
+.radial-foot { margin: var(--sp-1) 0 0; color: var(--muted); font-size: var(--fs-xs); }
+.radial-status { font-size: var(--fs-s); font-weight: 600; min-height: 1.5em; margin: 0; }
+@media (prefers-reduced-motion: reduce) { .radial-menu[open], .radial-wedge path { animation: none; transition: none; } }

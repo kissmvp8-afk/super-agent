@@ -3343,11 +3343,41 @@
     ensureProjects: done => { if (!projectsLoaded) loadProjects().then(done); },
   });
 
+  // Navigation only: the ring uses the same current-view callbacks as the search palette.
+  // It does not create tasks, change permissions, or start AI work on gesture preview.
+  function radialGroups() {
+    const item = (label, run) => ({ label, run });
+    const group = (label, symbol, actions) => ({ label, symbol, actions });
+    const search = query => () => openPalette(query);
+    const hasFloors = !atHome && state.project && !current && (floorsData.floors || []).length;
+    return [
+      group('搜索', 'search', [item('全局搜索', search('')), item('查找需求', search('需求')), item('查找模块', search('模块'))]),
+      group('项目', 'projects', [item('回到首页', goHome), item('切换项目', search('项目')), ...(hasFloors ? [item('项目助手', () => selectFloor(null))] : [])]),
+      group('楼层', 'floors', [...(hasFloors ? [item('打开白板', openBoard), item('切换楼层', search('楼层'))] : [item('选择项目', search('项目'))]), item('查看需求', search('需求'))]),
+      group('作品', 'works', [item('查看作品', () => window.WorksPage.open()), item('已完成', search('已完成'))]),
+      group('记忆', 'memory', [item('打开记忆', () => window.MemoryPage.open()), item('授权记录', openPermits)]),
+      group('模型', 'models', [item('模型排行', () => openRanking()), item('研究实测', () => openRanking('field')), item('AI 班底', openHelpers)]),
+      group('工具', 'tools', [item('专家公寓', () => openExperts('all')), item('浏览器', () => { closeOver(); window.superAgent.openBrowser(); }), item('笔记', () => openPart('notes-step'))]),
+      group('设置', 'settings', [item('打开设置', openSettings), item('服务器', () => openPart('servers-step')), item('花销', () => openPart('cost-step'))]),
+    ];
+  }
+  const radial = window.RadialMenu.mount({
+    dialog: $('radial-menu'), trigger: $('radial-trigger'), buildGroups: radialGroups,
+    closeOthers: () => { closePalette(); closeAttention(); },
+    beforeRun: closePages,
+  });
+
   const isTyping = target => Boolean(target && (target.matches && target.matches('input, textarea, select') || target.isContentEditable || (target.closest && target.closest('.terminal'))));
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing) return;
     const mod = event.metaKey || event.ctrlKey;
     const inTerminal = Boolean(event.target && event.target.closest && event.target.closest('.terminal'));
+    if (mod && !event.altKey && event.shiftKey && event.key.toLowerCase() === 'k' && !inTerminal) {
+      event.preventDefault();
+      if (radial.isOpen()) radial.close(); else radial.open();
+      return;
+    }
+    if (radial.isOpen()) return;
     if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k' && !inTerminal) {
       event.preventDefault();
       if (ui.palette && !ui.palette.hidden) closePalette(); else openPalette();
@@ -3392,6 +3422,7 @@
   // Clicking a background OS notification brings the user straight to that project and request.
   if (api.onNotifyOpen) {
     api.onNotifyOpen(({ folder, request }) => {
+      radial.close();
       closePalette();
       closeAttention();
       if (folder) goTo(folder, request);
