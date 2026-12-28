@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ServerLoadMonitor, parseProbe, remoteCommand, cpuDeltaPct, LOCAL_ID } = require('../src/server-load');
+const { ServerLoadMonitor, parseProbe, remoteCommand, cpuDeltaPct, buildProjects, projectNameOf, LOCAL_ID } = require('../src/server-load');
 const { MachineStore } = require('../src/machine');
 
 const sampleProbe = (cpuA, cpuB, extra = '') => [
@@ -75,8 +75,7 @@ test('local machine is always observed once; GPU slots show real per-card utiliz
   assert.equal(remote.avgGpu, 68, 'card payload exposes explicit GPU average utilization for the primary GPU metric');
   assert.equal(local.hasGpu, false);
   assert.equal(remote.target, 70);
-  assert.equal(remote.jobs.length, 1);
-  assert.equal(remote.jobs[0].name, '训练任务');
+  assert.ok(remote.projects.some(p => p.tag === 'agent' && p.name === 'p'), 'Super Agent active jobs still appear in the running-projects list');
 
   assert.equal((await monitor.view({ target: 'bad' })).target, 60);
   assert.equal((await monitor.view({ target: 500 })).target, 60);
@@ -202,4 +201,61 @@ test('renderer motion helpers interpolate smoothly, handle length changes and co
   assert.ok(Math.abs(grown[0] - 10) < 1e-9 && Math.abs(grown[2] - 20) < 1e-9, 'endpoints stay anchored');
   assert.deepEqual(R.lerpSeries([], [4, 5], 0.5), [4, 5], 'first sample appears directly instead of counting from 0');
   assert.equal(R.mixHex('#000000', '#ffffff', 0.5), 'rgb(128, 128, 128)');
+});
+
+test('probe reads GPU compute-apps and top CPU processes and folds them into real projects', () => {
+  const text = [
+    'CORES 16', 'CPU_A ' + CPU_A, 'CPU_B ' + CPU_B, 'PROC_MARK 1',
+    'GPROC 201 18432 /root/llm-finetune|python train.py --model a800',
+    'GPROC 202 10240 /root/llm-finetune|python train.py --model a800',
+    'PPROC 201 186.4 /root/llm-finetune|python train.py --model a800',
+    'PPROC 305 64.2 /opt/sd-worker|python /opt/sd-worker/inference_worker.py --port 9000',
+    'PPROC 410 1.2 /root|node some-low-cpu-tool.js',
+    'PPROC 411 50.0 /|sh -c echo PPROC inside probe',
+  ].join('\n');
+  const p = parseProbe(text);
+  assert.equal(p.procProbed, true);
+  assert.equal(p.rawProcs.length, 6);
+
+  const jobs = [{ name: ' nightly-sft ', project: 'llm-finetune', folder: '/root/llm-finetune', state: 'running' }];
+  const r = buildProjects(p.rawProcs, jobs, p.procProbed);
+  assert.equal(r.projectTotal, 2, 'low-CPU noise and the probe shell itself are excluded');
+  const sft = r.projects[0];
+  assert.equal(sft.name, 'llm-finetune');
+  assert.equal(sft.count, 2, 'same pid from GPU and CPU lists is merged once');
+  assert.equal(sft.gpuCount, 2);
+  assert.deepEqual(sft.metric, { kind: 'vram', value: Math.round((28672 / 1024) * 10) / 10 });
+  assert.equal(sft.tag, 'agent', 'matched Super Agent job tags the project as ours');
+  assert.ok(sft.tip.includes('nightly-sft') || sft.tip.includes('train.py'));
+
+  const worker = r.projects.find(x => x.name === 'sd-worker' || x.name === 'inference_worker');
+  assert.ok(worker, 'cwd basename used when script stem is specific or parent dir names the project: ' + r.projects.map(x => x.name).join(','));
+  assert.equal(worker.tag, 'cpu');
+  assert.ok(worker.metric.kind === 'cpu' || worker.metric.kind === 'vram');
+
+  assert.equal(projectNameOf({ cwd: '/tmp', cmd: 'python /opt/jobs/finetune_lora.py --lr 1e-4' }), 'finetune_lora');
+  assert.equal(projectNameOf({ cwd: '/srv/myproj', cmd: 'python train.py' }), 'myproj');
+});
+
+test('projects stay honest offline: stale projects marked not fresh, never-read offline has empty list', async () => {
+  const store = fakeStore([gpuMachine('m1', 'gpu-box', [{ name: '4090' }])]);
+  let fail = false;
+  const monitor = new ServerLoadMonitor({
+    store, machines: null, tools: null,
+    localProbe: async () => parseProbe('CORES 8\nCPU 20'),
+    sshProbe: async () => {
+      if (fail) throw new Error('Connection timed out');
+      return parseProbe('CORES 16\nCPU 55\nPROC_MARK 1\nGPROC 77 8192 /srv/infer-bot|python serve.py\n');
+    },
+  });
+  const v1 = await monitor.view();
+  assert.equal(v1.machines[1].procProbed, true);
+  assert.equal(v1.machines[1].projectsFresh, true);
+  assert.equal(v1.machines[1].projects[0].name, 'infer-bot');
+  fail = true;
+  const v2 = await monitor.view({ ids: ['m1'] });
+  assert.equal(v2.machines[0].projectsFresh, false);
+  assert.equal(v2.machines[0].projects[0].name, 'infer-bot', 'last known projects kept but marked stale');
+  const vLocalOff = await monitor.view({ ids: [LOCAL_ID] });
+  assert.equal(vLocalOff.machines[0].projects.length, 0, 'online local stub without process scan does not invent projects');
 });

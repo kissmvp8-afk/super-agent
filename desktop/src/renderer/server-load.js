@@ -165,13 +165,30 @@
 
     const err = el('div', 'sl-err'); err.hidden = true;
     const events = el('div', 'sl-events');
-    const jobs = el('div', 'sl-jobs'); jobs.hidden = true;
+    const projs = el('div', 'sl-projs');
+    const projsHead = el('div', 'sl-projs-head');
+    const projsTitle = el('span', 'sl-projs-title', '在跑项目');
+    const projsMeta = el('span', 'sl-projs-meta');
+    projsHead.append(projsTitle, projsMeta);
+    const projsList = el('div', 'sl-projs-list');
+    const projsFoot = el('div', 'sl-projs-foot');
+    projs.append(projsHead, projsList, projsFoot);
+    const projRows = Array.from({ length: 4 }, () => {
+      const row = el('div', 'sl-proj');
+      const tag = el('span', 'sl-proj-tag');
+      const name = el('span', 'sl-proj-name');
+      const val = el('span', 'sl-proj-val');
+      row.append(tag, name, val);
+      projsList.append(row);
+      return { row, tag, name, val };
+    });
+    projsList.hidden = true; projsFoot.hidden = true;
     const foot = el('div', 'sl-foot');
 
-    box.append(top, countRow, stripWrap, diagram, legendRow, chart, metrics, err, events, jobs, foot);
+    box.append(top, countRow, stripWrap, diagram, legendRow, chart, metrics, err, projs, events, foot);
     return { box, name, badge, unit, healthCells, count, chip, maxText, podRect, podBar, podGlow, podDot,
       cursor, ticks, flowLayer, slotLayer, targetLine, targetMark, loadVal, slotsCache: null, slotRefs: [],
-      areaPath, demandPath, capPath, mA, mB, mC, mTarget, err, events, jobs, foot, winLabel, lgDText, isGpu: false,
+      areaPath, demandPath, capPath, mA, mB, mC, mTarget, err, projs, projsMeta, projsList, projRows, projsFoot, events, foot, winLabel, lgDText, isGpu: false,
       cur: null, from: null, to: null, startAt: 0, dur: 0, active: false, lastCard: null, evSig: '' };
   }
 
@@ -457,17 +474,40 @@
       }
     }
 
-    v.jobs.hidden = c.jobs.length === 0;
-    if (c.jobs.length) {
-      const jSig = c.jobs.slice(0, 4).map(j => j.name + j.state).join(',');
-      if (v.jobs.dataset.sig !== jSig) {
-        v.jobs.dataset.sig = jSig;
-        v.jobs.replaceChildren(el('span', 'sl-jobs-label', '本软件任务'), ...c.jobs.slice(0, 4).map(j => {
-          const tag = el('span', 'sl-job-chip ' + j.state, j.name + (j.state === 'queued' ? '（排队）' : ''));
-          tag.title = j.project || '';
-          return tag;
-        }));
-      }
+    // 在跑项目：来自真实 GPU compute-apps 与 ps 进程 + 本软件后台任务的归并，绝不编造项目名
+    const projs = Array.isArray(c.projects) ? c.projects : [];
+    const shown = projs.slice(0, 4);
+    writeText(v.projsMeta, c.ok === false && projs.length ? '上次读到' : (c.projectTotal > 0 ? '共 ' + c.projectTotal + ' 个' : ''));
+    v.projs.classList.toggle('is-stale', c.projectsFresh === false && projs.length > 0);
+    v.projRows.forEach((r, i) => {
+      const p = shown[i];
+      r.row.hidden = !p;
+      if (!p) return;
+      r.tag.className = 'sl-proj-tag ' + p.tag;
+      writeText(r.tag, p.tag === 'agent' ? '本软件' : p.tag === 'gpu' ? 'GPU' : p.tag === 'cpu' ? 'CPU' : '应用');
+      writeText(r.name, p.name + (p.count > 1 ? ' ×' + p.count : ''));
+      const mv = p.metric || { kind: 'state', value: '' };
+      writeText(r.val, mv.kind === 'vram' ? '显存 ' + mv.value + 'G' : mv.kind === 'cpu' ? 'CPU ' + mv.value + '%' : mv.kind === 'procs' ? mv.value + ' 个进程' : mv.value);
+      r.val.className = 'sl-proj-val ' + mv.kind;
+      const tip = (p.tip || p.name) + (mv.kind === 'vram' ? '\n显存为该进程在 nvidia-smi 中的实际占用' : '');
+      if (r.row.title !== tip) r.row.title = tip;
+    });
+    if (shown.length) {
+      v.projsList.hidden = false;
+      const rest = projs.slice(4);
+      const extraN = Math.max(0, (c.projectTotal || projs.length) - 4);
+      if (extraN > 0) {
+        v.projsFoot.hidden = false;
+        v.projsFoot.className = 'sl-projs-foot';
+        writeText(v.projsFoot, '另有 ' + extraN + ' 个项目' + (rest.length ? '：' + rest.map(x => x.name).join('、') : '…'));
+        v.projsFoot.title = projs.slice(4).map(x => x.name).join('、');
+      } else v.projsFoot.hidden = true;
+    } else {
+      v.projsList.hidden = true;
+      v.projsFoot.hidden = false;
+      v.projsFoot.className = 'sl-projs-foot empty';
+      writeText(v.projsFoot, !c.ok ? '连接中断，暂时读不到在跑项目' : '未发现在跑的训练或高负载项目');
+      v.projsFoot.title = '';
     }
     writeText(v.foot, c.ok
       ? `${c.cores ? c.cores + ' 核 · ' : ''}${c.slotsLedger.total ? '训练槽 ' + c.slotsLedger.busy + '/' + c.slotsLedger.total + ' 占用 · ' : ''}探测耗时 ${c.probeMs ?? '—'} ms`
@@ -486,7 +526,7 @@
     const inner = el('div', 'sload-inner');
     const head = el('header', 'sload-head');
     const hText = el('div');
-    hText.append(el('h2', '', '服务器负载'), el('p', 'sload-sub', '实时观测本机与已接入服务器的 CPU、显卡槽位、内存和系统负载'));
+    hText.append(el('h2', '', '服务器负载'), el('p', 'sload-sub', '实时观测本机与已接入服务器的 GPU 负载、CPU、内存与在跑项目'));
     const closeBtn = el('button', 'sload-close', '关闭');
     closeBtn.type = 'button'; closeBtn.setAttribute('aria-label', '关闭服务器负载页');
     closeBtn.addEventListener('click', () => close());

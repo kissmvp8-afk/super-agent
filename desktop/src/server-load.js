@@ -18,7 +18,17 @@ const MAX_SLOTS_DRAWN = 8;  // 蓝本卡片一排最多画 8 个实例槽
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const shq = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
 
-// Linux/Unix 远端只读探针：0.35 秒间隔读两次整机 CPU jiffies，加内存、负载均值、显卡，不装任何东西。
+const GPU_QUERY_LINE = 'if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null | sed \'s/^/GPU /\'; fi';
+
+// 只读「在跑项目」扫描：显卡计算进程（nvidia-smi compute-apps 的真实显存占用）+ ps CPU 占用前 12 名，
+// 逐个从 /proc/<pid>/cwd 与 cmdline 取工作目录和命令行；不杀进程、不改文件，几十毫秒内跑完。
+const PROC_SCAN_SCRIPT = [
+  'echo "PROC_MARK 1"',
+  'if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits 2>/dev/null | head -n 16 | while IFS= read -r gl; do gpid=$(echo "$gl" | cut -d, -f1 | tr -dc "0-9"); gmem=$(echo "$gl" | cut -d, -f2 | tr -dc "0-9."); [ -n "$gpid" ] || continue; gcwd=$(readlink "/proc/$gpid/cwd" 2>/dev/null || true); gcmd=$(tr "\\000" " " < "/proc/$gpid/cmdline" 2>/dev/null | cut -c1-140); echo "GPROC $gpid $gmem $gcwd|$gcmd"; done; fi',
+  'ps -eo pid=,pcpu=,args= --sort=-pcpu 2>/dev/null | head -n 12 | while read -r ppid pcpu prest; do [ -n "$ppid" ] || continue; pcwd=$(readlink "/proc/$ppid/cwd" 2>/dev/null || true); pcmd=$(tr "\\000" " " < "/proc/$ppid/cmdline" 2>/dev/null | cut -c1-140); echo "PPROC $ppid $pcpu $pcwd|$pcmd"; done',
+].join('\n');
+
+// Linux/Unix 远端只读探针：0.35 秒间隔读两次整机 CPU jiffies，加内存、负载均值、显卡和在跑项目，不装任何东西。
 const UNIX_PROBE_SCRIPT = [
   'echo "CORES $(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 1)"',
   'echo "LOAD $(awk \'{print $1, $2, $3}\' /proc/loadavg 2>/dev/null)"',
@@ -26,7 +36,8 @@ const UNIX_PROBE_SCRIPT = [
   'echo "CPU_A $(awk \'/^cpu /{print $2,$3,$4,$5,$6,$7,$8,$9; exit}\' /proc/stat 2>/dev/null)"',
   'sleep 0.35',
   'echo "CPU_B $(awk \'/^cpu /{print $2,$3,$4,$5,$6,$7,$8,$9; exit}\' /proc/stat 2>/dev/null)"',
-  'if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null | sed \'s/^/GPU /\'; fi',
+  GPU_QUERY_LINE,
+  PROC_SCAN_SCRIPT,
 ].join('\n');
 
 const WIN_PROBE_SCRIPT = [
@@ -35,6 +46,7 @@ const WIN_PROBE_SCRIPT = [
   '"CORES " + [int](($c | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum)',
   '"CPU " + [int](($c | Measure-Object -Property LoadPercentage -Average).Average)',
   '"MEM " + [int64]$o.TotalVisibleMemorySize + " " + [int64]$o.FreePhysicalMemory',
+  'Get-Process -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 6 | ForEach-Object { "WPROC " + $_.Id + " " + $_.ProcessName }',
 ].join('; ');
 const GPU_QUERY = '--query-gpu=index,name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits';
 const GPU_ARGS = ['--query-gpu=index,name,utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'];
@@ -67,7 +79,7 @@ function cpuDeltaPct(a, b) {
 }
 
 function parseProbe(text) {
-  const out = { cores: null, load1: null, load5: null, load15: null, memTotalKb: null, memAvailKb: null, cpu: null, gpus: [] };
+  const out = { cores: null, load1: null, load5: null, load15: null, memTotalKb: null, memAvailKb: null, cpu: null, gpus: [], procProbed: false, rawProcs: [] };
   let cpuA = null, cpuB = null;
   for (const raw of String(text || '').split('\n')) {
     const line = raw.trim();
@@ -78,7 +90,17 @@ function parseProbe(text) {
     else if ((m = line.match(/^MEM\s+(\d+)\s+(\d+)$/))) { out.memTotalKb = Number(m[1]); out.memAvailKb = Number(m[2]); }
     else if ((m = line.match(/^CPU_A\s+(.+)$/))) cpuA = parseCpuTimes(m[1]);
     else if ((m = line.match(/^CPU_B\s+(.+)$/))) cpuB = parseCpuTimes(m[1]);
-    else if (line.startsWith('GPU ')) { const g = parseGpuLine(line); if (g) out.gpus.push(g); }
+    else if (line === 'PROC_MARK 1') out.procProbed = true;
+    else if ((m = line.match(/^GPROC\s+(\d+)\s+([\d.]+)\s+([^|]*)\|([\s\S]*)$/))) {
+      out.procProbed = true;
+      out.rawProcs.push({ pid: Number(m[1]), kind: 'gpu', gpuMemMiB: Number(m[2]), cwd: m[3].trim(), cmd: m[4].trim(), cpu: null });
+    } else if ((m = line.match(/^PPROC\s+(\d+)\s+([\d.]+)\s+([^|]*)\|([\s\S]*)$/))) {
+      out.procProbed = true;
+      out.rawProcs.push({ pid: Number(m[1]), kind: 'cpu', cpu: Number(m[2]), cwd: m[3].trim(), cmd: m[4].trim(), gpuMemMiB: 0 });
+    } else if ((m = line.match(/^WPROC\s+(\d+)\s+(\S+)/))) {
+      out.procProbed = true;
+      out.rawProcs.push({ pid: Number(m[1]), kind: 'win', name: m[2], cmd: m[2], cwd: '', cpu: null, gpuMemMiB: 0 });
+    } else if (line.startsWith('GPU ')) { const g = parseGpuLine(line); if (g) out.gpus.push(g); }
   }
   if (out.cpu == null && cpuA && cpuB) out.cpu = cpuDeltaPct(cpuA, cpuB);
   out.gpus.sort((a, b) => a.index - b.index);
@@ -100,6 +122,156 @@ function localMem() {
   return { memTotalKb: t, memAvailKb: f };
 }
 
+// ---- 把真实进程归纳成「在跑项目」 ----------------------------------------------------------------------------------
+const NOISE_PROC = /^(ps|awk|sed|grep|tr|cut|head|tail|sort|readlink|sleep|sshd|systemd|login|dbus-daemon|cron|crond|rsyslogd|kthreadd|kworker.*|rcu_.*|migration.*|supervisord|envd)$/i;
+const GENERIC_DIRS = new Set(['bin', 'lib', 'lib64', 'dist', 'src', 'scripts', 'build', 'tools', 'examples', 'app', 'apps', 'code', 'work', 'node_modules', '.venv', 'venv', 'env']);
+const GENERIC_STEMS = new Set(['main', 'train', 'run', 'app', 'server', 'serve', 'serving', 'inference', 'infer', 'eval', 'demo', 'start', 'cli', 'index', 'worker', '__main__']);
+const GENERIC_ROOTS = /^\/(root|home\/[^/]+|Users\/[^/]+|tmp|var\/tmp|usr|usr\/local\/bin|etc|opt|var|dev|run|workspace)?$/;
+
+function cleanSeg(seg) {
+  return String(seg || '').trim().replace(/^\.+/, '').slice(0, 48);
+}
+
+function dirNameOf(cwd) {
+  const parts = String(cwd || '').replace(/\/+$/, '').split('/').filter(Boolean);
+  while (parts.length && GENERIC_DIRS.has(parts[parts.length - 1])) parts.pop();
+  const last = parts[parts.length - 1] || '';
+  return cleanSeg(last);
+}
+
+// 从一条真实进程的 cwd 和 cmdline 猜项目名：优先具体脚本名/模块名/项目目录，避开 train.py 这种泛名硬套。
+function projectNameOf(p) {
+  if (p.kind === 'win') return cleanSeg(String(p.name || '').replace(/\.exe$/i, '')) || ('进程 ' + p.pid);
+  const cmd = p.cmd || '';
+  const toks = cmd.split(/\s+/).filter(Boolean);
+  const cwdName = dirNameOf(p.cwd);
+
+  // python -m pkg.module -> 取包名
+  const mi = toks.indexOf('-m');
+  if (mi >= 0 && toks[mi + 1]) {
+    const pkg = cleanSeg(toks[mi + 1].split('.')[0]);
+    if (pkg && !GENERIC_DIRS.has(pkg)) return pkg;
+  }
+  // 常见推理/训练入口直接给名字
+  if (/\bvllm\b/.test(cmd)) return 'vllm 推理';
+  if (/\bollama\b/.test(cmd)) return 'ollama';
+  if (/jupyter/.test(cmd)) return 'jupyter';
+  if (/comfyui/i.test(cmd) || /comfyui/i.test(p.cwd || '')) return 'ComfyUI';
+
+  // 脚本路径：xxx.py / xxx.js / xxx.sh / xxx.jar / 可执行文件
+  const scriptTok = toks.find(t => /\/[^/\s]+\.(py|js|mjs|sh|jar|ts)$/.test(t) || /^[^-][^\s]*\.(py|sh|jar)$/.test(t));
+  let dirCand = cwdName && !GENERIC_ROOTS.test(p.cwd || '') ? cwdName : '';
+  if (!dirCand && scriptTok) {
+    const sp = scriptTok.split('/');
+    if (sp.length > 2) {
+      // 目录里最后一段若不是纯泛名就用它
+      const parent = sp[sp.length - 2];
+      if (parent && !GENERIC_DIRS.has(parent)) dirCand = cleanSeg(parent);
+    }
+  }
+  if (scriptTok) {
+    const base = scriptTok.split('/').pop();
+    const stem = cleanSeg(base.replace(/\.(py|js|mjs|sh|jar|ts)$/, ''));
+    if (stem && !GENERIC_STEMS.has(stem) && stem !== dirCand) return stem;
+  }
+  if (dirCand) return dirCand;
+
+  // 可执行文件名兜底（如 node server.js 上面已覆盖；二进制或 node xxx/bin/cli）
+  const execTok = toks.find(t => !t.startsWith('-')) || toks[0] || '';
+  const eBase = cleanSeg(execTok.split('/').pop().replace(/\.(py|js|sh|exe)$/i, ''));
+  if (GENERIC_DIRS.has(eBase) || !eBase) return cwdName || ('PID ' + p.pid);
+  // 二进制在 .../foo/bin/bar 下时，若 bin 上一级像项目目录就用上一级
+  if (execTok.includes('/bin/')) {
+    const up = execTok.split('/bin/')[0].split('/').pop();
+    if (up && !GENERIC_DIRS.has(up) && !/python|node|nvm|conda|miniconda/.test(up)) return cleanSeg(up);
+  }
+  if ((eBase === 'node' || eBase === 'python' || eBase === 'python3') && toks[1]) {
+    const arg = toks[1].split('/').pop().replace(/\.(js|py)$/, '');
+    if (arg) return cleanSeg(arg);
+  }
+  return cwdName || eBase || ('PID ' + p.pid);
+}
+
+// rawProcs 合并 GPROC（同 pid 占显存）与 PPROC（同 pid CPU 占用），再按项目名聚合；同时并入 Super Agent 自己的后台任务。
+function buildProjects(rawProcs, agentJobs, procProbed) {
+  const byPid = new Map();
+  for (const p of rawProcs || []) {
+    if (!Number.isInteger(p.pid) || p.pid <= 1) continue;
+    const cmd = p.cmd || '';
+    if (cmd.includes('GPROC ') || cmd.includes('PPROC ') || cmd.includes('query-compute-apps=pid')) continue; // 探针自身子进程
+    const firstWord = (cmd.split(/\s+/)[0] || '').split('/').pop();
+    if (NOISE_PROC.test(firstWord) || NOISE_PROC.test(p.name || '')) continue;
+    const prev = byPid.get(p.pid) || { pid: p.pid, kind: p.kind, cpu: null, gpuMemMiB: 0, cwd: p.cwd || '', cmd: cmd || p.name || '' };
+    if (p.kind === 'gpu') prev.gpuMemMiB = Math.max(prev.gpuMemMiB, Number(p.gpuMemMiB) || 0);
+    if (p.cpu != null) prev.cpu = Math.max(prev.cpu ?? 0, Number(p.cpu));
+    if (p.cwd && !prev.cwd) prev.cwd = p.cwd;
+    if (!prev.cmd && p.cmd) prev.cmd = p.cmd;
+    byPid.set(p.pid, prev);
+  }
+
+  const groups = new Map();
+  for (const p of byPid.values()) {
+    const isGpu = p.gpuMemMiB > 0 || p.kind === 'gpu';
+    // CPU 列表只收真有负载的进程（ps 的 pcpu 按单核 100% 计，多线程可超 100%）；GPU 进程无论 CPU 多少都收
+    if (!isGpu && p.kind !== 'win' && !(p.cpu >= 5)) continue;
+    const name = projectNameOf(p);
+    if (!name) continue;
+    let g = groups.get(name);
+    if (!g) { g = { name, count: 0, gpuCount: 0, gpuMemMiB: 0, cpu: null, isWin: p.kind === 'win', cmds: [], cwds: new Set() }; groups.set(name, g); }
+    g.count++;
+    if (isGpu) { g.gpuCount++; g.gpuMemMiB += p.gpuMemMiB || 0; }
+    if (p.cpu != null) g.cpu = Math.max(g.cpu ?? 0, p.cpu);
+    if (p.cwd) g.cwds.add(p.cwd);
+    if (p.cmd && g.cmds.length < 2) g.cmds.push(p.cmd.replace(/\s+/g, ' ').trim().slice(0, 120));
+  }
+
+  const activeJobs = agentJobs || [];
+  // 匹配本软件任务到已识别的项目（按项目目录名或项目字段匹配），匹配不上单独列一行，绝不漏掉本软件任务
+  const matchJob = j => {
+    const folderBase = j.folder ? dirNameOf(String(j.folder).replace(/\\/g, '/')) : '';
+    return (j.project && groups.get(j.project)) || (folderBase && groups.get(folderBase)) || null;
+  };
+  const claimedJobs = new Set();
+  for (const j of activeJobs) {
+    const hit = matchJob(j);
+    if (hit) { hit.fromAgent = true; hit.jobState = j.state; claimedJobs.add(j); }
+  }
+  for (const j of activeJobs) {
+    if (claimedJobs.has(j)) continue;
+    groups.set('__job__' + (j.name || ''), {
+      name: j.project || j.name || '本软件任务', count: 0, gpuCount: 0, gpuMemMiB: 0, cpu: null, isWin: false,
+      fromAgent: true, jobState: j.state, isJobOnly: true, jobName: j.name, cmds: [], cwds: new Set(),
+    });
+  }
+
+  const out = [...groups.values()].map(g => {
+    const tag = g.fromAgent ? 'agent' : (g.gpuCount > 0 ? 'gpu' : (g.isWin ? 'app' : 'cpu'));
+    const metric = g.gpuCount > 0 && g.gpuMemMiB > 0 ? { kind: 'vram', value: Math.round((g.gpuMemMiB / 1024) * 10) / 10 }
+      : g.cpu != null ? { kind: 'cpu', value: Math.round(g.cpu) }
+      : g.isWin ? { kind: 'procs', value: g.count }
+      : { kind: 'state', value: g.jobState === 'queued' ? '排队中' : '运行中' };
+    const tip = [
+      (g.fromAgent ? `本软件后台任务：${g.jobName || g.name}（${g.jobState === 'queued' ? '排队中' : '运行中'}）\n` : '') +
+        (g.cmds.length ? '命令：' + g.cmds.join('\n      ') + '\n' : ''),
+      g.cwds.size ? '目录：' + [...g.cwds].slice(0, 2).join('，') + '\n' : '',
+      g.count ? `关联进程 ${g.count} 个${g.gpuCount ? `，其中 ${g.gpuCount} 个占用显卡` : ''}` : '',
+      metric.kind === 'cpu' ? '\nCPU% 为 ps 单进程口径（100% = 跑满 1 核）' : '',
+    ].filter(Boolean).join('').trim();
+    return { name: g.name, tag, count: g.count, gpuCount: g.gpuCount, metric, tip };
+  });
+
+  // 排序：GPU 项目优先（占显存多的在前），再按 CPU% 排
+  out.sort((a, b) => {
+    if ((b.gpuCount > 0) !== (a.gpuCount > 0)) return b.gpuCount > 0 ? 1 : -1;
+    if (b.gpuCount > 0 && a.gpuCount > 0) {
+      const av = a.metric.kind === 'vram' ? a.metric.value : 0, bv = b.metric.kind === 'vram' ? b.metric.value : 0;
+      if (bv !== av) return bv - av;
+    }
+    return (b.metric.kind === 'cpu' ? b.metric.value : 0) - (a.metric.kind === 'cpu' ? a.metric.value : 0);
+  });
+  return { projects: out.slice(0, 8), projectTotal: out.length, procProbed: Boolean(procProbed) };
+}
+
 async function probeLocal(machines) {
   const sample = () => os.cpus().map(c => ({ idle: c.times.idle, total: c.times.user + c.times.nice + c.times.sys + c.times.idle + c.times.irq }));
   const a = sample();
@@ -111,12 +283,22 @@ async function probeLocal(machines) {
     idle += Math.max(0, b[i].idle - a[i].idle);
   }
   const load = os.loadavg(), mem = localMem(), cores = os.cpus().length || os.availableParallelism?.() || 1;
-  let gpus = [];
+  let gpus = [], procText = '';
   if (machines) {
-    try {
-      const r = await machines.exec('nvidia-smi', GPU_ARGS, { signal: AbortSignal.timeout(2500) });
-      if (r.code === 0) gpus = String(r.tail || '').split('\n').map(l => l.trim() && parseGpuLine('GPU ' + l.trim())).filter(Boolean);
-    } catch { /* no NVIDIA GPU or no driver on this machine */ }
+    await Promise.all([
+      (async () => {
+        try {
+          const r = await machines.exec('nvidia-smi', GPU_ARGS, { signal: AbortSignal.timeout(2500) });
+          if (r.code === 0) gpus = String(r.tail || '').split('\n').map(l => l.trim() && parseGpuLine('GPU ' + l.trim())).filter(Boolean);
+        } catch { /* no NVIDIA GPU or no driver on this machine */ }
+      })(),
+      (async () => {
+        try {
+          const r = await machines.exec('sh', ['-c', PROC_SCAN_SCRIPT], { signal: AbortSignal.timeout(2500) });
+          if (r.code === 0) procText = String(r.tail || '');
+        } catch { /* process scan unavailable */ }
+      })(),
+    ]);
   }
   const p = parseProbe([
     'CORES ' + cores,
@@ -124,6 +306,7 @@ async function probeLocal(machines) {
     `MEM ${mem.memTotalKb} ${mem.memAvailKb}`,
     `CPU ${total > 0 ? clamp(Math.round((1 - idle / total) * 100), 0, 100) : 0}`,
     ...gpus.map(g => `GPU ${g.index}, ${g.name}, ${g.util}, ${g.memUsedMiB}, ${g.memTotalMiB}`),
+    procText,
   ].join('\n'));
   return p;
 }
@@ -224,6 +407,7 @@ class ServerLoadMonitor {
     const entries = allEntries.filter(e => !want || want.has(e.id));
     const toolsJobs = this.tools?.view?.().jobs || [];
     const queueJobs = toolsJobs.filter(j => j.state === 'queued').length;
+    const entryJobs = entry => toolsJobs.filter(j => j.machine === entry.id || (entry.kind === 'local' && j.machine === entry.machine?.id));
 
     const cards = await Promise.all(entries.map(async entry => {
       const st = this._st(entry.id);
@@ -248,8 +432,9 @@ class ServerLoadMonitor {
         }
         const activeCount = slots.filter(s => s.active).length;
         const demand = hasGpu ? Math.max(avgGpu ?? 0, ledgerBusy > 0 ? Math.min(100, Math.round((ledgerBusy / Math.max(1, slots.length)) * 100)) : 0) : (cpu ?? 0);
+        const pj = buildProjects(raw.rawProcs, entryJobs(entry), raw.procProbed);
         sample = { cpu, memPct, memUsedGiB: raw.memUsedGiB, memTotalGiB: raw.memTotalGiB, vramPct, load1: raw.load1, load5: raw.load5, load15: raw.load15,
-          cores: raw.cores, hasGpu, avgGpu, slots, totalSlots: slots.length, activeCount, ledgerBusy,
+          cores: raw.cores, hasGpu, avgGpu, slots, totalSlots: slots.length, activeCount, ledgerBusy, projects: pj.projects, projectTotal: pj.projectTotal, procProbed: pj.procProbed,
           demand, gpuUsedText: hasGpu ? gpus.map(g => Math.round(g.memUsedMiB / 1024 * 10) / 10 + '/' + (Math.round(g.memTotalMiB / 1024 * 10) / 10) + 'G').join('，') : null };
         this._record(entry.id, true, sample, safeTarget, at);
       } catch (e) {
@@ -271,7 +456,7 @@ class ServerLoadMonitor {
         slots: sample ? sample.slots : (last?.slots || []), totalSlots: last?.totalSlots ?? 0, activeCount: sample ? sample.activeCount : (last?.activeCount ?? 0),
         ledgerBusy: last?.ledgerBusy ?? 0, demand: sample ? Math.round(sample.demand) : null, capacity: cap, target: safeTarget,
         history, health: st.health.slice(), events: st.events.slice(0, 3).map(ev => ({ ...ev, ago: ageWords(ev.at, this.now()) })),
-        jobs: toolsJobs.filter(j => j.machine === entry.id || (entry.kind === 'local' && j.machine === entry.machine?.id)).map(j => ({ name: j.name, state: j.state, project: j.project, startedAt: j.startedAt || null })),
+        projects: last?.projects || [], projectTotal: last?.projectTotal ?? (last?.projects?.length || 0), procProbed: Boolean(last?.procProbed), projectsFresh: Boolean(sample),
         queueTotal: queueJobs, slotsLedger: { busy: last?.ledgerBusy ?? 0, total: entry.machine?.slots?.length || 0 },
       };
     }));
@@ -279,4 +464,4 @@ class ServerLoadMonitor {
   }
 }
 
-module.exports = { ServerLoadMonitor, parseProbe, remoteCommand, LOCAL_ID, cpuDeltaPct, UNIX_PROBE_SCRIPT, HISTORY_MAX };
+module.exports = { ServerLoadMonitor, parseProbe, remoteCommand, LOCAL_ID, cpuDeltaPct, buildProjects, projectNameOf, UNIX_PROBE_SCRIPT, PROC_SCAN_SCRIPT, HISTORY_MAX };

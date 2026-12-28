@@ -145,10 +145,24 @@
 .sl-ev-time { min-width: 38px; text-align: right; color: #767b86; font-family: var(--font-sans); }
 .sl-ev-empty { margin: 8px 0; color: #767b86; font-size: var(--fs-2xs); }
 
-.sl-jobs { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
-.sl-jobs-label { font-size: var(--fs-2xs); color: #8e939d; margin-right: 3px; }
-.sl-job-chip { font-size: var(--fs-2xs); padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, .06); color: #c9cdd5; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sl-job-chip.queued { color: #e5a54b; }
+.sl-projs { margin-top: 10px; padding-top: 9px; border-top: 1px solid rgba(255, 255, 255, .06); }
+.sl-projs-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+.sl-projs-title { font-size: var(--fs-2xs); font-weight: 600; color: #c9cdd5; letter-spacing: .3px; }
+.sl-projs-meta { font-size: var(--fs-2xs); color: #7f8591; font-family: var(--font-mono); }
+.sl-projs.is-stale .sl-projs-list { opacity: .62; }
+.sl-proj { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: var(--r-xs); background: rgba(255, 255, 255, .025); margin-bottom: 3px; min-height: 23px; box-sizing: border-box; transition: background-color var(--motion-fast) var(--ease); }
+.sl-proj:hover { background: rgba(255, 255, 255, .055); }
+.sl-proj-tag { flex: none; font-size: var(--fs-2xs); line-height: 1.4; padding: 0 5px; border-radius: var(--r-xs); font-family: var(--font-mono); }
+.sl-proj-tag.gpu { color: #3ecf8e; background: rgba(62, 207, 142, .12); }
+.sl-proj-tag.cpu { color: #7cc4f2; background: rgba(78, 168, 222, .13); }
+.sl-proj-tag.agent { color: #e5b85a; background: rgba(229, 184, 90, .14); }
+.sl-proj-tag.app { color: #b8beca; background: rgba(184, 190, 202, .12); }
+.sl-proj-name { flex: 1; min-width: 0; font-size: var(--fs-xs); color: #e6e8ee; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl-proj-val { flex: none; font-size: var(--fs-2xs); font-family: var(--font-mono); color: #a7adb9; }
+.sl-proj-val.vram { color: #6fe3a8; }
+.sl-proj-val.cpu { color: #8ecdf5; }
+.sl-projs-foot { margin-top: 2px; font-size: var(--fs-2xs); color: #8b909c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 6px; }
+.sl-projs-foot.empty { color: #767b86; }
 .sl-foot { margin-top: 10px; font-size: var(--fs-2xs); color: #757b86; }
 
 @keyframes slFlowMove { from { stroke-dashoffset: 14; } to { stroke-dashoffset: 0; } }

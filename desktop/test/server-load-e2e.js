@@ -43,6 +43,12 @@ CPU_A 1000 0 500 4000 200 20 20 10
 CPU_B 1430 0 710 4030 230 20 20 10
 GPU 0, NVIDIA GeForce RTX 4090, 91, 21000, 24564
 GPU 1, NVIDIA A100 80GB, 78, 31000, 81920
+PROC_MARK 1
+GPROC 201 18432 /root/llm-finetune|python train.py --model a800
+GPROC 202 16384 /root/llm-finetune|python train.py --model a800
+PPROC 201 175.2 /root/llm-finetune|python train.py --model a800
+GPROC 880 31000 /opt/vllm-serving|python -m vllm.entrypoints.openai.api_server --port 8000
+PPROC 880 96.4 /opt/vllm-serving|python -m vllm.entrypoints.openai.api_server --port 8000
 EOF
         else
           cat <<'EOF'
@@ -53,6 +59,11 @@ CPU_A 1000 0 500 4000 200 20 20 10
 CPU_B 1150 0 575 4235 240 20 20 10
 GPU 0, NVIDIA GeForce RTX 4090, 38, 9000, 24564
 GPU 1, NVIDIA A100 80GB, 42, 12000, 81920
+PROC_MARK 1
+GPROC 201 8192 /root/llm-finetune|python train.py --model a800
+GPROC 202 10240 /root/llm-finetune|python train.py --model a800
+PPROC 201 62.5 /root/llm-finetune|python train.py --model a800
+PPROC 305 42.0 /opt/data-prep|python clean_dataset.py --workers 4
 EOF
         fi
         ;;
@@ -103,6 +114,13 @@ exit 0
     assert.equal(await gpuCard.locator('.sl-metric[data-metric="gpu"] strong').innerText(), '40%', 'GPU average load is the highlighted primary metric');
     assert.equal(await gpuCard.locator('.sl-metric[data-metric="cpu"] strong').innerText(), '45%');
     assert.equal(await gpuCard.locator('.sl-metric').nth(3).locator('strong').innerText(), '60%');
+    // Running projects are named from real process cwd/cmd + GPU memory, with honest right-hand metric and tooltips.
+    await gpuCard.locator('.sl-proj-name', { hasText: 'llm-finetune' }).waitFor();
+    const projNames = await gpuCard.locator('.sl-proj-name').allTextContents();
+    assert.ok(projNames.some(n => n.includes('llm-finetune')), 'GPU project named from cwd: ' + projNames.join(','));
+    assert.ok(projNames.some(n => n.includes('clean_dataset') || n.includes('data-prep')), 'CPU project listed too: ' + projNames.join(','));
+    assert.match(await gpuCard.locator('.sl-proj').first().locator('.sl-proj-val').innerText(), /^显存 [\d.]+G$/);
+    assert.match(await gpuCard.locator('.sl-proj').first().getAttribute('title'), /train\.py/);
     assert.equal(await gpuCard.locator('.sl-slot-label').count(), 2);
     assert.ok(await gpuCard.locator('.sl-flow.live').count() >= 1, 'active slots have animated flow lines');
     assert.equal(await gpuCard.locator('.sl-strip .tk').count(), 36);
@@ -130,6 +148,7 @@ exit 0
     await page.waitForFunction(() => document.querySelectorAll('#load-page .sl-card').length === 3 && !document.getElementById('load-page').hidden);
     await downCard.locator('.sl-state-chip.bad', { hasText: '连接中断' }).waitFor();
     assert.ok(await downCard.locator('.sl-err').innerText().then(t => t.length > 0));
+    assert.equal(await downCard.locator('.sl-projs-foot.empty').innerText(), '连接中断，暂时读不到在跑项目');
 
     // 2. Target switch 60 -> 70: target readout glides through intermediate values (not a hard snap).
     await page.evaluate(id => {
@@ -165,6 +184,7 @@ exit 0
     await gpuCard.locator('.sl-events', { hasText: '负载升过目标 70%' }).waitFor();
     await page.waitForFunction(id => document.querySelector(`.sl-card[data-id="${id}"] .sl-metric[data-metric="gpu"] strong`)?.textContent === '85%', gpu.id);
     await page.waitForFunction(id => document.querySelector(`.sl-card[data-id="${id}"] .sl-metric[data-metric="cpu"] strong`)?.textContent === '91%', gpu.id);
+    await gpuCard.locator('.sl-proj-name', { hasText: 'vllm' }).waitFor();
     await page.waitForTimeout(300);
     const cpuTrace = await page.evaluate(() => window.__cpuTrace);
     assert.ok(cpuTrace[0] === 40 && cpuTrace.at(-1) === 85, 'GPU avg trace goes 40 -> 85: ' + cpuTrace.slice(0, 8).join(',') + '...' + cpuTrace.at(-1));
@@ -215,6 +235,9 @@ exit 0
 
     assert.deepEqual(errors, [], 'no renderer page errors');
     console.log('server-load e2e ok');
+  } catch (e) {
+    if (errors.length) console.error('PAGE ERRORS:', errors.join(' | '));
+    throw e;
   } finally {
     await app.close().catch(() => {});
     fs.rmSync(root, { recursive: true, force: true });
