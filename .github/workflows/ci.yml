@@ -95,6 +95,9 @@ jobs:
       - name: Taking a project off the list and putting it back (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/project-shelf-e2e.js
+      - name: The ring that says what the AI is doing (Linux; stand-in AI programs)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/doing-ring-e2e.js
       - name: The capsule on the desktop (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/desk-isle-e2e.js
