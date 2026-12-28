@@ -52,8 +52,18 @@ SUPER_AGENT_LOCAL_REPLICAS='{"protocol":"chat","model":"demo-1","baseUrl":"http:
 - 每个端口占一路，沿用主配置的协议、模型、路径和计价。副本会收到任务内容，必须能接受固定占位凭据 `local-replica`。主密钥仅用于主端口。副本失败后，后续任务优先用其他健康端口。
 - 多个副本仍算同一提供商。需要独立复核时，另需符合条件的其他提供商。关闭蜂群或仅并行训练种子时不使用副本。
 
-## 章节之间共享什么
+## 四个环节共享什么
 
-参考[原帖](https://x.com/yifanxu_ephai/status/2137105307126092045)和 [LayerFS](https://github.com/Ephemeral-AI-Lab/layerfs) 的共享工作成果思路，[并行写作](../desktop/src/paper-work.js)只发布本轮已验收的章节快照。读取时重新比对正文和验收标识。正在复核、退回或已经变化的章节不提供给其他作者。
+![调研、实验、开发和写作各自的材料来源、复核条件和使用者](images/research-swarm/artifacts.png)
 
-普通章节的相关节选超过 1,200 字符时，Claude 和 Codex 命令行在各自的临时工作目录读取只读副本 `verified-chapters.md`。其他客户端直接收到节选。结论章等待正文完成，仍在提示中收到已验收节选。用户附件、章节材料和资料库分别装载。该实现沿用现有临时目录，不需要部署 LayerFS。隔离行为见[延迟复核测试](../desktop/test/parallel-chapters.test.js)。
+参考[原帖](https://x.com/yifanxu_ephai/status/2137105307126092045)和 [LayerFS](https://github.com/Ephemeral-AI-Lab/layerfs) 提出的共享工作成果思路。这里复用项目自己的原文记录、实验轮次、合并记录和章节验收结果，不需要安装 LayerFS。每个任务在现有权限内取用自己的材料。没有把不同项目的目录互相开放。
+
+**调研**　[起草者](../desktop/src/documents.js)读取本次已完成的深度调研报告 `survey-report.md`。复核者收到的 `survey-sources.md` 来自软件实际读到的原文，保留 S 编号及已知的阅读深度。复核意见仍要经过程序校验。见[故意提交错误引句的测试](../desktop/test/survey-rounds.test.js)。
+
+**实验**　[配置调整、分析与独立评审](../desktop/src/research.js)只复用当前分支所继承的先前轮次中已经完成、依据有效且独立复核通过的记录。作者与复核者须可识别且不同。保留未达标的实测，排除外部导入、作废、被退回或有未解决专家意见的往轮结论。分析和评审可以从 `verified-rounds.md` 读取同样的历史节选。当前轮的测量值和需要修正的问题仍直接传入。见[正反例测试](../desktop/test/research-method.test.js)。训练进程、种子调度和实验判定规则保持原样。
+
+**开发**　[工作账本](../super_agent/local_work.py)从本需求中筛选已通过检查且完成合并的其他模块，把版本、摘要和可用的接口线索传给开发者、候选方案和评审。[工作副本](../desktop/src/workspace.js)的 `.super-agent-board/accepted.md` 随协作板刷新，重新打开模块后下一次刷新会撤下其原有条目。正在开发的内容仍可在 `board.md` 看到，协作消息仍送至 `inbox.md`。这些文件不进入交付。见[账本测试](../tests/test_local_work.py)和[文件替换及目录隔离测试](../desktop/test/work.test.js)。
+
+**写作**　[并行起草](../desktop/src/paper-work.js)只发布已验收的章节节选，读取时再次比对正文和验收标识。复核期间、退回后或内容变化的稿件不会被其他作者当成定稿。普通章节可从 `verified-chapters.md` 核对术语。结论章等待正文完成，提示内直接附上已验收节选。见[延迟复核测试](../desktop/test/parallel-chapters.test.js)。
+
+调研、实验分析与评审、并行分章共用[同一种交接方式](../desktop/src/shared-context.js)。节选超过 1,200 个字符时，Claude 和 Codex 命令行在本次调用的临时目录读取各自的只读副本。其他客户端直接收到文本。按最终接手的模型选择交接方式，用户附件和资料库仍一起装载。文件会随临时目录清理。模型读文件也可能消耗 token 和时间，不能据此推算实际节费比例。

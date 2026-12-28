@@ -138,3 +138,36 @@ test('a lookup with several gaps searches for each and shares the papers out', a
   assert.deepEqual(asked, ['gap one', 'gap two']);
   assert.deepEqual(t.papers.map(p => p.title), ['第 1 篇', '第 2 篇', '第 6 篇', '第 7 篇']);
 });
+
+test('a survey passes a finished report to the author and the original S records to an independent review', async t => {
+  const x = survey(t, { draft: () => base, review: n => ({ pass: true, note: '通过',
+    checks: [row('改奖励', 'A'), { ...row('传统控制', 'B'), ...(!n ? { quote: '这句引文不在原文中' } : {}) }] }) });
+  const s = x.docs.get('survey');
+  const file = path.join(s.folder, 'survey.md');
+  fs.writeFileSync(file, '这份报告只用于起草。'.repeat(180));
+  s.deep = { status: 'done', file, by: 'gemini' };
+  x.docs.save(s);
+  x.docs.surveyTexts = async () => ({ S1: TEXT.A.repeat(75), S2: TEXT.B.repeat(75) });
+  const run = x.docs.runAI, snapshots = [];
+  x.docs.runAI = (by, prompt, opts) => {
+    const cwd = fs.mkdtempSync(path.join(s.folder, 'agent-'));
+    const name = by === 'codex' ? 'survey-report.md' : 'survey-sources.md';
+    assert.match(opts.stageContext(cwd, by), new RegExp(name));
+    const body = fs.readFileSync(path.join(cwd, name), 'utf8');
+    assert.equal(opts.stageContext(cwd, 'openai-compat'), body);
+    assert.deepEqual(fs.readdirSync(cwd), [name]);
+    snapshots.push({ by, body });
+    return run(by, prompt, opts);
+  };
+  const result = await x.run();
+  assert.equal(result.status, 'done', result.error);
+  assert.equal(snapshots[0].by, 'codex');
+  assert.match(snapshots[0].body, /这份报告只用于起草/);
+  const checks = snapshots.filter(c => c.by === 'claude');
+  assert.equal(checks.length, 2, 'incorrect quotation must be returned for another review');
+  for (const c of checks) {
+    assert.match(c.body, /S1.*改奖励之后制动距离缩短了一成.*S2.*传统控制在低附着路面更稳定/s);
+    assert.doesNotMatch(c.body, /这份报告只用于起草/);
+  }
+  assert.equal(result.draft.checks[1].quote, TEXT.B);
+});

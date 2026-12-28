@@ -6,6 +6,7 @@
 
 | 用户遇到的事 | 在哪里改 |
 | --- | --- |
+| 调研报告交给谁，复核时怎样查原文 | [Documents.advance](../../../desktop/src/documents.js) 分开准备已完成的调研报告和实际读到的 S 编号原文，长材料按[实际客户端](../../../desktop/src/shared-context.js)交接。见[原文不匹配的补审测试](../../../desktop/test/survey-rounds.test.js)。 |
 | 研究目标被误引为文献实测 | [field-papers.js](../../../desktop/src/field-papers.js) 的 `checkMeasurements` 按原文或网页核对量值、单位与条件，过滤已标记撤稿的来源。测试 `field-papers.test.js`。 |
 | 判断里的数字和出处对不上 | 只改那一处，不整份重写（2026-12-24 实机测试后，用户选定）：[measurement-fix.js](../../../desktop/src/measurement-fix.js) 的 `settle` 拿 `measurementIssues` 列出的每一处，打开被引论文的全文找这个数（平时只存摘录，摘录里没有不等于原文没有），把找到的原句交给「精读」那位 AI 只改这一句。改好的句子要再过一遍核对，抄的原句要真在全文里，记在材料的 `checked`；打不开、查不到或改完仍对不上，就在数字后面标「待核实」，不再调用 AI，并照旧交给用户决定。卡片写「补查「…」的原文」「重写「…」这一处」。测试 `measurement-fix.test.js`。 |
 | 怎样比较选题、保留反查依据 | [research-framing.js](../../../desktop/src/research-framing.js) 的 `validateFraming` 支持 PICO、SPIDER、SPICE、PCC 和工程构题。通过 `survey:framing-options/update` 读取字段、保存 FINER 五维、Miles 七类空白与跨词反查，也可登记草稿或跳过理由。状态在当前文稿的 `framing`。研究负责人判断值不值得做时随 FIELD_JSON 一并起草（`FRAMING_PROMPT`、`fromAI`）：跨词反查只保留本次调研实际执行过的检索式，齐全记为完成，否则留草稿；AI 起草的带 `by`，人保存过的不会被覆盖。 |

@@ -11,6 +11,7 @@ const paper = require('./paper');
 const evidence = require('./research-evidence');
 const { linksIn } = require('./source-link');
 const ledger = require('./source-ledger');
+const { reference } = require('./shared-context');
 const templates = require('./templates');
 const { splitReport } = require('./floor-mail');
 const { runWithRelay, requireReport } = require('./provider-relay');
@@ -709,9 +710,13 @@ class Documents extends FloorRuns {
         const exp = s.step === 'draft' && typeof this.experienceFor === 'function'
           ? (this.experienceFor(s.folder, s.goal, s.paper ? 'paper' : 'review') || '')
           : '';
+        // The reviewer gets the exact records used by surveyChecks, never the writer's interpretation.
+        const material = s.step === 'draft'
+          ? reference('survey', this.researchText(s), { inline: !survey })
+          : reference('sources', records.length ? '\n实际读到的原文，按 S 编号核对：' + JSON.stringify(records) : '');
         const prompt = (survey ? require('./research-guidance').METHODS + '\n' : '') + templates.say(t, s.step, { goal: s.goal + agreed(s), stairs: this.context(s.folder, id),
           feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + (/用户补充：/.test(s.feedback) ? goOnNote(s.feedback) : '') + (survey ? lookupsNote(s) + openNote(s) + require('./web-access').NOTE : '') + extraNotes + this.manager.context(s.folder, id)
-          + (records.length ? '\n实际读到的原文，按 S 编号核对：' + JSON.stringify(records) : '')
+          + (s.step === 'review' ? material.text : '')
           + (s.step === 'review' && s.draft?.ownNotes?.length ? '\n稿子还引用了项目自己的笔记：' + JSON.stringify(s.draft.ownNotes)
             + '。它们是软件整理的，不是论文，没有原文可找：不要因此退回或填 evidenceGap，只靠它们支撑的说法按「待验证」看待。' : '')
           + (s.step === 'review' && s.reviewRedo ? '\n上一次复核没有做完：' + s.reviewRedo + '。这次请补全再给结论。' : '')
@@ -719,7 +724,7 @@ class Documents extends FloorRuns {
             + (kept.length < s.draft.options.length ? '只核对改过的：' + s.draft.options.filter(o => !kept.some(k => k.option === o.title)).map(o => '「' + o.title + '」').join('、') + '，' : '')
             + '再看整体推荐是否仍然成立。' : '')
           + (survey && s.step === 'review' ? ledger.forReviewer(s, records, this.manager.papers?.(s) || []) : '')
-          + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) + exp : '')
+          + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + material.text + exp : '')
           + (survey && s.step === 'draft' ? ledger.forWriter(s, this.manager.papers?.(s) || []) : '')
           + (survey && s.step === 'draft' && s.revise ? reviseNote(s.revise) : '') + this._repairNote(s)
           + (survey ? this.manager.early?.instruction(s) || '' : '')
@@ -731,7 +736,7 @@ class Documents extends FloorRuns {
           const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
             run:(pid,again='')=>{
               usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
-              return this.runAI(pid,prompt+extra+again,{mode:'plan',asks:{},...(survey?{web:true}:{}),model:usedModel,signal,stage:s.step==='review'?'check':'draft',...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
+              return this.runAI(pid,prompt+extra+again,{mode:'plan',asks:{},...material.options,...(survey?{web:true}:{}),model:usedModel,signal,stage:s.step==='review'?'check':'draft',...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
               activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:path.basename(s.folder)+' · '+s.goal.slice(0,32)+' · '+stepName})
               .then(r=>requireReport(r,'DOCUMENT_JSON',pid));
             },

@@ -8,6 +8,7 @@
 
 | 用户看到什么 | 功能单元与入口 |
 | --- | --- |
+| 交接的材料和用户附件能否一起送达 | [reference](../../../desktop/src/shared-context.js) 只接收固定种类和当前任务的文本，[runOnChannel](../../../desktop/src/core/ai-runner.js) 在最终模型选定后组合用户附件、阶段材料和资料库。见[四个环节的复用条件](../../model-channels.md#四个环节共享什么)。 |
 | 同时分配的任务挤到一个模型，或本机有几个副本却只有一个在工作 | [SwarmRouter.pick](../../../desktop/src/swarm-router.js) 记录已分配但尚未启动的步骤。[runAIOnce / runOnChannel](../../../desktop/src/core/ai-runner.js) 在确定实际服务后通过 [ModelChannels.run](../../../desktop/src/model-channels.js) 排队，重读项目、额度和预算限制。见[本机端口与实测](../../model-channels.md)和[通道测试](../../../desktop/test/model-channels.test.js)。 |
 | 蜂群实际能开几路、用量是否重复计算 | [main.js](../../../desktop/src/main.js) 的 `swarmResources` 同时供概览和 [guardedSwarm](../../../desktop/src/swarm-router.js) 读，按剩余额度和含预留的月预算限制新派单。[Usage.forRequest](../../../desktop/src/usage.js) 按请求与分支合并时间区间，分别计调用总时长、活跃时长和费用覆盖数。见[对照方法](../../agent-collaboration.md)、[派单测试](../../../desktop/test/swarm-router.test.js)和[用量测试](../../../desktop/test/usage.test.js)。 |
 | 总管换一家 AI 后还能否查记录 | [coordinator-lookup.js](../../../desktop/src/coordinator-lookup.js) 让 Claude、Codex、DeepSeek、智谱按次接入 MCP，命令行见 [planner.js](../../../desktop/src/planner.js)（ChatGPT 不能关 `code_mode_host`，否则调不了工具；边写边出字时用户自己的 MCP 由 [codex-live.js](../../../desktop/src/codex-live.js) 的 `withoutOwn` 关掉）。Kimi、Grok、Gemini 用 `PROJECT_QUERY` 交回查询，软件把同一套工具的结果附到本次提示再问。两种接法都走原来的计费和停止信号。见 [项目查询测试](../../../desktop/test/project-lookup.test.js)。 |
