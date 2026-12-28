@@ -8,6 +8,7 @@
 //   of(template, { view, document, research }, on) -> [run]    on：{ running, held }，held = 你说过停下
 //   serial(template, steps, room, on) -> run | null    一件接一件做的活也是这张卡（2026-12-24 用户「以后汇报都用这个吧」）：一步一行，
 //                                steps 是 floor-steps.js 算好的那份清单；room：{ id, text, view?, document?, research?, activity?, tokens?, startedAt?, endedAt?, summary?, planning? }
+//   speak(run, said) -> run      正在写的话和动作（live-words.js of）挂到它属于的那一步上：lane.say；在汇总的那一段挂在 run.say
 //   card(template, room, steps(), on) -> [run]    一条需求的卡，旧的在前：几路同时做时是并行卡，其余时候是一步一行的
 const { INDEX_NAMES } = require('./field-papers');
 const { unreadWords } = require('./public-document');
@@ -15,6 +16,7 @@ const { aiLabel } = require('./swarm-view');
 const fork = require('./research-fork');
 const { primaryMetric } = require('./research-report');
 const { operationName } = require('./document-operations');
+const figures = require('./run-figures');
 
 const SITES = { github_repos: 'GitHub 仓库', github_issues: 'GitHub 议题', github_awesome: 'GitHub 清单', github_datasets: 'GitHub 数据集', gitlab: 'GitLab',
   hf_models: 'Hugging Face 模型', hf_datasets: 'Hugging Face 数据集', hn: 'Hacker News', stackoverflow: 'Stack Overflow', reddit: 'Reddit', npm: 'npm', pypi: 'PyPI',
@@ -63,7 +65,7 @@ function survey(d) {
     if (!t?.provider) continue;
     const busy = live && t.status === 'working', words = Array.isArray(t.queries) ? t.queries : [];
     const st = busy ? 'busy' : t.dropped || (!busy && t.status === 'working') ? 'dropped' : t.status === 'failed' ? 'failed' : 'done';
-    lanes.push({ id: 'ai:' + (t.name || t.provider), title: t.angle ? clip(t.angle, 40) : '联网搜', ai: t.provider, state: st, startedAt: t.startedAt || null,
+    lanes.push({ id: 'ai:' + (t.name || t.provider), part: 'ai:' + t.name, title: t.angle ? clip(t.angle, 40) : '联网搜', ai: t.provider, state: st, startedAt: t.startedAt || null,
       ...(busy ? { canDrop: true } : { endedAt: t.startedAt && Number.isFinite(t.elapsed) ? t.startedAt + t.elapsed : endedAt }),
       steps: (words.length ? words : ['这个课题']).slice(0, 6).map((q, i) => ({ id: 'q' + i, icon: 'web', text: '搜「' + clip(q, 48) + '」', state: busy ? 'now' : 'done' })),
       ...(busy ? {} : { end: st === 'done' ? '找到 ' + (t.count || 0) + ' 条' : st === 'dropped' ? (/没再等/.test(t.error || '') ? '太久没回，先放下了' : cut && t.status === 'working' ? '没查完就停了' : '先放下了') : '没搜成' + (t.error ? '：' + clip(t.error, 80) : '') + '。用别的几路的结果' }) });
@@ -125,7 +127,7 @@ function moduleLane(m, list, on) {
   const last = log.at(-1), going = Boolean(last && !last.end), ahead = (m.after || []).map(i => list.find(x => x.index === i)).filter(x => x && !over(x));
   const state = over(m) ? 'done' : m.state === 'failed' ? 'failed' : going ? 'busy' : m.state === 'accepting' || !log.length ? 'wait' : 'busy';
   const steps = log.length ? checked(log, { write: '写代码', check: '检查', icon: 'code' }) : state === 'wait' ? [{ id: 'wait', icon: 'more', text: ahead.length ? '等' + ahead.slice(0, 2).map(x => '「' + clip(x.name, 14) + '」').join('') + '做完' : '排队中', state: 'done' }] : [];
-  return { id: 'm' + m.index, title: clip(m.name, 40), state, ...(last ? { ai: faceOf(log, state), startedAt: log[0].at } : {}), ...(m.log_before ? { earlier: m.log_before } : {}), ...(last?.end && state !== 'busy' ? { endedAt: last.end } : {}), steps,
+  return { id: 'm' + m.index, part: 'module:' + m.index, title: clip(m.name, 40), state, ...(last ? { ai: faceOf(log, state), startedAt: log[0].at } : {}), ...(m.log_before ? { earlier: m.log_before } : {}), ...(last?.end && state !== 'busy' ? { endedAt: last.end } : {}), steps,
     ...(state === 'done' ? { end: clip(m.wrote, 60) || '做好了' } : state === 'failed' ? { end: '几次没过，等你看一下' } : m.state === 'accepting' ? { end: '写好了，等你验收' } : {}) };
 }
 function build(v, on = {}) {
@@ -147,7 +149,7 @@ function chapterLane(c, i, log0, { writing, done }) {
   const last = log.at(-1), signed = done || Boolean(c.reviewer && c.proofIdentity);
   const state = writing ? 'busy' : signed ? 'done' : log.length ? 'failed' : 'wait';
   const stopped = state === 'failed' && last.cut;
-  return { id: 'c' + i, title: clip(c.title || '第 ' + (i + 1) + ' 章', 40), state: stopped ? 'dropped' : state, ...(last ? { ai: faceOf(log, state), startedAt: log[0].at } : {}), ...(last?.end && state !== 'busy' ? { endedAt: last.end } : {}),
+  return { id: 'c' + i, part: 'chapter:' + i, title: clip(c.title || '第 ' + (i + 1) + ' 章', 40), state: stopped ? 'dropped' : state, ...(last ? { ai: faceOf(log, state), startedAt: log[0].at } : {}), ...(last?.end && state !== 'busy' ? { endedAt: last.end } : {}),
     steps: log.length ? checked(log, { write: '起草', check: '核稿', icon: 'write' }) : state === 'wait' ? [{ id: 'wait', icon: 'more', text: '等前面几章', state: 'done' }] : [],
     ...(state === 'done' ? { end: c.body ? '定稿，' + Array.from(String(c.body).replace(/\s/g, '')).length + ' 字' : '定稿' } : stopped ? { end: STOPPED } : state === 'failed' ? { end: '停在这一章' } : {}) };
 }
@@ -167,7 +169,7 @@ function trials(s, r, on) {
   const kids = r.fork.children, metric = primaryMetric(s), over = r.step !== 'fork';
   const lanes = kids.map((c, i) => {
     const state = c.failed ? 'failed' : c.done || over ? 'done' : c.log?.length ? 'busy' : 'wait', log = c.log || [];
-    return { id: 'k' + i, title: clip(c.title, 40), state, ...(c.provider || c.who ? { ai: c.provider || c.who } : {}), ...(log.length ? { startedAt: log[0].at } : {}), ...(c.endedAt ? { endedAt: c.endedAt } : {}),
+    return { id: 'k' + i, part: 'kid:' + i, title: clip(c.title, 40), state, ...(c.provider || c.who ? { ai: c.provider || c.who } : {}), ...(log.length ? { startedAt: log[0].at } : {}), ...(c.endedAt ? { endedAt: c.endedAt } : {}),
       steps: log.length ? log.map((x, n) => ({ id: 's' + x.at, icon: (TRIAL[x.step] || ['more'])[0], text: (TRIAL[x.step] || [0, '处理问题'])[1], state: state === 'busy' && n === log.length - 1 ? 'now' : 'done' }))
         : state === 'wait' ? [{ id: 'wait', icon: 'more', text: '排队中', state: 'done' }] : [],
       ...(state === 'failed' ? { end: '没做完：' + clip(c.failed, 50) } : state === 'done' ? { end: (c.chosen ? '采用，' : '') + fork.result(c, metric) } : {}) };
@@ -228,7 +230,8 @@ function stepLane(st, id) {
   const end = state === 'done' ? note || said?.v || '' : state === 'ask' ? note || '等你处理' : state === 'failed' ? st.trouble?.head || note || '停在这一步' : '';
   const steps = under(st);
   if (state === 'busy' && note && !steps.length) steps.push({ id: 'now', icon: 'more', text: note, state: 'now' });
-  return { id, title: clip(title, 40), state, ...(ai && state !== 'wait' ? { ai } : {}), ...(state === 'busy' && st.since ? { startedAt: st.since } : {}),
+  const part = st.part || (title === '跑训练' || /^换种子重跑/.test(title) ? 'step:run' : title === '定下一轮' ? 'step:next' : '');
+  return { id, ...(part ? { part } : {}), title: clip(title, 40), state, ...(ai && state !== 'wait' ? { ai } : {}), ...(state === 'busy' && st.since ? { startedAt: st.since } : {}),
     ...(state === 'done' && (st.took || st.spent) ? { took: st.took || st.spent } : {}), steps, ...(end ? { end: clip(end, 80) } : {}) };
 }
 function pastLane(past) {
@@ -242,7 +245,7 @@ function serial(template, got, room, on = {}) {
   if (!list.length || (!on.running && !room.done && !broken && list.every(s => s.state === 'todo'))) return null;   // nothing has begun
   const mods = kind === 'build' && Array.isArray(room.view?.modules) ? room.view.modules : [], paper = room.document?.paper;
   const seen = new Set();
-  const lanes = list.map(st => {
+  let lanes = list.map(st => {
     const [, what, n] = /^(module|chapter):(\d+)$/.exec(st.part || '') || [], i = Number(n);
     const m = what === 'module' && mods.find(x => x.index === i), c = what === 'chapter' && paper?.sections?.[i];
     if (m?.log?.length && st.state !== 'stuck' && !st.trouble) return { ...moduleLane(m, mods, on), ...(st.state === 'wait' ? { state: 'ask' } : {}) };
@@ -258,13 +261,14 @@ function serial(template, got, room, on = {}) {
   const plan = room.planning;   // the outline being written: who is on it, and at what (planning-progress.js)
   if (plan && lanes[0].state === 'busy') Object.assign(lanes[0], { startedAt: plan.startedAt, ...(plan.provider ? { ai: plan.provider } : {}), steps: [{ id: 'plan', icon: 'think', text: plan.label, state: 'now' }] });
   if (got.past?.length) lanes.unshift(pastLane(got.past));
+  if (kind === 'research') lanes = figures.draw(room.research, lanes, got.past);
   // looked over or exported after the steps are through
   let extra = false;
   if (!lanes.some(l => l.state === 'busy')) for (const a of room.activity || []) {
     const name = operationName(a.step), id = 'op:' + name;
     if (!name || lanes.some(l => l.id === id)) continue;
     extra = true;
-    lanes.push({ id, title: name, state: 'busy', ...(a.provider ? { ai: a.provider } : {}), ...(a.startedAt ? { startedAt: a.startedAt } : {}), steps: [] });
+    lanes.push({ id, part: 'step:' + a.step, title: name, state: 'busy', ...(a.provider ? { ai: a.provider } : {}), ...(a.startedAt ? { startedAt: a.startedAt } : {}), steps: [] });
   }
   const running = Boolean(on.running || extra), waits = !running && !room.done && Boolean(room.need || lanes.some(l => l.state === 'ask')) && !on.held;
   const soft = !running && !room.done && !waits && !on.held && (room.retrying ? '在自己再试' : room.fetching ? '等资料' : '');
@@ -289,6 +293,25 @@ function card(template, room, steps, on = {}) {
   return next ? [...runs.map(r => ({ ...r, past: true })), next] : runs;
 }
 
+// what is being written right now goes under the step it belongs to; with only one step going on, everything heard belongs to it
+const TALKS = 3;   // several AIs on one step: the first few are shown side by side
+function speak(run, said) {
+  if (!run || !said?.length || ['done', 'stopped', 'failed'].includes(run.state)) return run;
+  const heard = [...said].sort((a, b) => a.at - b.at), first = list => list.slice(0, TALKS), taken = new Set();
+  const busy = run.lanes.filter(l => l.state === 'busy');
+  const put = (l, own) => {
+    own.forEach(e => taken.add(e));
+    const b = figures.basis(l);
+    return { ...b, steps: b.steps.filter(s => s.id !== 'act'), say: first(own) };
+  };
+  let lanes = run.lanes.map(l => { const own = l.state === 'busy' && l.part ? heard.filter(e => e.part === l.part) : []; return own.length ? put(l, own) : l; });
+  const rest = heard.filter(e => !taken.has(e));
+  if (!rest.length) return { ...run, lanes };
+  if (run.state === 'write') return { ...run, lanes, say: first(rest) };
+  if (busy.length === 1) lanes = lanes.map(l => (l.state === 'busy' && !l.say ? put(l, rest) : l));
+  return { ...run, lanes };
+}
+
 const one = run => (run ? [run] : []);
 function of(template, { view = null, document = null, research: state = null } = {}, on = {}) {
   if (template === 'survey') return one(survey(document));
@@ -297,4 +320,4 @@ function of(template, { view = null, document = null, research: state = null } =
   return template && template !== 'build' ? [] : one(build(view, on));
 }
 
-module.exports = { survey, build, writing, research, of, serial, card };
+module.exports = { survey, build, writing, research, of, serial, card, speak };

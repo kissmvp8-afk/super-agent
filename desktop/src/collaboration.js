@@ -1029,4 +1029,4 @@ function collaboration(f, raw, view, cells, key, now, context = {}) {
   };
 }
 
-module.exports = { collaboration };
+module.exports = { collaboration, scrubber: makeScrubber };
