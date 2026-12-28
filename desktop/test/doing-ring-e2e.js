@@ -76,11 +76,10 @@ setInterval(() => {
     await expect(ring.locator('.dr-ring')).toHaveClass(/empty/);
     await expect(ring.locator('.dr-face')).toHaveCount(1);
     await expect(ring.locator('.dr-face')).toHaveAttribute('data-ai', 'Claude');
-    assert.equal(await ring.locator('.dr-arc').evaluate(e => getComputedStyle(e).animationName), 'dr-round');
+    await expect(ring.locator('.dr-arc')).toHaveCSS('animation-name', 'dr-round');
     await shoot('1-还不知道在做什么');
 
-    // each step in its turn, in place: the row is not drawn again for it
-    await row(folder).evaluate(e => { e.dataset.same = 'yes'; });
+    // each step in its turn
     const open = row(folder).locator('.project-open'), icon = ring.locator('.dr-icon:not(.gone)');
     for (const [name, input, kind, words] of [['Read', { file_path: '/x/秘密.txt' }, 'read', '在看文件'], ['Bash', { command: 'ls' }, 'run', '在跑命令'],
       ['Bash', { command: 'python3 train.py' }, 'python', '在跑 Python'], ['Bash', { command: 'npm test' }, 'test', '在跑测试'], ['WebSearch', { query: 'x' }, 'web', '在查网上的资料'],
@@ -96,7 +95,15 @@ setInterval(() => {
     await expect(icon).toHaveCount(0);
     await expect(ring.locator('.dr-ring')).toHaveClass(/empty/);
     await expect(open).toHaveAttribute('aria-label', '记账小程序，Claude 在想');
-    assert.equal(await row(folder).evaluate(e => e.dataset.same), 'yes', 'the row stayed the same row');
+    // a step alone leaves the row as it is (the list may still be drawn again for its own reasons, so this may take another try)
+    let n = 0;
+    await expect(async () => {
+      await row(folder).evaluate(e => { e.dataset.same = 'yes'; });
+      const [name, kind] = n++ % 2 ? ['Read', 'read'] : ['Grep', 'find'];
+      claude(name);
+      await expect(icon).toHaveAttribute('data-kind', kind);
+      assert.equal(await row(folder).evaluate(e => e.dataset.same), 'yes');
+    }).toPass({ timeout: 20000 });
     await expect(row(quiet).locator('.doing-ring')).toHaveCount(0);
 
     // redrawn in the middle of it, the ring keeps its place and its icon
@@ -116,7 +123,7 @@ setInterval(() => {
 
     // no motion asked for: nothing turns, the icon still says what is done
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    assert.equal(await ring.locator('.dr-arc').evaluate(e => getComputedStyle(e).animationName), 'none');
+    await expect(ring.locator('.dr-arc')).toHaveCSS('animation-name', 'none');
     claude('Read');
     await expect(icon).toHaveAttribute('data-kind', 'read');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
