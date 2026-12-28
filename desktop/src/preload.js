@@ -180,6 +180,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   checkMachine: (id, request) => ipcRenderer.invoke('machines:check', String(id), request ? String(request) : null),
   onFloorsChanged: callback => ipcRenderer.on('floors:changed', (_event, message) => callback(message)),
   onResearchChanged: callback => ipcRenderer.on('research:changed', (_event, message) => callback(message)),
+  onWorkWords: callback => ipcRenderer.on('work:words', (_event, message) => callback(message)),
   onResearchOutput: callback => ipcRenderer.on('research:output', (_event, message) => callback(message)),
   listAttachments: request => ipcRenderer.invoke('attachments:list', String(request)),
   addAttachments: (request, images) => ipcRenderer.invoke('attachments:add', String(request),

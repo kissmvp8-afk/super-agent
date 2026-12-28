@@ -127,7 +127,7 @@ function toItem(lead, by, gradeEvidence = () => null) {
   return { ...item, evidence: gradeEvidence(item) };
 }
 
-// Every engine at once. engines: [{ id, run(prompt, signal) -> { output } }]; check(urls) -> { live, dead } (optional).
+// Every engine at once. engines: [{ id, run(prompt, signal, name of this one) -> { output } }]; check(urls) -> { live, dead } (optional).
 // cutoff: an AbortSignal after which the engines still searching are stopped and noted; what the others found is kept.
 // dropOf(id): an AbortSignal for one engine the person set aside (「先放下」): that one stops, the others go on.
 // Returns { groups: [{ from, items: papers }], items: platform findings, tried: [{ by, name, count, error }] }.
@@ -145,7 +145,7 @@ async function search({ goal, queries = [], engines = [], signal = null, check =
     const drop = dropOf(who.name);
     onEngine({ ...who, state: 'start', queries: e.queries });
     try {
-      const out = await e.run(e.prompt, AbortSignal.any([signal, cutoff, slow.signal, drop].filter(Boolean)));
+      const out = await e.run(e.prompt, AbortSignal.any([signal, cutoff, slow.signal, drop].filter(Boolean)), who.name);
       const leads = parseSources(out?.output ?? out?.tail ?? '');
       if (!leads.length && out?.denied) throw new Error(out.denied);   // it answered, but its search had been turned down
       tried.push({ ...who, count: leads.length, ...(leads.length ? {} : { error: '没有交回可用的网址' }) });

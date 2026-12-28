@@ -265,6 +265,7 @@ let shelf = null;   // projects taken off the list and put back (project-shelf.j
 let quotaStarts = null;         // 花了多少: each request's quota readings from when its work started ({file, data: {request: {at, readings}}})
 let roleStore = null;           // the user's own roles (custom-roles.js)
 let ideaInbox = null;           // the ideas and project cards (idea-inbox.js)
+const liveWords = require('./live-words').create({ send: m => send('work:words', m) });   // 过程卡里实时长出来的话和动作
 let haltNotes = null;           // 停住了马上在聊天里说一声 (halt-notes.js)
 let mender = null;              // 出错时让 AI 诊断、换办法 (mender.js)
 let heldWork = null;            // what the person said to stop, until they say to go on (held-work.js)
@@ -654,6 +655,8 @@ function send(channel, payload) {
   if (channel === 'ai:notice' || channel === 'share:news') deskIsle?.say(typeof payload === 'string' ? { text: payload } : { text: payload?.words || payload?.text, tone: payload?.tone });   // what became of a tap there is said there too
   if (CARD_PUSH_CHANNELS.has(channel) && !(channel === 'work:event' && payload && payload.kind === 'progress')) { cardPushSoon(); pushward?.soon(); }
   if (channel === 'research:changed' || channel === 'floors:changed') { tellPhone('requests', payload && payload.request); noteFinished(payload); }
+  if (channel === 'work:words') phone?.stream({ kind: 'words', ...payload });
+  if (channel === 'research:output' && payload?.live?.series) phone?.stream({ kind: 'trace', request: payload.request, series: payload.live.series });
   if (channel === 'coordinator:changed') tellPhone('messages', null);   // the project conversation on the phone too
 }
 
@@ -684,7 +687,7 @@ const { nearlyOut, dispatchShadow, agents, planningRole, teamGaps, quickAnswer, 
   connectedAgents, coolingDown, workload, activeOfficeSteps, writerTiers, workEffortFor, withRoleCopies, agentsShown,
   offeredRoles, libraryShelfNow, checkDispatch, dispatchWords, coordinatorJobFor, replyWithRelay, lightMode,
   roleProvider, reusePackages, requestRuns, standInWords, serverless, quickFloorJob, whoWords, publicLesson } = require('./core/ai-runner').create({
-  providers, liveQuota, get permits() { return permits; }, get settings() { return settings; }, usable,
+  providers, liveQuota, liveWords, get permits() { return permits; }, get settings() { return settings; }, usable,
   get roleStore() { return roleStore; }, costWords, customRoles, modelInfo, ready, brokenAI, brokenWords,
   get usage() { return usage; }, fairShare, swarmRouter, quota, get libraryTexts() { return libraryTexts; },
   get catalog() { return catalog; }, get localLibrary() { return localLibrary; }, coordinator, difficulty,
@@ -1829,7 +1832,7 @@ function registerActions() {
     const floors=building.floors.list(folder,views.map(v=>v.id));
     const brief=buildingBrief({ floors, views, unavailable, board, track: folder,   // track: the floor steps' timings (floor-steps.js)
       officeExperts: office ? ids => building.experts.residents(folder, ids) : null,
-      maxParallel, troubleOf: (id, module) => troubles?.of(id, module) || null, heldOf: id => heldWork.has(id), planningOf: id => planningProgress.snapshot(folder, id),
+      maxParallel, troubleOf: (id, module) => troubles?.of(id, module) || null, saidOf: id => liveWords.of(id), heldOf: id => heldWork.has(id), planningOf: id => planningProgress.snapshot(folder, id),
       throttled: throttledInfo.length ? throttledInfo : null,
       machineOf: id => building?.research?.machineStore?.get?.(id) || null, ethicsOf: state => building.research.ethicsView(state),
       ...projectStore.standing(folder), document: id => building.documents.peek(id), research: id => {
@@ -3631,7 +3634,7 @@ function searchWithAIs({ goal, queries, signal, check, gradeEvidence, onEngine, 
   const usable = id => agents().some(a => a.id === id) && !coolingDown(id);
   // Standing in for libraries that could not be reached takes one AI, not all of them.
   const engines = aiWebSearch.enginesFor(usable).slice(0, sites.length ? 1 : undefined).map(id => ({ id,
-    run: (prompt, s) => runAI(id, prompt, { mode: 'search', level: 'light', model: providers.modelFor(id, 'light'), signal: s, folder, request,
+    run: (prompt, s, name) => runAI(id, prompt, { mode: 'search', lane: 'ai:' + name, level: 'light', model: providers.modelFor(id, 'light'), signal: s, folder, request,
       secret: secretOf(id), timeout: aiWebSearch.TIMEOUT, purpose: '调研层 · ' + aiWebSearch.NAMES[id] }) }));
   return aiWebSearch.search({ goal, queries, engines, signal, check, gradeEvidence, onEngine, cutoff, sites, angles, dropOf });
 }

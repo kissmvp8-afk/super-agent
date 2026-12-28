@@ -1489,7 +1489,10 @@
             if (!p.startsWith('data:')) continue;
             let m = null;
             try { m = JSON.parse(p.slice(5)); } catch { m = null; }
-            if (m && m.kind === 'doing') doingSet(m); else other = true;
+            if (m?.kind === 'doing') doingSet(m);
+            else if (m?.kind === 'words') window.RunCard.hear(m);
+            else if (m?.kind === 'trace') window.RunCard.trace(m.request, m.series);
+            else other = true;
           }
           if (other) soon();
         }

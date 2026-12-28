@@ -167,6 +167,7 @@ jobs:
           npx playwright install --with-deps chromium
           xvfb-run -a node test/phone-e2e.js
           node test/run-card-phone-e2e.js
+          node test/run-card-live-e2e.js
           node test/lines-e2e.js
           xvfb-run -a node test/new-line-e2e.js
           xvfb-run -a node test/project-memory-e2e.js

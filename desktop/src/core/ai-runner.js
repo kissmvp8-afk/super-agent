@@ -485,6 +485,12 @@ function create(services) {
     const stopSignal = doing.signal();
     if (stopSignal?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true });
     if (stopSignal && !options.signal) monitored = { ...monitored, signal: stopSignal };
+    // what it writes and does, as it does it, for the step of its card (live-words.js)
+    const speech = request ? services.liveWords.begin({ request, root: rootReq, folder: swFolder, part: options.lane || options.part, step: activity?.step, name: activity?.name, provider: id }) : null;
+    if (speech) {
+      const inner = monitored;
+      monitored = { ...inner, onStep: event => { speech.step(event); inner.onStep?.(event); }, onWords: chunk => speech.text(chunk) };
+    }
     const inHand = request ? { folder: swFolder, request: rootReq || request, controller: new AbortController() } : null;
     if (inHand) monitored = { ...monitored, signal: AbortSignal.any([inHand.controller.signal, ...(monitored.signal ? [monitored.signal] : [])]) };
     const watched = doing.watchRun(id);
@@ -494,7 +500,7 @@ function create(services) {
       monitored = { ...inner,
         onProgress: chunk => { watched.progress(chunk); inner.onProgress?.(chunk); },
         onStep: event => { watched.step(event); inner.onStep?.(event); },
-        onText: chunk => { watched.text(chunk); inner.onText?.(chunk); },
+        onText: chunk => { watched.text(chunk); inner.onText?.(chunk); speech?.text(chunk); }, onWords: null,
       };
     }
     // How much of the subscription this run takes (quota-value.js): the reading before, and a fresh one after, when they can be compared.
@@ -535,6 +541,7 @@ function create(services) {
       throw error;
     } finally {
       swarmRouter.release(id);
+      speech?.end();
       if (activity) activeOfficeSteps.delete(activity);
       requestRuns.delete(inHand);
       if (entry) send('board:changed', { folder: swFolder });

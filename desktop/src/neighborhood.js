@@ -41,7 +41,7 @@ function researchRoom(item, state, running, mending = null, ethics = null) {
   return { id: item.id, text: item.text.slice(0, 120), words, need, ...(decisions.length > 1 ? { needs: decisions } : {}), running, done, ...(fetching ? { fetching: true } : {}) };
 }
 
-function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, board = null, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null, heldOf = () => false, troubleOf = () => null, planningOf = () => null, ethicsOf = ethicsAsk }) {
+function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, board = null, at = 0, unavailable = false, now = Date.now(), track = null, saidOf = () => [], maxParallel = null, machineOf = null, throttled = null, adjustments = null, heldOf = () => false, troubleOf = () => null, planningOf = () => null, ethicsOf = ethicsAsk }) {
   const byId = new Map(views.map(v => [v.id, v]));
   // being mended by the app itself (trouble-desk.js): nothing waits for the person yet, only a few words of what is going on
   const mending = (id, module = null) => { const t = troubleOf(id, module); return t?.quiet ? t.head + (t.mending ? '，AI 在修' : '，我在自己再试') : null; };
@@ -182,7 +182,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       const runs = r.done && !recent.has(r.id) ? runLanes.of(f.template, own, on) : runLanes.card(f.template, { ...own, need: r.need, done: r.done, retrying: r.retrying, fetching: r.fetching, summary: r.summary, planning, tokens: v?.spentAI?.tokens || 0,
         startedAt: d ? d.createdAt : s ? s.createdAt : v?.outlinedAt || planning?.startedAt || v?.startedAt,
         endedAt: d ? (r.done && d.doneAt) || d.updatedAt : s ? (r.done && s.doneAt) || s.updatedAt : v?.finishedAt || v?.at }, listed, on);
-      if (runs.length) r.run = runs.at(-1);
+      if (runs.length) r.run = runLanes.speak(runs.at(-1), on.running || r.need ? saidOf(r.id) : []);
     });
     if (board) {
       rooms.forEach((room, i) => {
