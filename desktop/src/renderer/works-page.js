@@ -293,8 +293,9 @@
     if (!items.some(w => w.kind === kind)) kind = '';
     tabs(); shelve();
   }
-  async function open() {
-    if (isOpen()) return;
+  // id: one work to open at once (圆环菜单's second ring)
+  async function open(id = '') {
+    if (isOpen()) { if (id) openWork(id); return; }
     clearTimeout(closing);
     closing = 0;
     root.classList.remove('closing');
@@ -307,6 +308,7 @@
     try { await load0(); } catch (error) { hooks.toast(hooks.plain(error)); return; }
     [...root.querySelectorAll('.wk-stand')].slice(0, 7).forEach((n, i) => go(n, [{ opacity: 0, translate: '0 22px' }, { opacity: 1, translate: '0 0' }],
       { duration: 'slow', easing: 'spring', delay: window.Motion.ms('stagger') * (i + 2), fill: 'backwards' }));
+    if (id) openWork(id);
   }
   function close() {
     if (!isOpen()) return;
