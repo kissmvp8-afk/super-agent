@@ -1397,12 +1397,14 @@
     }
   }
 
-  let floorsTimer = null;
+  let floorsTimer = null, floorsBy = 0;
   // the floors are reloaded with the project in front; also under a request's page while the floating 白板 is up (it draws them)
-  const floorsSoon = () => { clearTimeout(floorsTimer); floorsTimer = setTimeout(() => {
+  // several changes close together are one reload, but a floor that changes all the time still gets one every second and a half
+  const floorsSoon = () => { const now = Date.now(), wait = Math.max(400, turning()); clearTimeout(floorsTimer); floorsBy ||= now + Math.max(1500, wait); floorsTimer = setTimeout(() => {
+    floorsBy = 0;
     if (!services.atHome && services.state.project && (!services.current || (boardFull && !boardFull.hidden))) loadFloors();
     projectsSoon();
-  }, Math.max(400, turning())); };
+  }, Math.max(turning(), Math.min(wait, floorsBy - now), 0)); };
   if (api.onFloorsChanged) api.onFloorsChanged(message => {
     teamChanged(message);
     floorsSoon(); if (services.documentOpen && message?.request === services.documentOpen) renderDocument();
@@ -1413,9 +1415,11 @@
     services.stageView?.refresh('lab');
     floorsSoon();
   });
+  if (api.onWorkWords) api.onWorkWords(message => window.RunCard.hear(message));
   if (api.onResearchOutput) api.onResearchOutput(message => {
     // the capsule's line grows as the training prints
     const live = window.IsleFigure.training(message?.live?.series);
+    if (live && !window.RunCard.trace(message.request, message.live.series)) floorsSoon();   // its curve is not on a card yet
     if (live) for (const p of services.projectsCache) for (const f of p.brief?.floors || []) for (const r of f.rooms || []) if (r.id === message.request) { r.live = { ...live, label: r.live?.label || live.label }; renderIsle(); }
     if (services.researchOpen && services.researchView && message && message.request === services.researchView.request) services.researchView.output(message.chunk, message.live);
   });

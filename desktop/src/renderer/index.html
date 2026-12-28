@@ -31,6 +31,7 @@
   <link rel="stylesheet" href="run-card.css">
   <link rel="stylesheet" href="board.css">
   <link rel="stylesheet" href="ai-face.css">
+  <link rel="stylesheet" href="doing-ring.css">
   <link rel="stylesheet" href="board-detail.css">
   <link rel="stylesheet" href="step-flow.css">
   <link rel="stylesheet" href="trouble-figure.css">
@@ -63,6 +64,7 @@
   <link rel="stylesheet" href="share-isle.css">
   <link rel="stylesheet" href="project-shelf.css">
   <link rel="stylesheet" href="chat-paper.css">
+  <link rel="stylesheet" href="tool-wheel.css">
 </head>
 <body>
   <!-- (2026-12-11, 简洁不简陋) one set of line icons instead of typed glyphs (☰ « » ＋ ↑ ↓ ×): drawn once here, used as
@@ -82,6 +84,16 @@
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6.5A2.5 2.5 0 0 0 13 4H6.5A2.5 2.5 0 0 0 4 6.5V13a2.5 2.5 0 0 0 2.5 2.5h2"/></symbol>
     <symbol id="i-pin" viewBox="0 0 24 24"><path d="M8.5 4h7l-1 6 3.5 4H6l3.5-4zM12 14v6.5"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M6.5 5h11A2.5 2.5 0 0 1 20 7.5v6.5a2.5 2.5 0 0 1-2.5 2.5H12L7.5 20v-3.5h-1A2.5 2.5 0 0 1 4 14V7.5A2.5 2.5 0 0 1 6.5 5z"/></symbol>
+    <!-- (2026-12-28) the solid ones of the wheel menu (tool-wheel.js): seen small, on grey and on ink -->
+    <symbol id="i-w-bell" viewBox="0 0 24 24"><path d="M12 2.5a6.5 6.5 0 0 0-6.5 6.5v3.7l-1.7 2.9A1.3 1.3 0 0 0 4.9 17.5h14.2a1.3 1.3 0 0 0 1.1-1.9l-1.7-2.9V9A6.5 6.5 0 0 0 12 2.5zM9.2 19a2.9 2.9 0 0 0 5.6 0z"/></symbol>
+    <symbol id="i-w-board" viewBox="0 0 24 24"><path d="M4.5 3h15A1.5 1.5 0 0 1 21 4.5V8H3V4.5A1.5 1.5 0 0 1 4.5 3zM3 9.5h11.5v5H3zM16 9.5h5v5h-5zM3 16h5v5H4.5A1.5 1.5 0 0 1 3 19.5zM9.5 16H21v3.5a1.5 1.5 0 0 1-1.5 1.5h-10z"/></symbol>
+    <symbol id="i-w-wheel" viewBox="0 0 24 24"><path d="M10.9 2.56a9.5 9.5 0 0 0-7.1 4.7l4 2.3a4.9 4.9 0 0 1 3.1-2.2zM13.1 2.56v4.8a4.9 4.9 0 0 1 3.1 2.2l4-2.3a9.5 9.5 0 0 0-7.1-4.7zM2.9 9.2a9.5 9.5 0 0 0 0 5.6l4.2-2.2v-1.2zM21.1 9.2l-4.2 2.2v1.2l4.2 2.2a9.5 9.5 0 0 0 0-5.6zM3.8 16.74a9.5 9.5 0 0 0 7.1 4.7v-4.8a4.9 4.9 0 0 1-3.1-2.2zM13.1 21.44a9.5 9.5 0 0 0 7.1-4.7l-4-2.3a4.9 4.9 0 0 1-3.1 2.2z"/></symbol>
+    <symbol id="i-w-search" viewBox="0 0 24 24"><path d="M10.5 3a7.5 7.5 0 1 0 4.35 13.61l3.77 3.77a1.25 1.25 0 0 0 1.77-1.77l-3.77-3.77A7.5 7.5 0 0 0 10.5 3zM10.5 5.7a4.8 4.8 0 1 1 0 9.6 4.8 4.8 0 0 1 0-9.6z" fill-rule="evenodd"/></symbol>
+    <symbol id="i-w-gauge" viewBox="0 0 24 24"><path d="M12 4a10 10 0 0 0-8.6 15.1 1.9 1.9 0 0 0 1.6.9h14a1.9 1.9 0 0 0 1.6-.9A10 10 0 0 0 12 4zM16.9 8.2a.9.9 0 0 1 .1 1.2l-3.2 4.7a2.2 2.2 0 1 1-1.4-1.1l3.3-4.6a.9.9 0 0 1 1.2-.2z" fill-rule="evenodd"/></symbol>
+    <symbol id="i-w-phone" viewBox="0 0 24 24"><path d="M8.5 2.5h7A2.5 2.5 0 0 1 18 5v14a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 19V5a2.5 2.5 0 0 1 2.5-2.5zM10.75 17.5a.75.75 0 0 0 0 1.5h2.5a.75.75 0 0 0 0-1.5z" fill-rule="evenodd"/></symbol>
+    <symbol id="i-w-server" viewBox="0 0 24 24"><path d="M5.5 3.5h13A2.5 2.5 0 0 1 21 6v2.75a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 8.75V6a2.5 2.5 0 0 1 2.5-2.5zM7 6.15a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4zM5.5 12.75h13a2.5 2.5 0 0 1 2.5 2.5V18a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18v-2.75a2.5 2.5 0 0 1 2.5-2.5zM7 15.4a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4z" fill-rule="evenodd"/></symbol>
+    <symbol id="i-w-team" viewBox="0 0 24 24"><path d="M9 4a3.7 3.7 0 1 0 0 7.4A3.7 3.7 0 0 0 9 4zM9 13c-3.9 0-6.5 2.1-6.5 5 0 1.3.9 2 2 2h9c1.1 0 2-.7 2-2 0-2.9-2.6-5-6.5-5zM16.6 5.2a3 3 0 0 0-1.7.5 5.3 5.3 0 0 1-.3 5 3 3 0 1 0 2-5.5zM17 12.9c-.6 0-1.2.1-1.7.2 1.5 1.2 2.3 2.9 2.3 4.9 0 .5-.1 1-.2 1.4h2.3c1 0 1.8-.7 1.8-1.7 0-2.7-1.9-4.8-4.5-4.8z"/></symbol>
+    <symbol id="i-w-globe" viewBox="0 0 24 24"><path d="M5.5 3.5h13A2.5 2.5 0 0 1 21 6v12a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18V6a2.5 2.5 0 0 1 2.5-2.5zM6.2 5.9a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM9.4 5.9a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM5 10v7.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V10z" fill-rule="evenodd"/></symbol>
   </svg>
   <header class="bar">
     <button id="left-toggle" class="icon-btn" aria-controls="side-left" title="展开或收起左栏" aria-label="展开或收起左栏"><svg class="ico" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
@@ -147,6 +159,9 @@
     <p id="projects-empty" class="muted projects-empty" hidden>还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。</p>
     <span id="projects-error" class="error" role="alert"></span>
     <div class="side-foot">
+      <!-- (2026-12-28) 圆环菜单：按住拖到一格松手，或点开再选；左栏收起时它站到顶栏里 (tool-wheel.js) -->
+      <button id="tool-wheel" class="tw-pill" type="button" aria-haspopup="menu" aria-expanded="false" title="按住拖到一格，松手就到：搜索、额度、手机、服务器、团队……；继续往外拖有更细的">
+        <span class="tw-pill-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-w-wheel"/></svg></span><span class="tw-pill-name">快捷圆环</span><kbd class="tw-pill-key" aria-hidden="true">⌘J</kbd></button>
       <!-- (2026-12-22) 作品: what the projects delivered, opened and used where it stands (works-page.js) -->
       <button id="nav-works" class="nav-item" type="button" aria-controls="works-page" title="各项目做完的东西，点开就能用"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 11h9M13 4v16M13 14h7"/></svg>作品</button>
       <!-- (2026-12-22) Memory: everything kept about what the user likes, on one page (memory-page.js) -->
@@ -686,6 +701,8 @@
   <script src="permits-drawer.js"></script>
   <script src="phone-drawer.js"></script>
   <script src="quick-palette.js"></script>
+  <script src="tool-wheel.js"></script>
+  <script src="wheel-tools.js"></script>
   <script src="code-viewer.js"></script>
   <script src="floors.js"></script>
   <script src="floor-steps.js"></script>
@@ -727,6 +744,7 @@
   <script src="room-fold.js"></script>
   <script src="board-detail.js"></script>
   <script src="ai-face.js"></script>
+  <script src="doing-ring.js"></script>
   <script src="run-card.js"></script>
   <script src="step-flow.js"></script>
   <script src="module-figure.js"></script>

@@ -156,7 +156,7 @@ async function runHttp(prompt, options) {
     for (let n = 0; n < MAX_TURNS; n++) {
       const turn = await streamTurn(config, { secret, history, fetcher, tools: available, signal,
         onExecuted: n ? undefined : options.onExecuted,
-        onText(chunk) { options.onProgress?.(chunk); options.onText?.(chunk); },
+        onText(chunk) { options.onProgress?.(chunk); options.onText?.(chunk); options.onWords?.(chunk); },
         onUsage(usage) {
           if (!usage) missing = true;
           else {

@@ -581,7 +581,7 @@ read answer
     const asked = fs.readFileSync(plannerLog, 'utf8');
     assert.match(asked, /做一个记录每天花销的小工具/);   // the request went in through stdin
     assert.ok(!asked.match(/claude cwd:.*记账小工具/), 'the planner never runs in the project folder');
-    assert.match(asked, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[plan\]/, 'planning uses the "难" model');
+    assert.match(asked, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--include-partial-messages\] \[--permission-mode\] \[plan\]/, 'planning uses the "难" model');
     // The planning AI was told which AIs it may hand modules to (only those connected), and which existing modules may fit.
     assert.match(asked, /- claude（Claude）：模型 sonnet = Sonnet（省额度）；opus = Opus（质量高）。/);
     assert.match(asked, /- codex（ChatGPT（Codex））：模型 gpt-6.2-sol = GPT-6.2 Sol（省额度）；gpt-6.3-astra = GPT-6.3 Astra（质量高）。/);
@@ -1008,9 +1008,9 @@ read answer
       'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
     assert.ok(runs.includes('\n- 请核对月末最后一笔是否计入'), 'the reviewer received its unresolved finding on the automatic recheck');
-    assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[--effort\] \[(?:medium|high|xhigh)\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
-    assert.match(runs, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
-    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[(?:medium|high|xhigh)\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 4,
+    assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[--effort\] \[(?:medium|high|xhigh)\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--include-partial-messages\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
+    assert.match(runs, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--include-partial-messages\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
+    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[(?:medium|high|xhigh)\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--include-partial-messages\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 4,
       'Sonnet: module 1 (written twice, once more after seeing its own screenshots, then once more for module 2\'s message)');
     assert.equal((runs.match(/软件拍下了它现在的样子：\.super-agent-preview\/desktop\.png、\.super-agent-preview\/mobile\.png/g) || []).length, 1,
       'only the first round of the module with a page is shown its own pictures');
@@ -1358,7 +1358,7 @@ read answer
     assert.deepEqual(locked.api, [
       'academicKeyRemove', 'academicKeySet', 'academicKeyStatus', 'researchMockReview', 'researchDesignUpdate', 'researchPowerCalc', 'researchExportPrereg', 'researchFigureImage',
       'surveyFramingOptions', 'surveyFramingUpdate', 'surveyExportPrisma', 'surveyVerifySource',
-      'activateFloor', 'addAttachments', 'addFloors', 'addServer', 'checkServer', 'listServers', 'onServersChanged', 'removeServer', 'revokeServer', 'stopServerJob', 'adoptRole', 'answerBudget', 'answerDecision', 'answerRecommended', 'appUpdateStatus', 'backstage',
+      'activateFloor', 'addAttachments', 'addFloors', 'addServer', 'checkServer', 'listServers', 'onServersChanged', 'removeServer', 'revokeServer', 'stopServerJob', 'adoptRole', 'aiDoing', 'onAiDoing', 'answerBudget', 'answerDecision', 'answerRecommended', 'appUpdateStatus', 'backstage',
       'applyWork', 'approveOutline', 'askAnswer', 'askReady', 'arenaAdopt', 'arenaStart', 'askAssistant', 'assistantAct', 'assistantPrep', 'attentionSeen',
       'cardAct', 'collaborationView', 'saveCollaboration', 'appendTeam',
       'authorizeModelDrive', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkAppUpdate', 'checkMachine', 'checkQuota', 'chooseProject',
@@ -1376,7 +1376,7 @@ read answer
       'onPlannerProgress', 'onPreviewChanged', 'onProjectShelf', 'onProvidersBroken', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit',
       'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openBrowser', 'openFinished', 'openInEditor', 'openLink', 'openPatrolDisk',
       'openReleasePage', 'openTerminal', 'outlineState', 'papers', 'paperLeft', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote',
-      'phoneRemoteOpen', 'memoryForget', 'memoryPage', 'memoryUndo', 'works', 'workShot', 'workOpen', 'workClose', 'workSay', 'workFolder', 'workPdf', 'workSave', 'workShare', 'workTakeBack', 'workCopy', 'onWorkState', 'modelLeaderboard', 'modelSamples', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'publicRoles',
+      'phoneRemoteOpen', 'memoryForget', 'memoryPage', 'memoryUndo', 'works', 'workShot', 'workOpen', 'workClose', 'workSay', 'workFolder', 'workPdf', 'workSave', 'workShare', 'workTakeBack', 'workCopy', 'onWorkState', 'onWorkWords', 'modelLeaderboard', 'modelSamples', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'publicRoles',
       'rateResearch', 'readStory', 'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeProject', 'removeRole', 'renameFloor',
       'reopenFloor', 'reportClientError', 'reportDiff', 'researchAblationStart', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchEthics', 'researchJoint', 'researchRecord',
       'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',

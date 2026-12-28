@@ -871,6 +871,13 @@ class PhoneLink {
     for (const s of [...this.streams]) if (s.phone === id) this._safeWrite(s, line);
   }
 
+  // What the work writes and prints while it runs (live-words.js, a training's numbers): at once, to the owner's phones only
+  stream(message) {
+    if (!this.server || !this.streams.size) return;
+    const line = 'data: ' + JSON.stringify(message) + '\n\n';
+    for (const s of [...this.streams]) if (this.phones.find(p => p.id === s.phone && (p.role || 'owner') === 'owner')) this._safeWrite(s, line);
+  }
+
   // ---- notifications on the phone (push.js) ----------------------------------------------------------------------------------
   // After things settle, every project is looked at; what newly waits for the user is told to each phone that turned
   // notifications on. Runs whether or not the phone's page is open, while the phone link is on.

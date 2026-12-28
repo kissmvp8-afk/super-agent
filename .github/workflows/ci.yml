@@ -86,12 +86,18 @@ jobs:
       - name: The works page (Linux; open, use, save as a file, a public link through a stand-in gh)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/works-e2e.js
+      - name: The wheel of tools, by mouse and by keyboard (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/tool-wheel-e2e.js
       - name: Your own servers in the settings (Linux; a stand-in ssh, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/servers-e2e.js
       - name: Taking a project off the list and putting it back (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/project-shelf-e2e.js
+      - name: The ring that says what the AI is doing (Linux; stand-in AI programs)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/doing-ring-e2e.js
       - name: The capsule on the desktop (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/desk-isle-e2e.js
@@ -172,6 +178,7 @@ jobs:
           npx playwright install --with-deps chromium
           xvfb-run -a node test/phone-e2e.js
           node test/run-card-phone-e2e.js
+          node test/run-card-live-e2e.js
           node test/lines-e2e.js
           xvfb-run -a node test/new-line-e2e.js
           xvfb-run -a node test/project-memory-e2e.js

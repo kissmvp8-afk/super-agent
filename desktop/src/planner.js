@@ -694,7 +694,7 @@ function liveChat({ id, where, dir, childEnv, platform, prompt, model, effort, l
 
 async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
   timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null, effort = null, browser = null, servers = null,
-  resume = null, onText = null, silence = null, rest = undefined, web = false } = {}) {
+  resume = null, onText = null, onWords = null, silence = null, rest = undefined, web = false } = {}) {
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : mode === 'search' ? '这一家没有自带的联网搜索' : '这一家暂时不能用来写代码或检查');
@@ -704,7 +704,9 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   if (lookupText && id === 'claude') args.splice(args.indexOf('--mcp-config'), 2);
   if (lookupText && id === 'codex') args.splice(args.indexOf('code_mode_host') - 1, 2);
   // onText: what the program writes (stdout only), as it writes it. Claude is asked for its text piece by piece for that.
-  const live = typeof onText === 'function';
+  // onWords: the same for a step of the work (live-words.js); its answer still comes from the program's usual run, but for ChatGPT, which
+  // writes piece by piece only through its app-server.
+  const hear = onText || onWords, live = typeof hear === 'function';
   if (live && id === 'claude' && args.includes('--verbose')) args.splice(args.indexOf('--verbose') + 1, 0, '--include-partial-messages');
   const sentEffort = effortOf(id, model, effort);
   // The 浏览器小窗 (browser-bridge.js): one more MCP server for this run, only in write mode and only for a program that takes it.
@@ -769,12 +771,12 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       fs.writeFileSync(path.join(dir,'agent.yaml'), 'version: 1\nagent:\n  name: cleaner\n  system_prompt_path: ./system.md\n  tools: []\n  subagents: {}\n');
       fs.writeFileSync(path.join(dir,'system.md'), '只整理输入的文字，按要求返回结果。');
     }
-    if (live && LIVE[id] && mode === 'plan' && !resume && !notLive.has(id + ' ' + where.file)) {
-      let more = wired?.front || [];
+    if (live && LIVE[id] && (onText || id === 'codex') && mode === 'plan' && !resume && !notLive.has(id + ' ' + where.file)) {
+      let more = [...(online.front || []), ...(wired?.front || [])];
       if (lookupText && id === 'codex') more = [...CODEX_BARE, ...codexLive.withoutOwn(childEnv), ...more];
       if (where.shell && platform === 'win32') more = more.map(winShellArg);
       const said = await liveChat({ id, where, dir, childEnv, platform, prompt: id === 'antigravity' ? finalPrompt + '\n\n' + NO_COMMANDS : finalPrompt,
-        model: OPENCODE_PREFIX[id] ? args[args.indexOf('-m') + 1] : modelWithEffort(id, model, effort), effort: sentEffort.sent, limit, silence, signal, onText, onStep, onExecuted, onProgress, rest, more });
+        model: OPENCODE_PREFIX[id] ? args[args.indexOf('-m') + 1] : modelWithEffort(id, model, effort), effort: sentEffort.sent, limit, silence, signal, onText: hear, onStep, onExecuted, onProgress, rest, more });
       if (said) return { output: said.answer, tail: said.answer.slice(-SEND_TAIL), model: modelWithEffort(id, model, effort) ?? null, effort: sentEffort,
         tokens: said.tokens, promptChars: finalPrompt.length, session: null, resumed: false };
     }
@@ -799,7 +801,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       const timer = setTimeout(() => stop('AI 太久没有完成（超过 ' + Math.round(limit / 60000) + ' 分钟），已停止', false, { timedOut: true }), limit);
       // silence: a chat answer that has not begun by then is given up on, one that is being written may take its whole time
       let quiet = silence && silence < limit ? setTimeout(() => stop('AI 太久没有回答，已停止', false, { timedOut: true }), silence) : null;
-      const speak = text => { clearTimeout(quiet); quiet = null; onText(text); };
+      const speak = text => { clearTimeout(quiet); quiet = null; hear(text); };
       const stream = id === 'claude' ? claudeStream(onStep, live ? t => speak(t) : null)
         : useCodexJson ? codexStream(onStep, live ? t => speak(t) : null) : null;
       const abort = () => stop('已取消', true);
