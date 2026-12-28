@@ -40,18 +40,6 @@
 .project-row.on .project-open::before { background: var(--gold); }
 .project-row.on .project-open::after { color: var(--accent); }
 
-/* a project at work: three short gold bars that rise and fall in turn, slowly, in place of the words 在干活 */
-.project-top .project-state.project-busy { display: inline-flex; flex-direction: row; align-items: flex-end; gap: 2px; height: 14px; padding: 0 2px; background: none; }
-.project-busy i { width: 3px; height: 14px; border-radius: 1px; background: var(--gold); transform-origin: 50% 100%; transform: scaleY(.45); }
-.project-busy i:nth-child(2) { transform: scaleY(.8); }
-.project-busy i:nth-child(3) { transform: scaleY(.6); }
-@media (prefers-reduced-motion: no-preference) {
-  .project-busy i { animation: classic-busy calc(var(--motion-tide) * .6) var(--ease-flow) infinite; }
-  .project-busy i:nth-child(2) { animation-delay: calc(var(--motion-tide) * -.2); }
-  .project-busy i:nth-child(3) { animation-delay: calc(var(--motion-tide) * -.4); }
-}
-@keyframes classic-busy { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
-
 /* ---- the stage: a centred title page for the floor being looked at -------------------------------------------- */
 .stage-head { position: relative; flex-direction: column; justify-content: center; gap: 4px; padding: 20px 120px 24px; text-align: center; }
 .stage-head .stage-who { width: auto; height: auto; padding: 0; border-radius: 0; background: none; box-shadow: none;

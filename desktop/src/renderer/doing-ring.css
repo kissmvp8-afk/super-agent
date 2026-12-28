@@ -1,0 +1,30 @@
+/* 「AI 在干什么」的圈（doing-ring.js）：头像、一圈极淡的轨道、一段四分之一圈的亮弧绕着走，中间是此刻的动作。转的只有那段弧（transform，不重排不重画），
+   几十个一起转也不占主线程；系统要求减少动态效果时弧停在右上，图标直接换。 */
+.doing-ring { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 20px; }
+.doing-ring[hidden] { display: none; }
+.project-top .project-state.doing-ring { flex-direction: row; padding: 0; margin-block: -1px; background: none; color: inherit; line-height: 1; }
+.dr-faces { display: inline-flex; align-items: center; }
+.dr-faces:empty { display: none; }
+.dr-face { width: 15px; height: 15px; border-radius: 50%; }
+.dr-face + .dr-face { margin-left: -5px; box-shadow: 0 0 0 1.5px var(--panel); }
+.dr-more { margin-left: 3px; font-size: var(--fs-2xs); font-weight: 600; line-height: 1; color: var(--muted); }
+
+.dr-ring { position: relative; flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--ink-soft);
+  transition: scale var(--motion-base) var(--ease-out); }
+.dr-ring::before, .dr-arc { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--gold) 12%, var(--line)); }
+.dr-arc { border-width: 2px; border-color: color-mix(in srgb, var(--gold) 82%, var(--text)) transparent transparent; rotate: 45deg; }
+.is-work > .dr-ring.empty { scale: .68; }
+.dr-ring.empty > .dr-arc { border-width: 2.6px; }
+.dr-icon { grid-area: 1 / 1; display: grid; }
+.dr-icon svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+.is-paused > .dr-ring { color: var(--muted); }
+.is-retry > .dr-ring::before, .is-wait > .dr-ring::before { border-style: dashed; border-color: color-mix(in srgb, var(--wait) 60%, var(--line)); }
+.is-trouble > .dr-ring { color: var(--danger); }
+.is-trouble > .dr-ring::before { border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); }
+.message .state .doing-ring { margin-right: 6px; vertical-align: middle; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .dr-arc { animation: dr-round calc(var(--motion-tide) * .42) linear infinite; will-change: transform; }
+  @keyframes dr-round { to { transform: rotate(1turn); } }
+}

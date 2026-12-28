@@ -219,6 +219,7 @@ let closing = false;            // the user closed the app while a step runs: it
 let closeNow = false;
 const liveQuota = new QuotaReadings(id => quota.read(id, quotaDeps()));
 let boardHistory, modelSamples;
+const aiDoing = new (require('./ai-doing').Doing)(message => send('ai:doing', message));   // which AI is at what kind of action right now, for the ring in the left panel
 let usage = null;               // how much the app has used each AI (usage.js)
 let quotaUsage = null;          // how much of a subscription window one run takes, learnt from the app's own runs (quota-value.js)
 let shadowLog = null;           // the quota view recorded next to each real dispatch (quota-value.js), for comparing later
@@ -456,7 +457,7 @@ async function syncCliLogins({ onlyProvider = null, allowOffline = false } = {})
 // What the page reads to draw itself: answered from what the app has stored, so it need not wait for the login shell (aiKnown). Every
 // other call may start a program and does wait.
 const READS = new Set(['app:state', 'ask:ready', 'requests:list', 'projects:list', 'project:switch', 'project:hub',
-  'floors:list', 'floors:backstage', 'room:page', 'status:get', 'ideas:card', 'isle:desk', 'isle:desk-on', 'share:auto', 'app-update:status']);
+  'floors:list', 'floors:backstage', 'room:page', 'status:get', 'ideas:card', 'isle:desk', 'isle:desk-on', 'share:auto', 'app-update:status', 'ai:doing-now']);
 const handle = require('./ipc/registry').createRegistry({
   install: (channel, action) => ipcMain.handle(channel, action),
   trusted: fromOurPage,
@@ -694,7 +695,7 @@ const { nearlyOut, dispatchShadow, agents, planningRole, teamGaps, quickAnswer, 
   libraryShelf, swarmFor, planner, get secrets() { return secrets; }, keySlot, fetcher: (url, init) => net.fetch(url, init), doing,
   get quotaUsage() { return quotaUsage; }, get boardHistory() { return boardHistory; },
   get budget() { return budget; }, get shadowLog() { return shadowLog; }, costs, throttledProviders,
-  get projectStore() { return projectStore; }
+  get projectStore() { return projectStore; }, aiDoing
 });
 function projectLessons(folder) {
   try { return obsidian.readLessons(settings.notesVault(folder), path.basename(folder)); } catch { return []; }
@@ -1869,6 +1870,7 @@ function registerActions() {
 
   // The one "项目" list: every project folder chosen on this computer (the open one first), each with all its requests,
   // finished or not.
+  handle('ai:doing-now', () => aiDoing.all());
   handle('projects:list', async withDistrict => {
     const raw = await phoneActions.listProjects({ allRooms:true });
     const district = districtView(raw, questionsNow());

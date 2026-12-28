@@ -83,6 +83,9 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   expertOffice: (action, input = {}) => ipcRenderer.invoke('experts:office', action, input),
   routine: (floor,action) => ipcRenderer.invoke('floors:routine', floor,action),
   listFloors: detailed => ipcRenderer.invoke('floors:list', detailed === true),
+  // 左栏的圈：哪家 AI 此刻在做哪一类事（ai-doing.js），只有类别，没有命令和文件名
+  aiDoing: () => ipcRenderer.invoke('ai:doing-now'),
+  onAiDoing: callback => ipcRenderer.on('ai:doing', (_event, message) => callback(message)),
   onBoardChanged: callback => ipcRenderer.on('board:changed', (_event, message) => callback(message)),
   modelSamples: action => ipcRenderer.invoke('research:samples', String(action)),
   rateResearch: (request, key, vote) => ipcRenderer.invoke('research:rate', String(request), String(key), String(vote)),

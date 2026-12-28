@@ -1455,7 +1455,11 @@
     const kind = waits ? 'ask' : (p.brief?.working || p.brief?.retrying || p.brief?.fetching || items.some(i => i.running)) ? 'work' : items.length && items.every(i => i.finished) ? 'done'
       : items.some(i => !i.finished) ? 'todo' : 'idle';
     const words = { ask: waits + ' 件等你处理', work: p.brief?.working || items.some(i => i.running) ? '正在做' : p.brief?.retrying ? '自己在重试' : '在等资料', done: '都做完了', todo: items.filter(i => !i.finished).length + ' 条还没做完', idle: '还没有需求' }[kind];
-    return { kind, waits, words };
+    // the ring at the end of its row (doing-ring.js): what turns is being worked on; what stands still says why
+    const rooms = (p.brief?.floors || []).flatMap(f => f.rooms || []);
+    const ring = kind === 'ask' ? (rooms.some(r => ['stuck', 'failed', 'fatal'].includes(r.need?.kind)) ? 'trouble' : null)
+      : kind === 'work' ? (words === '自己在重试' ? 'retry' : words === '在等资料' ? 'wait' : 'work') : rooms.some(r => r.paused) ? 'paused' : null;
+    return { kind, waits, words, ring };
   }
   // a project's floors as stops on a line (2026-12-13, the left panel as a departure board): done, being worked on / waiting for you,
   // or not reached yet; the colour is the floor the project is on now; where = that floor and what it is doing
@@ -1538,20 +1542,26 @@
       const open = el('button', 'project-open');
       open.type = 'button';
       open.disabled = Boolean(p.brief?.folderMissing);
-      open.title = p.folder + '\n' + st.words;
       if (p.current && !atHome) open.setAttribute('aria-current', 'page');
       const dot = el('span', 'project-dot ' + st.kind);
       dot.setAttribute('aria-hidden', 'true');
       const top = el('span', 'project-top');
       top.append(dot, el('span', 'project-name', p.name));
+      // (2026-12-28) working is a turning ring with what the AI is doing in it (doing-ring.js), where three little bars rose and fell
+      // since 2026-12-14; its words go on the row, which is what the pointer and a screen reader meet
+      let doingWords = st.words, etaWords = '';
+      const says = () => {
+        open.title = [p.folder, doingWords, etaWords].filter(Boolean).join('\n');
+        open.setAttribute('aria-label', p.name + '，' + doingWords);
+      };
+      if (st.ring) {
+        const ring = window.DoingRing.make({ folder: p.folder, state: st.ring, onWords: words => { doingWords = st.kind === 'work' ? words : st.words + '，' + words; says(); } });
+        ring.classList.add('project-state');
+        if (st.kind === 'work') ring.classList.add('work', 'project-busy');
+        top.append(ring);
+      }
       if (st.waits) top.append(el('span', 'project-count', String(st.waits)));
-      // (2026-12-14) working is shown by three little bars rising and falling in turn instead of the words; the words stay for screen readers
-      else if (st.kind === 'work') {
-        const busy = el('span', 'project-state work project-busy');
-        busy.setAttribute('role', 'img'); busy.setAttribute('aria-label', '在干活'); busy.title = '在干活';
-        for (let i = 0; i < 3; i++) busy.append(el('i'));
-        top.append(busy);
-      } else if (st.kind === 'done') top.append(el('span', 'project-state done', '已交付'));
+      if (st.kind === 'done' && !st.ring) top.append(el('span', 'project-state done', '已交付'));
       open.append(top);
       // (2026-12-13, 出发大屏) under the name, the project's line: one stop per floor, the travelled part coloured, the stop being
       // worked on breathing; and one quiet line saying where it is
@@ -1576,13 +1586,13 @@
           const at = el('span', 'project-eta' + (p.brief.eta.paused ? ' paused' : ''), eta.text);
           at.title = eta.title;
           right.append(at);
-          open.title += '\n' + eta.title;
+          etaWords = eta.title;
         }
         sub.append(el('span', 'project-sub-where', route.where), right);
         open.append(line, sub);
         li.classList.add('has-route');
       }
-      open.setAttribute('aria-label', p.name + '，' + st.words);
+      says();
       open.addEventListener('click', () => goTo(p.folder));
       li.append(open);
       if (!top.querySelector('.project-state, .project-count')) li.classList.add('bare');
@@ -1713,6 +1723,7 @@
         : item.planning ? '查看规划进度' : o.approved ? '大纲已确认（第 ' + o.versions + ' 版）'
         : o.versions ? '查看大纲（第 ' + o.versions + ' 版）' : '开始规划';
       const planRow = el('div', 'plan');
+      const stateRow = words => { const at = el('div', 'state', words); if (state.project) at.prepend(window.DoingRing.make({ folder: state.project.folder, request: item.id })); return at; };
       const fl = floorOf.get(item.id);
       const rs = fl && fl.template === 'research' && fl.research ? fl.research[item.id] : null;
       if (fl?.seed === item.id && fl.state === 'shell') {
@@ -1722,7 +1733,7 @@
       if (fl?.template === 'survey' || fl?.template === 'writing') {
         const go = el('button', 'secondary small', '查看' + fl.templateName);
         go.addEventListener('click', () => openOutline(item)); planRow.append(go);
-        li.append(el('div', 'text', item.text), el('div', 'state', fl.name), planRow); return li;
+        li.append(el('div', 'text', item.text), stateRow(fl.name), planRow); return li;
       }
       if (rs) {   // a research request: how its experiments stand, not an outline
         const rsLabel = rs.status === 'done' ? '做完了，看实验 ✓' : rs.ask ? '等你：' + (rs.ask.kind === 'roadmap' ? (rs.ethics === 'judging' ? '马上问你要不要批件' : rs.ethics ? '说一下数据来源和批件' : '确认路线图') : rs.ask.kind === 'paid' ? '同意开跑' : rs.ask.kind === 'choose' ? '选下一轮' : '看一下')
@@ -1730,7 +1741,7 @@
         const rb = el('button', (rs.ask ? 'primary small' : 'secondary small') + (rs.status === 'done' ? ' finished' : ''), rsLabel);
         rb.addEventListener('click', () => openOutline(item));
         planRow.append(rb);
-        li.append(el('div', 'text', item.text), el('div', 'state', fl.name + ' · 研究实验'), planRow);
+        li.append(el('div', 'text', item.text), stateRow(fl.name + ' · 研究实验'), planRow);
         return li;
       }
       const button = el('button', (o.versions ? 'secondary small' : 'primary small') + (w && w.finished ? ' finished' : ''), label);
@@ -1740,7 +1751,7 @@
         planRow.append(link('打开项目文件夹', () => openProjectFolder(state.project.folder, item.id, 'project', ui.error)),
           link('打开做好的文件（工作副本）', () => openProjectFolder(state.project.folder, item.id, 'work', ui.error)));
       }
-      li.append(el('div', 'text', item.text), el('div', 'state', item.plain), planRow);
+      li.append(el('div', 'text', item.text), stateRow(item.plain), planRow);
       return li;
     }));
     syncChatEmpty();
@@ -1980,6 +1991,8 @@
   // 「floors:changed」 or 「research:changed」, a module's as a work event
   const teamChanged = message => { if (!message?.folder || message.folder === state.project?.folder) teamSoon(); };
   api.onBoardChanged?.(teamChanged);
+  api.onAiDoing?.(window.DoingRing.hear);
+  api.aiDoing?.().then(list => list.forEach(window.DoingRing.hear), () => {});   // a page that opens while something is being done
   function closeBoard() {
     if (!boardFull || boardFull.hidden) return;
     showTeam = false;

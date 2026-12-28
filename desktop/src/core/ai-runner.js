@@ -502,10 +502,12 @@ function create(services) {
     let ran = false;
     const entry = services.boardHistory?.begin({ folder: swFolder, root: rootReq, request, provider: id, model: options.model, mode: options.mode,
       step: activity?.step, name: activity?.name, part: options.part, seat: activity?.seat, round: activity?.round, attempt: activity?.attempt });
+    const now = entry && services.aiDoing?.begin({ folder: swFolder, request, root: rootReq, provider: id });   // 左栏那个圈（ai-doing.js）
     if (entry) {
       const inner = monitored;
-      monitored = { ...inner, onStart: () => { entry.start(); inner.onStart?.(); },
-        onStep: event => { entry.tool(event); inner.onStep?.(event); } };
+      monitored = { ...inner, onStart: () => { entry.start(); now?.start(); inner.onStart?.(); },
+        onStep: event => { entry.tool(event); now?.step(event); inner.onStep?.(event); },
+        onProgress: chunk => { if (id !== 'claude') now?.line(chunk); inner.onProgress?.(chunk); } };
       send('board:changed', { folder: swFolder });
     }
     swarmRouter.acquire(id);
@@ -538,6 +540,7 @@ function create(services) {
       if (activity) activeOfficeSteps.delete(activity);
       requestRuns.delete(inHand);
       if (entry) send('board:changed', { folder: swFolder });
+      now?.end();
       if (activity?.folder && activity?.request) {
         pushActivityChange(activity.folder, activity.request, true);
         if (isSwarmReq && rootReq && rootReq !== activity.request) send('floors:changed', { folder: swFolder, request: rootReq });
