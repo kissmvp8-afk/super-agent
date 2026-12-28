@@ -659,6 +659,9 @@
     ui.sideLeft.classList.toggle('slim', middling.matches && stageOn);
     ui.leftToggle.setAttribute('aria-expanded', String(left));
     if (changed) $('isle-project-list').open = narrow.matches || !left;
+    // 圆环菜单's capsule stands in the panel, or in the top bar while the panel is folded or away
+    const wheelAt = left && !narrow.matches && !ui.sideLeft.classList.contains('slim') ? document.querySelector('.side-foot') : document.querySelector('.bar .spacer');
+    if (wheelAt.matches('.spacer')) wheelAt.before($('tool-wheel')); else if ($('tool-wheel').parentNode !== wheelAt) wheelAt.prepend($('tool-wheel'));
     renderEmptyQuick();
   }
   const toggleLeft = () => {
@@ -3342,6 +3345,47 @@
     buildItems: buildPaletteItems,
     ensureProjects: done => { if (!projectsLoaded) loadProjects().then(done); },
   });
+
+  // ---- 圆环菜单 (2026-12-28, tool-wheel.js draws it, wheel-tools.js says what is on it): a quicker way to what lies two or more presses
+  // deep; nothing on it starts work, spends or deletes ----
+  let wheelPhones = null, wheelServers = null, wheelRead = 0;
+  function wheelFacts() {
+    const p = projectsCache.find(x => x.folder === state.project?.folder), route = p && projectRoute(p), ready = (state.providers || []).filter(x => x.ready);
+    const tight = ready.map(x => ({ name: x.name, q: liveQuota.get(x.id) })).filter(x => x.q?.status === 'ok' && x.q.windows.length)
+      .map(x => { const w = x.q.windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)); return { name: x.name, left: Math.round(100 - w.usedPercent), window: w.label.split(' · ').pop() }; }).sort((a, b) => a.left - b.left)[0];
+    return {
+      project: p ? { folder: p.folder, name: p.name, done: route.done, total: route.total } : null,
+      waits: collectAttention().map(it => ({ id: it.id, label: it.label, project: it.projectName, opens: it.patrol === 'disk' })),   // 清硬盘 opens another program: from its own row only
+      quota: tight || null, phones: wheelPhones, servers: wheelServers,
+    };
+  }
+  // what has to be asked for: read as the capsule is reached for, poured into the ring when it comes
+  async function readWheel() {
+    if (Date.now() - wheelRead < 5000) return;
+    wheelRead = Date.now();
+    if (!projectsLoaded) loadProjects().then(() => toolWheel.refresh());
+    await Promise.all([
+      api.phoneDevices().then(v => { wheelPhones = v.devices.length; }).catch(() => {}),
+      api.listServers().then(v => { wheelServers = v.machines.length; }).catch(() => {}),
+    ]);
+    toolWheel.refresh();
+  }
+  const wheelGo = {
+    home: () => goHome(), search: () => openPalette(),
+    waits: () => { if (!collectAttention().length) showToast('现在没有事等你'); else if (ui.attentionPop.hidden) toggleIsle(new Event('wheel'), ui.attentionButton); },
+    wait: id => { const it = collectAttention().find(x => x.id === id); if (it) { markSeen([id]); return openAttention(it); } },
+    board: async look => {
+      if (atHome || room.isOpen || overPages.some(x => x.page.isOpen())) await goTo(state.project.folder);
+      if (!boardFloors().live.some(f => f.steps)) { showToast('这个项目还没有步骤可画，开工后白板上才有'); return; }
+      openBoard();
+      if (look === 'team') setBoardMode(true); else if (look) setBoardLook(look);
+    },
+    costs: () => openPart('cost-step'), phone: () => openPhone(), part: id => openPart(id), team: () => openTeam(), experts: () => openExperts('all'),
+    browser: () => { closeOver(); window.superAgent.openBrowser(); },
+  };
+  const toolWheel = window.ToolWheel.mount({ pill: $('tool-wheel'), items: () => window.WheelTools.items(wheelFacts(), wheelGo), onOpen: () => { closeAttention(); closePalette(); void readWheel(); } });
+  if (!/mac/i.test(navigator.platform)) $('tool-wheel').querySelector('.tw-pill-key').textContent = 'Ctrl J';
+  for (const how of ['pointerenter', 'focus']) $('tool-wheel').addEventListener(how, () => void readWheel());
 
   const isTyping = target => Boolean(target && (target.matches && target.matches('input, textarea, select') || target.isContentEditable || (target.closest && target.closest('.terminal'))));
   document.addEventListener('keydown', event => {
