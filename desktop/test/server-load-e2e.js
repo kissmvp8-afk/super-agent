@@ -44,11 +44,13 @@ CPU_B 1430 0 710 4030 230 20 20 10
 GPU 0, NVIDIA GeForce RTX 4090, 91, 21000, 24564
 GPU 1, NVIDIA A100 80GB, 78, 31000, 81920
 PROC_MARK 1
+GPROC 501 16384 /root/tita_train|python train.py --task tita_cruise
 GPROC 201 18432 /root/llm-finetune|python train.py --model a800
 GPROC 202 16384 /root/llm-finetune|python train.py --model a800
 PPROC 201 175.2 /root/llm-finetune|python train.py --model a800
-GPROC 880 31000 /opt/vllm-serving|python -m vllm.entrypoints.openai.api_server --port 8000
-PPROC 880 96.4 /opt/vllm-serving|python -m vllm.entrypoints.openai.api_server --port 8000
+PSTG 501 /root/tita_train/train.log|18:02:10 INFO 当前阶段：训练高速巡航 | epoch 31/60
+GPROC 880 31000 /opt/vllm-serving|python -m vllm.entrypoints.openai.api_server --model Qwen2.5-72B --port 8000
+PPROC 880 96.4 /opt/vllm-serving|python -m vllm.entrypoints.openai.api_server --model Qwen2.5-72B --port 8000
 EOF
         else
           cat <<'EOF'
@@ -60,9 +62,11 @@ CPU_B 1150 0 575 4235 240 20 20 10
 GPU 0, NVIDIA GeForce RTX 4090, 38, 9000, 24564
 GPU 1, NVIDIA A100 80GB, 42, 12000, 81920
 PROC_MARK 1
+GPROC 501 8192 /root/tita_train|python train.py --task tita_brake_speed
 GPROC 201 8192 /root/llm-finetune|python train.py --model a800
 GPROC 202 10240 /root/llm-finetune|python train.py --model a800
 PPROC 201 62.5 /root/llm-finetune|python train.py --model a800
+PSTG 501 /root/tita_train/train.log|18:01:02 INFO 当前阶段：训练刹车速度 | epoch 18/60
 PPROC 305 42.0 /opt/data-prep|python clean_dataset.py --workers 4
 EOF
         fi
@@ -121,6 +125,11 @@ exit 0
     assert.ok(projNames.some(n => n.includes('clean_dataset') || n.includes('data-prep')), 'CPU project listed too: ' + projNames.join(','));
     assert.match(await gpuCard.locator('.sl-proj').first().locator('.sl-proj-val').innerText(), /^显存 [\d.]+G$/);
     assert.match(await gpuCard.locator('.sl-proj').first().getAttribute('title'), /train\.py/);
+    // 具体项目 + 当前阶段名称（来自进程日志最新阶段行），阶段行直接可见
+    const titaRow = gpuCard.locator('.sl-proj', { hasText: 'tita训练' }).first();
+    await titaRow.locator('.sl-proj-stageval', { hasText: '训练刹车速度' }).waitFor();
+    assert.match(await titaRow.getAttribute('title'), /训练日志最新阶段行[\s\S]*tita_train\/train\.log[\s\S]*训练刹车速度/);
+    assert.equal(await gpuCard.locator('.sl-proj', { hasText: 'vllm' }).count(), 0, 'vllm not started yet in low mode');
     assert.equal(await gpuCard.locator('.sl-slot-label').count(), 2);
     assert.ok(await gpuCard.locator('.sl-flow.live').count() >= 1, 'active slots have animated flow lines');
     assert.equal(await gpuCard.locator('.sl-strip .tk').count(), 36);
@@ -199,6 +208,9 @@ exit 0
     await page.waitForFunction(id => document.querySelector(`.sl-card[data-id="${id}"] .sl-metric[data-metric="gpu"] strong`)?.textContent === '85%', gpu.id);
     await page.waitForFunction(id => document.querySelector(`.sl-card[data-id="${id}"] .sl-metric[data-metric="cpu"] strong`)?.textContent === '91%', gpu.id);
     await gpuCard.locator('.sl-proj-name', { hasText: 'vllm' }).waitFor();
+    // 阶段推进：同一 tita训练 行原地更新为新阶段，vllm 行展示模型名子行
+    await gpuCard.locator('.sl-proj', { hasText: 'tita训练' }).first().locator('.sl-proj-stageval', { hasText: '训练高速巡航' }).waitFor();
+    assert.match(await gpuCard.locator('.sl-proj', { hasText: 'vllm' }).first().locator('.sl-proj-stage').innerText(), /模型[\s\S]*Qwen2\.5-72B/);
     await page.waitForTimeout(300);
     const cpuTrace = await page.evaluate(() => window.__cpuTrace);
     assert.ok(cpuTrace[0] === 40 && cpuTrace.at(-1) === 85, 'GPU avg trace goes 40 -> 85: ' + cpuTrace.slice(0, 8).join(',') + '...' + cpuTrace.at(-1));

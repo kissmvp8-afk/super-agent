@@ -594,10 +594,15 @@
     const hadBefore = v.activeProjRows.length > 0;
     for (const item of v.activeProjRows) if (item.row.isConnected) oldTops.set(item.key, item.row.getBoundingClientRect().top);
 
+    const baseCounts = new Map();
+    for (const p of shown) { const b = p.tag + ':' + p.name; baseCounts.set(b, (baseCounts.get(b) || 0) + 1); }
+
     const nextActive = [], nextKeys = new Set();
     shown.forEach(p => {
-      const key = p.tag + ':' + p.name;
-      if (nextKeys.has(key)) return;   // 同名同标签项目已合并，防重复键
+      const baseKey = p.tag + ':' + p.name;
+      // 单项目阶段推进时复用同一行做原地过渡；同一项目同时跑多个阶段时才分行
+      const key = baseCounts.get(baseKey) > 1 ? baseKey + '|' + (p.stage || '') : baseKey;
+      if (nextKeys.has(key)) return;
       nextKeys.add(key);
       let item = v.projPool.get(key);
       const valText = p.metric
@@ -606,8 +611,11 @@
       if (!item) {
         const row = el('div', 'sl-proj');
         const tag = el('span', 'sl-proj-tag'), name = el('span', 'sl-proj-name'), val = el('span', 'sl-proj-val');
-        row.append(tag, name, val);
-        item = { row, tag, name, val, key, lastVal: null };
+        const stageRow = el('div', 'sl-proj-stage');
+        const stTag = el('span', 'sl-proj-stagetag'), stVal = el('span', 'sl-proj-stageval');
+        stageRow.append(stTag, stVal);
+        row.append(tag, name, val, stageRow);
+        item = { row, tag, name, val, stageRow, stTag, stVal, key, lastStage: undefined };
         v.projPool.set(key, item);
       }
       item.tag.className = 'sl-proj-tag ' + p.tag;
@@ -616,6 +624,20 @@
       const mv = p.metric || { kind: 'state', value: '' };
       writeText(item.val, valText);
       item.val.className = 'sl-proj-val ' + mv.kind;
+      const stageText = p.stage || '';
+      item.stageRow.hidden = !stageText;
+      item.stageRow.className = 'sl-proj-stage' + (p.stageTag === '模型' ? ' is-model' : '');
+      if (stageText) {
+        writeText(item.stTag, (p.stageTag || '阶段') + '：');
+        writeText(item.stVal, stageText);
+      }
+      if (!isCalm() && item.lastStage !== undefined && item.lastStage !== stageText && stageText) {
+        motionRun(item.stageRow, [
+          { opacity: 0.2, transform: 'translateY(-5px)', backgroundColor: 'rgba(216, 180, 90, .26)' },
+          { opacity: 1, transform: 'translateY(0px)', backgroundColor: 'rgba(216, 180, 90, 0)' },
+        ], { duration: 'slow', easing: 'out' });
+      }
+      item.lastStage = stageText;
       const tip = (p.tip || p.name) + (mv.kind === 'vram' ? '\n显存为该进程在 nvidia-smi 中的实际占用' : '');
       if (item.row.title !== tip) item.row.title = tip;
       item.freshKey = !oldTops.has(key);

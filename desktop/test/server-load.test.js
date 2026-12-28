@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ServerLoadMonitor, parseProbe, remoteCommand, cpuDeltaPct, buildProjects, projectNameOf, LOCAL_ID } = require('../src/server-load');
+const { ServerLoadMonitor, parseProbe, remoteCommand, cpuDeltaPct, buildProjects, projectNameOf, stageFromCmd, stageFromLogLine, stageLabelFor, PROC_SCAN_SCRIPT, LOCAL_ID } = require('../src/server-load');
 const { MachineStore } = require('../src/machine');
 
 const sampleProbe = (cpuA, cpuB, extra = '') => [
@@ -306,4 +306,89 @@ test('cubic point lies on endpoints, smooth line stays in bounds, and rolling ti
   assert.ok(pAt40k1 && pAt40k2, 'sample at now-30s is present at both times');
   assert.ok(Math.abs(pAt40k2.x - (pAt40k1.x - (500 / win) * w)) < 1e-6, 'sample slides left by exact time delta (no index-resample warp)');
   assert.equal(pAt40k1.v, 50, 'historical sample y value is never rewritten while scrolling');
+});
+
+test('stage extraction reads Chinese and English log banners and CLI flags without swallowing numbers or models', () => {
+  assert.equal(stageFromLogLine('[2026-12-28 18:01:02] [INFO] 当前阶段：训练刹车速度 | epoch 18/60 | step 45210 | loss 0.03'), '训练刹车速度');
+  assert.equal(stageFromLogLine('18:00:12 | INFO | === Stage 2: brake_speed_tracking === (lr=1e-4)'), 'brake_speed_tracking');
+  assert.equal(stageFromLogLine('[Stage] 训练高速巡航 | epoch 22/60'), '训练高速巡航');
+  assert.equal(stageFromLogLine('INFO - curriculum.py:142 - Current stage: brake_speed, lr=0.001'), 'brake_speed');
+  assert.equal(stageFromLogLine('task: 0 epoch: 12'), null, 'numeric task index is not a stage name');
+
+  assert.deepEqual(stageFromCmd('python train.py --stage brake_speed --max-iter 500').raw, 'brake_speed');
+  assert.equal(stageFromCmd('python train.py --stage=brake_speed --task locomotion').raw, 'brake_speed');
+  assert.equal(stageFromCmd('python train.py +task=tita_brake_speed model=Qwen').raw, 'tita_brake_speed');
+  assert.equal(stageFromCmd('python train.py brake_speed --lr 1e-4').raw, 'brake_speed');
+  assert.equal(stageFromCmd('python server.py --port 8080 --model Qwen2.5'), null, 'port/model values are not stages');
+
+  assert.equal(stageLabelFor('brake_speed', true), '训练刹车速度');
+  assert.equal(stageLabelFor('stand', true), '训练站立');
+  assert.equal(stageLabelFor('预训练刹车', true), '预训练刹车');
+  assert.equal(stageLabelFor('custom_sprint_v3', true), 'custom_sprint_v3', 'unknown proper stage ids are kept verbatim');
+});
+
+test('buildProjects merges rank0 log stage with worker --task stage into one row and separates real concurrent stages', () => {
+  const procs = [
+    { pid: 2101, kind: 'gpu', gpuMemMiB: 18432, cpu: 180, cwd: '/root/tita_train', cmd: 'python train.py --task tita_brake_speed' },
+    { pid: 2102, kind: 'gpu', gpuMemMiB: 18200, cpu: 175, cwd: '/root/tita_train', cmd: 'python train.py --task tita_brake_speed' },
+    { pid: 2301, kind: 'gpu', gpuMemMiB: 8192, cpu: 90, cwd: '/root/tita_train', cmd: 'python train.py --task tita_jump' },
+    { pid: 880, kind: 'gpu', gpuMemMiB: 40960, cpu: 90, cwd: '/opt/vllm-serving', cmd: 'python -m vllm.entrypoints.openai.api_server --model Qwen2.5-72B' },
+  ];
+  const logs = [
+    { pid: 2101, file: '/root/tita_train/train.log', line: '18:02:10 INFO 当前阶段：训练刹车速度 | epoch 18/60' },
+    { pid: 2301, file: '/root/tita_train/train.log', line: '18:02:10 INFO [Stage] 训练跳跃落地' },
+  ];
+  const r = buildProjects(procs, [], true, logs);
+  const brake = r.projects.find(x => x.stage === '训练刹车速度');
+  assert.ok(brake, JSON.stringify(r.projects));
+  assert.equal(brake.name, 'tita训练');
+  assert.equal(brake.count, 2, 'log-stage rank0 and --task worker merge into one row');
+  assert.equal(brake.gpuCount, 2);
+  assert.ok(brake.tip.includes('/root/tita_train/train.log') && brake.tip.includes('训练日志最新阶段行'));
+  const jump = r.projects.find(x => x.name === 'tita训练' && x.stage !== '训练刹车速度');
+  assert.ok(jump && jump.stage === '训练跳跃落地' && jump.count === 1, 'concurrent different stage gets its own row');
+  const vllm = r.projects.find(x => x.name === 'vllm');
+  assert.equal(vllm.stageTag, '模型');
+  assert.equal(vllm.stage, 'Qwen2.5-72B');
+});
+
+test('real POSIX PROC_SCAN_SCRIPT extracts stage from real child stdout log file and never reads pipe-backed fd/1', async () => {
+  const { spawn, execFile } = require('node:child_process');
+  const { promisify } = require('node:util');
+  const execFileP = promisify(execFile);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sl-real-stage-'));
+  const projDir = path.join(tmp, 'tita_train');
+  fs.mkdirSync(projDir);
+  const logFile = path.join(projDir, 'train.log');
+  const scriptA = path.join(projDir, 'train.js');
+  const scriptB = path.join(tmp, 'busy.js');
+  // busy loops keep pcpu >= 5 so both children enter ps top CPU list
+  fs.writeFileSync(scriptA, [
+    'let x = 0;',
+    'setInterval(() => { console.log("[INFO] 当前阶段：训练刹车速度 | epoch 2/20 | step " + (x++)); }, 80);',
+    'setInterval(() => { for (let i = 0; i < 3e6; i++) x += Math.sqrt(i); }, 20);',
+  ].join('\n'));
+  fs.writeFileSync(scriptB, 'let x = 0; setInterval(() => { for (let i = 0; i < 3e6; i++) x += Math.sqrt(i); console.log("tick"); }, 25);');
+  const fd = fs.openSync(logFile, 'w');
+  const a = spawn(process.execPath, [scriptA, '--task', 'tita_brake_speed'], { cwd: projDir, stdio: ['ignore', fd, 'ignore'] });
+  const b = spawn(process.execPath, [scriptB], { cwd: tmp, stdio: ['ignore', 'pipe', 'ignore'] });
+  b.stdout.on('data', () => {});
+  try {
+    await new Promise(r => setTimeout(r, 900));
+    const { stdout } = await execFileP('sh', ['-c', PROC_SCAN_SCRIPT], { timeout: 8000, maxBuffer: 64 * 1024 });
+    const p = parseProbe(stdout);
+    assert.equal(p.procProbed, true);
+    assert.ok(Buffer.byteLength(stdout, 'utf8') < 7500, 'probe output stays under machines.exec 8000-char tail budget: ' + Buffer.byteLength(stdout));
+    assert.ok(!p.procLogs.some(l => l.pid === b.pid), 'pipe-backed fd/1 (or non-log pipe) must not be tailed for process B');
+    const r = buildProjects(p.rawProcs, [], p.procProbed, p.procLogs);
+    const tita = r.projects.find(x => x.name === 'tita训练');
+    assert.ok(tita, 'real child recognized as tita训练: ' + JSON.stringify(r.projects));
+    assert.equal(tita.stage, '训练刹车速度');
+    assert.ok(tita.tip.includes(logFile), 'tooltip references the real log file');
+  } finally {
+    try { a.kill('SIGKILL'); } catch {}
+    try { b.kill('SIGKILL'); } catch {}
+    try { fs.closeSync(fd); } catch {}
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
