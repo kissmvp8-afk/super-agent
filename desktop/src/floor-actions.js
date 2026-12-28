@@ -1169,7 +1169,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     }
     return true;
   };
-  const pickChapterJob = ({ section = null, index = 0, phase = 'draft', exclude = [], attempt = 1, defaultJob = null, document: doc = null } = {}) => {
+  const pickChapterJob = ({ lease, section = null, index = 0, phase = 'draft', exclude = [], attempt = 1, defaultJob = null, document: doc = null } = {}) => {
     const have = routingAvailable();
     if (!have.length) return null;
     const title = String(section?.title || ('第 ' + (Number(index) + 1) + ' 章'));
@@ -1189,6 +1189,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     const heldSet = new Set((typeof held === 'function' ? held() : []) || []);
     const coolSet = new Set(have.filter(pid => typeof coolingDown === 'function' && coolingDown(pid)));
     const picked = router.pick({
+      lease,
       role,
       level,
       stage,
@@ -1228,7 +1229,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       ...(picked.spreadFrom ? { spreadFrom: picked.spreadFrom } : {}),
     };
   };
-  const pickBranchJob = ({ state = null, round = null, stepId = 'change', plan = null, author = null, attempt = 1, exclude = [], defaultJob = null } = {}) => {
+  const pickBranchJob = ({ lease, state = null, round = null, stepId = 'change', plan = null, author = null, attempt = 1, exclude = [], defaultJob = null } = {}) => {
     const have = routingAvailable();
     if (!have.length) return null;
     const step = String(stepId || 'change').toLowerCase();
@@ -1250,6 +1251,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     const heldSet = new Set((typeof held === 'function' ? held() : []) || []);
     const coolSet = new Set(have.filter(pid => typeof coolingDown === 'function' && coolingDown(pid)));
     const picked = router.pick({
+      lease,
       role,
       level: cls.level,
       stage: step,

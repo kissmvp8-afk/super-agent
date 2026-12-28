@@ -1,5 +1,6 @@
 'use strict';
 const cloud = require('./cloud-drivers');
+const { reference } = require('./shared-context');
 const ablations = require('./research-ablation');
 const registry = require('./protocol-registry');
 const { isDeepStrictEqual } = require('node:util');
@@ -465,10 +466,20 @@ function envelopeValid(state, machine, budget) {
   return (env.spentCost || 0) + bound.roundMax <= env.maxCost + 1e-6;
 }
 
+// Keep the delivery gate and the material reused by later rounds in sync. A negative result
+// is useful too. Imported results and unfinished reviews are not local, independently checked runs.
+function acceptedRound(r) {
+  return !r.basisChanged && r.step === 'decided' && r.verdict && !direction.rejected(r) && !r.expertProblems?.length;
+}
+function reusableRound(r) {
+  return acceptedRound(r) && !r.imported && r.critique?.verdict === 'ok' && r.conclusion?.by && r.critique.by &&
+    canonical(r.conclusion.by) !== canonical(r.critique.by);
+}
 function history(state, upTo) {
-  const done = state.rounds.filter(r => r.n < upTo && r.verdict);
+  const done = state.rounds.filter(r => r.n < upTo && reusableRound(r));
   if (!done.length) return '';
-  return '前面几轮：\n' + done.map(r => '第 ' + r.n + ' 轮「' + r.title + '」' + (r.basisChanged ? '（依据已改，结果作废：' + r.basisChanged + '）' : '') + '：' + r.verdict.map(t => t.label + ' ' + fmt(t.value)).join('，')
+  return '前面几轮（已复核，包含未达标的结果）：\n' + done.map(r => '第 ' + r.n + ' 轮「' + r.title + '」：'
+    + r.verdict.map(t => t.label + ' ' + fmt(t.value)).join('，')
     + (r.conclusion ? '。结论：' + r.conclusion.text.slice(0, 200) : '')).join('\n');
 }
 
@@ -1713,7 +1724,7 @@ class Research extends FloorRuns {
       state.ask = null;
       this.save(state);
       try {
-        if (action.kind === 'begin' && fork.eligible(state, action, this._swarm(state, 'forks'), machine)) await this._fork(state, action, signal);
+        if (action.kind === 'begin' && fork.eligible(state, action, this._swarm(state, 'forks', { planning: true }), machine)) await this._fork(state, action, signal);
         else if (action.kind === 'begin') this._begin(state, action);
         else if (action.kind === 'fork') await this._forkWait(state, signal);
         else if (action.kind === 'replicate') this._replicate(state);
@@ -1825,7 +1836,7 @@ class Research extends FloorRuns {
 
   _vars(state, r, extra = {}) {
     return { goal: (state.roadmap && state.roadmap.goal) || state.goal, n: r ? r.n : 0, thresholds: state.roadmap ? thresholdLines(state.roadmap.thresholds) : '',
-      plan: r ? r.plan.title + '：' + r.plan.what : '', history: r ? history(state, r.n) : '', ...extra };
+      plan: r ? r.plan.title + '：' + r.plan.what : '', history: extra.history ?? (r ? history(state, r.n) : ''), ...extra };
   }
 
   _prompt(stepId, vars, extraLines = null) {
@@ -1845,11 +1856,12 @@ class Research extends FloorRuns {
     return 1;
   }
 
-  _pickBranch(state, round, stepId, { author = null, exclude = [], defaultJob = null } = {}) {
+  _pickBranch(state, round, stepId, { lease, author = null, exclude = [], defaultJob = null } = {}) {
     if (typeof this.pickBranchJob !== 'function') return null;
     if (!['change', 'review', 'analyze', 'critique'].includes(stepId)) return null;
     const attempt = this._stepAttempt(stepId, round);
     const picked = this.pickBranchJob({
+      lease,
       state,
       round,
       stepId,
@@ -1867,7 +1879,13 @@ class Research extends FloorRuns {
     return picked;
   }
 
-  async _ai(stepId, prompt, { cwd = null, signal, state, job, ...opts }) {
+  async _ai(stepId, prompt, options) {
+    const lease = {};
+    try { return await this._runStep(stepId, prompt, options, lease); }
+    finally { lease.release?.(); }
+  }
+
+  async _runStep(stepId, prompt, { cwd = null, signal, state, job, ...opts }, lease) {
     const s = templates.step(this.template, stepId);
     const round=state.rounds.at(-1);
     const author = canonical(stepId === 'review' ? round?.change?.by : stepId === 'critique' ? round?.conclusion?.by : null);
@@ -1883,7 +1901,7 @@ class Research extends FloorRuns {
     if (!job?._picked) {
       const defaultLevel = level || (s.who === 'checker' ? 'hard' : undefined);
       const defaultJob = { provider, model: model ?? null, ...(defaultLevel ? { level: defaultLevel } : {}) };
-      const picked = this._pickBranch(state, round, stepId, { author: author || null, exclude, defaultJob });
+      const picked = this._pickBranch(state, round, stepId, { lease, author: author || null, exclude, defaultJob });
       if (picked) {
         if (picked.provider && !exclude.includes(canonical(picked.provider))) {
           if (picked.provider !== provider && !picked.spreadFrom && provider) spreadFrom = provider;
@@ -1910,7 +1928,7 @@ class Research extends FloorRuns {
       + '。各候选使用同一初始条件、训练量和评估口径；请由评估记录实际的训练量。可自由选择最值得验证的改动。外部数据和权重从 SUPER_AGENT_PROJECT_ROOT 读取。';
     if (stepId === 'roadmap') prompt += '\n只比较优劣且没有硬门槛时，thresholds 可留空，无需自拟达标线。\n' + require('./research-compliance').ETHICS_PROMPT;
     if (round?.comparison && ['change', 'analyze', 'critique'].includes(stepId)) {
-      const others = state.rounds.filter(r => r !== round && r.comparison?.scope === round.comparison.scope).slice(-5);
+      const others = state.rounds.filter(r => r.n < round.n && reusableRound(r) && r.comparison?.scope === round.comparison.scope).slice(-5);
       prompt += '\n本候选的配置起点：' + (round.comparison.from == null ? '起始基线' : '第 ' + round.comparison.from + ' 轮')
         + '。先前候选的比较记录：' + JSON.stringify(others.map(r => ({ round: r.n, plan: r.plan.title, result: r.comparison.result,
           mean: r.comparison.mean, measured: r.data?.metrics?.[state.roadmap.optimization.key] })))
@@ -2010,6 +2028,7 @@ class Research extends FloorRuns {
           }
           return this.runAI(pid,prompt+extra,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name,round:round?.n,attempt},stage,
             purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:usedModel,rootRequest,asks:{},
+            ...(opts.stageContext ? { stageContext: opts.stageContext } : {}),
             ...(effectiveLevel?{level:effectiveLevel}:{}),...(usedEffort?{effort:usedEffort}:{}),...(exclude.length?{excludeProviders:exclude}:{})})
             // A reading step (路线图、复核、结论、挑毛病) that hands back no marked report did not do the step: the next AI takes over, as on
             // the survey and writing floors. The change step edits files, so a half-done edit is not handed to another AI.
@@ -2262,6 +2281,7 @@ class Research extends FloorRuns {
     let report;
     if(this.manager?.orders){
       const head=await ws.head(),snapshot=await ws.snapshot(head);
+      const lease = {};
       try {
         const names=(await ws.git(['ls-tree','-r','--name-only',head])).split('\n').filter(p=>safeInventoryPath(p)).slice(0,250);
         const orderKey=[state.request,r.n,r.returns,r.critiques,r.fixes].join('-'), size=changeSize(r);
@@ -2271,7 +2291,7 @@ class Research extends FloorRuns {
         const defaultRunner = order.runner
           ? { provider: order.runner.provider, model: order.runner.model ?? null, ...(order.runner.level ? { level: order.runner.level } : {}) }
           : (() => { const w = this.who(null, 'change') || {}; return { provider: w.maker, model: w.model ?? null, ...(w.level ? { level: w.level } : {}) }; })();
-        const picked = this._pickBranch(state, r, 'change', { author: null, exclude: [], defaultJob: defaultRunner });
+        const picked = this._pickBranch(state, r, 'change', { lease, author: null, exclude: [], defaultJob: defaultRunner });
         const overrideProvider = picked?.provider || defaultRunner.provider;
         const overrideModel = picked
           ? (picked.model !== undefined ? picked.model : (picked.provider && picked.provider !== defaultRunner.provider ? undefined : defaultRunner.model))
@@ -2298,7 +2318,7 @@ class Research extends FloorRuns {
           else await applyFiles(snapshot,ws.files,changedFiles(snapshot,ws.files,{ skip:(state.userNotes||[]).flatMap(n=>n.files||[]) }));
           return output;
         }, jobOverride ? { jobOverride } : undefined);
-      } finally{this.discard(snapshot);}
+      } finally { lease.release?.(); this.discard(snapshot); }
     } else report=await this._ai('change',prompt,{cwd:ws.files,signal,state});
     const {output,provider,model}=report;
     const result = parseResult(output);
@@ -2723,8 +2743,8 @@ class Research extends FloorRuns {
   // /swarm N on this request (swarm.js): how many at once, or null
   // How many at once this request asked for with /swarm, within the project's own limit on parallel work (pacing.maxParallel).
   // scope: 'forks' (several plans in one round) or 'seeds' (several seeds of a replication): 「/swarm 3 多种子」 is only for seeds.
-  _swarm(state, scope = null) {
-    const n = typeof this.swarmFor === 'function' ? this.swarmFor(state.request, scope) : null;
+  _swarm(state, scope = null, options = undefined) {
+    const n = typeof this.swarmFor === 'function' ? this.swarmFor(state.request, scope, options) : null;
     if (!Number.isInteger(n)) return null;
     const cap = Number(typeof this.maxParallelFor === 'function' ? this.maxParallelFor(state.folder) : null);
     return Number.isInteger(cap) && cap >= 1 ? Math.min(n, cap) : n;
@@ -2739,7 +2759,7 @@ class Research extends FloorRuns {
     const commit = await ws.head();
     const factors = await this._factorTree(state, action, signal);
     const plans = factors ? [{ ...action.plan, factor: null }, ...factors.factors.flatMap(f => f.directions.map(d => ({ title: d.title, what: d.what, newSeed: false, stop: false, factor: f.name })))]
-      : fork.plans(state, action, this._swarm(state, 'forks'));
+      : fork.plans(state, action, this._swarm(state, 'forks', { planning: true }));
     const kids = plans.map(({ factor, ...plan }, i) => ({ id: fork.childId(state.request, action.n, i), title: plan.title, plan, ...(factor ? { factor } : {}) }));
     for (const k of kids) {
       this._branches.set(k.id, state.request);
@@ -3183,11 +3203,12 @@ class Research extends FloorRuns {
     const problems = r.critique && r.critique.verdict === 'changes' ? '上一版结论被挑出了这些毛病，请改正后重写：\n' + r.critique.problems.map(p => '- ' + p).join('\n') : '';
     const groups = records.groupLines(r.data, state.roadmap.thresholds);
     const seeds = r.record ? '' : seedLines(state.roadmap.thresholds, [...sameCommit, ...ownTrials(r)]);
-    const prompt = this._prompt('analyze', this._vars(state, r, { summary: r.change ? r.change.summary : records.words(r.record), verdict: verdictLines(r.verdict)
+    const past = reference('rounds', history(state, r.n));
+    const prompt = this._prompt('analyze', this._vars(state, r, { history: past.text, summary: r.change ? r.change.summary : records.words(r.record), verdict: verdictLines(r.verdict)
       + (seeds ? '\n按种子分别实测（上面的数值是这些种子的均值）：\n' + seeds : '')
       + (groups ? '\n分组实测：\n' + groups : ''), curves: curveLines(r.data.curves), problems }));
     const readMail=this.manager?.readMail?.(state);
-    const { output, provider, model, reason } = await this._ai('analyze', prompt, { signal, state });
+    const { output, provider, model, reason } = await this._ai('analyze', prompt, { signal, state, ...past.options });
     r.conclusion = { ...parseConclusion(output), by: provider, model };
     r.analysisRouting = reason || null;
     const interpretation = between(output, MARKS.analyze), method = require('./research-method');
@@ -3297,7 +3318,8 @@ class Research extends FloorRuns {
     const ownOf = round => { const hit = (round?.verdict || []).find(v => v && v.key === main?.key); return Number.isFinite(hit?.value) ? hit.value : round?.data?.metrics?.[main?.key] ?? null; };
     r.significance = main && r.baselineComparison?.[main.key] ? protocol.plainComparison(r.baselineComparison[main.key], main.label || main.key,
       { own: { before: ownOf(baseRound), after: ownOf(r), lowerIsBetter: main.op === '<=' } }) : null;
-    const prompt = this._prompt('critique', this._vars(state, r, { verdict: verdictLines(r.verdict), curves: curveLines(r.data.curves),
+    const past = reference('rounds', history(state, r.n));
+    const prompt = this._prompt('critique', this._vars(state, r, { history: past.text, verdict: verdictLines(r.verdict), curves: curveLines(r.data.curves),
       conclusion: c.text + '\n下一轮方案：\n' + c.options.map((o, i) => (i + 1) + '. ' + o.title + '：' + o.what + (i === c.recommended ? '（推荐）' : '')).join('\n') }));
     const groups = records.groupLines(r.data, thresholds);
     const statistics = (r.statisticsByMetric ? '\n这一轮' + (r.record ? '各独立样本' : '同代码版本') + '的全指标实测统计：' + JSON.stringify(r.statisticsByMetric) : '')
@@ -3306,7 +3328,7 @@ class Research extends FloorRuns {
       ? '\n相对第 0 轮基线的统计显著性检验：' + JSON.stringify(r.baselineComparison)
       : '';
     const unread = r.checkLater ? '\n这一轮的改动开跑前没有请 AI 看过，软件读到的改动是：' + r.checkLater + '。请一并核对它和这一轮的方案是否一致，不一致就写进 problems。' : '';
-    const { output, provider, model } = await this._ai('critique', prompt + unread + statistics + baseCmp, { signal, state });
+    const { output, provider, model } = await this._ai('critique', prompt + unread + statistics + baseCmp, { signal, state, ...past.options });
     const v = parseVerdict(output, MARKS.critique);
     this.manager?.grade?.(state.folder, state.request + '-round-' + r.n, 'result-review', { provider, model });
     if (this.manager?.inspect) {
@@ -3643,7 +3665,7 @@ class Research extends FloorRuns {
 
   async _finish(state, why) {
     if (state.early) throw new ResearchError('等调研定稿并核对后再交付');
-    const accepted = state.rounds.filter(r => !r.basisChanged && r.step==='decided' && r.verdict && !direction.rejected(r) && !r.expertProblems?.length);
+    const accepted = state.rounds.filter(acceptedRound);
     if ((this.manager?.inspect || state.rounds.some(direction.rejected)) && !accepted.some(r=>!r.imported)) {
       throw new ResearchError(state.rounds.some(direction.rejected) && !this.manager?.inspect
         ? '还没有通过独立复核的一轮结果。可以暂停训练，或完成本轮复核后交付。'

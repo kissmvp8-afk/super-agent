@@ -59,3 +59,40 @@ test('quota: only commands verified in each program\'s help; the others are look
   }
   for (const spec of Object.values(QUOTA)) for (const arg of spec.args) assert.ok(!/\s/.test(arg));
 });
+
+test('request usage separates overlapping AI time, partial prices and failures, and counts only real branches', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-usage-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let clock = 0;
+  const usage = new Usage(path.join(dir, 'usage.json'), { now: () => clock });
+  const add = (at, ms, request, ok = true, extras = {}) => {
+    clock = at;
+    usage.record('claude', null, 'plan', ms, ok, null, { request, ...extras });
+  };
+  add(160, 40, 'q-r2c1', false, { tokenCost: 0, promptChars: 200 });
+  add(180, 100, 'q', true, { tokenCost: 0.25, promptChars: 500 });
+  add(200, 60, 'q-r2c0');
+  add(260, 20, 'q');
+  add(300, 200, 'q-rewrite');
+  add(320, 170, 'q-r2c1-extra');
+  const agg = usage.forRequest('q');
+  assert.equal(agg.runs, 4);
+  assert.equal(agg.failed, 1);
+  assert.equal(agg.ms, 220);
+  assert.equal(agg.activeMs, 140); // [80,200] + [240,260]
+  assert.equal(agg.promptChars, 700);
+  assert.equal(agg.promptCounted, 2);
+  assert.equal(agg.tokenCost, 0.25);
+  assert.equal(agg.costCounted, 2);
+  assert.equal(usage.forRequest('q', 150).activeMs, 70);
+  assert.equal(usage.forRequest('q', 190).tokenCost, null);
+  assert.equal(usage.forRequest('q', 190).promptChars, null);
+  assert.equal(usage.forRequest('q', 280), null);
+});
+
+test('usage recognizes the same shortened parent as research branch IDs', () => {
+  const parent = 'a'.repeat(72);
+  const usage = new Usage(null);
+  usage.runs = [{ request: require('../src/research-fork').childId(parent, 1, 0), provider: 'claude', at: 100, ms: 50 }];
+  assert.equal(usage.forRequest(parent).runs, 1);
+});

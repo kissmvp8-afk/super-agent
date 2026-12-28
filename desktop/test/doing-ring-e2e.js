@@ -134,6 +134,9 @@ setInterval(() => {
 
     // over: nothing turns any more
     say('claude', 'END'); say('codex', 'END');
+    // END exits with code 1. A planner can retry with the other AI after the ring briefly empties.
+    await expect.poll(() => page.evaluate(async () => (await window.superAgent.listRequests()).some(item => item.planning)),
+      { timeout: 60000 }).toBe(false);
     await expect(page.locator('.doing-ring.is-work:visible')).toHaveCount(0, { timeout: 60000 });
     assert.deepEqual(await page.evaluate(() => window.superAgent.aiDoing()), []);
     console.log('row after both programs stopped:', await open.getAttribute('aria-label'));

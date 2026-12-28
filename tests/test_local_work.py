@@ -1183,6 +1183,12 @@ class CollaborationWorkbenchTests(unittest.TestCase):
         self.assertEqual((w1['action'], w1['module']), ('write', 1))
         self.assertIn('别的模块的实际产出（项目公告板', w1['prompt'])
         self.assertIn('saveEntry() 接口（modules/ledger-entry/store.js:1-24）', w1['prompt'])
+        accepted = w1['live']['accepted']
+        self.assertIn('saveEntry() 接口', accepted)
+        self.assertIn(commit2, accepted)
+        self.assertNotIn('请调用 saveEntry 的分值字段', accepted)
+        self.assertEqual(self.ledger.live('r1', w1['step'])['accepted'], accepted)
+        self.assertIn(accepted, self.ledger.prompt_for('r1', 1, '记账')['prompt'])
         self.assertIn('- #1 来自「记一笔账」：请调用 saveEntry 的分值字段', w1['prompt'])
         self.assertEqual(w1['prompt'].count('来自「'), 1)   # contracts section must not spoof inbox line format
         # State exposes step file_count and module files list for the multi-file code viewer
@@ -1195,6 +1201,10 @@ class CollaborationWorkbenchTests(unittest.TestCase):
         r1 = self.ledger.next('r1', '记账', now=T0 + 9)
         self.assertEqual((r1['action'], r1['module']), ('review', 1))
         self.assertIn('别的模块的实际产出（项目公告板', r1['prompt'])
+        self.assertIn(accepted, r1['prompt'])
+        with self.ledger.db:
+            self.ledger.db.execute("UPDATE work_modules SET state='waiting', merged_commit=NULL WHERE request_id='r1' AND idx=0")
+        self.assertNotIn(accepted, self.ledger.prompt_for('r1', 1, '记账')['prompt'])
         self.assertIn('和这个模块有关的协作消息', r1['prompt'])
         self.assertIn('请调用 saveEntry 的分值字段', r1['prompt'])
 
@@ -1425,6 +1435,8 @@ class AgreementTests(unittest.TestCase):
         live = self.ledger.live('p', page['step'])
         self.assertIn('模块 2「存储」（modules/store/）【进行中】', live['board'])
         self.assertIn('function save(entry)（modules/store/store.js:3）', live['board'])
+        self.assertEqual(live['accepted'], '')
+        self.assertNotIn('function save(entry)', self.ledger.prompt_for('p', 0, '记账')['prompt'])
         self.assertIn('第 2 版', live['board'])
         self.assertIn('#2 来自「存储（接口约定）」：接口约定「存储接口」改成了第 2 版（要记时间）', live['inbox'])
         self.assertIn('#1 来自「存储」：保存按钮要传时间', live['inbox'])

@@ -1,4 +1,8 @@
 'use strict';
+const { replicaPorts, replicaConfig } = require('../model-channels');
+const { effectiveParallel } = require('../swarm-router');
+const { billingOf } = require('../costs');
+
 function create(services) {
   const { providers, liveQuota, usable, costWords, customRoles, modelInfo, ready, brokenAI, brokenWords, fairShare,
     swarmRouter, quota, coordinator, difficulty, requestTuning, tuningOf, send, resolveProgram, serverBridge,
@@ -399,13 +403,6 @@ function create(services) {
     return agents().map(a => a.id).filter(p => !serverBridge.canUse(p));
   }
   async function runAIOnce(id, prompt, options = {}) {
-    // 先查库再动手 (library-shelf.js forRun, 2026-12-22): every step that does or checks work, on every floor, finds the library in its folder
-    if (services.libraryTexts && libraryShelf.forRun(options)) {
-      await services.libraryTexts.ready();
-      const refs = options.stageRefs, run = options;
-      options = { ...options, stageRefs: dir => ((typeof refs === 'function' && refs(dir)) || '') + services.libraryTexts.stageRun(dir, run) };
-    }
-    const activity = options.activity && { ...options.activity, provider: id, lastActivity: null, liveAction: null, updatedAt: null };
     const request = options.request || options.activity?.request || null;   // the request this run belongs to (/swarm refresh)
     // a branch of a forked research round (research-fork.js childId: <request>-r<n>c<i>) counts for its main line's /swarm
     const rootReq = options.rootRequest
@@ -413,6 +410,46 @@ function create(services) {
       || null;
     const swFolder = options.folder || options.activity?.folder || null;
     const isSwarmReq = Boolean(rootReq && swarmFor(rootReq));
+    const inHand = request ? { folder: swFolder, request: rootReq, controller: new AbortController() } : null;
+    if (inHand) {
+      const signal = options.signal || doing.signal();
+      options = { ...options, signal: AbortSignal.any([inHand.controller.signal, ...(signal ? [signal] : [])]) };
+      requestRuns.add(inHand);
+    }
+    const primary = id === 'openai-compat' ? services.settings.directApi : null;
+    const execute = async (port = 0) => {
+      swarmRouter.acquire(id);
+      try {
+        return await runOnChannel(id, prompt, options, { request, rootReq, swFolder, isSwarmReq, primary, port });
+      } finally { swarmRouter.release(id); }
+    };
+    try {
+      if (!isSwarmReq || services.swarmScope?.(rootReq) === 'seeds') return await execute();
+      // Wait before launching a process, opening a connection, reading a key or reserving budget.
+      const limits = () => {
+        const resources = services.swarmResources();
+        const projectCap = swFolder && services.projectStore?.get(swFolder)?.pacing?.maxParallel;
+        const width = effectiveParallel({ ...resources, projectCap, asked: swarmFor(rootReq) || 1 }).limit;
+        const constrained = resources.held.includes(id) || resources.quotas[id]?.left < 50 ||
+          (billingOf(id) === 'metered' && (resources.budgetExceeds || resources.budgetRatio >= 0.85));
+        return { width, projectCap, constrained };
+      };
+      return await swarmRouter.channels.run({ provider: id, request: rootReq, folder: swFolder, signal: options.signal,
+        limits, replicas: replicaPorts(primary, services.localReplicas) }, execute);
+    } finally { if (inHand) requestRuns.delete(inHand); }
+  }
+
+  async function runOnChannel(id, prompt, options, { request, rootReq, swFolder, isSwarmReq, primary, port }) {
+    // 先查库再动手 (library-shelf.js forRun, 2026-12-22): every step that does or checks work, on every floor, finds the library in its folder
+    const library = services.libraryTexts && libraryShelf.forRun(options);
+    if (library) await services.libraryTexts.ready();
+    // Documents supplies the user's attachments via stageRefs. Chapter context is additive.
+    if (library || options.stageContext) {
+      const { stageRefs, stageContext, ...run } = options;
+      options = { ...run, stageRefs: dir => (stageRefs?.(dir) || '') + (stageContext?.(dir, id) || '') +
+        (library ? services.libraryTexts.stageRun(dir, run) : '') };
+    }
+    const activity = options.activity && { ...options.activity, provider: id, lastActivity: null, liveAction: null, updatedAt: null };
     // Catalog permissions first, then this run's reasoning effort
     // (asked for directly, or from the level of the work), then the closest model the program really offers.
     const allowed = providers.allowedModel(id, options.model ?? null);
@@ -424,8 +461,10 @@ function create(services) {
       const http = services.settings.directApi;
       if (!http || !ready(id) || !services.settings.available.includes(id)) throw Error('请先在 AI 助手里配置 API 直连');
       if (options.model && options.model !== http.model) throw Error('直连模型已变更，请重新选择');
-      options = { ...options, http, model: http.model, secret: services.secrets.get(keySlot(http)),
-        fetcher };
+      if (!primary || keySlot(http) !== keySlot(primary) || http.model !== primary.model) throw Error('排队期间直连配置已变更，请重新选择');
+      // Keyless local replicas use a fixed placeholder. Never pass the primary credential to another port.
+      options = { ...options, http: port ? replicaConfig(http, port) : http, model: http.model,
+        secret: port ? 'local-replica' : services.secrets.get(keySlot(http)), fetcher };
     } else if (options.model) options = { ...options, model: await realModel(id, options.model) };
     options = { ...options, effortRecord: planner.effortOf(id, options.model ?? null, options.effort ?? null) };
     if (activity) { activity.model = options.model ?? null; activity.effort = options.effortRecord?.sent ?? null; }   // the office seats say which model works there
@@ -489,14 +528,12 @@ function create(services) {
     const stopSignal = doing.signal();
     if (stopSignal?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true });
     if (stopSignal && !options.signal) monitored = { ...monitored, signal: stopSignal };
-    // what it writes and does, as it does it, for the step of its card (live-words.js)
-    const speech = request ? services.liveWords.begin({ request, root: rootReq, folder: swFolder, part: options.lane || options.part, step: activity?.step, name: activity?.name, provider: id }) : null;
+    // Only admitted calls publish live words. Queued requests already have a stop handle in runAIOnce.
+    const speech = request ? services.liveWords?.begin({ request, root: rootReq, folder: swFolder, part: options.lane || options.part, step: activity?.step, name: activity?.name, provider: id }) : null;
     if (speech) {
       const inner = monitored;
       monitored = { ...inner, onStep: event => { speech.step(event); inner.onStep?.(event); }, onWords: chunk => speech.text(chunk) };
     }
-    const inHand = request ? { folder: swFolder, request: rootReq || request, controller: new AbortController() } : null;
-    if (inHand) monitored = { ...monitored, signal: AbortSignal.any([inHand.controller.signal, ...(monitored.signal ? [monitored.signal] : [])]) };
     const watched = doing.watchRun(id);
     if (watched) {
       doing.who(providers.provider(id).name, { model: options.model ?? null, effort: options.effortRecord?.sent ?? options.effort ?? null });
@@ -520,8 +557,6 @@ function create(services) {
         onProgress: chunk => { if (id !== 'claude') now?.line(chunk); inner.onProgress?.(chunk); } };
       send('board:changed', { folder: swFolder });
     }
-    swarmRouter.acquire(id);
-    if (inHand) requestRuns.add(inHand);
     try {
       const result = await services.budget.runAI(id, prompt, monitored, {
         name: providers.provider(id).name, timeout: planner.timeoutFor(options.mode, options.timeout), run: planner.run, usage: services.usage,
@@ -546,10 +581,8 @@ function create(services) {
       if (programAtFault) for (const x of sharing) noteFailure(x);
       throw error;
     } finally {
-      swarmRouter.release(id);
       speech?.end();
       if (activity) activeOfficeSteps.delete(activity);
-      requestRuns.delete(inHand);
       if (entry) send('board:changed', { folder: swFolder });
       now?.end();
       if (activity?.folder && activity?.request) {

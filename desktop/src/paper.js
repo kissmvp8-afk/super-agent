@@ -6,6 +6,7 @@ const { createHash } = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const proof = require('./paper-proof');
+const { canonical } = require('./providers');
 const integrity = require('./paper-integrity');
 const disclosure = require('./ai-disclosure');
 const protocol = require('./research-protocol');
@@ -335,6 +336,12 @@ function evidence(floors, folder, id, research, options = {}) {
   return { sources, experiments, facts, ...(Object.keys(prose).length ? { prose } : {}), values, factInfo, factMap, registers, executions, attempts, methods, researchNotes, ablations };
 }
 const sourceId = (s, id) => /^S[1-9]\d*$/.test(id) && Number(id.slice(1)) <= s.sources.length;
+// A split first draft can have several authors after relays. A failed split is discarded.
+function chapterAuthors(c) {
+  const by = c.attempt === 1 && !c.tree?.fallback && c.tree?.by;
+  const writers = by && typeof by === 'object' ? Object.values(by) : [];
+  return [...new Set([c.author, ...writers].filter(Boolean).map(canonical))];
+}
 const refs = (body) => Array.from(body.matchAll(/\[\[(S[1-9]\d*)\]\]/g), (m) => m[1]);
 function citedSources(sections, data) {
   const ids = new Set(sections.flatMap((c) => refs([c.body,...(c.captions||[])].join('\n'))));
@@ -802,7 +809,7 @@ function filesFor(s) {
   let appendixStarted = false, bodyEnded = false;
   for (const [i, c] of sections.entries()) {
     checkBody(c.body, data, c.title);
-    if (!c.author || !c.reviewer || c.author === c.reviewer) throw new Error('「' + c.title + '」还没有完成独立复核');
+    if (!c.author || !c.reviewer || chapterAuthors(c).includes(canonical(c.reviewer))) throw new Error('「' + c.title + '」还没有完成独立复核');
     const problem = checkReview({ pass: c.reviewPass ?? c.pass ?? true, note: c.review, sourceChecks: c.sourceChecks }, [c.body,...(c.captions||[])].join('\n'), data);
     if (problem) throw new Error('「' + c.title + '」的引文需要重新核查：' + problem);
     // The gate reads the same heading the chapter was signed off against (the goal's first line), not the printed title.
@@ -1220,4 +1227,4 @@ function preflightManuscript(s, files = null) {
   return { ok: warnings.length === 0, format, wordCount, estimatedPages, ...(bodyPages ? { bodyPages } : {}), pageLimit, warnings, checklist,cars,highlights,authorship,reporting };
 }
 
-module.exports = { addAsked, tex, figurePlan, figureAudit, panelCaption, factValue, factShown, factAppendix, ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };
+module.exports = { addAsked, tex, figurePlan, figureAudit, panelCaption, factValue, factShown, factAppendix, ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, chapterAuthors, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };
