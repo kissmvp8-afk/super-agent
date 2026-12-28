@@ -225,7 +225,7 @@
     // 中间管线与实例槽图
     const diagram = svg('svg', { viewBox: '0 0 420 152', class: 'sl-diagram', role: 'img', 'aria-label': '入口负载与各计算槽占用' });
     const ingress = svg('g', { class: 'sl-ingress' });
-    const halo = svg('circle', { cx: 63, cy: 56, r: 22, class: 'node-halo' });
+    const halo = svg('circle', { cx: 63, cy: 56, r: 20, class: 'node-halo' });
     const ripple = svg('circle', { cx: 63, cy: 56, r: 14, class: 'node-ripple' });
     ingress.append(
       halo, ripple,
@@ -234,9 +234,9 @@
       svg('circle', { cx: 63, cy: 56, r: 14, class: 'node-core' }),
       svg('path', { d: 'M64 48l-7 9h6l-2 7 8-9h-6z', class: 'node-bolt' }),
     );
-    const loadVal = svg('text', { x: 42, y: 94, 'text-anchor': 'middle', class: 'sl-svg-loadval' });
-    const loadCap = svg('text', { x: 42, y: 106, 'text-anchor': 'middle', class: 'sl-svg-loadcap' }, '负载均值');
-    const targetLine = svg('line', { x1: 68, y1: 84, x2: 412, y2: 84, class: 'sl-target-line' });
+    const loadVal = svg('text', { x: 38, y: 97, 'text-anchor': 'middle', class: 'sl-svg-loadval' });
+    const loadCap = svg('text', { x: 38, y: 111, 'text-anchor': 'middle', class: 'sl-svg-loadcap' }, '负载均值');
+    const targetLine = svg('line', { x1: 86, y1: 84, x2: 412, y2: 84, class: 'sl-target-line' });
     const targetMark = svg('path', { d: '', class: 'sl-target-mark' });
     const slotLayer = svg('g'), flowLayer = svg('g'), particleLayer = svg('g', { class: 'sl-particles' });
     diagram.append(ingress, flowLayer, targetLine, targetMark, particleLayer, slotLayer, loadVal, loadCap);
@@ -366,7 +366,7 @@
     const ty = targetY.toFixed(1);
     writeAttr(v.targetLine, 'y1', ty);
     writeAttr(v.targetLine, 'y2', ty);
-    writeAttr(v.targetMark, 'd', `M54 ${ty}l6 -5 6 5 -6 5z`);
+    writeAttr(v.targetMark, 'd', `M85 ${ty}l5 -4.5 5 4.5 -5 4.5z`);
     writeText(v.loadVal, s.loadOn ? s.load.toFixed(2) : '—');
 
     // 36 格按小数连续着色，游标连续移动；每格颜色只在小数变化或档位切换时才写 DOM
@@ -444,6 +444,9 @@
     writeText(v.mTarget.v, Math.round(s.target) + '%');
   }
 
+  function slotGap(n) { return n > 1 ? Math.min(56, 248 / (n - 1)) : 0; }
+  function slotCx(n, i) { const gap = slotGap(n); return 256 - ((n - 1) * gap) / 2 + i * gap; }
+
   function flowGeom(cx) {
     const dx = cx - 77;
     const p0 = [77, 56], p1 = [77 + dx * 0.38, 26], p2 = [cx - dx * 0.22, 26], p3 = [cx, POD_TOP - 6];
@@ -462,7 +465,7 @@
     // 入口涟漪扩散 + 光晕随负载呼吸（离线时涟漪弱下去）
     v.ripplePhase = (v.ripplePhase + dtSec * (0.32 + (s.demand / 100) * 0.62)) % 1;
     const rp = v.ripplePhase;
-    writeAttr(v.ripple, 'r', (12 + rp * 25).toFixed(2));
+    writeAttr(v.ripple, 'r', (12 + rp * 16).toFixed(2));
     writeAttr(v.ripple, 'opacity', (c.ok ? (1 - rp) * 0.55 : 0.06 * (1 - rp)).toFixed(3));
     writeAttr(v.halo, 'opacity', (c.ok ? 0.06 + (s.demand / 100) * 0.12 : 0.02).toFixed(3));
 
@@ -707,9 +710,8 @@
       v.flowLayer.replaceChildren();
       v.slotLayer.replaceChildren();
       v.particleLayer.replaceChildren();
-      const n = drawSlots.length, gap = n > 1 ? Math.min(42, 272 / (n - 1)) : 0;
-      const cxOf = i => 248 - ((n - 1) * gap) / 2 + i * gap;
-      const w = Math.min(22, (n > 1 ? gap : 120) * 0.5);
+      const n = drawSlots.length, gap = slotGap(n), w = Math.min(24, (n > 1 ? gap : 120) * 0.52);
+      const cxOf = i => slotCx(n, i);
       v.slotRefs = drawSlots.map((s, i) => {
         const cx = cxOf(i);
         const geom = flowGeom(cx);
@@ -742,10 +744,7 @@
     v.slotRefs.forEach((r, i) => {
       const s = drawSlots[i];
       if (!s) return;
-      r.cxTarget = (() => {
-        const n = drawSlots.length, gap = n > 1 ? Math.min(42, 272 / (n - 1)) : 0;
-        return 248 - ((n - 1) * gap) / 2 + i * gap;
-      })();
+      r.cxTarget = slotCx(drawSlots.length, i);
       if (isCalm() || r.cxCur == null) { r.cxCur = r.cxTarget; r.cxSpr.x = r.cxTarget; writeAttr(r.g, 'transform', `translate(${r.cxTarget} 0)`); }
       const u = s.util == null ? 0 : clamp(s.util, 0, 100);
       writeText(r.code, s.label || '');
