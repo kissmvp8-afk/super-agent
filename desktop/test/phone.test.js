@@ -185,6 +185,24 @@ test('the page is served with strict headers; a name in the Host header is refus
   }
 });
 
+test('every home-screen icon the page names is served as what it says it is; the iPhone one is a PNG', async () => {
+  const t = await setup();
+  try {
+    const page = (await t.call('GET', '/')).text;
+    const touch = page.match(/<link rel="apple-touch-icon" href="([^"]+)">/)[1];
+    const { icons } = JSON.parse((await t.call('GET', '/manifest.webmanifest')).text);
+    const named = [{ src: touch, sizes: '180x180', type: 'image/png' }, ...icons];
+    for (const { src, sizes, type } of named) {
+      const got = await t.call('GET', '/' + src);
+      assert.equal(got.status, 200, src);
+      assert.equal(got.headers['content-type'], type, src);
+      if (type === 'image/png') assert.equal(got.bytes.readUInt32BE(16) + 'x' + got.bytes.readUInt32BE(20), sizes, src);
+    }
+  } finally {
+    await t.cleanup();
+  }
+});
+
 test('only bundled public assets negotiate br/gzip and concurrent phones receive the original bytes', async (t) => {
   const phone = await setup();
   t.after(phone.cleanup);
@@ -193,7 +211,7 @@ test('only bundled public assets negotiate br/gzip and concurrent phones receive
   assert.match(root.text, /<link rel="stylesheet" href="mobile-kit\.css">/);
   assert.match(root.text, /<script src="mobile-kit\.js"><\/script>/);
   assert.match(root.text, /<script src="app\.js"><\/script>/);
-  for (const assetPath of ['/', '/mobile-kit.css', '/mobile-kit.js', '/app.js', '/step-flow.css', '/icon.svg']) {
+  for (const assetPath of ['/', '/mobile-kit.css', '/mobile-kit.js', '/app.js', '/step-flow.css', '/icon.svg', '/apple-touch-icon.png']) {
     const plain = await phone.call('GET', assetPath);
     assert.equal(plain.status, 200);
     const brCopies = await Promise.all(['br, GZIP;q=0.8', '*'].map(encoding => phone.call('GET', assetPath, { encoding })));

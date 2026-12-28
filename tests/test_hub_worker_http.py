@@ -3,6 +3,8 @@ import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import Mock
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 from super_agent.autoloop import AdapterError, TransportOutcomeUnknown
@@ -68,6 +70,12 @@ class WorkerHTTPTests(unittest.TestCase):
         self.status=500
         with self.assertRaises(TransportOutcomeUnknown):self.client.work(claim='c')
         self.assertEqual(len(self.calls),1)
+    def test_http_error_without_fp_keeps_rejection_vs_unknown(self):
+        for status, expected in ((403, HTTPRejected), (503, TransportOutcomeUnknown)):
+            opener=Mock(open=Mock(side_effect=HTTPError(self.url, status, 'secret', {}, None)))
+            client=HubWorkerHTTP(self.url, worker_token='synthetic-key', enabled=True, opener=opener)
+            with self.assertRaises(expected): client.work(claim='c')
+            self.assertEqual(opener.open.call_count, 1)
     def test_timeout_is_unknown_no_retry(self):
         self.delay=.1
         client=HubWorkerHTTP(self.url,worker_token='synthetic-key',enabled=True,timeout=.02)

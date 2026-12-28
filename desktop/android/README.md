@@ -47,7 +47,7 @@ KEYSTORE=/path/super-agent-android.jks KEYSTORE_PASS=... ./build.sh /tmp/apk
 ```
 
 It builds against API 23's `android.jar` (the newest one Debian packages), targets API 34 and runs on Android 7 (API 24) and
-newer. Icons are made from `desktop/build/resources/icon.png`. Every version must be signed with the same keystore, or phones
+newer. Icons are made from `icon.png` and `icon-mark.png` in `desktop/build/resources/`. Every version must be signed with the same keystore, or phones
 refuse to install the update over the old one; the keystore is kept out of the repository.
 
 Raise `android:versionCode` (and `versionName`) in `AndroidManifest.xml` for each release.

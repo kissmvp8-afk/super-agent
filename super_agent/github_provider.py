@@ -86,7 +86,10 @@ class GitHubRepositoryProvider:
                 response = self._opener.open(request, timeout=self.timeout)
             except HTTPError as error:
                 status = error.code
-                error.close()
+                try:
+                    error.close()
+                except Exception:
+                    pass  # Python 3.10/3.11 HTTPError(fp=None).close() raises KeyError
                 if allow_404 and status == 404:
                     return None
                 raise RepositoryError('GitHub request failed') from None

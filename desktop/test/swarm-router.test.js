@@ -414,3 +414,35 @@ test('SwarmRouter: without /swarm (spread: false) the planned AI keeps the step 
   const excluded = router.pick({ role: 'review', level: 'normal', stage: 'review', preferred: 'codex', exclude: ['codex'], available, quotas, spread: false });
   assert.notEqual(excluded.provider, 'codex');
 });
+
+test('dispatch rechecks quota and budget without changing the requested swarm or throttling local training', () => {
+  const { guardedSwarm } = require('../src/swarm-router');
+  let live = { available: ['deepseek'], budgetRatio: 0.84 };
+  const read = guardedSwarm((id, scope) => id === 'all' || scope === 'chapters' ? 3 : null, () => live);
+  assert.equal(read('all', 'chapters'), 3);
+  live.budgetRatio = 0.85;
+  for (const scope of ['chapters', 'forks', 'modules']) assert.equal(read('all', scope), 1);
+  assert.equal(read('all', 'seeds'), 3);
+  assert.equal(read('all'), 3);
+  assert.equal(read('writing', 'modules'), null);
+  live = { available: ['claude', 'codex'], quotas: { claude: { left: 5 }, codex: { left: 30 } } };
+  assert.equal(read('all', 'modules'), 1);
+  live.quotas.codex.left = 90;
+  assert.equal(read('all', 'modules'), 3);
+  live = { available: ['deepseek', 'claude', 'codex'], budgetExceeds: true };
+  assert.equal(read('all', 'forks'), 3, 'two healthy subscriptions can share work');
+});
+
+test('research budget throttles execution without deleting comparison candidates', () => {
+  const { guardedSwarm } = require('../src/swarm-router');
+  const { Research } = require('../src/research');
+  const fork = require('../src/research-fork');
+  const ctx = { swarmFor: guardedSwarm(() => 3, () => ({ available: ['deepseek'], budgetRatio: 0.9 })), maxParallelFor: () => 2 };
+  const state = { request: 'run', rounds: [{ conclusion: { options: [{ title: '组乙', what: '增加样本' }] } }] };
+  const action = { kind: 'begin', auto: true, n: 2, plan: { title: '组甲', what: '降低温度' } };
+  const wanted = Research.prototype._swarm.call(ctx, state, 'forks', { planning: true });
+  assert.equal(wanted, 2, 'still bounded by the project cap');
+  assert.ok(fork.eligible(state, action, wanted, { kind: 'local' }));
+  assert.equal(fork.plans(state, action, wanted).length, 2);
+  assert.equal(Research.prototype._swarm.call(ctx, state, 'forks'), 1);
+});

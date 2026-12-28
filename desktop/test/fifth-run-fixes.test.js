@@ -139,7 +139,7 @@ test('路线图带上要比较的实验组，界面预先填进「计划要测�
 
 test('没配对 Gemini 会员扩展时调研不等扩展；投稿下拉默认跟论文自己的预审轨道', () => {
   const actions = fs.readFileSync(path.join(__dirname, '../src/floor-actions.js'), 'utf8');
-  assert.match(actions, /settings\.surveyEngine === 'gemini-member' && !member\.status\(\)\.paired/);
+  assert.match(actions, /settings\.surveyEngine === 'gemini-member' && \(Boolean\(s\.memberAway\) \|\| !member\.status\(\)\.paired\)/);
   assert.match(actions, /defaultVenue: require\('\.\/paper-mock-review'\)\.venueFor\(currentDoc\)/);
   const { venueFor } = require('../src/paper-mock-review');
   assert.equal(venueFor({ paper: { format: 'article' } }), require('../src/research-mock-review').DEFAULT_VENUE);

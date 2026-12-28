@@ -129,7 +129,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .app:is([data-tab="board"], [data-tab="works"]) #new-chat, .app:not([data-tab="board"]) .pager { display: none; }
 .app[data-tab="board"] .link { grid-column: 1; }
 .bar-end { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-/* the mark in the middle, the same as the app's icon: a core and its ring. No light when all is well; hollow when the computer is not there;
+/* the light in the middle: a core and its ring. No light when all is well; hollow when the computer is not there;
    the ring opens and turns while the 总管 works */
 .orb-btn { width: 40px; height: 40px; cursor: pointer; }
 .orb-btn.glass { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }

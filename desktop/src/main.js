@@ -108,13 +108,15 @@ const swarmIntent = require('./swarm-intent');   // 「第三章分头写」「�
 const { SwarmStore } = swarmPlan;
 const { HeldWork } = require('./held-work');
 const stopWords = require('./stop-words');
+const heardFirst = require('./heard-first');
 // The person started this request again (a button, a choice made, 「继续」): nothing holds it any more.
 function goAhead(request) { heldWork?.release(request); }
-const { SwarmRouter, effectiveParallel } = require('./swarm-router');
+const { SwarmRouter, effectiveParallel, guardedSwarm } = require('./swarm-router');
 const swarmRouter = new SwarmRouter();
 let swarmStore = null;   // which requests were sent with /swarm, and how many at once (swarm.js)
 // scope: the step asking ('modules', 'chapters', 'forks', 'seeds'); a swarm said for one step only is not used by the others (swarm.js)
 const swarmFor = (id, scope = null) => (swarmStore ? swarmStore.get(id, scope) : null);
+const runSwarmFor = guardedSwarm(swarmFor, swarmResources);
 const requestTuning = require('./request-tuning');
 let quotaPlan = null;     // 额度够不够做完、提前换谁 (quota-plan.js, drawn by renderer/quota-river.js)
 let tuningStore = null;   // /model /effort /plan on one request (request-tuning.js)
@@ -215,7 +217,6 @@ let permits = null;             // what the user approved, their habits and the 
 let phone = null;               // the phone link (phone.js, docs/mobile.md): off until the user first connects a phone
 let tailnet = null;             // 在外面也能用: the app's own Tailscale node giving the phone link a public https address (tailnet.js)
 let awake = null;               // the power save blocker held while work runs, so the computer does not fall asleep under it
-let closing = false;            // the user closed the app while a step runs: it finishes, then the app quits
 let closeNow = false;
 const liveQuota = new QuotaReadings(id => quota.read(id, quotaDeps()));
 let boardHistory, modelSamples;
@@ -269,6 +270,9 @@ let ideaInbox = null;           // the ideas and project cards (idea-inbox.js)
 const liveWords = require('./live-words').create({ send: m => send('work:words', m) });   // 过程卡里实时长出来的话和动作
 let haltNotes = null;           // 停住了马上在聊天里说一声 (halt-notes.js)
 let mender = null;              // 出错时让 AI 诊断、换办法 (mender.js)
+const quitGate = new (require('./quit-work').Gate)();   // every AI run passes it; shut when the app closes
+let quitWork = null;            // 退出就停干净 (quit-work.js)
+let stopWork = null;            // 「停下」「继续」 (stop-work.js), set up with the actions
 let heldWork = null;            // what the person said to stop, until they say to go on (held-work.js)
 let troubles = null;            // 出错先自己修，修不好才出图 (trouble-actions.js)
 let serverTools = null;         // the person's servers for the AIs (server-tools.js)
@@ -350,6 +354,18 @@ function throttledProviders() {
   }
   const available = quota.LIVE.filter(id => settings.available.includes(id));
   return liveQuota.throttled(available, id => permits.lifted(id), tellThrottled);
+}
+
+// The board and the dispatchers use the same live quota and monthly budget, including reservations.
+function swarmResources() {
+  const held = throttledProviders();
+  const quotas = liveQuota.forRouting(quota.LIVE);
+  const available = agents().map(a => a.id);
+  const hasMetered = available.some(id => costs.billingOf(id) === 'metered');
+  const bt = hasMetered && budget && !budget.error ? budget.totals() : null;
+  const budgetRatio = bt && Number.isFinite(bt.limit) && bt.limit > 0 ? (bt.spent + bt.reserved) / bt.limit : 0;
+  const budgetExceeds = hasMetered && (Boolean(budget?.error) || Boolean(bt && bt.limit !== null && (bt.reached || bt.spent + bt.reserved >= bt.limit)));
+  return { quotas, available, held, budgetRatio, budgetExceeds };
 }
 
 function broadcastThrottleChange() {
@@ -693,9 +709,10 @@ const { nearlyOut, dispatchShadow, agents, planningRole, teamGaps, quickAnswer, 
   get usage() { return usage; }, fairShare, swarmRouter, quota, get libraryTexts() { return libraryTexts; },
   get catalog() { return catalog; }, get localLibrary() { return localLibrary; }, coordinator, difficulty,
   get modelChoices() { return modelChoices; }, requestTuning, tuningOf, send, resolveProgram,
-  get building() { return building; }, get aiKnown() { return aiKnown; }, get mender() { return mender; },
+  quitGate, get building() { return building; }, get aiKnown() { return aiKnown; }, get mender() { return mender; },
   get haltNotes() { return haltNotes; }, get serverTools() { return serverTools; }, serverBridge, feasibleJob,
-  libraryShelf, swarmFor, planner, get secrets() { return secrets; }, keySlot, fetcher: (url, init) => net.fetch(url, init), doing,
+  libraryShelf, swarmFor, swarmResources, swarmScope: id => swarmStore?.scope(id),
+  localReplicas: process.env.SUPER_AGENT_LOCAL_REPLICAS, planner, get secrets() { return secrets; }, keySlot, fetcher: (url, init) => net.fetch(url, init), doing,
   get quotaUsage() { return quotaUsage; }, get boardHistory() { return boardHistory; },
   get budget() { return budget; }, get shadowLog() { return shadowLog; }, costs, throttledProviders,
   get projectStore() { return projectStore; }, aiDoing
@@ -944,7 +961,7 @@ function registerActions() {
       await aligner?.clashed({ ...clash, title: item?.text || '这条需求' });
     },
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),   // the project's cap on work at once
-    swarmFor,   // /swarm N on a request: chapters / seeds side by side (paper-work.js, research-seed-batch.js)
+    swarmFor: runSwarmFor,   // /swarm N on a request: chapters / seeds side by side (paper-work.js, research-seed-batch.js)
     swarmRouter,
     quickJob: quickFloorJob,   // who answers a question one floor asks another first (floor-ask.js)
     held: throttledProviders,
@@ -959,6 +976,7 @@ function registerActions() {
     githubToken: () => (github ? github.token() : null),   // 调研层查 GitHub 时没填钥匙就用已登录的账号，免得匿名限流
     routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memberClipboard: clipboard,
     memberExtensionFolder: app.isPackaged ? path.join(process.resourcesPath, 'gemini-extension') : path.join(__dirname, '..', 'gemini-extension'),
+    pairedBrowser: new (require('./paired-browser').PairedBrowser)(),
     memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), work:workload, shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     folderForProject:id=>phoneActions.folderFor(id),
@@ -1033,7 +1051,7 @@ function registerActions() {
     floorDone: (folder, floor, request, text, checked) => {
       if (floor && floor.template !== 'build') aligner?.changed(folder, { request, checked, what: '交了结论', title: floor.name, detail: text });
     },
-    projectMemoryFor: (folder, query) => projectStore.memoryContext(folder, query, { limit: 6, chars: 1000, recent: 0 }),
+    projectMemoryFor: (folder, query) => projectStore.memoryContext(folder, query, { chars: 1000, recent: 0 }),
     briefFor: (folder, f) => [projectStore.get(folder).brief?.goal, ...(f?.requests || []).map(id => {
       const r = building?.research.get(id); return r?.ask?.words || r?.rounds?.at(-1)?.conclusion?.text;
     })].filter(Boolean).join('\n'),
@@ -1321,7 +1339,7 @@ function registerActions() {
       },
       road: async (folder, { request }) => {
         if (building.research.peek(request)?.folder !== folder) throw new Error('这个项目里找不到这轮实验');
-        goAhead(request); building.research.confirm(request, {}); building.research.resume(request);
+        goAhead(request); building.research.confirm(request, building.research.startDefaults(request)); building.research.resume(request);
       },
       ethics: async (folder, { request, act }) => {
         if (building.research.peek(request)?.folder !== folder) throw new Error('这个项目里找不到这轮实验');
@@ -1758,17 +1776,11 @@ function registerActions() {
   function projectBrief(folder, items, unavailable = false, office = false, enrich = true, board = null) {
     const live = [...activeOfficeSteps, ...(office && board ? building.documentActivity : [])].filter(s => s.folder === folder);
     const maxParallel = projectStore ? projectStore.get(folder).pacing.maxParallel : null;
-    const heldIds = throttledProviders();
-    const throttledInfo = heldIds.map(id => {
+    const resources = swarmResources();
+    const throttledInfo = resources.held.map(id => {
       const low = liveQuota.low(id);
       return low ? { provider: id, left: low.left } : id;
     });
-    const routingQuotas = liveQuota.forRouting(quota.LIVE);
-    const availableIds = agents().map(a => a.id);
-    const hasMetered = availableIds.some(id => costs.billingOf(id) === 'metered');
-    const bt = hasMetered && budget && !budget.error ? budget.totals() : null;
-    const budgetRatio = bt && Number.isFinite(bt.limit) && bt.limit > 0 ? (bt.spent + bt.reserved) / bt.limit : 0;
-    const budgetExceeds = hasMetered && (Boolean(budget?.error) || Boolean(bt && bt.limit !== null && (bt.reached || bt.spent + bt.reserved >= bt.limit)));
     const activeByReq = new Map((worker ? worker.current() : []).filter(a => a.folder === folder).map(a => [a.request, a.steps.length]));
     const totalActiveInProject = [...activeByReq.values()].reduce((sum, n) => sum + n, 0);
     const views = items.map(item => {
@@ -1781,11 +1793,7 @@ function registerActions() {
         asked: sw,
         projectCap: maxParallel,
         activeInProject: otherActive,
-        quotas: routingQuotas,
-        available: availableIds,
-        held: heldIds,
-        budgetRatio,
-        budgetExceeds,
+        ...resources,
       }) : null;
       return {
         ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
@@ -2316,21 +2324,31 @@ function registerActions() {
           answered: () => { if (way?.project) projectStore.answerChoice(project.folder, picked.message.id, picked.index); } });   // only once it was asked: until then the card can be pressed again
       } finally { routing.delete(project.folder); }
     }
-    if (picked) {
+    // 「对，就这么办」 / 「不是，别动」 on the card that came because no AI could read the sentence (heard-first.js)
+    const ordered = typeof way?.order === 'string';
+    if (ordered) {
+      projectStore.answerChoice(project.folder, picked.message.id, picked.index);
+      if (!way.order) return stopReply(project, String(text).trim(), null, '好，什么都没动。');
+      text = way.order;
+    } else if (picked) {
       projectStore.answerChoice(project.folder, picked.message.id, picked.index);
       if (!picked.message.choice.options[picked.index].say.startsWith('/')) text = coordinatorChoice.words(picked.message.choice, picked.index);
     }
     // 「/」命令（slash-commands.js）：/swarm 记下几路同时干，其余换成总管听得懂的一句话或直接执行
     let slash = slashCommands.expand(typeof text === 'string' ? text : '');
     // 「把这次的经验分享到愚公」（share-offers.js）：后台备好了，再出一张卡点一下
-    if (!slash.command && !images?.length && shareOffers?.heard(text)) return shareTurn(project, String(text).trim());
+    if (!slash.command && !images?.length && shareOffers?.heard(text)) {
+      const what = '把这个项目做出来的东西和经验分享到愚公公共库', yes = ordered || await meant(project, text, what, floor);
+      if (yes === null) return unsureTurn(project, String(text).trim(), what, floor);
+      if (yes) return shareTurn(project, String(text).trim());
+    }
     // 不打 /swarm，直接说「第三章分头写」「蜂群都停了吧」（swarm-intent.js）：听懂了就开/停，带着新的事就照常建需求再开
     if (!slash.command && !images?.length) {
-      const heard = await hearSwarm(project, text, floor);
+      const heard = ordered ? null : await hearSwarm(project, text, floor);
       if (heard?.result) return heard.result;
       if (heard?.slash) slash = heard.slash;
       // 「停下」「继续」（stop-words.js）：软件真的去停、真的接着做，不经过 AI
-      const said = !slash.command && !picked ? await hearStop(project, String(text || '').trim(), floor) : null;
+      const said = !slash.command && (!picked || ordered) ? await hearStop(project, String(text || '').trim(), floor, ordered) : null;
       if (said) return said;
     }
     if (slash.panel) throw new Error('「/' + slash.command + '」只在电脑上用');
@@ -2358,7 +2376,7 @@ function registerActions() {
       projectStore.skipRouteQuestions(project.folder);
       const before = slash.swarm || slash.modifiers?.length ? await callIn(project.folder, 'request.list', { all: true }).then(all => all.map(r => r.id), () => null) : null;
       const res = await require('./design-chat').run(project.folder, originalMessage,
-        () => processTurn(project, cleanText, images, floor, ref, attachmentKey, Boolean(picked)));
+        () => processTurn(project, cleanText, images, floor, ref, attachmentKey, { picked: Boolean(picked), ordered }));
       // 「/plan /model opus 写实验方案」: the modifiers said in front go on the requests this sentence made
       if (slash.modifiers?.length && before) {
         const parsedMods = slashActions().parseModifiers(slash.modifiers);
@@ -2383,7 +2401,7 @@ function registerActions() {
     if (realFloor(folder, floor)) { building.floors.say(folder, floor, { role: 'floor', text, request: null }); send('floors:changed', { folder }); tellPhone('requests', null); }
     else { projectStore.appendMessage(folder, { role: 'coordinator', kind: 'answer', text }); send('coordinator:changed', { folder }); }
   };
-  const stopWork = require('./stop-work').make({
+  stopWork = require('./stop-work').make({
     held: heldWork, requests: folder => stillOpen(folder), floorFor: (folder, id) => floorFor(folder, id), template: (folder, id) => floorTemplate(folder, id),
     building: () => building, worker, troubles: () => troubles, ask: options => askDialog.showMessageBox(window, options), tell: tellFloor,
     keep: (folder, id, text) => projectStore.attachSupplement(folder, id, { id: require('node:crypto').randomUUID(), text }),
@@ -2494,7 +2512,25 @@ function registerActions() {
     send('coordinator:changed', { folder });
     return { created: null, hub: await projectHubView(folder), reply, state: appState(), action: null };
   }
-  async function hearStop(project, said, floor) {
+  // ---- 先听懂再动手 (heard-first.js) ----
+  // what: the thing the keywords guess the app is told to do → true, false, or null when no AI could read the sentence
+  async function meant(project, text, what, floor = null) {
+    const folder = project.folder, at = realFloor(folder, floor);
+    doing.say('正在听你的意思');
+    const yes = await heardFirst.judge({ project: project.name, what, text, messages: at ? projectStore.roomLog.recent(folder, { to: 'floor:' + floor, limit: 8 }) : projectStore.get(folder).messages,
+      ask: prompt => quickAnswer(prompt, { folder, purpose: project.name + ' · 听是不是要软件这么办', fallback: coordinatorJobFor(folder) }) });
+    if (doing.signal()?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true });
+    return yes;
+  }
+  async function unsureTurn(project, said, what, floor = null) {
+    const folder = project.folder;
+    if (realFloor(folder, floor)) return stopReply(project, said, floor, heardFirst.OFFLINE + '过一会儿再说一次就行。');
+    projectStore.appendMessage(folder, { role: 'user', text: said });
+    const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'answer', ...heardFirst.unsure(what, said) });
+    send('coordinator:changed', { folder });
+    return { created: null, hub: await projectHubView(folder), reply, state: appState(), action: null };
+  }
+  async function hearStop(project, said, floor, ordered = false) {
     const folder = project.folder, at = realFloor(folder, floor)?.template;
     if (at === 'ops') return null;   // a routine floor has its own 暂停 / 恢复
     const heard = stopWords.hear(said) || (stopWords.onlyStop(said) ? { do: 'stop', kind: stopWords.kindIn(said) } : null);
@@ -2502,6 +2538,11 @@ function registerActions() {
       // 「恢复调研……同意按新角度继续」: the kind of floor it names is the one it is for, whichever box it was typed in
       const on = stopWords.goesOn(said);
       if (!on) return null;
+      // words inside a longer sentence: 「等数据来了再恢复调研」 holds them too, so someone reads it first
+      const what = '让停着的' + ({ survey: '调研', research: '实验', writing: '写作', build: '开发' }[on.kind] || '活') + '现在接着做' + (on.angle ? '，按新的角度' : '');
+      const yes = ordered || await meant(project, said, what, floor);
+      if (yes === null) return unsureTurn(project, said, what, floor);
+      if (!yes) return null;
       const res = await stopWork.resume(folder, { floor: on.kind && at !== on.kind ? null : floor, kind: on.kind, angle: on.angle, note: said });
       return res.did ? stopReply(project, said, floor, res.text) : null;
     }
@@ -2568,7 +2609,8 @@ function registerActions() {
     return said;
   }
   async function swarmMark(folder, ids, n, note, why = null, scope = null, { part = null, heard = false } = {}) {
-    for (const id of new Set(ids)) { swarmStore.set(id, n, Date.now(), scope); noteQuotaStart(id); }   // 额度消耗从这里算起 (swarmUsageOf)
+    for (const id of new Set(ids)) { swarmStore.set(id, n, Date.now(), scope); noteQuotaStart(id); }
+    swarmRouter.channels.drain();
     if (ids.length) {
       if (worker) worker.wake();
       send('floors:changed', { folder, request: ids[0] });
@@ -2736,6 +2778,7 @@ function registerActions() {
       swarmStore.set(request, n, Date.now(), swarmStore.scope(request));
       noteQuotaStart(request);
     }
+    swarmRouter.channels.drain();
     if (worker) worker.wake();
     send('floors:changed', { folder, request });
     tellPhone('requests', request);
@@ -2851,13 +2894,13 @@ function registerActions() {
     openForRouting, swarmMark, get github() { return github; }, get budget() { return budget; }, across, doing,
     snooze, snoozeTurn, pendingCards, pendingScopeOf, ideas, projectId, stopReasons, pendingTurn, pendingCardsOf,
     coordinator, path, expertTastes, rememberFeedback, submitRequest, offerProfessional, askAcross, quickAnswer,
-    coordinatorJobFor, acrossTurn, handover, districtInquiry, floorFor, floorTemplate, requestSplit,
+    coordinatorJobFor, acrossTurn, handover, districtInquiry, floorFor, requestSplit,
     get attachments() { return attachments; }, get worker() { return worker; },
     get habitStore() { return habitStore; }, projectOverview, agents, standInTold, providers, coordRunning,
     projectBrief, teamRules, listProjectFilesShallow, decisionLog, get memory() { return memory; }, guideExperts, stopWork,
     replyWithRelay, runAI, chatReferenceOptions, secretOf, CHAT_MS, standInWords, stopDecision, spoken, calmNotify,
     floorTalk, serverless, quickFloorJob, routineWork, floorLevel, get prState() { return prState; }, realFloor,
-    requestScope, requireBackend, swarmPending, get swarmStore() { return swarmStore; }, noteQuotaStart, swarmSay
+    requestScope, requireBackend, swarmPending, get swarmStore() { return swarmStore; }, noteQuotaStart, swarmSay, goAhead, meant, unsureTurn
   });
   handle('assistant:prep', async (messageId, pick) => {
     const project = projectInfo();
@@ -3115,26 +3158,41 @@ async function checkCutOffUpdates() {
   send('helpers:open', {});
 }
 
+// Closing with work in hand: asked first, then everything really ends before the app does (quit-work.js).
 function holdClose(event) {
-  if (closeNow || !worker || !worker.busy()) return false;
+  if (closeNow || !quitWork?.hold()) return false;
   event.preventDefault();
-  if (!closing) {
-    closing = true;
-    budget?.cancelWaiting();
-    // what was running under a "until finished" or project approval goes on by itself the next time the app opens
-    permits.resumeLater(worker.current().filter(a => !a.stopping && permits.covering(a.folder, a.request))
-      .map(a => ({ folder: a.folder, request: a.request })));
-    serverTools?.leaving();
-    worker.stopAll('closed').catch(() => {});
-    send('work:closing', {});
-    worker.wait().then(() => { closeNow = true; app.quit(); });
-  } else {
-    dialog.showMessageBox(window, {
-      type: 'warning', buttons: ['等它做完这一步', '现在就关'], defaultId: 0, cancelId: 0, noLink: true, message: '现在就关闭吗？',
-      detail: '正在做的步骤还没做完。现在关闭的话，这些步骤的改动不会保留（之前做好的都在），下次打开可以接着做。',
-    }).then(answer => { if (answer.response === 1) worker.killAll('closed').catch(() => {}); });
-  }
   return true;
+}
+// What is in hand now, over all projects.
+function workInHand() {
+  const items = [];
+  const busy = id => [...requestRuns].some(r => r.request === id);
+  for (const [folder, project] of Object.entries(building.floors.data.projects)) for (const id of project.floors.flatMap(f => f.requests)) {
+    if (!building.research.running(id) && !building.documents.running(id)) continue;
+    const kinds = building.research.running(id) ? building.research.liveTrainings(id).map(t => t.machine?.kind) : [];
+    const local = kinds.includes('local'), server = kinds.some(k => k !== 'local');
+    items.push({ folder, request: id, kind: 'floor', local, server, resting: server && !local && !busy(id) });
+  }
+  for (const { folder, request, stopping } of worker.current()) if (!stopping) items.push({ folder, request, kind: 'build' });
+  for (const [key, c] of planning) {
+    const plan = ['draft', 'revise', 'refine'].includes(c.args?.kind) ? c.args : null;
+    items.push({ folder: c.folder, request: key.split('\u0000')[0], kind: 'plan', ...(plan ? { plan } : {}) });
+  }
+  for (const { folder, request } of requestRuns) if (!items.some(i => i.request === request)) items.push({ folder, request, kind: 'other' });
+  return items;
+}
+function makeQuitWork() {
+  return require('./quit-work').make({
+    file: path.join(app.getPath('userData'), 'quit-work.json'), gate: quitGate, work: workInHand,
+    title: async ({ folder, request }) => (await requireBackend().request('request.get', { folder, request }).catch(() => null))?.text || path.basename(folder || ''),
+    ask: options => askDialog.showMessageBox(window, options),
+    closing: () => { serverTools?.leaving(); send('work:closing', {}); },
+    finishBuild: () => worker.stopAll('closed'), buildDone: () => worker.wait(), killBuild: () => worker.killAll('closed'),
+    endTrainings: items => { building.machineRunner.leave(); return Promise.all(items.filter(i => i.local).map(i => building.research.leaveTrainings(i.request))); },
+    endPrograms: () => { serverTools?.leaving(); budget?.cancelWaiting(); return Promise.all([planner.leave(), require('./preflight').leave()]); },
+    idle: () => !planner.running() && !worker.busy(), quit: () => { closeNow = true; app.quit(); },
+  });
 }
 
 // The person picks a new scope when an approval ran out mid-work (registerActions' askScope, reached through this hook).
@@ -3183,12 +3241,17 @@ async function missingModule({ request, folder, proposal }) {
   } };
 }
 
-// Requests that were running under a "until finished" or project approval when the app was closed go on by themselves.
-function resumeWork() {
-  for (const { folder, request } of permits.takeResume()) {
-    const permit = permits.covering(folder, request);
-    if (!permit || !fs.existsSync(folder) || worker.busy(request) || heldWork.has(request)) continue;
-    requireBackend().request('work.start', { folder, request, ...PermitStore.ledger(permit) })
+// What the closing of the app cut off goes on by itself, unless the person said to stop it. Building asks again when its approval is over.
+async function resumeWork() {
+  const items = quitWork.pickUp();
+  if (!items.length) return;
+  await building.restored;
+  for (const { folder, request, kind, plan } of items) {
+    if (heldWork.has(request) || settings.isRemoved(folder) || !fs.existsSync(folder)) continue;
+    if (kind !== 'build') { if (kind !== 'other' && (kind === 'floor' || plan)) stopWork.again(folder, request, plan); continue; }
+    const permit = permits.continuing(folder, request);
+    if (!permit || worker.busy(request)) continue;
+    requireBackend().request('work.start', { folder, request, ...PermitStore.ledger(permit), ...(permit.kind === 'hours' ? { seconds: PermitStore.seconds(permit) } : {}) })
       .then(() => worker.begin(folder, request))
       .catch(() => {});
   }
@@ -3878,7 +3941,7 @@ app.whenReady().then(async () => {
       if (params && params.folder) return requireBackend().request(method, params);
       return call(method, params);
     },
-    run: runAI, floorManager: () => building?.manager, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
+    run: (id, prompt, options) => runAI(id, prompt, { ...options, ends: true }), floorManager: () => building?.manager, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
     held: throttledProviders,
     helpers: rescueHelpers,
     helperOrders: list => costs.helperOrders(list, scorecard?.cells, settings.dispatchMode, { quotas: liveQuota.forRouting(quota.LIVE) }),
@@ -3901,7 +3964,7 @@ app.whenReady().then(async () => {
     extraRunningProviders: () => swarmRouter.activeProviders(),
     // Every module step: the model and thinking level from its difficulty and task type (providers.levelForTask / effortForTask).
     // Only a /swarm request is also spread over other AIs when the planned one is busy or low (2026-12-16, the user).
-    pickJob: ({ step, active = null, exclude = [] }) => {
+    pickJob: ({ step, active = null, exclude = [], lease }) => {
       if (!step || step.role || step.fixed_dispatch || step.fixedDispatch || step.pinned) return null;
       if (step.action !== 'write' && step.action !== 'review') return null;
       const available = agents([step.provider]).map(a => a.id);
@@ -3913,6 +3976,7 @@ app.whenReady().then(async () => {
       // the quota will not last to the end of this request: the later steps go to the AI quota-plan.js set aside for them
       const swap = active?.request ? quotaPlan?.swapFor(active.request, step.module, role, providers.canonical(step.provider || ''), exclude) : null;
       const picked = swarmRouter.pick({
+        lease: swap ? null : lease,
         role,
         level,
         stage: role,
@@ -3952,7 +4016,7 @@ app.whenReady().then(async () => {
       const task = [moduleQuery, query].filter(Boolean).join(' ');
       const projectBrief = projectStore ? projectStore.workerBrief(folder, task) : '';
       const gotchas = memory
-        ? memory.matchGotchas(folder, task, { moduleName: moduleQuery || '', limit: 5, recordHit: true }).map(g => g.text)
+        ? memory.matchGotchas(folder, task, { moduleName: moduleQuery || '', recordHit: true }).map(g => g.text)
         : [];
       const base = contextRules.composeLayeredContext({ repoFacts, matchedRules: pathRules, projectBrief, gotchas });
       const guild = neighborhoodGuild.collectGuildContext({
@@ -3968,7 +4032,7 @@ app.whenReady().then(async () => {
     selfLook: true,   // 界面做完自己看一眼截图再改 (2026-12-23, the user)
     finalCheck: true,   // 成品检查: a fresh AI looks at the whole finished product (2026-12-22, the user)
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
-    swarmFor,   // /swarm N: N modules of one request at once; without it one at a time
+    swarmFor: runSwarmFor,   // /swarm N: N modules of one request at once; without it one at a time
     // 写代码的 AI 发现的别的事（request-scope.js）：不塞进这条需求，合成总管对话里的一张勾选卡片，人勾了才另开
     onOutOfScope: async ({ request, folder, name, items }) => {
       if (!folder || !projectStore) return;
@@ -4100,7 +4164,8 @@ app.whenReady().then(async () => {
   deskIsle = require('./desk-isle').register({ handle, send, getWindow: () => window, settings, asks: chatAsk, electron: { BrowserWindow, ipcMain, screen } });
   createWindow();
   budget.update();
-  aiKnown.then(resumeWork);
+  quitWork = makeQuitWork();
+  aiKnown.then(resumeWork).catch(() => {});
   window.once('ready-to-show', () => {
     appUpdater.check({ force: false }).then(v => { if (v.hasUpdate) send('app-update:changed', v); }).catch(() => {});
     aiKnown.then(checkCutOffUpdates).catch(() => {}).finally(() => {
@@ -4118,8 +4183,8 @@ app.on('window-all-closed', () => app.quit());
 app.on('activate', () => { if (window && !window.isDestroyed() && window.isMinimized()) window.restore(); });
 app.on('before-quit', event => {
   if (holdUpdates(event)) return;
-  budget?.cancelWaiting();
   if (holdClose(event)) return;
+  budget?.cancelWaiting();
   cleaner?.stop();
   building?.recurring?.stop();
   building?.horizon?.stop();

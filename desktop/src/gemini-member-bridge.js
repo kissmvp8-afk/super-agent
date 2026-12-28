@@ -85,13 +85,14 @@ function syncPath(name, flags) {
 }
 
 class GeminiMemberBridge {
-  constructor({ dir, port = PORT, now = Date.now, onReport = () => false, onChange = () => {}, beforeNext = () => true }) {
+  constructor({ dir, port = PORT, now = Date.now, onReport = () => false, onChange = () => {}, beforeNext = () => true, onClient = () => {} }) {
     this.file = path.join(dir, 'gemini-member-bridge.json');
     this.port = port;
     this.now = now;
     this.onReport = onReport;
     this.onChange = onChange;
     this.beforeNext = beforeNext;
+    this.onClient = onClient;   // (port) the paired browser is on the other end of this local connection right now
     this.tokenCode = null;
     this.lastSeen = null;
     this.delivery = new Map();
@@ -184,6 +185,12 @@ class GeminiMemberBridge {
     if (!job || job.phase !== 'skipped' || job.mode !== mode || !words(question, 8000) ||
         job.fingerprint !== hash(mode + '\0' + question)) throw problem(409, '这份调研已经变更');
     return this._resume(job, job.skippedFrom === 'blocked' ? job.blockedFrom : job.skippedFrom, question);
+  }
+  // Where the paired browser is installed (paired-browser.js), so it can be opened again. Goes with the pairing.
+  get browser() { return this.state.pairing?.browser || null; }
+  rememberBrowser(browser) {
+    if (this.unavailable || !this.state.pairing || !words(browser, 1024) || browser === this.browser) return;
+    this._save({ ...this.state, pairing: { ...this.state.pairing, browser } });
   }
   disconnect() {
     this.tokenCode = null;
@@ -361,6 +368,7 @@ class GeminiMemberBridge {
     catch { throw problem(400, '请求格式不对'); }
     if (!body || Object.getPrototypeOf(body) !== Object.prototype) throw problem(400, '请求格式不对');
     let result;
+    const client = req.socket.remotePort;
     if (req.url === '/v1/pair') result = this._pair(body, origin);
     else {
       // Re-pairing during an outstanding request revokes its previous authorization.
@@ -368,6 +376,7 @@ class GeminiMemberBridge {
       if (req.url === '/v1/event') result = this._event(body);
       else { keys(body, []); result = this._next(); }
     }
+    try { this.onClient(client); } catch { /* knowing which browser it is never holds up the exchange */ }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(result));
   }

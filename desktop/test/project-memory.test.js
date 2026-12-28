@@ -183,3 +183,124 @@ test('长行在预览中围绕关键词摘录，手动写入的修改时间跨�
   assert.equal(again.source, 'manual');
   assert.equal(again.at, 1700000000000);
 });
+
+test('任务中的编号比新旧顺序优先，编号冲突也不能通过最近记录补入', t => {
+  const { a, store, save } = fixture(t, {
+    index: '- 雷达 42 号数据集剔除冷启动\n- 第 12 轮先去噪',
+    topics: [{ id: 't-1', title: '旧约定', content: '- 雷达 17 号数据集保留冷启动\n- 第 2 轮先测量' }],
+  });
+  const rows = query => store.recallMemory(a, query).map(r => r.text);
+  assert.equal(rows('雷达 17 号数据集的冷启动')[0], '雷达 17 号数据集保留冷启动');
+  assert.doesNotMatch(rows('雷达 17 号数据集的冷启动').join(' '), /42 号/);
+  assert.doesNotMatch(rows('检查第 2 轮').join(' '), /12 轮/);
+  assert.equal(rows('比较 17 号和 42 号数据集').filter(text => text.includes('雷达')).length, 2);
+  save({ index: '- 随机种子为 17 时必须记录对照组\n- seed=42 时保留全部日志' });
+  assert.doesNotMatch(rows('用 seed 17 复现').join(' '), /seed=42/);
+  assert.equal(store.recallMemory(a, '2', { recent: 0 })[0].text, '第 2 轮先测量');
+  assert.equal(store.recallMemory(a, '2', { recent: 0 }).length, 1);
+});
+
+test('复用检索索引后仍可纠错、忘掉和隔离项目，返回值不会污染下一次检索', t => {
+  const { a, b, store, save, view } = fixture(t, {
+    index: '', topics: [{ id: 't-1', title: '历史', content: '- 校准时建议使用 wheel_speed_v2\n- 营销数据单独保存' }],
+  });
+  const query = '排查 wheel speed v2 的延迟';
+  const read = (folder = a) => store.recallMemory(folder, query, { recent: 0 });
+  assert.equal(read()[0].text, '校准时建议使用 wheel_speed_v2');
+  read()[0].text = '改动副本';
+  assert.equal(read()[0].text, '校准时建议使用 wheel_speed_v2');
+  assert.equal(store.recallMemory(a, '检查制动数据的时间戳', { recent: 0 }).length, 0);
+  assert.equal(store.recallMemory(a, '数据', { recent: 0 }).length, 1);
+  store.saveMemory(b, { addDecision: 'wheel-speed-v2 只用乙项目数据' });
+  save({ action: 'edit', id: read()[0].id, text: 'wheel-speed-v2 改用独立时钟' });
+  assert.equal(read()[0].text, 'wheel-speed-v2 改用独立时钟');
+  assert.equal(read(b)[0].text, 'wheel-speed-v2 只用乙项目数据');
+  save({ action: 'forget', id: view().entries[0].id });
+  assert.deepEqual(read(), []);
+  assert.equal(read(b).length, 1);
+});
+
+test('自动积累的经验也识别不同写法的变量名和互斥的实验编号', t => {
+  const { a, file } = fixture(t);
+  const memory = new Memory(file + '.prefs');
+  memory.noteGotcha(a, '同一批样本的 wheel_speed_v2 字段要先换算单位');
+  memory.noteGotcha(a, '第 17 轮必须保留传感器原始读数');
+  memory.noteGotcha(a, '第 42 轮停止读取传感器');
+  assert.match(memory.matchGotchas(a, 'wheel speed v2')[0].text, /换算/);
+  const results = memory.matchGotchas(a, '第 17 轮的传感器', { category: 'research' });
+  assert.match(results[0].text, /17/);
+  assert.doesNotMatch(JSON.stringify(results), /42 轮/);
+});
+
+test('不同轮次的相似经验独立计数，中文种子编号与英文写法可以互查', t => {
+  const { a, file } = fixture(t);
+  const memory = new Memory(file + '.prefs');
+  for (const n of [17, 42, 17]) memory.noteGotcha(a, '第 ' + n + ' 轮保留轮速传感器的全部原始读数');
+  memory.noteGotcha(a, '随机种子为 17 时保留所有读数');
+  memory.noteGotcha(a, 'Keep the baseline for seed=42.');
+  const best = query => memory.matchGotchas(a, query)[0];
+  assert.equal(best('第 17 轮').count, 2);
+  assert.equal(best('第 42 轮').count, 1);
+  assert.match(best('seed 17').text, /随机种子为 17/);
+  assert.match(best('随机种子为 42').text, /seed=42/);
+});
+
+test('动态 Top-K 从无匹配到多主题扩展，不用最近或重复的记录填满上下文', t => {
+  const keys = ['RadarSync', 'GPS', 'Lidar', 'Traction'];
+  const { a, store, view, save } = fixture(t, {
+    index: keys.flatMap(key => Array.from({ length: 5 }, (_, i) => '- ' + key + ' 校准步骤 ' + i)).join('\n') + '\n- 库房钥匙放二楼',
+  });
+  const pick = (q, options) => store.recallMemory(a, q, options);
+  assert.deepEqual(pick('审查论文的引文'), []);
+  assert.deepEqual(pick('  ').map(r => r.reason), ['最近记录', '最近记录']);
+  assert.equal(pick('RadarSync').length, 2);
+  assert.equal(pick('RadarSync RadarSync RadarSync').length, 2);
+  const query = keys.join(' ');
+  const many = pick(query);
+  assert.equal(many.length, 8);
+  for (const key of keys) assert.equal(many.filter(r => r.text.startsWith(key)).length, 2);
+  assert.equal(pick(query, { limit: 3 }).length, 3);
+  assert.equal(pick(query, { limit: 0 }).length, 0);
+  const short = pick(query, { chars: 32 });
+  assert.ok(short.length > 0 && short.length < many.length);
+  assert.ok(short.reduce((total, r) => total + r.text.length, 0) <= 32);
+  save({ action: 'pin', id: view().entries[0].id });
+  assert.deepEqual(pick('核对文献').map(r => r.reason), ['置顶']);
+  assert.equal(pick(query, { limit: 1 })[0].reason, '置顶');
+  assert.doesNotMatch(store.workerBrief(a, 'Lidar'), /GPS|RadarSync/);
+  assert.doesNotMatch(store.buildRollingContext(a, { query: 'GPS' }), /Traction/);
+  assert.equal(store.planningLines(a, 7, query).length, 4);
+});
+
+test('有限篇幅先覆盖不同轮次，再选补充记录，置顶优先', t => {
+  const { a, store, save, view } = fixture(t, {
+    index: '- 第 17 轮保留原图\n- 第 42 轮保留原图\n- 第 42 轮保留日志\n- 第 42 轮记录温度\n- 每张图都要署名',
+  });
+  save({ action: 'pin', id: view().entries[0].id });
+  const results = store.recallMemory(a, '对比第 17 轮与第 42 轮');
+  assert.equal(results[0].reason, '置顶');
+  assert.ok(results.some(r => /17 轮/.test(r.text)));
+  assert.equal(results.filter(r => /42 轮/.test(r.text)).length, 2);
+  const tight = store.recallMemory(a, '对比第 17 轮与第 42 轮', { limit: 3 });
+  assert.match(tight[1].text, /42 轮/);
+  assert.match(tight[2].text, /17 轮/);
+  save({ index: '- 第 17 轮保存原图\n- 第 17 轮保存表格\n- seed=17 记录温度\n- seed=17 核对文件' });
+  const distinct = store.recallMemory(a, '检查第 17 轮的 seed 17', { limit: 2 });
+  assert.ok(distinct.some(r => r.text.includes('seed')));
+  assert.ok(distinct.some(r => r.text.includes('第 17 轮')));
+  save({ index: '- 实验数据保留签名\n- 第三章描述训练数据' });
+  assert.deepEqual(store.recallMemory(a, '检查制动实验的输入数据'), []);
+  assert.equal(store.recallMemory(a, '数据').length, 2);
+});
+
+test('短记录可按任务扩展到三十条，默认上限和调用方的字符预算都有效', t => {
+  const keys = Array.from({ length: 40 }, (_, i) => 'sensor' + i);
+  const { a, store } = fixture(t, { index: keys.map(k => '- ' + k + ' 独立校准').join('\n') });
+  assert.equal(store.recallMemory(a, keys.slice(0, 30).join(' ')).length, 30);
+  const query = keys.join(' ');
+  assert.equal(store.recallMemory(a, query).length, 32);
+  assert.equal(store.recallMemory(a, query, { chars: 0 }).length, 0);
+  const narrow = store.recallMemory(a, query, { chars: 80 });
+  assert.ok(narrow.length > 0 && narrow.length < 32);
+  assert.ok(narrow.reduce((sum, row) => sum + row.text.length, 0) <= 80);
+});

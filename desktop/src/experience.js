@@ -1,4 +1,5 @@
 'use strict';
+const { isDeepStrictEqual } = require('node:util');
 const { clause } = require('./text-cut');
 // 全链路经验自动积累与闭环复用引擎 (2026-12-03):
 // Automatically distills concrete, verified, secret-scrubbed lessons from real failure→recovery loops across:
@@ -76,6 +77,81 @@ function tokenize(text) {
   return out;
 }
 
+// Only retrieval expands compound names. Keep the stricter tokenizer for
+// learned-lesson deduplication: similar variable names can have different fixes.
+function taskTerms(text) {
+  const terms = tokenize(text);
+  if (/[a-z0-9][_.-][a-z0-9]/i.test(text)) {
+    for (const term of tokenize(text.replace(/[_.-]/g, ' '))) terms.add(term);
+  }
+  return terms;
+}
+
+// Keep literal searches for a common word, but don't fill a specific
+// request's context just because two records both say "experiment" or "data".
+const GENERIC_TERMS = new Set(['实验', '数据', '记录', '项目', '任务', '报告']);
+function queryTerms(text) {
+  const terms = taskTerms(text);
+  if (terms.size > 1 && [...terms].some(t => !GENERIC_TERMS.has(t))) {
+    for (const word of GENERIC_TERMS) terms.delete(word);
+  }
+  return terms;
+}
+
+// Cover distinct terms and experiment IDs in rank order before including a
+// second result for any of them. Pins/history are bounded only by the caller.
+// Count a match only after fitting its excerpt (or the entire verified fix).
+function selectForTask(ranked, { limit, chars }, materialize) {
+  const coverage = new Map(), selected = new Map();
+  for (const depth of [1, 2]) {
+    for (const candidate of ranked) {
+      if (selected.size >= limit || chars <= 0) return [...selected.values()];
+      if (selected.has(candidate)) continue;
+      const { matches } = candidate;
+      if (matches && !matches.some(key => (coverage.get(key) || 0) < depth)) continue;
+      const item = materialize(candidate, chars);
+      if (!item || item.text.length > chars) continue;
+      selected.set(candidate, item);
+      chars -= item.text.length;
+      if (matches) for (const key of matches) coverage.set(key, (coverage.get(key) || 0) + 1);
+    }
+  }
+  return [...selected.values()];
+}
+
+// Treat explicit identifiers as constraints, never infer one from a measurement.
+// A comparison mentioning several seeds may match any of the listed values.
+function identifiers(text) {
+  const ids = new Map();
+  function add(label, value) {
+    if (!ids.has(label)) ids.set(label, new Set());
+    ids.get(label).add(value);
+  }
+  for (const [, value] of text.matchAll(/(?<![\d.])(\d+)\s*号/g)) add('号', value);
+  for (const [, value, unit] of text.matchAll(/第\s*(\d+)\s*(轮|组|批|章|节)/g)) add(unit, value);
+  for (const [, label, value] of text.matchAll(/(随机种子|种子|编号|\bseed|\bfold|\brun)(?:\s*[=:：#为是])?\s*(\d+)(?!\d|\.\d)/gi))
+    add(label.includes('种子') ? 'seed' : label.toLowerCase(), value);
+  return ids;
+}
+
+// Keep separate coverage for a seed and a round even when their numbers
+// coincide. Return the first matching number for the excerpt, null on conflict.
+function matchingId(wanted, actual, matches) {
+  let hit = '';
+  for (const [key, values] of wanted) {
+    const have = actual.get(key);
+    if (!have) continue;
+    const before = matches.length;
+    for (const n of values) {
+      if (!have.has(n)) continue;
+      matches.push(key + ':' + n);
+      hit ||= n;
+    }
+    if (matches.length === before) return null;
+  }
+  return hit;
+}
+
 function jaccard(aTokens, bTokens) {
   if (!aTokens.size || !bTokens.size) return 0;
   let inter = 0;
@@ -88,6 +164,8 @@ function isNearDuplicate(textA, textB, threshold = 0.62) {
   const b = cleanLine(textB, 200).toLowerCase();
   if (!a || !b) return false;
   if (a === b) return true;
+  // Token overlap ignores numbers. Never pool verification counts across runs.
+  if (!isDeepStrictEqual(identifiers(a), identifiers(b))) return false;
   if (a.length >= 14 && b.length >= 14 && (a.includes(b) || b.includes(a))) return true;
   return jaccard(tokenize(a), tokenize(b)) >= threshold;
 }
@@ -322,38 +400,42 @@ function extractFromDocumentReview(doc) {
 }
 
 // Relevance-ranked retrieval: token overlap + category affinity + module match + verification count + recency.
-function rankLessons(list, { query = '', category = null, moduleName = '', limit = 5, now = Date.now() } = {}) {
+function rankLessons(list, { query = '', category = null, moduleName = '', limit, chars = 750, now = Date.now() } = {}) {
   if (!Array.isArray(list) || !list.length) return [];
-  const qTokens = tokenize([query, moduleName].filter(Boolean).join(' '));
+  const task = [query, moduleName].filter(Boolean).join(' ');
+  const qTokens = queryTerms(task);
+  const wanted = identifiers(task);
   const modLower = cleanLine(moduleName, 48).toLowerCase();
-  const hasQuery = qTokens.size > 0 || Boolean(category) || Boolean(modLower);
+  const hasTask = Boolean(task.trim());
 
-  const scored = list.map(item => {
+  const scored = [];
+  for (const item of list) {
     const hay = [item.text, item.trigger, item.fix, item.module].filter(Boolean).join(' ');
-    const tTokens = tokenize(hay);
-    let overlap = 0;
+    const matches = [];
+    const id = wanted.size ? matchingId(wanted, identifiers(hay), matches) : '';
+    if (id === null) continue;
+    const tTokens = taskTerms(hay);
+    let overlap = id ? 5 : 0;
     for (const tok of qTokens) {
-      if (tTokens.has(tok)) overlap += /^[a-z0-9_.-]+$/.test(tok) ? 2.5 : (tok.length >= 3 ? 2 : 1.2);
+      if (!tTokens.has(tok)) continue;
+      matches.push(tok);
+      overlap += /^[a-z0-9_.-]+$/.test(tok) ? 2.5 : (tok.length >= 3 ? 2 : 1.2);
     }
     const catBonus = category && item.category === category ? 2.5 : 0;
     const modBonus = modLower && item.module && item.module.toLowerCase() === modLower ? 3 : 0;
+    if (modBonus && !matches.includes(modLower)) matches.push(modLower);
+    // Category, recency and verification affect rank, never create a task match.
+    if (hasTask ? !matches.length : category && !catBonus) continue;
     const count = Math.max(1, Number(item.count) || 1);
     const verifyBonus = Math.min(4, Math.log2(count + 1) * 1.8);
     const ageDays = Math.max(0, (now - (Number(item.at) || 0)) / (24 * 3600 * 1000));
     const recency = Math.max(0, 1.5 * Math.exp(-ageDays / 30));
-    const relevance = overlap + catBonus + modBonus;
-    const score = relevance + verifyBonus + recency;
-    return { item, score, relevance, count };
-  });
+    const score = overlap + catBonus + modBonus + verifyBonus + recency;
+    scored.push({ item, score, matches: hasTask ? matches : null });
+  }
 
   scored.sort((a, b) => b.score - a.score || (b.item.at || 0) - (a.item.at || 0));
-
-  if (!hasQuery) return scored.slice(0, limit).map(s => s.item);
-
-  // Prefer matched lessons first; backfill with repeatedly verified lessons so unrelated one-offs stay quiet.
-  const matched = scored.filter(s => s.relevance > 0);
-  const backfill = scored.filter(s => s.relevance === 0 && (s.count >= 2 || s.item.category === 'env'));
-  return [...matched, ...backfill].slice(0, limit).map(s => s.item);
+  return selectForTask(scored, { limit: limit ?? (hasTask ? list.length : 5), chars }, s => s.item);
 }
 
 function formatForPrompt(lessons, { heading = '本项目自动积累的已验证经验（开工前请先避开这些坑）' } = {}) {
@@ -370,6 +452,7 @@ module.exports = {
   CATEGORIES,
   CATEGORY_LABEL,
   tokenize,
+  taskTerms, queryTerms, identifiers, matchingId, selectForTask,
   jaccard,
   isNearDuplicate,
   classifyLesson,

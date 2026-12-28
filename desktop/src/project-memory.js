@@ -2,7 +2,7 @@
 // MEMORY.md and its topics remain the only copies of the words. An id follows a line
 // across compaction, so pinning and provenance also work with old, hand-edited indexes.
 const crypto = require('node:crypto');
-const { tokenize } = require('./experience');
+const { taskTerms, queryTerms, identifiers, matchingId, selectForTask } = require('./experience');
 const { blockingKinds } = require('./redaction');
 
 const MAX_MEMORY_LINES = 200;
@@ -194,15 +194,42 @@ function change(memory, { index, addDecision, removeTopicId, action, id, text, s
 
 // Use the same bilingual terms as verified lessons. Score individual lines, never
 // entire topic files: the matching sentence may be at the very end of an archive.
+// Cache only prompt-safe rows. Every successful edit, restore or deletion
+// replaces the memory snapshot, so no project or subsequent version shares it.
+const indexes = new WeakMap();
+function searchable(memory) {
+  if (!indexes.has(memory)) {
+    const rows = entries(memory, { forPrompt: true });
+    for (const row of rows) row.lower = row.text.toLowerCase();
+    indexes.set(memory, rows);
+  }
+  return indexes.get(memory);
+}
+
 function matcher(query) {
   const q = String(query || '').trim().toLowerCase().slice(0, 3000);
-  const terms = tokenize(q);
-  return text => {
-    if (!q) return { score: 0, hit: '' };
-    if (q.length >= 2 && (terms.size || /^\d+$/.test(q)) && text.toLowerCase().includes(q)) return { score: 10000, hit: q };
-    let score = 0, hit = '';
-    for (const term of tokenize(text)) {
-      if (!terms.has(term)) continue;
+  const terms = queryTerms(q), wanted = identifiers(q);
+  const digits = /^\d+$/.test(q) ? new RegExp('(?<!\\d)' + q + '(?!\\d)') : null;
+  const neutral = { score: 0, hit: '' };
+  const literal = { score: 10000, hit: q, matches: terms.size ? [...terms] : [q] };
+  const needles = terms.size <= 16 ? [...terms] : null;
+  return row => {
+    if (!q) return neutral;
+    const { text, lower } = row;
+    const matches = [];
+    const id = wanted.size ? matchingId(wanted, row.ids ??= identifiers(text), matches) : '';
+    if (!row.pinned && id === null) return null;
+    if (digits ? digits.test(lower) : q.length >= 2 && terms.size && lower.includes(q)) {
+      return id ? { ...literal, matches: matches.concat(literal.matches) } : literal;
+    }
+    // A short query usually eliminates most lines without tokenizing them.
+    if (!wanted.size && needles && !needles.some(term => lower.includes(term))) return neutral;
+    let score = id ? 5 : 0, hit = id || '';
+    const tokens = row.terms ??= taskTerms(text);
+    const [smaller, larger] = terms.size < tokens.size ? [terms, tokens] : [tokens, terms];
+    for (const term of smaller) {
+      if (!larger.has(term)) continue;
+      matches.push(term);
       if (term.length > hit.length) hit = term;
       score += /^[a-z0-9]/.test(term) ? 3 : 1;
     }
@@ -219,13 +246,16 @@ function matcher(query) {
         }
       }
     }
-    return { score, hit };
+    return { score, hit, matches };
   };
 }
 
 function matchTopics(topics, query, limit = 2) {
   const match = matcher(query);
-  return (Array.isArray(topics) ? topics : []).map(topic => ({ topic, ...match(topic.title + '\n' + topic.content) }))
+  return (Array.isArray(topics) ? topics : []).map(topic => {
+    const text = topic.title + '\n' + topic.content;
+    return { topic, ...match({ text, lower: text.toLowerCase() }) };
+  })
     .filter(t => t.score).sort((a, b) => b.score - a.score || b.topic.updatedAt - a.topic.updatedAt)
     .slice(0, limit).map(t => t.topic);
 }
@@ -237,22 +267,24 @@ function excerpt(text, hit, limit) {
   return (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
 }
 
-function recall(memory, query, { limit = 8, chars = 1600, perLine = 320, recent = 2 } = {}) {
+function recall(memory, query, { limit = 32, chars = 1600, perLine = 320, recent = 2 } = {}) {
   if (!memory) return [];
   const match = matcher(query);
-  const ranked = entries(memory, { forPrompt: true })
-    .map(row => ({ ...row, ...match(row.text) }))
-    .filter(r => r.pinned || r.score || !r.archived)
-    .sort((a, b) => b.pinned - a.pinned || b.score - a.score);
-  const selected = [];
-  for (const row of ranked) {
-    if (selected.length >= limit || chars < 20) break;
-    if (!row.pinned && !row.score && recent-- <= 0) break;
-    const text = excerpt(row.text, row.hit, Math.min(chars, perLine));
-    chars -= text.length;
-    selected.push({ id: row.id, text, archived: row.archived, reason: row.pinned ? '置顶' : row.hit ? '命中「' + row.hit.slice(0, 24) + '」' : '最近记录' });
+  const ranked = [];
+  // With a specific task, never fill unused slots with unrelated recent rows.
+  let fallback = String(query || '').trim() ? 0 : recent;
+  for (const row of searchable(memory)) {
+    const result = match(row);
+    if (!result || (!row.pinned && !result.score && (row.archived || fallback-- <= 0))) continue;
+    ranked.push({ row, ...result, matches: row.pinned ? null : result.matches });
   }
-  return selected;
+  ranked.sort((a, b) => b.row.pinned - a.row.pinned || b.score - a.score);
+  return selectForTask(ranked, { limit, chars }, ({ row, hit }, remaining) => {
+    const size = Math.min(remaining, perLine);
+    if (size < 20 && row.text.length > size) return null;
+    const text = excerpt(row.text, hit, size);
+    return { id: row.id, text, archived: row.archived, reason: row.pinned ? '置顶' : hit ? '命中「' + hit.slice(0, 24) + '」' : '最近记录' };
+  });
 }
 
 module.exports = { excerpt, MAX_MEMORY_LINES, MAX_MEMORY_BYTES, MAX_PINS, PIN_LENGTH,

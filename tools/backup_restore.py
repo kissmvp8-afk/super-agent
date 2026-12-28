@@ -46,6 +46,8 @@ KINDS = ('sqlite', 'files', 'directories')
 FORMAT = 'super-agent-backup/1'
 MARKER = 'BACKUP-DESTINATION'
 SUFFIX = {'sqlite': '.sqlite', 'file': '.file', 'directory': '.tar'}
+# extractall(filter=...) was added in Python 3.12 and backported to 3.11.4 and 3.10.12.
+TAR_FILTER_SUPPORTED = sys.version_info >= (3, 11, 4) or (3, 10, 12) <= sys.version_info[:3] < (3, 11, 0)
 ITEM_KEYS = {'kind', 'source', 'file', 'size', 'sha256'}
 SHA256 = re.compile(r'[0-9a-f]{64}\Z')
 MODE = re.compile(r'0o[0-7]{1,4}\Z')
@@ -521,7 +523,12 @@ def _restore_into(manifest, set_fd, target, snapshots):
                 snapshots[name].seek(0)
                 with tarfile.open(fileobj=snapshots[name], mode='r:') as archive:
                     members = _archive_members(archive, name)   # the same bytes that were verified and checked
-                    archive.extractall(target, members=members, filter='data')   # and Python's own guard as well
+                    if TAR_FILTER_SUPPORTED:
+                        archive.extractall(target, members=members, filter='data')   # and Python's own guard as well
+                    else:
+                        # Older 3.10/3.11 have no filter=: _archive_members above already restricted every
+                        # member to a plain file or directory under this item's own directory (no links or '..').
+                        archive.extractall(target, members=members)
     except BaseException:
         for child in os.listdir(target):   # only what this call wrote: the target was new or empty
             path = target / child
