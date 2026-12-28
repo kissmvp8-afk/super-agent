@@ -1,6 +1,8 @@
 'use strict';
-// Generates desktop/build/resources/icon.png, icon.icns (macOS), and icon.ico (Windows)
-// from desktop/build/resources/icon.svg using 2x supersampled Chromium rasterization + Pillow.
+// Generates desktop/build/resources/icon.png, icon.icns (macOS), icon.ico (Windows) and icon-mark.png (for the Android app),
+// and the phone page's PNG icons in desktop/src/mobile/, using 2x supersampled Chromium rasterization + Pillow.
+// Sources: resources/icon.svg; resources/icon-small.svg, its own drawing for 32 px and below; resources/icon-mark.svg, the
+// symbol alone, for the places that draw their own shape around it (iPhone, Android).
 // Usage: node desktop/build/build-icons.js [--preview /path/to/sheet.png]
 
 const fs = require('node:fs');
@@ -11,10 +13,14 @@ const { chromium } = require('playwright');
 
 const RESOURCES = path.join(__dirname, 'resources');
 const SVG_PATH = path.join(RESOURCES, 'icon.svg');
-const MOBILE_SVG_PATH = path.join(__dirname, '..', 'src', 'mobile', 'icon.svg');
+const SMALL_SVG_PATH = path.join(RESOURCES, 'icon-small.svg');
+const MARK_SVG_PATH = path.join(RESOURCES, 'icon-mark.svg');
+const MOBILE_DIR = path.join(__dirname, '..', 'src', 'mobile');
+const MOBILE_SVG_PATH = path.join(MOBILE_DIR, 'icon.svg');
 const PNG_PATH = path.join(RESOURCES, 'icon.png');
 const ICNS_PATH = path.join(RESOURCES, 'icon.icns');
 const ICO_PATH = path.join(RESOURCES, 'icon.ico');
+const MARK_PATH = path.join(RESOURCES, 'icon-mark.png');
 
 function findChromium() {
   const envPath = process.env.PW_CHROMIUM || process.env.CHROME_EXECUTABLE;
@@ -43,8 +49,14 @@ const PY_PACK = `
 import io, os, struct, sys
 from PIL import Image, ImageDraw
 
-master_path, mobile_path, png_out, icns_out, ico_out, preview_out = sys.argv[1:7]
+master_path, small_path, mark_path, mobile_path, png_out, icns_out, ico_out, mark_out, mobile_dir, preview_out = sys.argv[1:11]
 master = Image.open(master_path).convert("RGBA")
+small = Image.open(small_path).convert("RGBA")
+mark = Image.open(mark_path).convert("RGBA")
+PAPER = (244, 239, 228, 255)   # the tile's own colour in icon.svg
+
+def source(size):   # 32 px and below have their own drawing
+    return small if size <= 32 else master
 
 # 1. macOS/Linux 1024x1024 PNG (2x Lanczos supersampled)
 png1024 = master.resize((1024, 1024), Image.Resampling.LANCZOS)
@@ -71,7 +83,7 @@ icns_specs = [
 ]
 chunks = []
 for tag, sz in icns_specs:
-    payload = png_bytes(master, sz)
+    payload = png_bytes(source(sz), sz)
     chunks.append((tag, payload))
 
 toc_entries = b"".join(tag + struct.pack(">I", len(payload) + 8) for tag, payload in chunks)
@@ -82,13 +94,32 @@ with open(icns_out, "wb") as f:
     f.write(icns_blob)
 
 # 3. Windows multi-size .ico (tighter crop so icon fills ~91% of taskbar tile like native Win11 icons)
-w, h = master.size
-crop_pad = int(w * 0.055)
-win_master = master.crop((crop_pad, crop_pad, w - crop_pad, h - crop_pad)).resize((512, 512), Image.Resampling.LANCZOS)
-win_sizes = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
-win_master.save(ico_out, format="ICO", sizes=win_sizes)
+def win_tile(size):
+    img = source(size)
+    w, h = img.size
+    pad = int(w * 0.055)
+    return img.crop((pad, pad, w - pad, h - pad)).resize((size, size), Image.Resampling.LANCZOS)
 
-# 4. Optional visual contact sheet (Light Dock, Dark Dock, multi-scale, Mobile iOS mask)
+win_sizes = [16, 24, 32, 48, 64, 128, 256]
+win_tiles = [win_tile(size) for size in win_sizes]
+win_tiles[-1].save(ico_out, format="ICO", sizes=[(size, size) for size in win_sizes], append_images=win_tiles[:-1])
+
+# 4. The symbol alone, transparent: the Android build draws its adaptive icon with it
+mark.resize((1024, 1024), Image.Resampling.LANCZOS).save(mark_out, "PNG", optimize=True)
+
+# 5. The phone page. iOS does not take an SVG for the home screen, and rounds the corners itself, so these are full squares.
+def square(size, side):   # side: how much of the symbol's 1024 canvas the square shows
+    edge = round(mark.size[0] * (1024 - side) / 2048)
+    art = mark.crop((edge, edge, mark.size[0] - edge, mark.size[1] - edge))
+    out = Image.new("RGBA", art.size, PAPER)
+    out.alpha_composite(art)
+    return out.convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
+
+# 824 is the tile itself; the maskable one shows the whole canvas, which keeps the symbol inside the middle 80% Android may cut to
+for name, size, side in [("apple-touch-icon.png", 180, 824), ("icon-192.png", 192, 824), ("icon-512.png", 512, 824), ("icon-maskable-512.png", 512, 1024)]:
+    square(size, side).save(os.path.join(mobile_dir, name), "PNG", optimize=True)
+
+# 6. Optional visual contact sheet (Light Dock, Dark Dock, multi-scale, Mobile iOS mask)
 if preview_out:
     mobile = Image.open(mobile_path).convert("RGBA")
     W, H = 1400, 900
@@ -109,7 +140,7 @@ if preview_out:
     for base_x in (70, W // 2 + 70):
         x = base_x
         for sz in (128, 64, 32, 16):
-            im = master.resize((sz, sz), Image.Resampling.LANCZOS)
+            im = source(sz).resize((sz, sz), Image.Resampling.LANCZOS)
             sheet.alpha_composite(im, (x, 510 + (128 - sz) // 2))
             x += sz + 42
 
@@ -146,10 +177,15 @@ async function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-icons-'));
   try {
     const masterPng = path.join(tmpDir, 'master-2048.png');
+    const smallPng = path.join(tmpDir, 'small-2048.png');
+    const markPng = path.join(tmpDir, 'mark-2048.png');
     const mobilePng = path.join(tmpDir, 'mobile-1024.png');
     await rasterizeSvg(SVG_PATH, masterPng, 2048);
+    await rasterizeSvg(SMALL_SVG_PATH, smallPng, 2048);
+    await rasterizeSvg(MARK_SVG_PATH, markPng, 2048);
     await rasterizeSvg(MOBILE_SVG_PATH, mobilePng, 1024);
-    execFileSync('python3', ['-c', PY_PACK, masterPng, mobilePng, PNG_PATH, ICNS_PATH, ICO_PATH, previewOut], { stdio: 'inherit' });
+    execFileSync('python3', ['-c', PY_PACK, masterPng, smallPng, markPng, mobilePng,
+      PNG_PATH, ICNS_PATH, ICO_PATH, MARK_PATH, MOBILE_DIR, previewOut], { stdio: 'inherit' });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

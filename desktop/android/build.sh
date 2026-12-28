@@ -18,8 +18,8 @@ rm -rf "$OUT" && mkdir -p "$OUT"/{res,assets,gen,classes}
 cp -r res/. "$OUT/res/"
 cp assets/* "$OUT/assets/"
 
-# icons from the desktop app's icon (desktop/build/resources/icon.png): the full tile for older launchers, and for Android 8+
-# an adaptive icon whose foreground is the tile's middle (the launcher draws its own shape)
+# icons from the desktop app's icon (desktop/build/resources/): the full tile (icon.png) for older launchers, and for Android 8+
+# an adaptive icon whose foreground is the symbol alone (icon-mark.png) on the tile's colour (the launcher draws its own shape)
 python3 - "$OUT" <<'PY'
 import sys, os
 from PIL import Image
@@ -27,15 +27,16 @@ out = sys.argv[1]
 src = Image.open('../build/resources/icon.png').convert('RGBA')
 # the tile sits at about 100..924 of 1024; crop it so the legacy icon fills its square like other apps
 tile = src.crop((96, 96, 928, 928))
-# the foreground is the tile with a little room around it: the launcher's mask
-# shows only its central two thirds, so the outer ring stays clear of the edge and the corners never show
-art = src.crop((66, 82, 958, 974))   # a touch lower: the outer ring sits below the core
+# the foreground is 108dp and a launcher may cut it down to the 66dp circle in its middle: at 88dp for the symbol's whole
+# canvas, the symbol itself (it reaches 359 of the canvas's 1024 from the middle) stays inside that circle
+mark = Image.open('../build/resources/icon-mark.png').convert('RGBA')
 for name, dp in (('mdpi', 1), ('hdpi', 1.5), ('xhdpi', 2), ('xxhdpi', 3), ('xxxhdpi', 4)):
     d = os.path.join(out, 'res', 'mipmap-' + name); os.makedirs(d, exist_ok=True)
     tile.resize((int(48 * dp),) * 2, Image.LANCZOS).save(os.path.join(d, 'ic_launcher.png'))
     side = int(108 * dp)
     fg = Image.new('RGBA', (side, side), (0, 0, 0, 0))
-    fg.alpha_composite(art.resize((side, side), Image.LANCZOS))
+    inner = int(88 * dp)
+    fg.alpha_composite(mark.resize((inner, inner), Image.LANCZOS), ((side - inner) // 2,) * 2)
     fg.save(os.path.join(d, 'ic_launcher_fg.png'))
 d = os.path.join(out, 'res', 'mipmap-anydpi-v26'); os.makedirs(d, exist_ok=True)
 open(os.path.join(d, 'ic_launcher.xml'), 'w').write('''<?xml version="1.0" encoding="utf-8"?>
