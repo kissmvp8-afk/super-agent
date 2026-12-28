@@ -130,14 +130,16 @@ test('early dispatch leases distribute a burst before execution, without chargin
   assert.equal(router.assigned.size, 0);
 });
 
-test('a blocked branch is removed by stop before key access, reservation and usage accounting', async () => {
+test('a blocked branch can be stopped before live output, key access, reservation and usage accounting', async t => {
   const { create } = require('../src/core/ai-runner');
   const id = 'openai-compat', sent = [], router = new SwarmRouter(), release = Promise.withResolvers();
+  const liveWords = require('../src/live-words').create();
+  const released = t.mock.method(router, 'release');
   const http = { protocol: 'chat', baseUrl: 'http://127.0.0.1:9700/v1', model: 'demo-1' };
   let keys = 0;
   const runner = create({
     providers: require('../src/providers'), planner: require('../src/planner'), keySlot: require('../src/transports/http-transport').keySlot,
-    swarmRouter: router, settings: { directApi: http, available: [id] }, ready: () => true, tuningOf: () => null,
+    swarmRouter: router, liveWords, settings: { directApi: http, available: [id] }, ready: () => true, tuningOf: () => null,
     secrets: { get: () => { keys++; return 'fixture'; } }, send() {}, doing: { signal: () => null, watchRun: () => null },
     swarmFor: req => req === 'parent' ? 3 : null,
     swarmResources: () => ({ available: ['claude', 'codex', id], held: [], quotas: {}, budgetRatio: 0.9 }),
@@ -149,12 +151,17 @@ test('a blocked branch is removed by stop before key access, reservation and usa
   assert.deepEqual(sent, ['task-0']);
   assert.equal(keys, 1);
   assert.equal(runner.requestRuns.size, 2);
+  assert.deepEqual(liveWords.of('parent').map(run => run.part), ['kid:0']);
   const stop = [...runner.requestRuns].at(-1);
   assert.equal(stop.request, 'parent');
   stop.controller.abort();
   await assert.rejects(queued, { aborted: true });
+  assert.equal(released.mock.callCount(), 0);
+  assert.deepEqual(liveWords.of('parent').map(run => run.part), ['kid:0']);
   release.resolve();
   await first;
+  assert.deepEqual(liveWords.of('parent'), []);
+  assert.equal(released.mock.callCount(), 1);
   assert.equal(keys, 1);
   assert.equal(sent.length, 1);
   assert.equal(runner.requestRuns.size, 0);

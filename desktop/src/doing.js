@@ -23,13 +23,13 @@ function clip(text, max = 24) {
 const base = file => clip(path.basename(String(file || '').replace(/\\/g, '/')), 28);
 function host(url) { try { return new URL(String(url)).hostname.replace(/^www\./, ''); } catch { return ''; } }
 
-// One tool call of an AI, in plain words. null: nothing worth saying.
-function fromTool(name, input = {}) {
+// One tool call of an AI, in plain words. null: nothing worth saying. max: how much of what it searched for is quoted
+function fromTool(name, input = {}, max = 24) {
   name = String(name || '');
   input = input && typeof input === 'object' ? input : {};
   // 由本轮查询直接报出读的是哪份资料，不用服务器的通用工具名盖掉它。
   if (/(?:^|_)project_(?:list|find|read)$/.test(name)) return null;
-  if (/^web_?search$|google_web_search|^search$/i.test(name)) return input.query ? '正在查资料：' + clip(input.query) : '正在查资料';
+  if (/^web_?search$|google_web_search|^search$/i.test(name)) return input.query ? '正在查资料：' + clip(input.query, max) : '正在查资料';
   if (/^web_?fetch$|fetch_url|^fetch$/i.test(name)) { const h = host(input.url || input.prompt); return h ? '正在看网页：' + h : '正在看网页'; }
   if (/^(?:read|read_file|readfile|notebookread|view)$/i.test(name)) return input.file_path || input.path ? '正在看文件：' + base(input.file_path || input.path) : '正在看文件';
   if (/^(?:grep|glob|ls|list_directory|search_file_content|find)$/i.test(name)) return '正在翻找相关的文件';

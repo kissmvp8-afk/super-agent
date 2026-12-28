@@ -524,6 +524,12 @@ function create(services) {
     const stopSignal = doing.signal();
     if (stopSignal?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true });
     if (stopSignal && !options.signal) monitored = { ...monitored, signal: stopSignal };
+    // Only admitted calls publish live words. Queued requests already have a stop handle in runAIOnce.
+    const speech = request ? services.liveWords?.begin({ request, root: rootReq, folder: swFolder, part: options.lane || options.part, step: activity?.step, name: activity?.name, provider: id }) : null;
+    if (speech) {
+      const inner = monitored;
+      monitored = { ...inner, onStep: event => { speech.step(event); inner.onStep?.(event); }, onWords: chunk => speech.text(chunk) };
+    }
     const watched = doing.watchRun(id);
     if (watched) {
       doing.who(providers.provider(id).name, { model: options.model ?? null, effort: options.effortRecord?.sent ?? options.effort ?? null });
@@ -531,7 +537,7 @@ function create(services) {
       monitored = { ...inner,
         onProgress: chunk => { watched.progress(chunk); inner.onProgress?.(chunk); },
         onStep: event => { watched.step(event); inner.onStep?.(event); },
-        onText: chunk => { watched.text(chunk); inner.onText?.(chunk); },
+        onText: chunk => { watched.text(chunk); inner.onText?.(chunk); speech?.text(chunk); }, onWords: null,
       };
     }
     // How much of the subscription this run takes (quota-value.js): the reading before, and a fresh one after, when they can be compared.
@@ -539,10 +545,12 @@ function create(services) {
     let ran = false;
     const entry = services.boardHistory?.begin({ folder: swFolder, root: rootReq, request, provider: id, model: options.model, mode: options.mode,
       step: activity?.step, name: activity?.name, part: options.part, seat: activity?.seat, round: activity?.round, attempt: activity?.attempt });
+    const now = entry && services.aiDoing?.begin({ folder: swFolder, request, root: rootReq, provider: id });   // 左栏那个圈（ai-doing.js）
     if (entry) {
       const inner = monitored;
-      monitored = { ...inner, onStart: () => { entry.start(); inner.onStart?.(); },
-        onStep: event => { entry.tool(event); inner.onStep?.(event); } };
+      monitored = { ...inner, onStart: () => { entry.start(); now?.start(); inner.onStart?.(); },
+        onStep: event => { entry.tool(event); now?.step(event); inner.onStep?.(event); },
+        onProgress: chunk => { if (id !== 'claude') now?.line(chunk); inner.onProgress?.(chunk); } };
       send('board:changed', { folder: swFolder });
     }
     try {
@@ -569,8 +577,10 @@ function create(services) {
       if (programAtFault) for (const x of sharing) noteFailure(x);
       throw error;
     } finally {
+      speech?.end();
       if (activity) activeOfficeSteps.delete(activity);
       if (entry) send('board:changed', { folder: swFolder });
+      now?.end();
       if (activity?.folder && activity?.request) {
         pushActivityChange(activity.folder, activity.request, true);
         if (isSwarmReq && rootReq && rootReq !== activity.request) send('floors:changed', { folder: swFolder, request: rootReq });

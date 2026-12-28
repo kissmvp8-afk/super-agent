@@ -83,6 +83,9 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   expertOffice: (action, input = {}) => ipcRenderer.invoke('experts:office', action, input),
   routine: (floor,action) => ipcRenderer.invoke('floors:routine', floor,action),
   listFloors: detailed => ipcRenderer.invoke('floors:list', detailed === true),
+  // 左栏的圈：哪家 AI 此刻在做哪一类事（ai-doing.js），只有类别，没有命令和文件名
+  aiDoing: () => ipcRenderer.invoke('ai:doing-now'),
+  onAiDoing: callback => ipcRenderer.on('ai:doing', (_event, message) => callback(message)),
   onBoardChanged: callback => ipcRenderer.on('board:changed', (_event, message) => callback(message)),
   modelSamples: action => ipcRenderer.invoke('research:samples', String(action)),
   rateResearch: (request, key, vote) => ipcRenderer.invoke('research:rate', String(request), String(key), String(vote)),
@@ -180,6 +183,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   checkMachine: (id, request) => ipcRenderer.invoke('machines:check', String(id), request ? String(request) : null),
   onFloorsChanged: callback => ipcRenderer.on('floors:changed', (_event, message) => callback(message)),
   onResearchChanged: callback => ipcRenderer.on('research:changed', (_event, message) => callback(message)),
+  onWorkWords: callback => ipcRenderer.on('work:words', (_event, message) => callback(message)),
   onResearchOutput: callback => ipcRenderer.on('research:output', (_event, message) => callback(message)),
   listAttachments: request => ipcRenderer.invoke('attachments:list', String(request)),
   addAttachments: (request, images) => ipcRenderer.invoke('attachments:add', String(request),

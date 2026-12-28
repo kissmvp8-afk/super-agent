@@ -74,6 +74,12 @@ test('without onText nothing changes: codex exec', { skip }, async () => {
   assert.deepEqual(log, ['exec']);
 });
 
+test('a card that listens hears Codex too; an older one still does the work, unheard', { skip }, async () => {
+  const said = [], { result, log } = await ask('live', { onText: null, onWords: t => said.push(t) });
+  assert.deepEqual([said, result.output, log[0]], [['一段', '两段'], '一段两段', 'app-server']);
+  assert.match((await ask('old', { onText: null, onWords: () => {} })).result.output, /^exec:问题/);
+});
+
 // 2026-12-27 对着真 codex 0.180 试过：现在的型号都经 code_mode_host 调 MCP 工具，关了它就一样也查不了
 test('project lookup keeps the words coming, with only the tools the app gives', { skip }, async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-')), seen = path.join(home, 'args');
