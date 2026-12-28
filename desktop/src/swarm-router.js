@@ -5,6 +5,7 @@
 
 const providers = require('./providers');
 const costs = require('./costs');
+const { ModelChannels } = require('./model-channels');
 
 const DIFFICULTY_LABEL = Object.freeze({ light: '轻', normal: '常规', hard: '重' });
 const difficultyLabel = level => DIFFICULTY_LABEL[level] || '常规';
@@ -246,6 +247,8 @@ function sameTierFlag(id, model, level) {
 class SwarmRouter {
   constructor({ modelFor = providers.modelFor } = {}) {
     this.inFlight = new Map();
+    this.assigned = new Map();
+    this.channels = new ModelChannels();
     this.defaultModelFor = modelFor;
   }
 
@@ -289,11 +292,28 @@ class SwarmRouter {
       if (quota.left < 50) return 1;
     }
     if (held) return 1;
-    if (id === 'kimi') return 1;
-    return 2;
+    return this.channels.capacity(id);
   }
 
-  pick({
+  // Make simultaneous picks see one another before order preparation, snapshotting or model lookup awaits.
+  // The caller owns the lease only until its step finishes, even if no model actually starts.
+  pick({ lease, ...options } = {}) {
+    lease?.release?.();
+    const result = this.#pick(options, Boolean(lease));
+    if (result && lease && options.spread) {
+      const id = result.provider;
+      this.assigned.set(id, (this.assigned.get(id) || 0) + 1);
+      lease.release = () => {
+        const left = (this.assigned.get(id) || 1) - 1;
+        if (left) this.assigned.set(id, left);
+        else this.assigned.delete(id);
+        delete lease.release;
+      };
+    }
+    return result;
+  }
+
+  #pick({
     role = 'write',
     level = 'normal',
     stage = 'write',
@@ -307,7 +327,7 @@ class SwarmRouter {
     modelFor = this.defaultModelFor,
     feasible = null,
     spread = true,
-  } = {}) {
+  }, balance) {
     const normLevel = providers.LEVELS.includes(level) ? level : 'normal';
     const excludeSet = toIdSet(exclude);
     const coolSet = toIdSet(coolingDown);
@@ -333,7 +353,8 @@ class SwarmRouter {
       const isCooling = coolSet.has(id);
       const isHeld = heldSet.has(id);
       const maxConc = this.maxConcurrencyFor(id, q, { held: isHeld });
-      const inflight = this.inFlightOf(id);
+      // Running calls normally belong to the assigned steps. Do not count them twice.
+      const inflight = Math.max(this.inFlightOf(id), this.assigned.get(id) || 0);
       const overCap = inflight >= maxConc;
       const left = q && Number.isFinite(q.left) ? q.left : null;
       const urgency = costs.quotaUrgency(q);
@@ -362,6 +383,15 @@ class SwarmRouter {
     const prefCand = prefId ? candidates.find(c => c.id === prefId) : null;
     // Spreading by load is for /swarm only (spread: false elsewhere): ordinary work keeps the AI it was given for its task type and
     // only takes the model and thinking level of its difficulty. A cooling or failing AI is still handled by relay / failover there.
+    if (balance && spread && prefCand?.inflight && prefId !== 'openai-compat' && !prefCand.isCooling && !prefCand.overCap) {
+      // Try an idle, equally qualified subscription before stacking work on a busy one.
+      // This early move must not introduce a paid provider or lower the requested quality tier.
+      const idle = candidates.filter(c => !c.inflight && !c.overCap && !c.isCooling && !c.isHeld &&
+        (c.left === null || c.left >= 50) && c.qualified <= prefCand.qualified && costs.billingOf(c.id) === 'subscription' &&
+        (mode !== 'quality' || c.tier >= prefCand.tier)).sort((a, b) => a.rankIdx - b.rankIdx)[0];
+      if (idle) return this.#result(idle, normLevel, stage, mode,
+        displayName(prefCand.id) + ' 已有任务，分散至空闲的 ' + displayName(idle.id), prefCand.id);
+    }
     if (prefCand && (!spread || (!prefCand.isCooling && !prefCand.overCap))) {
       return this.#result(prefCand, normLevel, stage, mode, difficultyLabel(normLevel) + '度任务，由 ' + displayName(prefCand.id) + ' 执行', null);
     }

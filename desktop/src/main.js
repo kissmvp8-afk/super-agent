@@ -704,7 +704,8 @@ const { nearlyOut, dispatchShadow, agents, planningRole, teamGaps, quickAnswer, 
   get modelChoices() { return modelChoices; }, requestTuning, tuningOf, send, resolveProgram,
   get building() { return building; }, get aiKnown() { return aiKnown; }, get mender() { return mender; },
   get haltNotes() { return haltNotes; }, get serverTools() { return serverTools; }, serverBridge, feasibleJob,
-  libraryShelf, swarmFor, planner, get secrets() { return secrets; }, keySlot, fetcher: (url, init) => net.fetch(url, init), doing,
+  libraryShelf, swarmFor, swarmResources, swarmScope: id => swarmStore?.scope(id),
+  localReplicas: process.env.SUPER_AGENT_LOCAL_REPLICAS, planner, get secrets() { return secrets; }, keySlot, fetcher: (url, init) => net.fetch(url, init), doing,
   get quotaUsage() { return quotaUsage; }, get boardHistory() { return boardHistory; },
   get budget() { return budget; }, get shadowLog() { return shadowLog; }, costs, throttledProviders,
   get projectStore() { return projectStore; }
@@ -2566,7 +2567,8 @@ function registerActions() {
     return said;
   }
   async function swarmMark(folder, ids, n, note, why = null, scope = null, { part = null, heard = false } = {}) {
-    for (const id of new Set(ids)) { swarmStore.set(id, n, Date.now(), scope); noteQuotaStart(id); }   // 额度消耗从这里算起 (swarmUsageOf)
+    for (const id of new Set(ids)) { swarmStore.set(id, n, Date.now(), scope); noteQuotaStart(id); }
+    swarmRouter.channels.drain();
     if (ids.length) {
       if (worker) worker.wake();
       send('floors:changed', { folder, request: ids[0] });
@@ -2734,6 +2736,7 @@ function registerActions() {
       swarmStore.set(request, n, Date.now(), swarmStore.scope(request));
       noteQuotaStart(request);
     }
+    swarmRouter.channels.drain();
     if (worker) worker.wake();
     send('floors:changed', { folder, request });
     tellPhone('requests', request);
@@ -3899,7 +3902,7 @@ app.whenReady().then(async () => {
     extraRunningProviders: () => swarmRouter.activeProviders(),
     // Every module step: the model and thinking level from its difficulty and task type (providers.levelForTask / effortForTask).
     // Only a /swarm request is also spread over other AIs when the planned one is busy or low (2026-12-16, the user).
-    pickJob: ({ step, active = null, exclude = [] }) => {
+    pickJob: ({ step, active = null, exclude = [], lease }) => {
       if (!step || step.role || step.fixed_dispatch || step.fixedDispatch || step.pinned) return null;
       if (step.action !== 'write' && step.action !== 'review') return null;
       const available = agents([step.provider]).map(a => a.id);
@@ -3911,6 +3914,7 @@ app.whenReady().then(async () => {
       // the quota will not last to the end of this request: the later steps go to the AI quota-plan.js set aside for them
       const swap = active?.request ? quotaPlan?.swapFor(active.request, step.module, role, providers.canonical(step.provider || ''), exclude) : null;
       const picked = swarmRouter.pick({
+        lease: swap ? null : lease,
         role,
         level,
         stage: role,

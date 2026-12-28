@@ -1807,11 +1807,12 @@ class Research extends FloorRuns {
     return 1;
   }
 
-  _pickBranch(state, round, stepId, { author = null, exclude = [], defaultJob = null } = {}) {
+  _pickBranch(state, round, stepId, { lease, author = null, exclude = [], defaultJob = null } = {}) {
     if (typeof this.pickBranchJob !== 'function') return null;
     if (!['change', 'review', 'analyze', 'critique'].includes(stepId)) return null;
     const attempt = this._stepAttempt(stepId, round);
     const picked = this.pickBranchJob({
+      lease,
       state,
       round,
       stepId,
@@ -1829,7 +1830,13 @@ class Research extends FloorRuns {
     return picked;
   }
 
-  async _ai(stepId, prompt, { cwd = null, signal, state, job, ...opts }) {
+  async _ai(stepId, prompt, options) {
+    const lease = {};
+    try { return await this._runStep(stepId, prompt, options, lease); }
+    finally { lease.release?.(); }
+  }
+
+  async _runStep(stepId, prompt, { cwd = null, signal, state, job, ...opts }, lease) {
     const s = templates.step(this.template, stepId);
     const round=state.rounds.at(-1);
     const author = canonical(stepId === 'review' ? round?.change?.by : stepId === 'critique' ? round?.conclusion?.by : null);
@@ -1845,7 +1852,7 @@ class Research extends FloorRuns {
     if (!job?._picked) {
       const defaultLevel = level || (s.who === 'checker' ? 'hard' : undefined);
       const defaultJob = { provider, model: model ?? null, ...(defaultLevel ? { level: defaultLevel } : {}) };
-      const picked = this._pickBranch(state, round, stepId, { author: author || null, exclude, defaultJob });
+      const picked = this._pickBranch(state, round, stepId, { lease, author: author || null, exclude, defaultJob });
       if (picked) {
         if (picked.provider && !exclude.includes(canonical(picked.provider))) {
           if (picked.provider !== provider && !picked.spreadFrom && provider) spreadFrom = provider;
@@ -2224,6 +2231,7 @@ class Research extends FloorRuns {
     let report;
     if(this.manager?.orders){
       const head=await ws.head(),snapshot=await ws.snapshot(head);
+      const lease = {};
       try {
         const names=(await ws.git(['ls-tree','-r','--name-only',head])).split('\n').filter(p=>safeInventoryPath(p)).slice(0,250);
         const orderKey=[state.request,r.n,r.returns,r.critiques,r.fixes].join('-'), size=changeSize(r);
@@ -2233,7 +2241,7 @@ class Research extends FloorRuns {
         const defaultRunner = order.runner
           ? { provider: order.runner.provider, model: order.runner.model ?? null, ...(order.runner.level ? { level: order.runner.level } : {}) }
           : (() => { const w = this.who(null, 'change') || {}; return { provider: w.maker, model: w.model ?? null, ...(w.level ? { level: w.level } : {}) }; })();
-        const picked = this._pickBranch(state, r, 'change', { author: null, exclude: [], defaultJob: defaultRunner });
+        const picked = this._pickBranch(state, r, 'change', { lease, author: null, exclude: [], defaultJob: defaultRunner });
         const overrideProvider = picked?.provider || defaultRunner.provider;
         const overrideModel = picked
           ? (picked.model !== undefined ? picked.model : (picked.provider && picked.provider !== defaultRunner.provider ? undefined : defaultRunner.model))
@@ -2260,7 +2268,7 @@ class Research extends FloorRuns {
           else await applyFiles(snapshot,ws.files,changedFiles(snapshot,ws.files,{ skip:(state.userNotes||[]).flatMap(n=>n.files||[]) }));
           return output;
         }, jobOverride ? { jobOverride } : undefined);
-      } finally{this.discard(snapshot);}
+      } finally { lease.release?.(); this.discard(snapshot); }
     } else report=await this._ai('change',prompt,{cwd:ws.files,signal,state});
     const {output,provider,model}=report;
     const result = parseResult(output);

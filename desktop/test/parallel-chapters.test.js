@@ -418,3 +418,55 @@ test('live budget pressure serializes dispatch without altering chapter quality 
   assert.equal(job.engine.swarmFor('w1'), 3);
   assert.ok(job.s.paper.sections.every(c => c.author !== c.reviewer && c.proofIdentity));
 });
+
+test('a parallel writer sees only accepted sibling snapshots, with long references isolated from the next agent', { timeout: 5000 }, async t => {
+  const { s, engine } = setup({ chapters: ['引言', '方法', '实验', '结论'], swarm: 2 });
+  t.after(() => fs.rmSync(s.folder, { recursive: true, force: true }));
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const observations = {};
+  engine.runAI = async (provider, prompt, opts) => {
+    const step = opts.activity.step;
+    if (step.endsWith('split')) return { output: '' };
+    if (step === '0-review') { started.resolve(); await release.promise; }
+    if (step === '1-review') await started.promise;
+    if (step.endsWith('-review')) return reply({ ...REVIEW, sourceChecks: Array(step === '1-review' ? 45 : 1).fill(REVIEW.sourceChecks[0]) });
+    if (step === '2-draft') {
+      observations.draft = prompt;
+      observations.stage = opts.stageContext;
+      release.resolve();
+    }
+    if (step === '3-draft') observations.summary = prompt;
+    return reply({ body: step === '1-draft' ? BODY.repeat(45) : BODY });
+  };
+  await paperWork.advance(engine, s, new AbortController().signal);
+  assert.equal(s.status, 'done');
+  assert.doesNotMatch(observations.draft, /【方法】|【引言】/);
+  const first = fs.mkdtempSync(path.join(s.folder, 'first-'));
+  const second = fs.mkdtempSync(path.join(s.folder, 'second-'));
+  const target = path.join(first, 'verified-chapters.md');
+  assert.match(observations.stage(first, 'codex'), /verified-chapters\.md/);
+  const snapshot = fs.readFileSync(target, 'utf8');
+  assert.match(snapshot, /【方法】/);
+  assert.doesNotMatch(snapshot, /【引言】/);
+  assert.throws(() => observations.stage(first, 'claude'), { code: 'EEXIST' });
+  assert.equal(observations.stage(second, 'openai-compat'), snapshot);
+  assert.deepEqual(fs.readdirSync(second), []);
+  assert.match(observations.summary, /【引言】.*\n【方法】/);
+});
+
+test('parallel planning reserves idle models before preparation and releases leases even on draft failure', async t => {
+  const { SwarmRouter } = require('../src/swarm-router');
+  const router = new SwarmRouter();
+  const { s, engine } = setup({ chapters: ['引言', '方法'], swarm: 2, draft: i => i === 1 ? 45 : BODY });
+  t.after(() => fs.rmSync(s.folder, { recursive: true, force: true }));
+  const picks = [];
+  engine.who = () => ({ maker: 'claude', checker: 'codex' });
+  engine.pickChapterJob = ({ phase, defaultJob, exclude, lease }) => {
+    const picked = router.pick({ lease, available: ['claude', 'codex'], preferred: defaultJob.provider, exclude, spread: true, level: 'hard' });
+    if (phase === 'draft') picks.push(picked.provider);
+    return picked;
+  };
+  await assert.rejects(paperWork.advance(engine, s, new AbortController().signal), /三稿未通过/);
+  assert.deepEqual(picks.slice(0, 2), ['claude', 'codex']);
+  assert.equal(router.assigned.size, 0);
+});
