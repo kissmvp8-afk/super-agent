@@ -60,34 +60,44 @@ test('the ring opens inside the window, wherever its button is', () => {
 
 // what is on the ring
 const go = new Proxy({}, { get: (_, name) => (...args) => [name, ...args] });
-const facts = more => ({ projects: [], project: null, waits: [], works: null, memory: null, ideas: 0, quota: null, ready: 0, ...more });
+const facts = more => ({ project: null, waits: [], quota: null, phones: null, servers: null, ...more });
 const ring = more => Object.fromEntries(Tools.items(facts(more), go).map(x => [x.id, x]));
 
 test('an empty app says so and invents no number', () => {
   const r = ring();
-  assert.deepEqual(Object.keys(r), ['home', 'waits', 'projects', 'board', 'works', 'memory', 'ai', 'settings']);
+  assert.deepEqual(Object.keys(r), ['waits', 'board', 'search', 'costs', 'phone', 'servers', 'team', 'browser']);
   assert.equal(r.waits.hub.small, '没有事等你');
-  assert.equal(r.works.hub.big, '作品', 'not counted yet: what it is, not a zero');
-  assert.equal(r.ai.hub.small, '还没有连接 AI');
-  assert.deepEqual([r.waits.acts.length, r.board.acts.length, r.works.acts.length], [0, 0, 0]);
-  assert.equal(ring({ works: [] }).works.hub.big, '0');
+  assert.equal(r.servers.hub.big, '服务器', 'not counted yet: what it is, not a zero');
+  assert.equal(r.costs.hub.big, '额度');
+  assert.deepEqual([r.waits.acts.length, r.board.acts.length], [1, 0]);
+  const none = ring({ phones: 0, servers: 0 });
+  assert.equal(none.servers.hub.big, '0');
+  assert.match(none.phone.hub.small, /还没连/);
 });
 
 test('the middle says what is true now, and the actions are the real things', () => {
-  const r = ring({
-    projects: [{ folder: '/a', name: '记账', current: true, kind: 'work', words: '正在做' }, { folder: '/b', name: '双轮平衡机器人', kind: 'todo', words: '3 条还没做完' }, { folder: '/c', name: '旧的', away: true, kind: 'idle', words: '已归档' }],
-    project: { folder: '/a', name: '记账', words: '正在做', done: 17, total: 20 },
+  const r = ring({ project: { folder: '/a', name: '记账', done: 17, total: 20 },
     waits: [{ id: 'x', label: '等你验收', project: '记账' }, { id: 'disk', label: '硬盘快满了', project: '', opens: true }],
-    works: [{ id: 'w1', kind: 'web', title: '番茄钟', project: '番茄钟' }], memory: { project: 4, personal: 3 }, quota: { name: 'Claude', left: 38, window: '本周' }, ready: 2, ideas: 1 });
-  assert.deepEqual(r.home.hub, { big: '1', small: '个项目正在干活' });
+    quota: { name: 'Claude', left: 38, window: '本周' }, phones: 1, servers: 2 });
   assert.deepEqual(r.waits.hub, { big: '2', small: '件等你处理' });
-  assert.deepEqual(r.waits.acts.map(a => a.hub.small), ['等你验收'], 'what opens another program stays in its own row');
-  assert.deepEqual(r.projects.acts.map(a => [a.label, a.hub.big]), [['双轮平衡机…', '双轮平衡机器人']], 'not the one you are in, not the archived one');
-  assert.deepEqual(r.projects.acts[0].run(), ['project', '/b']);
+  assert.deepEqual(r.waits.acts.map(a => a.hub.small), ['等你验收', '哪些事已经不用再问你'], 'what opens another program stays in its own row');
+  assert.deepEqual(r.waits.acts[0].run(), ['wait', 'x']);
   assert.equal(r.board.hub.big, '17/20');
-  assert.deepEqual(r.works.acts[0].run(), ['works', 'w1']);
-  assert.equal(r.memory.hub.big, '7');
-  assert.deepEqual(r.ai.hub, { big: '38%', small: 'Claude 本周还剩' });
+  assert.deepEqual(r.board.acts[2].run(), ['board', 'team']);
+  assert.deepEqual(r.costs.hub, { big: '38%', small: 'Claude 本周还剩' });
+  assert.deepEqual([r.phone.hub.big, r.servers.hub.big], ['1', '2']);
+  assert.deepEqual(r.servers.run(), ['part', 'servers-step']);
+});
+
+// 2026-12-28 用户：「会不会造成入口重叠？」「圆环去重」
+test('nothing on the ring is already one press away in the left panel or the top bar', () => {
+  const html = read('index.html'), text = part => part.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<!--[\s\S]*?-->/g, '');
+  const bar = text(html.slice(html.indexOf('<header class="bar">'), html.indexOf('</header>'))), side = text(html.slice(html.indexOf('<aside id="side-left"'), html.indexOf('</aside>')));
+  const names = [...(bar + side).matchAll(/<button (?![^>]*id="tool-wheel")[^>]*>([^<]*)</g)].map(m => m[1].trim()).filter(Boolean);
+  assert.ok(['首页', '作品', 'Memory', '设置', '排行榜'].every(x => names.includes(x)), names.join());
+  const seats = Tools.items(facts({ project: { folder: '/a', name: '记账', done: 0, total: 1 } }), go);
+  for (const x of seats) for (const label of [x.label, ...x.acts.map(a => a.label)]) assert.ok(!names.includes(label) && label !== '项目', label);
+  assert.doesNotMatch(html.match(/class="tw-pill-name">([^<]*)</)[1], new RegExp(names.join('|')));
 });
 
 test('letting go only takes you somewhere: no act on the ring starts work, sends, spends or deletes', () => {

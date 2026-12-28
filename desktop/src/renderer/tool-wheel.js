@@ -133,10 +133,10 @@
         const arc = svg('path', { id: 'tw-arc-' + i, class: 'tw-own' });
         ui.defs.append(arc);
         const half = parent => {
-          const shape = svg('path', { class: 'tw-seat' }), icon = svg('g', { class: 'tw-icon' }, svg('use', { href: '#i-' + item.icon, x: -11, y: -11, width: 22, height: 22 }));
-          const label = svg('text', { class: 'tw-word' }, svg('textPath', { href: '#tw-arc-' + i }, item.label)), g = svg('g', { 'data-seat': item.id }, shape, icon, label);
+          const shape = svg('path', { class: 'tw-seat' }), icon = svg('g', { class: 'tw-icon' }, svg('use', { href: '#i-' + item.icon, x: -11, y: -11, width: 22, height: 22 })), tag = svg('text', { class: 'tw-tag', dy: '.35em' }, item.label);   // tag: its name under the icon, until the hand is on it
+          const label = svg('text', { class: 'tw-word' }, svg('textPath', { href: '#tw-arc-' + i }, item.label)), g = svg('g', { 'data-seat': item.id }, shape, icon, tag, label);
           parent.append(g);
-          return { shape, icon, label };
+          return { shape, icon, tag, label };
         };
         const row = document.createElement('div');
         row.id = 'tw-item-' + i;
@@ -316,10 +316,12 @@
         const a0 = sweep(move.seats[i][0].v), a1 = sweep(move.seats[i][1].v), m = (a0 + a1) / 2, bulge = move.bulge[i].v * SIZE.bulge * q, R = outR + bulge, on = move.words[i].v;
         flat.push([a0, a1]);
         const d = seatPath(inR, R, a0, a1, { gap: SIZE.gap * Math.min(1, .4 + q * .6) }), over = turnedOver(m), r = (inR + R) / 2, side = over ? -1 : 1, L = 20 + 7 + s.width, deg = 180 / Math.PI / r;
-        const icon = at(r, m - side * (L / 2 - 10) * deg * on), size = Math.min(1, Math.max(.3, rad(a1 - a0) * r / 30)) * (1 + .06 * on);
+        const icon = at(r, m - side * (L / 2 - 10) * deg * on), size = Math.min(1, Math.max(.3, rad(a1 - a0) * r / 30)) * (1 + .06 * on), rest = 1 - Math.min(1, Math.max(0, on));
         for (const half of s.halves) {
           set(half.shape, 'd', d);
-          set(half.icon, 'transform', 'translate(' + icon[0].toFixed(2) + ' ' + icon[1].toFixed(2) + ') scale(' + size.toFixed(3) + ')');
+          set(half.icon, 'transform', 'translate(' + icon[0].toFixed(2) + ' ' + (icon[1] - 8 * rest).toFixed(2) + ') scale(' + size.toFixed(3) + ')');
+          set(half.tag, 'transform', 'translate(' + icon[0].toFixed(2) + ' ' + (icon[1] + 13).toFixed(2) + ')');
+          set(half.tag, 'opacity', Math.max(0, rest * 1.8 - .8).toFixed(2));
           set(half.label, 'opacity', Math.max(0, on * 1.6 - .6).toFixed(2));
         }
         if (on > .02) {   // the word runs along the seat
@@ -401,7 +403,6 @@
       ui.root.classList.remove('is-stay');
       move.open.to = 0; move.near.to = 0;
       for (const t of move.tiers) t.to = 0;
-      if (choice) name(choice.item);
       if (from) speak({ pill: true, id: choice?.item.id || '' }, -1);
       pill.setAttribute('aria-expanded', 'false');
       if (back?.isConnected) back.focus({ preventScroll: true }); else ui.menu.blur();
@@ -415,12 +416,6 @@
       for (const l of layers) l.g.remove();
       layers = [];
       pill.classList.remove('tw-away');
-    }
-    // the capsule carries the last tool you went to
-    function name(item) {
-      pill.querySelector('.tw-pill-icon use').setAttribute('href', '#i-' + item.icon);
-      pill.querySelector('.tw-pill-name').textContent = item.label;
-      try { localStorage.setItem('wheel.last', item.id); } catch { /* private mode */ }
     }
     function refresh() {
       if (!mode || mode === 'closing') return;
@@ -511,7 +506,7 @@
     addEventListener('blur', () => { if (mode === 'key' || mode === 'drag') close(); });
     addEventListener('resize', () => close());
 
-    return { open: () => open('stay'), close: () => close(), refresh, name, get isOpen() { return Boolean(mode) && mode !== 'closing'; }, get picked() { return picked?.item.id || null; } };
+    return { open: () => open('stay'), close: () => close(), refresh, get isOpen() { return Boolean(mode) && mode !== 'closing'; }, get picked() { return picked?.item.id || null; } };
   }
 
   const api = { mount, spans, tier, hit, seatPath, slicePath, centre, turnedOver, SIZE };

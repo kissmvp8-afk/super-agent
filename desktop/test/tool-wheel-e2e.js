@@ -52,31 +52,59 @@ const DESKTOP = path.resolve(__dirname, '..');
     await press();
     assert.equal(await pill.getAttribute('aria-expanded'), 'true');
     await snap('1-open');
-    await to(22, 120); await on('home');
-    await to(202, 120); await on('works');
+    assert.deepEqual(await page.locator('.tw-pic > g > .tw-base .tw-tag').allTextContents(), ['等你', '白板', '搜索', '额度', '手机', '服务器', '团队', '浏览器'], 'every seat has its name before the hand comes near');
+    assert.ok((await page.locator('.tw-pic > g > .tw-base .tw-tag').evaluateAll(all => all.map(t => +t.getAttribute('opacity')))).every(v => v === 1));
+    await to(22, 120); await on('waits');
+    await to(202, 120); await on('phone');
     await snap('2-seat');
     await mouse.up();
-    await page.locator('.wk.open').waitFor();
+    await page.locator('#settings').waitFor();
+    await page.waitForFunction(() => document.querySelector('.cr-nav [aria-current]')?.dataset.to === 'phone');
     await shut();
-    assert.equal(await page.locator('#page-title').innerText(), '作品');
-    assert.equal(await pill.locator('.tw-pill-name').innerText(), '作品');
+    assert.equal(await pill.locator('.tw-pill-name').innerText(), '快捷圆环', 'the capsule keeps its own name');
+    await page.locator('#settings-close').click();
+    await page.locator('#settings').waitFor({ state: 'hidden' });
 
-    // on past the seat: its actions are the other projects; letting go goes there
+    // on past the seat to what is finer in it; letting go goes there
     await press();
-    await to(112, 120); await on('projects');
-    await to(112, 184);
-    await page.waitForFunction(() => /^projects:/.test(document.querySelector('.tw').dataset.on));
+    await to(292, 120); await on('team');
+    await to(292, 184); await on('team:0');
     await snap('3-action');
-    const name = await page.locator('.tw-menu [id="' + await page.locator('.tw-menu').getAttribute('aria-activedescendant') + '"]').getAttribute('aria-label');
+    assert.match(await page.locator('.tw-menu [id="' + await page.locator('.tw-menu').getAttribute('aria-activedescendant') + '"]').getAttribute('aria-label'), /^团队：专家公寓/);
     await mouse.up();
-    await page.waitForFunction(words => words.includes(document.querySelector('#page-title').textContent) && document.querySelector('#page-title').textContent !== '记账小程序', name);
+    await page.locator('.expert-dialog[open]').waitFor();
     await shut();
+    await page.keyboard.press('Escape');
+    await page.locator('.expert-dialog[open]').waitFor({ state: 'hidden' });
+
+    // each part of 设置 straight from the ring
+    for (const [deg, out, value, part] of [[248, 0, 'servers', 'servers-step'], [158, 0, 'costs', 'cost-step'], [22, 184, 'waits:0', 'permits']]) {
+      await press();
+      await to(deg, 120); if (out) await to(deg, out);
+      await on(value);
+      await mouse.up();
+      await page.waitForFunction(id => document.querySelector('.cr-nav [aria-current]')?.dataset.to === id, part);
+      await shut();
+      await page.locator('#settings-close').click();
+      await page.locator('#settings').waitFor({ state: 'hidden' });
+    }
+    // the browser's own small window
+    const windows = () => app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length), before = await windows();
+    await press();
+    await to(337, 120); await on('browser');
+    await mouse.up();
+    await shut();
+    for (let i = 0; i < 100 && await windows() === before; i++) await page.waitForTimeout(50);
+    assert.equal(await windows(), before + 1);
+    await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().sort((a, b) => b.id - a.id)[0].close());
+    await page.locator('#projects-list .project-open').first().click();
+    await page.locator('#input').waitFor();
 
     // back to the middle: nothing happens
     const title = await page.locator('#page-title').innerText();
     await press();
-    await to(337, 120); await on('settings');
-    await to(337, 20); await on('');
+    await to(248, 120); await on('servers');
+    await to(248, 20); await on('');
     await mouse.up();
     await shut();
     assert.equal(await page.locator('#page-title').innerText(), title);
@@ -95,20 +123,23 @@ const DESKTOP = path.resolve(__dirname, '..');
     assert.equal(await wheel.isVisible(), false);
     await keyboard.press('Control+j');
     await still();
-    await keyboard.press('ArrowRight'); await on('home');
-    await keyboard.press('ArrowLeft'); await on('settings');
-    await keyboard.press('ArrowUp'); await on('settings:0');
-    await keyboard.press('ArrowDown'); await on('settings');
-    assert.match(await page.locator('#tw-item-7').getAttribute('aria-label'), /^设置，/);
+    await keyboard.press('ArrowRight'); await on('waits');
+    await keyboard.press('ArrowLeft'); await on('browser');
+    await keyboard.press('ArrowLeft'); await on('team');
+    await keyboard.press('ArrowUp'); await on('team:0');
+    await keyboard.press('ArrowDown'); await on('team');
+    assert.match(await page.locator('#tw-item-7').getAttribute('aria-label'), /^浏览器，/);
     await keyboard.press('Escape');
     await shut();
     assert.equal(await page.evaluate(() => document.activeElement.id), 'input', 'the box has the keyboard again');
     await keyboard.press('Control+j');
     await still();
-    await keyboard.press('6'); await on('memory');
+    await keyboard.press('3'); await on('search');
     await keyboard.press('Enter');
-    await page.locator('.mem.open').waitFor();
+    await page.locator('#palette-input').waitFor();
     await shut();
+    await keyboard.press('Escape');
+    await page.locator('#palette').waitFor({ state: 'hidden' });
 
     // the panel away: the capsule stands in the top bar, and the ring still opens whole
     await page.locator('#left-toggle').click();

@@ -36,6 +36,10 @@
 .tw-base, .tw-dark, .tw-ticks { opacity: var(--tw-seat-in, 1); }
 .tw-tier :is(.tw-base, .tw-dark) { opacity: 1; }
 .tw-icon { opacity: var(--tw-faint, 1); }
+.tw-pic .tw-tag { font-size: var(--fs-2xs); font-weight: 500; }
+.tw-base .tw-tag { fill: var(--ink-soft); }
+.tw-dark .tw-tag { fill: var(--tw-lit); }
+.tw-tag { fill-opacity: var(--tw-faint, 1); }
 .tw-pic .tw-word { font-size: var(--fs-s); font-weight: 600; text-anchor: start; letter-spacing: .02em; }
 .tw-act { font-size: var(--fs-xs); font-weight: 600; }
 .tw-ticks line { stroke: var(--tw-ink); stroke-width: 1; stroke-linecap: round; }
