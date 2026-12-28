@@ -56,6 +56,12 @@ class LibraryTexts {
     fs.renameSync(file + '.new', file);   // never half a text
   }
 
+  // One entry's full text, or null when it is not on this computer yet.
+  read(kind, entry) {
+    if (entry.source === 'local') { const pkg = this.localLibrary.get(entry.id); return pkg ? moduleText(pkg) : null; }
+    try { return fs.readFileSync(this.file(kind, entry.id), 'utf8'); } catch { return null; }
+  }
+
   size() {
     let total = 0;
     for (const kind of ['modules', 'lessons']) {

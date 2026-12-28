@@ -1364,7 +1364,7 @@ read answer
       'authorizeModelDrive', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkAppUpdate', 'checkMachine', 'checkQuota', 'chooseProject',
       ...(process.platform === 'darwin' ? ['checkEnvironment'] : []),   // the Mac check-up in 设置, takes no argument (preload.js)
       'chooseProviders', 'cleaning', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'diagnosticsStatus',
-      'designAdd', 'designAttachments', 'designChoose', 'designImage', 'designList', 'designPin',
+      'designAdd', 'designAttachments', 'designChoose', 'designImage', 'designList', 'designPin', 'devTools',
       'dismissFloorRelay', 'dismissHabit', 'districtName', 'downloadAppUpdate', 'editOutline', 'expertOffice', 'exportDiagnostics', 'exportRole',
       'fastStart', 'fetchModel', 'fieldVerdict', 'floorDocument', 'floorRoom', 'forgetGotcha', 'foundProject', 'githubDeliver',
       'githubFeedback', 'githubMerge', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubReturnFeedback', 'githubTake',

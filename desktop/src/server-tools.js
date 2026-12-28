@@ -26,6 +26,7 @@ const MINUTE = 60 * 1000, HOUR = 60 * MINUTE;
 const RUN_MAX_MINUTES = 20;         // a command run while the AI waits; longer ones go to the background
 const JOB_MAX_HOURS = 24 * 7;
 const ASK_MS = 8 * MINUTE;          // how long a call waits for the person; the question itself stays up
+const PICK_MS = 20 * 1000;           // a question about how to go on: the AI soon puts the step down instead of holding its place
 const LOST_MS = 12 * HOUR;          // a job on a machine that cannot be reached for this long is given up on
 const TURNS_MAX = 20;               // how often one step may be put down and taken up again
 const UPLOAD_MAX_FILES = 3000, UPLOAD_MAX_BYTES = 300 * 1024 * 1024, DOWNLOAD_MAX_BYTES = 200 * 1024 * 1024;
@@ -66,16 +67,17 @@ const HANDING = { name: 'server_do', annotations: ACT_HINT, description: '把服
 
 class ServerTools {
   // machines, store: machine.js. ask(question {message, detail, yes, no, red}) → true / false. operator() → {provider, model} | null.
-  // projectName(folder); budget: budget.js or null; onChange(job|null).
+  // projectName(folder); budget: budget.js or null; onChange(job|null). pick(question {message, detail, buttons, recommended}) → the index of a button, or null.
   constructor({ file, dir, machines, store, ask, operator = () => null, projectName = f => path.basename(f), projectId = () => null, budget = null, secretOf = () => null,
-    notify = () => {}, onChange = () => {}, now = Date.now, pollMs = 15000, askMs = ASK_MS, node }) {
-    Object.assign(this, { file, machines, store, ask, operator, projectName, projectId, budget, secretOf, notify, onChange, now, pollMs, askMs });
+    notify = () => {}, onChange = () => {}, now = Date.now, pollMs = 15000, askMs = ASK_MS, pick = async () => null, pickMs = PICK_MS, node }) {
+    Object.assign(this, { file, machines, store, ask, operator, projectName, projectId, budget, secretOf, notify, onChange, now, pollMs, askMs, pick, pickMs });
     this.data = { grants: [], jobs: [], holds: {}, log: [] };
     try { const raw = JSON.parse(fs.readFileSync(file, 'utf8')); for (const k of ['grants', 'jobs', 'log']) if (Array.isArray(raw[k])) this.data[k] = raw[k]; this.data.holds = raw.holds || {}; } catch { /* none yet */ }
     this.bridge = new ServerBridge({ dir, ...(node ? { node } : {}), tools: run => this.toolsFor(run), act: (run, tool, args) => this.act(run, tool, args) });
     this.events = new EventEmitter().setMaxListeners(0);
     this.asks = new Map();       // key -> {scope, words, promise}: questions still up
     this.answers = new Map();    // scope + key -> 'yes' (used once) | 'no'
+    this.picks = new Map();      // scope + key -> the button taken on a question with several answers, used once
     this.ready = new Set();      // work folders known to exist
     this.closing = false;
     // a place in a machine's queue that no job of ours holds any more
@@ -126,6 +128,34 @@ class ServerTools {
     if (answer === 'yes') this.answers.delete(id);
     return answer;
   }
+  // The same for a question with several answers (lead-tools.js): the index of the button, 'later' (no choice made: go by what was recommended)
+  // or 'waiting'. pick(question) shows the card; it is not one of the yes/no questions above and never lets a command through.
+  async choose(run, key, question) {
+    const id = run.scope + '\n' + key, had = this.picks.get(id);
+    if (had !== undefined) { this.picks.delete(id); return had; }
+    if (!this.asks.has(id)) {
+      const entry = { scope: run.scope, words: question.message, question };
+      entry.promise = Promise.resolve(this.pick(question)).then(n => (Number.isInteger(n) && n >= 0 && n < question.buttons.length ? n : 'later'), () => 'later').then(answer => {
+        this.asks.delete(id);
+        if (!this.closing) { this.picks.set(id, answer); entry.answer = answer; entry.id = id; (this.heard ??= []).push(entry); }
+        this.events.emit('changed');
+      });
+      this.asks.set(id, entry);
+    }
+    let timer;
+    const over = new Promise(r => { timer = setTimeout(r, this.pickMs); run.signal?.addEventListener('abort', r, { once: true }); });
+    await Promise.race([this.asks.get(id).promise, over]);
+    clearTimeout(timer);
+    if (!this.picks.has(id)) return 'waiting';
+    const answer = this.picks.get(id);
+    this.picks.delete(id);
+    this.heard = (this.heard || []).filter(h => h.id !== id);   // it hears it from this call
+    return answer;
+  }
+  door(run) {
+    const known = key => { const id = run.scope + '\n' + key; return this.picks.has(id) || this.asks.has(id); };
+    return { known, choose: (key, question) => this.choose(run, key, question), words: picked, WAITING };
+  }
   async allow(run, m) {
     if (this.granted(run.folder, m)) return;
     const name = this.projectName(run.folder);
@@ -147,6 +177,10 @@ class ServerTools {
 
   // ---- what a run is given -----------------------------------------------------------------------------------------------------
   toolsFor(run) {
+    if (run.lead) return [...(run.access ? this.serverToolsFor(run) : []), ...run.lead.tools];
+    return this.serverToolsFor(run);
+  }
+  serverToolsFor(run) {
     if (run.lookup) return [...(run.access === 'look' ? LOOKING : []), ...run.lookup.tools];
     if (run.access !== 'act') return LOOKING;
     const files = run.cwd ? DOING : DOING.filter(t => !['server_upload', 'server_download'].includes(t.name));
@@ -183,24 +217,25 @@ class ServerTools {
   async run(id, prompt, options, once) {
     const lookup = !this.closing && canUse(id) && ['plan', 'text'].includes(options.mode || 'plan') && options.projectLookup;
     const access = this.accessOf(id, options);
-    if (!access && !lookup) return once(id, prompt, options);
+    const lead = !this.closing && canUse(id) && options.mode === 'write' && !options.browser && options.lead || null;   // 开发插件 (lead-tools.js)
+    if (!access && !lookup && !lead) return once(id, prompt, options);
     const scope = this.scopeOf(options);
     const one = async (text, more = {}) => {
       const stop = new AbortController();
       const signal = options.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal;
-      const run = { by: id, access, lookup, scope, signal, folder: options.folder || options.activity?.folder, request: options.request || options.activity?.request || null, cwd: options.cwd || null, options, once };
-      if (access) run.note = this.noteFor(run);
+      const run = { by: id, access, lookup, lead, scope, signal, folder: options.folder || options.activity?.folder, request: options.request || options.activity?.request || null, cwd: options.cwd || null, options, once };
+      run.note = (access ? this.noteFor(run) : '') + (lead ? lead.note : '');
       const door = await this.bridge.open(run);
       try { return await once(id, text, { ...options, ...more, servers: door.spec }); } finally { door.close(); stop.abort(); }
     };
-    if (access !== 'act') return one(prompt);
+    if (access !== 'act' && !lead) return one(prompt);
     try {
       let words = this.pending(scope) ? await this.settle(scope, options) : this.news(scope);   // begun before the app was closed
-      let result = await one(prompt + (words ? '\n\n这一步之前做到一半，服务器上的情况：\n' + words : ''));
+      let result = await one(prompt + (words ? '\n\n这一步之前做到一半，后来的情况：\n' + words : ''));
       for (let turn = 1; this.pending(scope) && turn < TURNS_MAX; turn++) {
         await options.onServerWait?.();
         words = await this.settle(scope, options);
-        const next = '你刚才在等的服务器任务有结果了：\n' + words + '\n\n请接着把这一步做完：看结果，需要就取回文件、改代码或再跑；最后按原来的要求汇报。';
+        const next = '你刚才在等的事有结果了：\n' + words + '\n\n请接着把这一步做完：看结果，需要就取回文件、改代码或再跑；最后按原来的要求汇报。';
         const by = result?.actualProvider || id, session = result?.session;
         const afresh = () => one(prompt + '\n\n这一步你已经做到一半，做过的改动都在。你上次的汇报：\n' + String(result?.tail || result?.output || '').slice(-6000) + '\n\n' + next);
         if (session && by === id && canResume(by, options.mode) && SESSION_ID.test(session)) {
@@ -208,7 +243,7 @@ class ServerTools {
         } else result = await afresh();
       }
       return result;
-    } finally { for (const id of this.answers.keys()) if (id.startsWith(scope + '\n')) this.answers.delete(id); }   // a no holds for this step, not for good
+    } finally { for (const kept of [this.answers, this.picks]) for (const id of kept.keys()) if (id.startsWith(scope + '\n')) kept.delete(id); }   // a no holds for this step, not for good
   }
 
   // ---- waiting ----------------------------------------------------------------------------------------------------------------
@@ -219,7 +254,9 @@ class ServerTools {
     const out = [];
     for (const j of this.data.jobs) if (j.scope === scope && !ACTIVE.has(j.state) && !j.told) { j.told = true; out.push(this.jobWords(j)); }
     for (const j of this.data.jobs) if (j.scope === scope && ACTIVE.has(j.state) && j.service) out.push(this.jobWords(j));
-    for (const h of (this.heard || []).filter(x => x.scope === scope)) out.push('- 用户对「' + h.words + '」的回答：' + (h.yes ? '同意，可以再执行一次刚才那一步' : '不同意'));
+    for (const h of (this.heard || []).filter(x => x.scope === scope)) out.push(h.question ? '- 你问的「' + h.words + '」：' + picked(h.answer, h.question)
+      : '- 用户对「' + h.words + '」的回答：' + (h.yes ? '同意，可以再执行一次刚才那一步' : '不同意'));
+    for (const h of (this.heard || []).filter(x => x.scope === scope && x.question)) this.picks.delete(h.id);   // told here, so not again by the tool
     this.heard = (this.heard || []).filter(x => x.scope !== scope);
     if (out.length) this.save();
     return out.join('\n');
@@ -257,6 +294,7 @@ class ServerTools {
   // ---- the tools --------------------------------------------------------------------------------------------------------------
   async act(run, tool, args) {
     if (run.lookup?.tools?.some(t => t.name === tool)) return { text: await run.lookup.call(tool, args, run.signal) };
+    if (run.lead?.tools.some(t => t.name === tool)) return { text: await run.lead.call(tool, args, this.door(run)) };
     if (tool === 'server_list') return { text: this.listing(run) };
     if (tool === 'server_job_status' || tool === 'server_job_stop') {
       const job = this.data.jobs.find(j => j.id === args.job && j.scope === run.scope);
@@ -547,6 +585,7 @@ class ServerTools {
   }
 }
 
+const picked = (answer, { buttons, recommended }) => (Number.isInteger(answer) ? '用户选了「' + buttons[answer] + '」。请照这个做。' : '用户让你来定。请按你推荐的「' + buttons[recommended] + '」做，并在汇报里写明。');
 const WAITING = '已经问用户了，还没有回答。先做不需要它的部分；没有别的可做就结束这一步，用户回答后会叫你回来。不要重复提问。';
 
 module.exports = { ServerTools, WANTS, RUN_MAX_MINUTES };
