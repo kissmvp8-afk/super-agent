@@ -28,14 +28,14 @@
           act('蛛网', '蛛网', '步骤连成一张网', () => go.board('web')),
           act('蜂群', '蜂群', '几路 AI 怎么分工', () => go.board('team')),
         ] : [] },
-      { id: 'search', label: '搜索', icon: 'w-search', hub: { big: '搜索', small: '项目、需求、页面和设置' }, run: go.search, acts: [] },
+      { id: 'search', label: '搜索', icon: 'w-search', hub: { big: '搜索', small: '项目、需求和设置' }, run: go.search, acts: [] },
       { id: 'costs', label: '额度', icon: 'w-gauge', hub: q ? { big: q.left + '%', small: q.name + ' ' + q.window + '还剩' } : { big: '额度', small: '各家还剩多少、花在哪' }, run: go.costs, acts: [] },
-      { id: 'phone', label: '手机', icon: 'w-phone', hub: count(f.phones, '台手机连着', { big: '手机', small: '还没连，扫码就能接着看' }, { big: '手机', small: '在手机上接着看' }), run: go.phone, acts: [] },
+      { id: 'phone', label: '手机', icon: 'w-phone', hub: count(f.phones, '台手机连着', { big: '手机', small: '还没连，扫码就行' }, { big: '手机', small: '在手机上接着看' }), run: go.phone, acts: [] },
       { id: 'servers', label: '服务器', icon: 'w-server', hub: count(f.servers, '台你的服务器', { big: '0', small: '还没加过服务器' }, { big: '服务器', small: '你的训练机和云主机' }), run: () => go.part('servers-step'), acts: [] },
       { id: 'team', label: '团队', icon: 'w-team', hub: { big: '团队', small: '规划、角色由谁做' }, run: go.team, acts: [
         act('专家公寓', '专家公寓', '你的专家和他们的规范', go.experts),
       ] },
-      { id: 'browser', label: '浏览器', icon: 'w-globe', hub: { big: '浏览器', small: '开一个小窗，AI 也能看' }, run: go.browser, acts: [] },
+      { id: 'browser', label: '浏览器', icon: 'w-globe', hub: { big: '浏览器', small: '一个小窗，AI 也能看' }, run: go.browser, acts: [] },
     ];
   }
 
