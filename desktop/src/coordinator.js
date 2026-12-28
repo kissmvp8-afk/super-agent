@@ -15,6 +15,7 @@ const featureGuide = require('./feature-guide');
 const coordinatorChoice = require('./coordinator-choice');
 const answerParts = require('./renderer/answer-parts');
 const stopWords = require('./stop-words');
+const roadmapGate = require('./roadmap-gate');
 
 const COORD_START = '<<<COORD_JSON';
 const COORD_END = 'COORD_JSON>>>';
@@ -82,7 +83,8 @@ function parseTuning(text) {
       || /(?:开工前|动手前).{0,6}(?:先问我|先给我看|先确认)/.test(input)) {
     patch.proposeFirst = true;
     descriptions.push('新任务先出建议清单，等你勾选确认再开工');
-  } else if (/(?:直接开干|直接开始|直接创建|不用先列清单|不用问我确认)/.test(input)) {
+  } else if (/(?:以后|今后|往后|每次|默认|一律)[^，,。；;！!？?\n]{0,12}(?:直接开干|直接开始|直接创建|不用问我确认)|不用先列清单/.test(input)) {
+    // only said as a habit: 「不用管伦理批件了，直接开始吧」 (2026-12-27) is an order about the work at hand, and the AI has to hear it
     patch.proposeFirst = false;
     descriptions.push('单条清晰任务直接记下，不再多问一步');
   }
@@ -609,6 +611,7 @@ function parseCoordinatorOutput(output) {
   return {
     action,
     ...(typeof parsed.waitForFinal === 'boolean' ? { waitForFinal: parsed.waitForFinal } : {}),
+    ...(roadmapGate.clean(parsed.gate) ? { gate: roadmapGate.clean(parsed.gate) } : {}),   // what to do about a roadmap that waits
     reply,
     ...(action === 'ask_project' ? { across: { ids: (Array.isArray(parsed.ask_projects) ? parsed.ask_projects : [parsed.ask_projects]).filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()).slice(0, 8),
       all: parsed.ask_all === true, question: typeof parsed.ask_question === 'string' ? parsed.ask_question.trim().slice(0, 2000) : '' } } : {}),

@@ -1050,6 +1050,21 @@ class Research extends FloorRuns {
     return files;
   }
 
+  // 「按这份路线开始」 pressed on a card (island, home): the machine the roadmap page has picked by itself, the first one. Without it the
+  // card of a new study only ever answered 「请先选一台训练机」 (2026-12-27).
+  startDefaults(request) {
+    const state = this.get(request);
+    const first = state?.roadmap && state.roadmap.collection !== 'manual' && !state.machine && this.machineStore.list()[0];
+    return first ? { machine: first.id } : {};
+  }
+  // What the first run still lacks that no tap on a card can give, or ''.
+  startLacks(request) {
+    const state = this.get(request), rm = state?.roadmap;
+    if (!rm || rm.collection === 'manual') return '';
+    if (!rm.train || !rm.eval) return '还差训练命令，打开路线图补上就能开跑。';
+    return state.machine || this.machineStore.list().length ? '' : '还差一台训练机，打开路线图加一台就能开跑。';
+  }
+
   confirm(request, patch = {}) {
     const state = this.get(request);
     if (this.recoverEvidence(state)) this.resume(request);
