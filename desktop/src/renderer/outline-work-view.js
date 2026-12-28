@@ -1445,7 +1445,7 @@
     workSyncQueued = prev;
     drainWorkSync();
   });
-  api.onWorkClosing(() => show(ui.workClosing, true));
+  api.onWorkClosing(() => { show(ui.workClosing, true); showToast('正在做完手上这一步，做完就关'); });
   // the figure in the capsule opens the island: every project and where it stands
   for (const b of isleOpeners) b?.addEventListener('click', event => toggleIsle(event, b));
 

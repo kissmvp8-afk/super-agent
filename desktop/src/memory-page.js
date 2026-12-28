@@ -62,9 +62,9 @@ function register(services) {
   handle('memory:undo', async id => {
     const takeBack = undo.get(id);
     if (!takeBack) return false;
+    const changed = takeBack();
     undo.delete(id);
-    takeBack();
-    return true;
+    return changed !== false;
   });
 
   // An operation that will not ask again from now on (permits.js, the third yes in a row).

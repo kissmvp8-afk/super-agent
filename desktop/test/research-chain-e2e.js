@@ -86,7 +86,7 @@ async function main() {
     page;
   const timer = setTimeout(() => {
     console.error('科研六环总时限已到：' + phase);
-    app.close().catch(() => {});
+    require('./close-app')(app);
   }, budget);
   const enter = (label) => {
     phase = label;
@@ -327,6 +327,11 @@ async function main() {
       2,
       'unsupported number rejected before publish',
     );
+    const [observed] = require('./compare-chapter-runs').compare(userData, [writing.seed]);
+    assert.equal(observed.signed, 3);
+    assert.equal(observed.redrafts, 1);
+    assert.ok(observed.calls >= 7 && observed.activeMs > 0 && observed.activeMs <= observed.elapsedMs);
+    assert.equal(observed.tokenCost, null, 'no prices from the offline model executables');
     assert.ok(fs.existsSync(path.join(work, 'bad-claim-written')));
     assert.match(paper.paper.sections.find((c) => c.title === '实验').feedback, /99/);
     const paperDir = path.join(userData, 'papers', writing.seed);
@@ -462,7 +467,7 @@ async function main() {
     throw error;
   } finally {
     clearTimeout(timer);
-    await app.close();
+    await require('./close-app')(app);
     if (!process.env.SUPER_AGENT_E2E_KEEP) fs.rmSync(work, { recursive: true, force: true });
   }
 }

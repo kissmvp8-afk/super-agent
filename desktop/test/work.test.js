@@ -462,3 +462,27 @@ test('a module working now sees the notice board and its inbox change while it w
         'the board is never recorded');
     } finally { box.cleanup(); }
   });
+
+test('a module can read merged interfaces separately from live progress and a reopen removes the old snapshot', t => {
+  const root = temp('module-snapshot-'), ws = new Workspace(root);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const live = { board: 'draft: pending()', inbox: 'message', accepted: 'version-1 save()' };
+  ws.placeBoard(root, live);
+  const file = path.join(root, '.super-agent-board', 'accepted.md');
+  assert.equal(fs.readFileSync(file, 'utf8'), 'version-1 save()');
+  ws.placeBoard(root, { ...live, accepted: '' });
+  assert.equal(fs.readFileSync(file, 'utf8'), '');
+  ws.placeBoard(root, { ...live, accepted: 'version-2 save(time)' });
+  assert.equal(fs.readFileSync(file, 'utf8'), 'version-2 save(time)');
+  ws.placeBoard(root, { board: 'legacy', inbox: '' });
+  assert.equal(fs.readFileSync(file, 'utf8'), '');
+});
+
+test('a link cannot redirect another module’s interface snapshot outside its work copy', { skip: !unix }, t => {
+  const root = temp('module-snapshot-'), ws = new Workspace(root);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const other = fs.mkdtempSync(path.join(root, 'outside-'));
+  fs.symlinkSync(other, path.join(root, '.super-agent-board'));
+  assert.throws(() => ws.placeBoard(root, { board: '', inbox: '', accepted: 'save()' }), /工作副本/);
+  assert.deepEqual(fs.readdirSync(other), []);
+});

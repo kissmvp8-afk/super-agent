@@ -169,7 +169,10 @@ class EventsHTTPTransport:
                 return HubEventReceipt(decoded["event"], decoded["duplicate"], tuple(decoded["routed"]))
         except HTTPError as exc:
             status = exc.code
-            exc.close()
+            try:
+                exc.close()
+            except Exception:
+                pass  # Python 3.10/3.11 HTTPError(fp=None).close() raises KeyError; keep HTTP mapping
             if 300 <= status < 400 or status >= 500:
                 raise TransportOutcomeUnknown(f"HTTP {status}; outcome unknown, no retry performed") from None
             raise HTTPRejected(status) from None

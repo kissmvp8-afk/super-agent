@@ -77,6 +77,8 @@ async function main() {
     await page.locator('#home').waitFor({state:'hidden'});
     await page.locator('#input').fill('做一个记账小工具');
     await page.locator('#send').click();
+    // no AI is connected to read the sentence, so the person ticks it into a request (heard-first.js)
+    await page.getByRole('button', { name: '一键创建已选任务' }).click();
     await page.locator('.message .state', { hasText: '已记下' }).waitFor();
     // npm is there for installing the AI programs ("安装" in the AI drawer)
     await page.evaluate(() => window.superAgent.chooseProviders(['claude']));

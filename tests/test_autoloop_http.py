@@ -119,6 +119,24 @@ class EventsHTTPTests(unittest.TestCase):
             self.assertEqual(caught.exception.status, 401)
             self.assertNotIn("fake-token", str(caught.exception))
 
+    def test_http_error_without_fp_or_broken_close_keeps_http_mapping(self):
+        for status, expected in ((401, HTTPRejected), (307, TransportOutcomeUnknown), (500, TransportOutcomeUnknown)):
+            with self.subTest(status=status):
+                fake = FakeOpener(error=HTTPError("http://localhost", status, "secret", {}, None))
+                with self.assertRaises(expected) as caught:
+                    self.client(fake).submit_event(self.event())
+                self.assertNotIn("secret", str(caught.exception))
+                self.assertEqual(len(fake.calls), 1)
+
+        class BrokenCloseHTTPError(HTTPError):
+            def close(self):
+                raise OSError("close failed with fake-token")
+
+        with self.assertRaises(HTTPRejected) as caught:
+            self.client(FakeOpener(error=BrokenCloseHTTPError("http://localhost", 403, "s", {}, None))).submit_event(self.event())
+        self.assertEqual(caught.exception.status, 403)
+        self.assertNotIn("fake-token", str(caught.exception))
+
     def test_malformed_responses_are_unknown(self):
         for body in (b"bad", b"[]", b"{}", b'x'*65537,
                      b'{"event":true,"duplicate":false,"routed":[]}',

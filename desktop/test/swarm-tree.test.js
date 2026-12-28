@@ -236,3 +236,31 @@ test('integration: research splits a round by factors, runs at most /swarm N at 
   assert.deepEqual(drawn({ 'tree:f:f|试「温度」': false }), [], 'and folds by hand');
 });
 
+
+test('a relayed section writer cannot review the assembled chapter, including after resume', async t => {
+  const job = writing({ swarm: 2, split: i => i === 1 ? SECTIONS : marked({ sections: [] }) });
+  t.after(() => fs.rmSync(job.dir, { recursive: true, force: true }));
+  const run = job.engine.runAI;
+  job.engine.runAI = async (pid, prompt, opts) => {
+    const answer = await run(pid, prompt, opts);
+    return opts.activity.step === '1-draft-1' ? { ...answer, actualProvider: 'b' } : answer;
+  };
+  const advance = () => paperWork.advance(job.engine, job.s, new AbortController().signal);
+  await assert.rejects(advance(), /需要连接另一家 AI/);
+  const c = job.s.paper.sections[1];
+  assert.equal(c.author, 'a');
+  assert.equal(c.tree.by['1'], 'b');
+  assert.ok(!c.reviewer);
+  assert.ok(!job.log.some(e => e.step === '1-review'));
+  const exclusions = [];
+  job.engine.pickChapterJob = ({ index, phase, exclude }) => {
+    if (index !== 1 || phase !== 'review') return null;
+    exclusions.push(exclude);
+    return { provider: 'c' };
+  };
+  await advance();
+  assert.deepEqual(exclusions, [['a', 'b']]);
+  assert.equal(c.reviewer, 'c');
+  assert.equal(job.s.status, 'done');
+  assert.equal(job.log.filter(e => e.step === '1-draft-1').length, 1);
+});

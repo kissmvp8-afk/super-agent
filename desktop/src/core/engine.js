@@ -1,13 +1,24 @@
 'use strict';
+const { OFFLINE } = require('../heard-first');
 function create(services) {
   const { callIn, intents, send, projectHubView, appState, HANDS_OFF, tellPhone, swarmPlan, openForRouting, swarmMark, across,
     doing, snooze, snoozeTurn, pendingCards, pendingScopeOf, ideas, projectId, stopReasons, pendingTurn,
     pendingCardsOf, coordinator, path, expertTastes, rememberFeedback, submitRequest, offerProfessional, askAcross,
-    quickAnswer, coordinatorJobFor, acrossTurn, handover, districtInquiry, floorFor, floorTemplate, requestSplit,
+    quickAnswer, coordinatorJobFor, acrossTurn, handover, districtInquiry, floorFor, requestSplit,
     projectOverview, agents, standInTold, providers, coordRunning, projectBrief, teamRules, listProjectFilesShallow,
     guideExperts, stopWork, replyWithRelay, runAI, chatReferenceOptions, secretOf, CHAT_MS, standInWords,
     stopDecision, spoken, calmNotify, floorTalk, serverless, quickFloorJob, routineWork, floorLevel, realFloor,
-    requestScope, requireBackend, swarmPending, noteQuotaStart, swarmSay } = services;
+    requestScope, requireBackend, swarmPending, noteQuotaStart, swarmSay, goAhead, meant, unsureTurn } = services;
+  const gates = require('../roadmap-gate').make({ research: () => services.building.research, goAhead });
+  // The AI sent the words to a study whose roadmap waits for the person: done here, and what was really done goes under its answer.
+  async function throughGate(folder, target, decision, cleanText, messageId) {
+    const asks = coordinator.onlyAsks(cleanText), said = decision.instruction || cleanText;
+    if (!asks || decision.gate) services.projectStore.attachSupplement(folder, target.id, { id: messageId, text: said });
+    doing.say('正在照你说的办');
+    const done = await gates.take(target.id, decision.gate, { instruction: asks ? '' : said });
+    tellPhone('requests', target.id);
+    return done;
+  }
 
   // ---- the project assistant doing what buttons used to do ---------------------------------------------------------------
   // Words → assistant-intents.parse → done here (adding a floor, lowering 托管), offered with a button when it cannot be taken back
@@ -16,11 +27,19 @@ function create(services) {
     const ids = (await callIn(folder, 'request.list', { all: true }).catch(() => [])).map(r => r.id);
     return services.building.floors.list(folder, ids);
   }
-  async function assistantIntent(project, cleanText, here) {
+  // Only the words that open a page at once go without a look: the rest is a guess by keywords, and an AI says whether the person means it.
+  const OPENS = new Set(['building', 'settings', 'helpers', 'team', 'replay']);
+  async function assistantIntent(project, cleanText, here, really) {
     const folder = project.folder;
     const floors = await intentFloors(folder);
     const a = intents.parse(cleanText, { floors, here, hands: services.settings.handsOff });
     if (!a) return null;
+    // 「研究课题：……」 is the written form of the command, like 「记住：」; it only opens a form that is still to be confirmed.
+    const written = a.do === 'topic' && /^研究课题[:：]/.test(String(cleanText).trim());
+    if (!written && !OPENS.has(a.do) && !(a.do === 'floor' && !a.floor)) {
+      const yes = await really(intents.words(a, floors));
+      if (yes !== true) return yes === false ? null : yes;
+    }
     const name = id => { const f = floors.find(x => x.id === id); return f ? f.level + ' 楼「' + f.name + '」' : '这一层'; };
     let text = '', action = null;
     if (a.do === 'add-floor') {
@@ -125,7 +144,15 @@ function create(services) {
     send('coordinator:changed', { folder });
   }
 
-  async function processTurn(project, cleanText, images, floor, ref, attachmentKey, picked = false) {
+  async function processTurn(project, cleanText, images, floor, ref, attachmentKey, { picked = false, ordered = false } = {}) {
+    // The keywords below only guess that the app is being told to do something; whether it is, an AI says after reading the sentence
+    // (heard-first.js). true: do it; false: it means something else; anything else: nobody could read it, and this turn's answer says so.
+    const really = async what => {
+      if (ordered) return true;   // a / command, or 「对，就这么办」 on the card
+      const yes = await meant(project, cleanText, what, floor);
+      stopIfAsked();
+      return yes === null ? unsureTurn(project, cleanText, what, floor) : yes;
+    };
     // another project is named: no shortcut answers for it before someone has read the sentence (ask-across.js)
     const elsewhere = picked ? [] : across.names(project.folder, cleanText);
     let waiting = null;   // { cards, total }: the person asks what waits for them, and the AI answers with these cards under it
@@ -135,13 +162,17 @@ function create(services) {
     services.projectStore.upgrade(project.folder);
     // What used to be buttons on the project page is said to the assistant now (2026-12-02, the user cut ~80% of the buttons).
     if (!images?.length || /^研究课题[:：]/.test(String(cleanText || '').trim())) {
-      const acted = await assistantIntent(project, cleanText, floor);
+      const acted = await assistantIntent(project, cleanText, floor, really);
       if (acted) return acted;
       stopIfAsked();
     }
     if (!images?.length) {
       const aside = snooze.parse(cleanText);
-      if (aside) return snoozeTurn(project, cleanText, aside, floor);
+      if (aside) {
+        const yes = await really(snooze.words(aside));
+        if (yes === true) return snoozeTurn(project, cleanText, aside, floor);
+        if (yes) return yes;
+      }
       // 「有什么要我处理的？」: the 待你处理 of this project, one card each with a recommendation, no AI needed (pending-cards.js)
       // Something has stopped there: the cards alone cannot say what it waits for, so the 总管 is asked, shown the ledger, and they hang under its answer.
       if (!floor && !elsewhere.length && pendingCards.isPendingAsk(cleanText)) {
@@ -191,7 +222,9 @@ function create(services) {
       return { reply };
     }
     const lastTaste = services.building.experts.data.lastTaste?.[require('../experts').hash(project.folder)];
-    if (!attachmentKey && lastTaste && expertTastes.KEEP_LAST.test(cleanText)) {
+    const keepTaste = !attachmentKey && lastTaste && expertTastes.KEEP_LAST.test(cleanText) && await really('记住以后都按刚才那个口味做');
+    if (keepTaste && keepTaste !== true) return keepTaste;
+    if (keepTaste) {
       await rememberFeedback(project.folder, lastTaste.request, cleanText);
       services.projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
       const reply = services.projectStore.appendMessage(project.folder, { role: 'coordinator', text: '记住了，这个项目以后也按这个口味做。' });
@@ -212,7 +245,9 @@ function create(services) {
     }
     if(!attachmentKey && targetFloor?.template==='research' && /一起|联合|共同/.test(cleanText) && /方案|实验|计划/.test(cleanText)){
       const ids=targetFloor.requests.filter(id=>targetFloor.roomMeta?.[id]?.direction && cleanText.includes(targetFloor.roomMeta[id].direction));
-      if(ids.length>=2){
+      const joint=ids.length>=2 && await really('给这几个方向拟一份联合实验方案');
+      if(joint && joint!==true)return joint;
+      if(joint){
         await services.building.offices.propose(project.folder,targetFloor,ids,cleanText);
         services.projectStore.appendMessage(project.folder,{role:'user',text:cleanText});
         const reply=services.projectStore.appendMessage(project.folder,{role:'coordinator',text:'联合方案已放到公告栏，等你确认后再训练。'});
@@ -221,7 +256,13 @@ function create(services) {
     }
     offerProfessional(project.folder, floor, cleanText);
     const withImages = Array.isArray(images) && images.length > 0;
-    const quickTuning = attachmentKey ? { pureCommand: false, patch: {}, rules: [], memoryDecisions: [], descriptions: [] } : coordinator.parseTuning(cleanText);
+    let quickTuning = attachmentKey ? { pureCommand: false, patch: {}, rules: [], memoryDecisions: [], descriptions: [] } : coordinator.parseTuning(cleanText);
+    // 「记住：…」「团队规矩：…」 say themselves what they are
+    if (quickTuning.pureCommand && !quickTuning.memoryDecisions.length && !quickTuning.rules.length) {
+      const yes = await really('改设置：' + quickTuning.descriptions.join('；'));
+      if (yes && yes !== true) return yes;
+      if (!yes) quickTuning = { pureCommand: false, patch: {}, rules: [], memoryDecisions: [], descriptions: [] };
+    }
     const intake = !floor && ideas.pending(projectId(project.folder));
     if (intake && elsewhere.length && !withImages && coordinator.mayBeAsking(cleanText)) {   // the project card's own AI cannot ask over there
       const heard = askAcross.parseRecognised(await quickAnswer(askAcross.recognisePrompt(across.others(project.folder), cleanText),
@@ -247,13 +288,16 @@ function create(services) {
     }
     // With a floor picked the user talks to that floor itself, not through the project 总管 (floor-talk.js). A short setting
     // command is still the project's and is handled below without any AI.
-    if (targetFloor && !quickTuning.pureCommand) return floorTurn(project, targetFloor, cleanText, withImages ? images : null, quickTuning, attachmentKey);
+    if (targetFloor && !quickTuning.pureCommand) return floorTurn(project, targetFloor, cleanText, withImages ? images : null, attachmentKey);
     if (!withImages && !waiting && !quickTuning.pureCommand && !coordinator.statusQueryScope(cleanText)) {
       const rooms = (services.settings.projects || []).map(folder=>({folder,name:path.basename(folder)}));
       doing.say('正在看这句话该谁来接');
       // a question that only uses such words is read by the 总管 below, and so is one about a project whose name two of them have
       const wants = handover(cleanText), twice = elsewhere.some((p,i)=>elsewhere.findIndex(x=>x.name===p.name)!==i);
-      const relayed = !wants || twice || (wants === 'maybe' && coordinator.mayBeAsking(cleanText)) ? null
+      const lends = wants && !twice && !(wants === 'maybe' && coordinator.mayBeAsking(cleanText)) && rooms.some(r => r.folder !== project.folder && cleanText.includes(r.name))
+        && await really('把那个项目的成果转交过来或转交过去，没有现成的就给那边留话');
+      if (lends && lends !== true) return lends;
+      const relayed = !lends ? null
         : await districtInquiry(services.building.floors,rooms,cleanText,project.folder,services.building.reopen,async ({source}) => {
           if (source.folder === project.folder) return null;
           const got = await across.turn(project.folder,{ids:[projectId(source.folder)],exact:true,question:cleanText}).catch(error=>{ if (error?.aborted) throw error; return null; });
@@ -272,66 +316,9 @@ function create(services) {
     const before = await callIn(project.folder, 'request.list', { all: true });
     // A message typed inside a floor office is already addressed to that floor.
     const open = openForRouting(project.folder, before).filter(r => !floor || floorFor(project.folder, r.id) === floor);
-    const pBefore = services.projectStore.get(project.folder);
-    // A pinned opinion discusses an existing design. Let the usual AI decide its meaning instead of the no-AI new-ticket shortcut.
-    // An option picked answers the 总管's own question: the 总管 hears it, nobody asks 「补充还是新需求」 about it.
-    // A sentence that may be a question goes to the 总管 too, and so does one the quick look below takes for talk (route 'talk').
-    let route = null, splitEarly = null;
-    if (!picked && !waiting && !elsewhere.length && !require('../design-chat').feedback(project.folder) && ((withImages && !coordinator.mayBeAsking(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
-      doing.say('正在判断这是补充还是新需求');
-      // When the AI has to say whether this adds to an open request, how many things the sentence holds is asked at the same time
-      // (two short runs side by side, not one after the other); its answer is only used if the sentence turns out to be new.
-      route = await coordinator.routeRequest(cleanText, open, pBefore.messages, async prompt => {
-        if (!withImages && !floor) splitEarly = splitWords(project.folder, cleanText);
-        const fallback = coordinatorJobFor(project.folder, [], { tier: 'fast', preferFast: true });
-        const answer = await quickAnswer(prompt, { folder: project.folder, purpose: project.name + ' · 判断补充还是新需求', fallback });
-        return answer === null ? 'unsure' : answer;
-      }, id => floorTemplate(project.folder, id));
-      stopIfAsked();
-    }
-    if (route && route.choice !== 'talk') {
-      if (route.choice === 'new') {
-        // 一句话里可能有几件事、各属不同的层（request-split.js）：先让轻量 AI 看一眼。几件事就出勾选卡片，一件事照旧直接建，
-        // 放到 AI 说的那类层；AI 不在或读不出来，按关键词放（和以前一样）。
-        const split = withImages || floor ? null : await (splitEarly || splitWords(project.folder, cleanText));
-        stopIfAsked();
-        if (split && split.length >= 2) {
-          const ask = requestSplit.proposal(split);
-          services.projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
-          const reply = services.projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'propose', text: ask.reply, suggestions: ask.suggestions });
-          send('coordinator:changed', { folder: project.folder });
-          return { created: null, hub: await projectHubView(project.folder), reply, state: appState() };
-        }
-        const item = await submitRequest(project.folder, cleanText, withImages ? images : null, floor, cleanText, null, 'auto', split?.[0]?.floor || null);
-        send('coordinator:changed', { folder: project.folder });
-        return { created: item, hub: await projectHubView(project.folder), reply: null, state: appState() };
-      }
-      const source = services.projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
-      const target = open.find(r => r.id === route.request);
-      let reply;
-      // 只凭「接着改」这类字眼猜成补充的，先看是否超出那条需求；超出就另开，不塞进去（request-scope.js）
-      if (route.choice === 'add' && route.by === 'followup' && !withImages
-          && await outsideRequest(project.folder, target.id, cleanText, target.text).catch(() => false)) {
-        const off = await spinOff(project.folder, target.id, target.text, cleanText);
-        return { created: off.item || null, hub: await projectHubView(project.folder), reply: off.message, state: appState() };
-      }
-      if (route.choice === 'add') {
-        if (withImages) services.attachments?.save(target.id, images);
-        services.projectStore.attachSupplement(project.folder, target.id, source);
-        await supplyFloor(project.folder, target.id, cleanText);
-        reply = services.projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'supplement', requestId: target.id,
-          text: '好，这句补进「' + coordinator.quoteTitle(target.text) + '」了，那边会接着改。',
-          route: { ...landedAt(project.folder, target), landed: true, instruction: cleanText } });
-        tellPhone('requests', target.id);
-      } else {
-        if (withImages) services.attachments?.save(source.id, images);
-        reply = services.projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'route-ask', routeFloor: floor,
-          text: '这句是接着「' + route.title + '」改，还是另起一件新事？',
-          routeAsk: { message: source.id, request: target.id, title: route.title } });
-      }
-      send('coordinator:changed', { folder: project.folder });
-      return { created: null, hub: await projectHubView(project.folder), reply, state: appState() };
-    }
+    // Nothing is guessed into a request here (2026-12-27: 「网络刚才断了」 was, because of 「刚才」): the 总管 reads every sentence below and
+    // says what it wants. While a roadmap waits for the person, it is told so.
+    const gateNote = services.building?.research ? gates.note(open) : '';
     const source = services.projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
 
     // 1. Instant natural-language orchestration tuning (zero AI latency).
@@ -411,7 +398,7 @@ function create(services) {
           userMessage: cleanText,
           proposeFirst: pState.pacing.proposeFirst,
           others: across.directory(project.folder, cleanText),
-        }) + '\n软件查到的实情：' + await stopWork.standing(project.folder) + (stopped ? '\n' + stopped : '') + (waiting ? '\n' + pendingCards.askNote(waiting) : '') + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
+        }) + '\n软件查到的实情：' + await stopWork.standing(project.folder) + (stopped ? '\n' + stopped : '') + (gateNote ? '\n' + gateNote : '') + (waiting ? '\n' + pendingCards.askNote(waiting) : '') + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
         const reporter = doing.current();
         const answer = require('../coordinator-lookup').forTurn({
           folder: project.folder, requests: before, building: services.building, projectStore: services.projectStore,
@@ -439,7 +426,7 @@ function create(services) {
     if (!decision && elsewhere.length && coordinator.mayBeAsking(cleanText)) return acrossTurn(project, cleanText,
       { ids: elsewhere.map(p => p.id), all: new Set(elsewhere.map(p => p.name)).size > 1, question: cleanText, noAI: true }, { said: true, tuned: tuning.descriptions });
     if (!decision) {
-      decision = coordinator.heuristicTriage({ text: cleanText, overview, proposeFirst: pState.pacing.proposeFirst });
+      decision = coordinator.heuristicTriage({ text: cleanText, overview });
       if (stopped && decision.action === 'answer') decision.reply += '\n停着的：\n' + await stopReasons.plain(project.folder);
     }
     if (typeof decision.waitForFinal === 'boolean') services.building.early.preference(project.folder, decision.waitForFinal);
@@ -447,7 +434,9 @@ function create(services) {
       const { ids, all, question } = decision.across;
       return acrossTurn(project, cleanText, { ids, all, question: question || cleanText, attachmentKey }, { said: true, tuned: tuning.descriptions });
     }
-    decision = await stopDecision(project.folder, cleanText, decision, floor, requests, stopped);
+    const gated = ['route_existing', 'resume'].includes(decision.action) && open.find(r => r.id === decision.targetRequestId && gates.waiting(r.id));
+    if (gated) decision = { ...decision, action: 'route_existing' };
+    else decision = await stopDecision(project.folder, cleanText, decision, floor, requests, stopped);
     // A pure question or a bare 「继续」 is answered, never written down as a new task; polite requests ("能不能帮我把按钮改成蓝色？")
     // are allowed through when the coordinator AI decides create_request.
     if (decision.action === 'create_request' && coordinator.onlyAsks(cleanText)) {
@@ -469,7 +458,12 @@ function create(services) {
         if (images?.length) services.attachments.save(target.id,images);
         // Still being done: the words go into it, as they do from its floor. Before 2026-12-24 only the reply said so and nothing was kept.
         const still = openForRouting(project.folder, requests).some(r => r.id === target.id);
-        if (still && !(coordinator.isQuestion(cleanText) && !coordinator.isPoliteRequest(cleanText)) && !coordinator.bareGoOn(cleanText)) {
+        const kept = still && !coordinator.onlyAsks(cleanText);
+        const through = gated ? await throughGate(project.folder, target, decision, cleanText, source.id) : null;
+        // what the AI said it would do is never left standing when it was not done (2026-12-27: 「我现在就转给研究层」, and nothing went)
+        if (through) decision.reply += '\n\n' + through.text;
+        else if (!kept) decision.reply += still ? '\n（这句没有往那边转。要我转，说一声「转过去」。）' : '\n（那条已经收尾了，没有再转过去。要接着改，说一声我另开一条。）';
+        else {
           services.projectStore.attachSupplement(project.folder, target.id, { id: source.id, text: decision.instruction || cleanText });
           await supplyFloor(project.folder, target.id, decision.instruction || cleanText);
           tellPhone('requests', target.id);
@@ -480,7 +474,9 @@ function create(services) {
           requestId: target.id,
           ...spoken(tuningPrefix, decision),
           ...offers,
-          route: { requestId: target.id, title: target.text.slice(0, 60), instruction: decision.instruction || cleanText },
+          route: { requestId: target.id, title: target.text.slice(0, 60), ...(through || kept ? { instruction: decision.instruction || cleanText } : {}),
+            ...(!through && kept ? { ...landedAt(project.folder, target), landed: true } : {}) },
+          ...(through?.same ? await pendingCardsOf(project.folder, null).then(p => p.cards.filter(c => c.request === target.id)).then(needs => (needs.length ? { needs } : {})).catch(() => ({})) : {}),
           tuningApplied: tuning.descriptions,
         });
       }
@@ -548,9 +544,8 @@ function create(services) {
       } });
   }
 
-  // One turn said straight to a floor: a plain new task with nothing open here is written down at once; anything else is one run
-  // of the AI with the say on this floor, which answers, adds to an open request of this floor or writes a new one here.
-  async function floorTurn(project, f, cleanText, images, quickTuning, attachmentKey) {
+  // One turn said straight to a floor: one run of the AI with the say on this floor, which answers, adds to an open request of this floor or writes a new one here.
+  async function floorTurn(project, f, cleanText, images, attachmentKey) {
     const folder = project.folder;
     const before = await callIn(folder, 'request.list', { all: true });
     const open = openForRouting(folder, before).filter(r => floorFor(folder, r.id) === f.id);
@@ -576,42 +571,26 @@ function create(services) {
         f.routine.enabled = true; f.routine.status = 'scheduled'; services.building.floors.save();
         reply = '已恢复定期检查，按原来的时间接着查。';
       } else {
-        const isQuestion = /[？?]$/.test(cleanText) || /^(?:怎么|为什么|最近|上次|什么|多少|看下|汇报|状态)/.test(cleanText);
-        // 「好的」「谢谢」这类应答不是新的关注点，不要拿它替换掉用户之前说的重点
-        const ack = /^(?:好|好的|嗯|嗯嗯|收到|谢谢|多谢|ok|okay|行|可以|知道了|明白)[。！!~～]*$/iu.test(cleanText.trim());
-        // 「暂停巡检」「改成每天 9 点」是在改开关和时间，不是关注点：不记成重点，由这一层的 AI 回答怎么改
-        const setting = /暂停|停止|停一下|别再|恢复巡检|重新开始|开启巡检|关闭巡检|改成每|改到.{0,6}点|几点/.test(cleanText);
-        if (!attachmentKey && !isQuestion && !ack && !setting && f.routine) {
-          const noteText = require('../floor-materials').cleanNoteText(cleanText, 600);
-          if (noteText) {
-            f.routine.note = noteText;
-            services.building.floors.save();
-          }
-        }
         const got = await floorAnswer(project, f, { text: cleanText, attachmentKey, open: [], label: '例行对话',
           promptOf: mayHandUp => floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view: null, open: [], userMessage: cleanText, roomLog: services.projectStore.roomLog, folder, mayHandUp }) });
         const decision = got ? got.value : null;
         if (got?.from && decision?.reply) decision.reply += '\n（' + standInWords(got.from) + providers.provider(got.job.provider).name + ' 代答）';
         known = decision?.known;
         if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
+        // what to watch from now on: only what the AI that read the sentence says is one (2026-12-27; it used to be any sentence without a 「？」)
+        const focus = decision?.focus && f.routine ? require('../floor-materials').cleanNoteText(decision.focus, 600) : '';
+        if (focus) { f.routine.note = focus; services.building.floors.save(); }
         const last = f.routine?.reports?.at(-1);
-        reply = decision?.reply || (!isQuestion && !ack && !setting && f.routine?.note
-          ? '记住了，之后的例行巡检简报会重点关注：' + f.routine.note
-          : last ? [last.body, last.note].filter(Boolean).join('\n').slice(0, 600) : '这一层正在按计划值守，还没有新的变化简报。说「现在检查」可立刻跑一次。');
+        reply = decision?.reply || (coordinator.mayBeAsking(cleanText) ? '' : OFFLINE + '过一会儿再说一次就行。\n') + (last ? [last.body, last.note].filter(Boolean).join('\n').slice(0, 600) : '这一层正在按计划值守，还没有新的变化简报。说「现在检查」可立刻跑一次。');
       }
       const floorReply = services.building.floors.say(folder, f.id, { role: 'floor', ...spoken('', { reply, known }), request: null });
       changed();
       return { created: null, reply: null, floorReply, state: appState(), fromMessage: mine };
     }
-    if (!require('../design-chat').feedback(folder) && !open.length && coordinator.explicitTaskRoute(cleanText, [], quickTuning)) {
-      const item = await submitRequest(folder, cleanText, images, f.id, cleanText, null, 'auto');
-      changed();
-      return { created: item, reply: null, floorReply: null, state: appState() };
-    }
     doing.say('正在看这一层的进度');
     const view = projectBrief(folder, before.map(item => ({ ...item, pr: services.prState(item.id) }))).floors.find(x => x.id === f.id) || null;
     const stopped = await stopReasons.text(folder, { floor: f.id }).catch(() => '');
-    const standing = '软件查到的实情：' + await stopWork.standing(folder, f.id);
+    const standing = ['软件查到的实情：' + await stopWork.standing(folder, f.id), gates.note(open)].filter(Boolean).join('\n');
     const got = await floorAnswer(project, f, { text: cleanText, attachmentKey, open, label: '层内对话',
       promptOf: mayHandUp => floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, standing, stopped, userMessage: cleanText, roomLog: services.projectStore.roomLog, folder, mayHandUp }) });
     let decision = got ? got.value : null;
@@ -619,14 +598,17 @@ function create(services) {
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
     const who = got ? providers.provider(got.job.provider).name : '';
     const mine = services.building.floors.say(folder, f.id, { role: 'user', text: cleanText, attachmentKey });
-    decision = await stopDecision(folder, cleanText, decision, f.id, open, stopped);
+    const gated = decision && ['route_existing', 'resume'].includes(decision.action) && open.find(r => r.id === decision.targetRequestId && gates.waiting(r.id));
+    const through = gated ? await throughGate(folder, gated, decision, cleanText, mine.id) : null;
+    if (through) decision = { ...decision, action: 'answer', reply: decision.reply + '\n\n' + through.text };
+    else decision = await stopDecision(folder, cleanText, decision, f.id, open, stopped);
     // A pure question or a bare 「继续」 said on a floor is only answered; polite actionable requests are allowed through.
     if (decision && (decision.action === 'create_request' || decision.action === 'route_existing')
         && coordinator.onlyAsks(cleanText)) {
       const claims = /已(?:经)?(?:补进|补充|记下|记进|新建|新开|创建|加进|另起)/.test(decision.reply || '');
       decision = { ...decision, action: 'answer', reply: decision.reply && !claims ? decision.reply : floorTalk.plainStatus(view) };
     }
-    let created = null, request = null, landed = null, reply = decision ? decision.reply : floorTalk.plainStatus(view) + (stopped ? '\n' + await stopReasons.plain(folder, { floor: f.id }) : '');
+    let created = null, request = gated?.id || null, landed = null, reply = decision ? decision.reply : (coordinator.mayBeAsking(cleanText) ? '' : OFFLINE + '过一会儿再说一次就行。\n') + floorTalk.plainStatus(view) + (stopped ? '\n' + await stopReasons.plain(folder, { floor: f.id }) : '');
     if (decision?.action === 'create_request') {
       created = await submitRequest(folder, decision.requestText || cleanText, images, f.id, cleanText, null, decision.mode === 'fast' ? 'fast' : 'plan');
       request = created.id;
@@ -675,18 +657,6 @@ function create(services) {
         services.building.documents.supply(folder, request, { note });
       }
     }
-  }
-
-  // 这句话里有几件事、各该放哪类层：问总管用的轻量 AI 一次（request-split.js）。一眼就是一处小改动、或短短一句开发上的事不问；没有 AI、超时或读不出来
-  // 返回 null，调用方按以前的关键词规则放。
-  async function splitWords(folder, text) {
-    if (coordinator.smallChange(text) || !requestSplit.worthAsking(text)) return null;
-    try {
-      doing.say('正在看这句话里有几件事');
-      const answer = await quickAnswer(requestSplit.splitPrompt(text, services.building.floors.data.projects[folder]?.floors || []),
-        { folder, purpose: path.basename(folder) + ' · 看这句话里有几件事', fallback: coordinatorJobFor(folder), timeout: 45000 });
-      return answer === null ? null : requestSplit.parseSplit(answer);
-    } catch { return null; }
   }
 
   // 这句话还是不是这条需求自己的事（request-scope.js）：先用大纲的目标和模块名快判，拿不准再问总管用的轻量 AI；出错当作是。
@@ -784,6 +754,7 @@ function create(services) {
         await swarmMark(folder, created.map(c => c.id), swarmAsked.n, swarmAsked.note || null, null, swarmAsked.scope || null)
           .catch(e => swarmSay(folder, '没有记下 /swarm：' + e.message));
       }
+      if (created.length === 1) await offerPrep({ folder }, created[0].text, created[0]).catch(() => {});   // ticked instead of said: still the project's first request
     }
     send('coordinator:changed', { folder });
     return created;

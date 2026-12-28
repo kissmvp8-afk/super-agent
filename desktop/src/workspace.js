@@ -506,10 +506,13 @@ class Workspace {
     }
     const root = path.join(folder, '.super-agent-board');
     fs.mkdirSync(root, { recursive: true });
-    for (const [name, text] of [['board.md', live.board], ['inbox.md', live.inbox]]) {
+    if (!fs.lstatSync(root).isDirectory()) throw Error('公告板必须在当前工作副本内');
+    // Always replace the old snapshot, including after a reopen or a downgrade of the ledger.
+    const accepted = typeof live.accepted === 'string' ? live.accepted : '';
+    for (const [name, text] of [['accepted.md', accepted], ['board.md', live.board], ['inbox.md', live.inbox]]) {
       const target = path.join(root, name);
       const temp = target + '.' + process.pid + '.' + crypto.randomBytes(4).toString('hex') + '.tmp';
-      fs.writeFileSync(temp, text, { mode: 0o600 });
+      fs.writeFileSync(temp, text, { flag: 'wx', mode: name === 'accepted.md' && process.platform !== 'win32' ? 0o400 : 0o600 });
       fs.renameSync(temp, target);   // the AI never reads half a file
     }
   }

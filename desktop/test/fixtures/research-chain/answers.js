@@ -220,6 +220,13 @@ const ANSWERS = [
     value: { action: 'answer', reply: '请查看当前研究记录。' },
   },
   {
+    marker: 'heard-first',
+    source: 'heard-first.js',
+    token: '，只回复 do；',
+    plain: true,
+    value: 'do',
+  },
+  {
     marker: 'align',
     source: 'align.js',
     token: '请判断它会不会影响下面这些还没做完的事',
@@ -265,7 +272,7 @@ function identify(input) {
   // Tasks which put material after their output instruction have a fixed header;
   // validate their complete protocol without letting the material choose a task.
   const protocols = [...input.matchAll(/<<<([A-Z][A-Z0-9_]*)\b(?:(?!<<<)[\s\S])*?\1>>>/g)].map((m) => m[1])
-    .filter((name) => name !== 'ASK_FLOOR');   // floor-ask.js: asking another floor is optional, never the task itself
+    .filter((name) => !['ASK_FLOOR', 'PROJECT_QUERY'].includes(name));   // asking another floor (floor-ask.js) or looking something up (coordinator-lookup.js) is optional, never the task itself
   const headed = ANSWERS.find((answer) => answer.heads?.some((head) => input.trimStart().startsWith(head)));
   if (headed) return protocols.includes(headed.marker) ? headed : null;
   const marker = protocols.at(-1);

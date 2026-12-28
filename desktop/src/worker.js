@@ -468,6 +468,7 @@ class Worker {
   }
 
   async perform(ws, active, step) {
+    const lease = {};
     const { request, folder } = active;
     let snapshot = null, executed = false;
     const manager = this.floorManager?.();
@@ -530,7 +531,7 @@ class Worker {
       let spread = false;
 
       if (canPick) {
-        const picked = this.pickJob({ step, active, exclude: baseExclude });
+        const picked = this.pickJob({ step, active, exclude: baseExclude, lease: named ? null : lease });
         if (picked && typeof picked === 'object' && picked.provider && !baseExclude.includes(picked.provider)) {
           if (picked.provider !== runProvider) {
             runProvider = picked.provider;
@@ -828,6 +829,7 @@ class Worker {
       if (error?.aborted) await report('stopped').catch(() => {});
       else await report('failed', { message: error instanceof Error ? error.message : String(error) }).catch(() => {});
     } finally {
+      lease.release?.();
       if (snapshot) Workspace.discard(snapshot);
       if (active.boards) active.boards.delete(step.step);
       this.refreshBoards(request).catch(() => {});   // the others' boards and inboxes now show this step

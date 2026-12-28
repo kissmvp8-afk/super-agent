@@ -123,6 +123,15 @@ class GitHubProviderTests(unittest.TestCase):
         self.assertIsNone(provider.lookup('alice', 'demo'))
         self.assertTrue(error.fp.closed)
 
+    def test_urllib_error_without_fp_still_handles_404_and_403(self):
+        provider, _ = self.provider(HTTPError('https://api.github.com/repos/alice/demo', 404,
+                                              'Not Found', {}, None))
+        self.assertIsNone(provider.lookup('alice', 'demo'))
+        provider, _ = self.provider(HTTPError('https://api.github.com/repos/alice/demo', 403,
+                                              'Forbidden', {}, None))
+        with self.assertRaises(RepositoryError):
+            provider.lookup('alice', 'demo')
+
     def test_non_201_and_failed_post_never_retried(self):
         for result in [(200, repo()), (202, repo()), (301, {}), (403, {}),
                        (422, {}), (429, {}), (500, {}), TimeoutError(TOKEN)]:

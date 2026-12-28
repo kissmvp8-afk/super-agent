@@ -29,7 +29,8 @@ const DESKTOP = path.resolve(__dirname, '..');
 const fs=require('node:fs');if(!process.argv.includes('-p')){console.log('9.9.9 (fake)');process.exit(0);}
 const p=fs.readFileSync(0,'utf8');const marker=p.includes('IDEA_JSON')?'IDEA_JSON':'COORD_JSON';
 const reply=p.includes('这一层拍板的 AI')?'设计层已读到图钉意见：留白足够，建议保留当前间距。':'图片已经收好，可以存成设计稿。';
-console.log('<<<'+marker);console.log(JSON.stringify(marker==='IDEA_JSON'?{kind:'chat',reply}:{action:'answer',reply}));console.log(marker+'>>>');
+const wants=p.includes('<<<用户输入\\n请新增一个离线日历页面');
+console.log('<<<'+marker);console.log(JSON.stringify(marker==='IDEA_JSON'?{kind:'chat',reply}:wants?{action:'create_request',request_text:'请新增一个离线日历页面',reply:'好，我记下了。'}:{action:'answer',reply}));console.log(marker+'>>>');
 `,
     { mode: 0o755 }
   );
@@ -319,9 +320,9 @@ console.log('<<<'+marker);console.log(JSON.stringify(marker==='IDEA_JSON'?{kind:
     current = new FloorStore(path.join(data, 'floors.json')).floor(project, floorId);
     assert.equal(current.chat.filter(m => m.text.includes('设计层已读到图钉意见')).length, 1);
     assert.equal(current.chat.filter(m => m.role === 'user' && m.design?.pinId === pin.pinId).length, 1);
-    phase = '正常显式任务仍走原路';
+    phase = '这一层的 AI 读完，新任务照样记下';
     const normal = await page.evaluate(id => window.superAgent.sendCoordinator('请新增一个离线日历页面', null, id), floorId);
-    assert.ok(normal.created?.id, 'ordinary explicit @floor work still takes the existing direct request path');
+    assert.ok(normal.created?.id, 'a plain new task said to the floor is written down once its AI has read it');
     assert.equal((await page.evaluate(() => window.superAgent.listRequests())).length, requestIdsBefore.length + 1);
     assert.deepEqual(await page.evaluate(async () => (await window.superAgent.state()).working), [], 'new work still needs native approval');
     assert.deepEqual(fs.readdirSync(project), []);

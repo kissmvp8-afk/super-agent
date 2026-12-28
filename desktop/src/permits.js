@@ -73,7 +73,7 @@ class PermitStore {
   }
 
   read() {
-    const empty = { permits: [], rules: [], streaks: {}, log: [], lifts: {}, resume: [] };
+    const empty = { permits: [], rules: [], streaks: {}, log: [], lifts: {} };
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       if (!raw || typeof raw !== 'object') return empty;
@@ -83,7 +83,6 @@ class PermitStore {
         streaks: raw.streaks && typeof raw.streaks === 'object' ? raw.streaks : {},
         log: Array.isArray(raw.log) ? raw.log.slice(-LOG_MAX) : [],
         lifts: raw.lifts && typeof raw.lifts === 'object' ? raw.lifts : {},
-        resume: Array.isArray(raw.resume) ? raw.resume : [],
       };
     } catch {
       return empty;
@@ -121,6 +120,13 @@ class PermitStore {
     return this.data.permits.find(p => this.live(p, now) && ((p.kind === 'request' && p.request === request && p.folder === folder)
       || (p.kind === 'project' && p.folder === folder)
       || (p.kind === 'routine' && p.folder === folder && Array.isArray(p.requests) && p.requests.includes(request)))) || null;
+  }
+
+  // Work the closing of the app cut off goes on under the approval it had, the 2 hours too as long as they last (2026-12-27).
+  continuing(folder, request) {
+    const now = this.now();
+    return this.covering(folder, request)
+      || this.data.permits.find(p => this.live(p, now) && p.kind === 'hours' && p.request === request && p.folder === folder) || null;
   }
 
   // 例行授权: the person approved, in a native dialog, what one routine floor may start by itself (task: routine-work.taskKey of its
@@ -163,6 +169,7 @@ class PermitStore {
 
   // How many seconds the work ledger's grant may last under this approval (the ledger caps it again).
   static seconds(permit, now = Date.now()) {
+    if (permit.kind === 'hours') return Math.max(1, Math.min(HOURS_MS / 1000, Math.floor((permit.until - now) / 1000)));
     if (permit.kind === 'project') return Math.max(60, Math.floor((permit.until - now) / 1000));
     return null;
   }
@@ -284,18 +291,6 @@ class PermitStore {
     delete this.data.lifts[provider];
     this.note({ category: 'throttle', folder: null, request: null, decision: 'revoked', words: '恢复限流：' + provider });
     this.save();
-  }
-
-  // ---- going on after a restart ------------------------------------------------------------------------------------------------
-  resumeLater(list) {
-    this.data.resume = (Array.isArray(list) ? list : []).filter(r => r && isText(r.folder) && isText(r.request, 200)).slice(0, 20);
-    this.save();
-  }
-
-  takeResume() {
-    const list = Array.isArray(this.data.resume) ? this.data.resume : [];
-    if (list.length) { this.data.resume = []; this.save(); }
-    return list;
   }
 
   // ---- the record -----------------------------------------------------------------------------------------------------------
