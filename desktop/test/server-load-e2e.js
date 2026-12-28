@@ -124,9 +124,23 @@ exit 0
     assert.equal(await gpuCard.locator('.sl-slot-label').count(), 2);
     assert.ok(await gpuCard.locator('.sl-flow.live').count() >= 1, 'active slots have animated flow lines');
     assert.equal(await gpuCard.locator('.sl-strip .tk').count(), 36);
-    const flowDurationOf = () => gpuCard.locator('.sl-flow.live').first().evaluate(el => parseFloat(getComputedStyle(el).animationDuration));
-    await page.waitForTimeout(650);
-    const lowFlowSec = await flowDurationOf();
+    // 粒子沿流线飞行：量 500ms 内主光点沿 x 方向前进的距离（忽略回绕重置的负跳），低负载慢、高负载快
+    const flowTravelPx = ms => page.evaluate(([id, dur]) => new Promise(resolve => {
+      const d = document.querySelector(`.sl-card[data-id="${id}"] .sl-particles circle`);
+      if (!d) return resolve(-1);
+      const xOf = () => { const m = /translate\(([-\d.]+)/.exec(d.getAttribute('transform') || ''); return m ? +m[1] : 0; };
+      let lastX = xOf(), travel = 0;
+      const t0 = performance.now();
+      function tick(now) {
+        const x = xOf();
+        if (x > lastX) travel += x - lastX;
+        lastX = x;
+        if (now - t0 < dur) requestAnimationFrame(tick); else resolve(travel);
+      }
+      requestAnimationFrame(tick);
+    }), [gpu.id, ms]);
+    await page.waitForTimeout(700);
+    const lowTravel = await flowTravelPx(500);
 
     // Local machine card is there and measured from this real computer
     const localCard = page.locator('.sl-card[data-id="local-load"]');
@@ -190,8 +204,14 @@ exit 0
     assert.ok(cpuTrace[0] === 40 && cpuTrace.at(-1) === 85, 'GPU avg trace goes 40 -> 85: ' + cpuTrace.slice(0, 8).join(',') + '...' + cpuTrace.at(-1));
     assert.ok(cpuTrace.some(n => n > 40 && n < 85), 'GPU load readout is interpolated rather than jumping: ' + cpuTrace.join(','));
     assert.ok(cpuTrace.every((n, i) => i === 0 || n >= cpuTrace[i - 1] - 1), 'rising tween never jumps backwards');
-    const highFlowSec = await flowDurationOf();
-    assert.ok(highFlowSec < lowFlowSec, `flow runs faster at high load (${highFlowSec}s < ${lowFlowSec}s)`);
+    // 高负载下粒子确实比低负载飞得更快，且曲线在两次采样之间也随时间连续滚动
+    await page.waitForTimeout(600);
+    const highTravel = await flowTravelPx(500);
+    assert.ok(lowTravel > 0 && highTravel > lowTravel * 1.2, `flow particles travel faster at high load (${highTravel.toFixed(1)}px > ${lowTravel.toFixed(1)}px)`);
+    const scrollA = await gpuCard.locator('.sl-demand-line').getAttribute('d');
+    await page.waitForTimeout(220);
+    const scrollB = await gpuCard.locator('.sl-demand-line').getAttribute('d');
+    assert.notEqual(scrollA, scrollB, 'demand curve keeps scrolling smoothly between samples');
 
     // Screenshots for visual check (when asked)
     if (shots) {

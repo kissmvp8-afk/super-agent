@@ -259,3 +259,51 @@ test('projects stay honest offline: stale projects marked not fresh, never-read 
   const vLocalOff = await monitor.view({ ids: [LOCAL_ID] });
   assert.equal(vLocalOff.machines[0].projects.length, 0, 'online local stub without process scan does not invent projects');
 });
+
+test('critically-damped spring glides continuously without overshoot or backwards jump on retarget', () => {
+  const R = require('../src/renderer/server-load.js');
+  const st = { x: 40, v: 0 };
+  let prev = 40;
+  for (let i = 0; i < 120; i++) {   // 1 second of 120Hz integration toward 85
+    R.springTick(st, 85, 1 / 120, 9);
+    assert.ok(st.x >= prev - 1e-9, 'rising spring never steps backwards');
+    assert.ok(st.x <= 85 + 1e-6, 'critically-damped spring never overshoots target');
+    prev = st.x;
+  }
+  assert.ok(Math.abs(st.x - 85) < 0.5, 'converges close to target within a second: ' + st.x);
+  // Retarget mid-flight to 20: velocity stays smooth, value turns toward new target without jumping
+  const mid = st.x;
+  for (let i = 0; i < 180; i++) R.springTick(st, 20, 1 / 120, 9);
+  assert.ok(st.x < mid && Math.abs(st.x - 20) < 0.3, 'retargets smoothly to lower target: ' + st.x);
+
+  assert.ok(R.flowSpeed(90) > R.flowSpeed(20), 'flow speed rises with load');
+  assert.ok(R.flowSpeed(100) > R.flowSpeed(80) && R.flowSpeed(0) > 0);
+});
+
+test('cubic point lies on endpoints, smooth line stays in bounds, and rolling time window scrolls by timestamp', () => {
+  const R = require('../src/renderer/server-load.js');
+  assert.deepEqual(R.cubicAt([0, 0], [10, 20], [20, 20], [30, 0], 0), [0, 0]);
+  assert.deepEqual(R.cubicAt([0, 0], [10, 20], [20, 20], [30, 0], 1), [30, 0]);
+  const mid = R.cubicAt([0, 0], [10, 20], [20, 20], [30, 0], 0.5);
+  assert.ok(Math.abs(mid[0] - 15) < 1e-9 && Math.abs(mid[1] - 15) < 1e-9);
+
+  // Sharp peak must not overshoot into a fake spike above 100% or below 0%
+  const d = R.smoothLineD([{ x: 0, y: 58 }, { x: 100, y: 8 }, { x: 200, y: 58 }], 8, 58);
+  const nums = d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  for (const y of nums.filter((_, i) => i % 2 === 1)) assert.ok(y >= 7.9 && y <= 58.1, 'curve y stays inside [8,58]: ' + y);
+
+  const now = 100000, win = 60000, w = 380;
+  const hist = [
+    { at: now - 90000, demand: 10 }, { at: now - 65000, demand: 20 },
+    { at: now - 30000, demand: 50 }, { at: now - 10000, demand: 80 }, { at: now, demand: 90 },
+  ];
+  const pts1 = R.windowDemandSeries(hist, now, win, w, 90);
+  const pts2 = R.windowDemandSeries(hist, now + 500, win, w, 90);
+  assert.equal(pts1[0].x, 0);
+  assert.equal(pts1[pts1.length - 1].x, w);
+  const pAt40k1 = pts1.find(p => Math.abs(p.x - ((now - 30000 - (now - win)) / win) * w) < 1e-6);
+  const pAt40k2 = pts2.find(p => Math.abs(p.x - ((now - 30000 - (now + 500 - win)) / win) * w) < 1e-6);
+  assert.ok(pAt40k1 && pAt40k2, 'sample at now-30s is present at both times');
+  assert.ok(Math.abs(pAt40k2.x - (pAt40k1.x - (500 / win) * w)) < 1e-6, 'sample slides left by exact time delta (no index-resample warp)');
+  assert.equal(pAt40k1.v, 50, 'historical sample y value is never rewritten while scrolling');
+});
