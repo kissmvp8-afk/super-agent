@@ -84,8 +84,10 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
 
 ## Windows installer
 
-The app icon (a pixel water drop falling into water, chosen by the owner 2026-11-25) is in `build/resources/`: `icon.svg` is the
-source, `icon.png` (1024), `icon.ico` (Windows, 16 to 256) and `icon.icns` (macOS) are made from it; electron-builder picks them up.
+The app icon (one pen stroke that crosses over itself, dark on paper, chosen by the owner 2026-12-28) is in `build/resources/`:
+`icon.svg` is the source, and `icon-small.svg` is its own drawing for 32 px and below. `npm run icons` makes `icon.png` (1024),
+`icon.ico` (Windows, 16 to 256) and `icon.icns` (macOS) from them, which electron-builder picks up, and from `icon-mark.svg` (the
+symbol alone) the phone page's PNG icons in `src/mobile/` and `icon-mark.png` for the Android app.
 
     npm run dist:win     # on Windows: fetch the pinned runtimes (build/runtimes.json), then build dist/SuperAgent-Setup-<version>.exe
 
