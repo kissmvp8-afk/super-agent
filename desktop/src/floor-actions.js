@@ -93,7 +93,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, stopEarlyTraining, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', projectMemoryFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null, tokensOf = null, quickJob = null }) {
+function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, stopEarlyTraining, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, pairedBrowser = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', projectMemoryFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null, tokensOf = null, quickJob = null }) {
   const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -1406,12 +1406,13 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const question = dr.questionFor(s.goal, (floors.stairs(s.folder, floors.floorOf(s.folder, s.request)?.id) || ''));
       // The member engine waits for a paired browser extension. When this computer was never paired, waiting would only pop a
       // 「请连接扩展」 todo in the middle of the survey (fifth CartPole run): carry on with AI web search and the paper libraries.
-      const unpaired = settings.surveyEngine === 'gemini-member' && !member.status().paired;
+      // The same when it was paired but did not come back even after the app opened it (s.memberAway).
+      const unpaired = settings.surveyEngine === 'gemini-member' && (Boolean(s.memberAway) || !member.status().paired);
       if (settings.surveyEngine === 'gemini-member' && !unpaired) {
         const safeQuestion = require('./redaction').lessonText(question, 4000);
         return member.begin(s, safeQuestion, settings.surveyDepth === 'deep' ? 'deep' : 'normal');
       }
-      const skipped = unpaired ? [{ by: 'gemini-member', error: '这台电脑没连接 Gemini 会员浏览器扩展，这次改用 AI 联网检索和论文库' }] : [];
+      const skipped = unpaired ? [{ by: 'gemini-member', error: s.memberAway || '这台电脑没连接 Gemini 会员浏览器扩展，这次改用 AI 联网检索和论文库' }] : [];
       if (!researchInDepth) return { by: null, tried: skipped };
       const found = await researchInDepth(question, signal, onStage, { folder: s.folder, request: s.request, stop: () => documents.stop(s.request) });
       const result = skipped.length ? { ...found, tried: [...skipped, ...(found?.tried || [])] } : found;
@@ -2108,6 +2109,15 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   member = new (require('./gemini-member-surveys').GeminiMemberSurveys)({
     dir: dataDir, documents, floors,
     enabled: () => !expertServices.offline?.() && settings.surveyEngine === 'gemini-member' && settings.surveyDepth !== 'quick',
+    browser: pairedBrowser,
+    switched: (folder, request) => {   // said once, in the floor's own chat and on the isle; nothing for the person to do
+      const floor = floors.floorOf(folder, request);
+      if (!floor) return;
+      const text = '配对的浏览器没打开成，这份调研改用 AI 联网检索接着查，不用你动手。';
+      floors.say(folder, floor.id, { role: 'floor', text, request });
+      send('floors:changed', { folder, request });
+      send('trouble:news', { text, request, folder });
+    },
   });
   void member.startIfPaired().catch(() => {}); // Status and recovery remain available if the local port is busy.
   const research = new Research({

@@ -703,7 +703,7 @@
     const nodes = [];
     if (paired) {
       nodes.push(el('p', 'muted', memberStatus.listening
-        ? '浏览器扩展已配对。保持已登录 Gemini 的浏览器打开，报告会自动送回。'
+        ? '浏览器扩展已配对。浏览器没开着时，软件会自己在后台打开它，报告会自动送回。'
         : '浏览器扩展已配对，电脑端的连接服务还未就绪。'));
       if (inSettings) row.append(button('断开扩展连接', 'link', () => memberAction('member-disconnect'), memberBusy));
     } else {

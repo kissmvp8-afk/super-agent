@@ -415,6 +415,15 @@ class Documents extends FloorRuns {
     return this._continueSurvey(s);
   }
 
+  // The paired browser did not come back (gemini-member-surveys.js): the same depth of research by another way, not a skipped one.
+  // `memberAway` lasts until that research is done, a restart included.
+  memberAway(folder, id, reason) {
+    const s = this._awaitingMember(folder, id);
+    delete s.deep;
+    s.memberAway = String(reason).slice(0, 200);
+    return this._continueSurvey(s);
+  }
+
   _continueSurvey(s) {
     s.status = 'running';
     s.error = null;
@@ -441,6 +450,7 @@ class Documents extends FloorRuns {
       result = { by: null, tried: [{ by: s.deep.by, error: String(error?.message || error).slice(0, 200) }] };
     }
     signal.throwIfAborted();
+    delete s.memberAway;
     if (result?.member) {
       const memberState = ['blocked', 'connect'].includes(result.memberState) ? result.memberState : 'running';
       const job = memberJobId(result.memberJob);
