@@ -1992,7 +1992,7 @@
   const teamChanged = message => { if (!message?.folder || message.folder === state.project?.folder) teamSoon(); };
   api.onBoardChanged?.(teamChanged);
   api.onAiDoing?.(window.DoingRing.hear);
-  api.aiDoing?.().then(list => list.forEach(window.DoingRing.hear), () => {});   // a page that opens while something is being done
+  api.aiDoing?.().then(list => list?.forEach(window.DoingRing.hear), () => {});   // a page that opens while something is being done
   function closeBoard() {
     if (!boardFull || boardFull.hidden) return;
     showTeam = false;
