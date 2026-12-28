@@ -41,12 +41,25 @@ function commandSpec(file, args, { platform = process.platform, env = process.en
   return { file, args };
 }
 
+// The project's own checks running now. When the app closes they end with everything they started (npm, then the test program under it).
+const checks = new Set();
+async function leave() {
+  await Promise.all([...checks].map(async child => {
+    if (process.platform === 'win32') { await new Promise(done => execFile('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true }, done)); return; }
+    const table = await new Promise(done => execFile('ps', ['-A', '-o', 'pid=,ppid='], (error, out) => done(error ? '' : String(out))));
+    const rows = table.trim().split('\n').map(l => l.trim().split(/\s+/).map(Number)), tree = [child.pid];
+    for (const pid of tree) tree.push(...rows.filter(r => r[1] === pid).map(r => r[0]));   // grows while it is walked: children of children too
+    for (const pid of tree) try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
+  }));
+}
+
 function runCmd(file, args, { cwd, env, timeout, platform = process.platform }) {
   const spec = commandSpec(file, args, { platform, env });
   if (!spec) return Promise.resolve({ ok: false, code: 1, timedOut: false, missing: true, stdout: '', stderr: '' });
   return new Promise(resolve => {
-    execFile(spec.file, spec.args, { cwd, env, timeout, windowsHide: true, maxBuffer: 2 * 1024 * 1024,
+    const child = execFile(spec.file, spec.args, { cwd, env, timeout, windowsHide: true, maxBuffer: 2 * 1024 * 1024,
       windowsVerbatimArguments: Boolean(spec.verbatim) }, (error, stdout, stderr) => {
+      checks.delete(child);
       resolve({
         ok: !error,
         code: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
@@ -57,6 +70,7 @@ function runCmd(file, args, { cwd, env, timeout, platform = process.platform }) 
         stderr: String(stderr || ''),
       });
     });
+    if (child.pid) checks.add(child);
   });
 }
 
@@ -439,4 +453,4 @@ function readProjectProbes(projectFolder) {
   return out;
 }
 
-module.exports = { run, detectTestRunner, readProjectProbes, commandSpec, CONFLICT_RE, shortError };
+module.exports = { leave, run, detectTestRunner, readProjectProbes, commandSpec, CONFLICT_RE, shortError };

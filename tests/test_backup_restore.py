@@ -153,6 +153,15 @@ class RestoreTests(Base):
         self.assertEqual((target / 'release' / 'super_agent' / 'x.py').read_text(), 'X = 1\n')
         self.assertEqual(self.pairing.read_text(), '{"kind": "fixture"}')   # the live file is untouched
 
+    def test_restore_without_tar_filter_support_extracts_the_data(self):
+        with mock.patch.object(br, 'TAR_FILTER_SUPPORTED', False):
+            made = self.make(now=NOW)
+            target = self.base / 'legacy-python-restore'
+            result = br.restore(made, target)
+            self.assertEqual(result['restored'], ['hub', 'pairing', 'release'])
+            self.assertEqual((target / 'release' / 'super_agent' / 'x.py').read_text(), 'X = 1\n')
+            self.assertEqual((target / 'pairing').read_text(), self.pairing.read_text())
+
     def test_restore_never_overwrites(self):
         made = self.make()
         busy = self.base / 'busy'
@@ -290,6 +299,11 @@ class MaliciousManifestTests(Base):
             info.size = 3
             archive.addfile(info, io.BytesIO(b'bad'))
         return add
+
+    def test_archive_members_still_checked_without_tar_filter_support(self):
+        with mock.patch.object(br, 'TAR_FILTER_SUPPORTED', False):
+            self.tar_case(self.regular('release/../../outside'), now=NOW + timedelta(minutes=50))
+            self.tar_case(self.regular('/outside'), now=NOW + timedelta(minutes=51))
 
     def test_archive_members_must_stay_under_their_item(self):
         names = ('../outside', 'release/../../outside', '/outside', 'hub.sqlite', 'pairing', 'other/x', 'release/./x')

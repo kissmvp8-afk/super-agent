@@ -4,6 +4,7 @@ import hashlib
 import json
 import unittest
 from unittest.mock import Mock
+from urllib.error import HTTPError
 
 import test_planning_hub_reconciliation as fixtures
 from super_agent.first_module import PlanningError
@@ -198,6 +199,12 @@ class OwnerHTTPTests(unittest.TestCase):
         for raw in (b'{}',b'[{"seq":1,"seq":2}]',b'[NaN]',b'[',b' '*1048577):
             with self.assertRaises(PlanningError):self.reader(why=raw).read_why(1)
         with self.assertRaises(PlanningError):self.reader(health={'ok':True,'commit':'dev'}).read_why(1)
+
+    def test_http_error_without_fp_in_get_is_planning_error(self):
+        opener=Mock(open=Mock(side_effect=HTTPError('http://127.0.0.1:12345/healthz', 503, 'secret', {}, None)))
+        reader=HubOwnerHTTP('http://127.0.0.1:12345',owner_token='synthetic-owner-token',enabled=True,opener=opener)
+        with self.assertRaises(PlanningError):reader._get('/healthz')
+        self.assertEqual(opener.open.call_count, 1)
 
     def test_disabled_and_invalid_run_never_send(self):
         opener=Mock()

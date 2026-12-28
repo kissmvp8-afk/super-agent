@@ -60,7 +60,8 @@ class HubOwnerHTTP:
                 _json_tree(value)
                 return value
         except HTTPError as exc:
-            exc.close()
+            try: exc.close()
+            except Exception: pass   # Python 3.10/3.11 HTTPError(fp=None).close() raises KeyError
             raise PlanningError('owner evidence unavailable; keep isolated') from None
         except Exception:
             raise PlanningError('owner evidence unavailable; keep isolated') from None

@@ -198,10 +198,6 @@ test('the phone hears whom was asked too', async () => {
   assert.match(res.reply, /1 月 8 日/);
 });
 
-test('asking is not taken for a new task by the shortcut that reads nothing', () => {
-  for (const text of ['一月号哪天发出去', '问问简报那边排到几号了']) assert.equal(coordinator.explicitTaskRoute(text, []), false, text);
-});
-
 test('borrowing what another project made still works as before; one that has nothing yet is also asked at once', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ask-borrow-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

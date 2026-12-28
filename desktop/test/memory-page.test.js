@@ -111,3 +111,34 @@ test('the sample is drawn from the words', () => {
     { hue: '#2f6db5', dark: true, round: false, serif: false, big: false, airy: false, bold: false, phone: true });
   assert.deepEqual([Page.shapeOf('活动海报'), Page.shapeOf('论文写作'), Page.shapeOf('')], ['poster', 'paper', 'app']);
 });
+
+test('撤回过期的偏好不会复活与最新选择冲突的旧颜色', async t => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.dir, { recursive: true, force: true }));
+  const colour = text => ({ kind: 'colour', text });
+  s.memory.learn([colour('红色系')], 'request');
+  s.memory.learn([colour('蓝色系'), { kind: 'tech', text: 'React' }], 'request');
+  s.memory.learn([colour('绿色系')], 'request');
+  assert.equal(await s.call('memory:undo', s.sent[1][1].id), true, 'only React can still be taken back');
+  assert.deepEqual(s.memory.list().map(i => i.text), ['绿色系']);
+  assert.equal(await s.call('memory:undo', s.sent[0][1].id), false);
+  assert.deepEqual(new Memory(path.join(s.dir, 'memory.json')).list().map(i => i.text), ['绿色系']);
+});
+
+test('写入失败不能假装忘掉，恢复写入后仍能重试原来的撤回', async t => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.dir, { recursive: true, force: true }));
+  const file = s.memory.file, lesson = '导出 CSV 必须加 UTF-8 BOM 否则 Excel 乱码';
+  s.memory.noteGotcha('/p', lesson);
+  s.memory.learn([{ kind: 'tech', text: 'React' }], 'request');
+  const id = s.sent.at(-1)[1].id;
+  s.memory.file = path.join(file, 'blocked.json'); // the parent is a file
+  assert.throws(() => s.memory.forgetGotcha('/p', lesson), /原记录已保留/);
+  assert.throws(() => s.memory.forget('React'), /原记录已保留/);
+  await assert.rejects(s.call('memory:undo', id), /原记录已保留/);
+  assert.deepEqual(s.memory.list(), new Memory(file).list());
+  assert.deepEqual(s.memory.listGotchas('/p'), new Memory(file).listGotchas('/p'));
+  s.memory.file = file;
+  assert.equal(await s.call('memory:undo', id), true);
+  assert.deepEqual(new Memory(file).list(), []);
+});

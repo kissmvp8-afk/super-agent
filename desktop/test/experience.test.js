@@ -247,3 +247,37 @@ test('a lesson saved with an object pasted in is repaired when memory loads', t 
   const m = new Memory(file);
   assert.equal(m.listGotchas('/p')[0].text, '有效实验策略：8 个并行环境下每次更新');
 });
+
+test('任务只采纳有依据的避坑，类别、验证次数、环境和时间不能单独触发命中', () => {
+  const lessons = [
+    { text: '部署时先校验端口', category: 'env', count: 8 },
+    { text: '图例放在页面下方', category: 'paper', count: 9 },
+    { text: '论文格式需要再次确认', module: 'exporter', category: 'paper' },
+  ];
+  assert.deepEqual(exp.rankLessons(lessons, { query: '核对引文', category: 'paper' }), []);
+  assert.deepEqual(exp.rankLessons(lessons, { query: '检查' }), []);
+  assert.deepEqual(exp.rankLessons(lessons, { moduleName: 'exporter' }), [lessons[2]]);
+  assert.equal(exp.rankLessons(lessons, { limit: 1 }).length, 1);
+  const runs = ['第 42 轮测量温度', '第 42 轮保留速度', '第 17 轮保留速度'].map(text => ({ text }));
+  const chosen = exp.rankLessons(runs, { query: '比较第 17 轮与第 42 轮', limit: 2 });
+  assert.deepEqual(chosen, [runs[0], runs[2]]);
+  assert.deepEqual(exp.rankLessons([{ text: '实验数据保留签名' }], { query: '检查制动实验的输入数据' }), []);
+});
+
+test('避坑按主题和篇幅动态选择，只有实际入选的经验累计使用次数', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dynamic-lessons-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const mem = new Memory(path.join(dir, 'memory.json'));
+  const keys = ['GPS', 'RadarSync', 'Lidar', 'Traction', 'PyTorch', 'BibTeX', 'SQLite'];
+  for (const key of keys) mem.noteGotcha('/a', key + ' ' + key + '_check ' + key + '_local');
+  const query = keys.join(' ');
+  assert.equal(mem.matchGotchas('/a', query).length, keys.length);
+  assert.equal(mem.matchGotchas('/a', query, { limit: 3 }).length, 3);
+  assert.equal(mem.matchGotchas('/a', query, { chars: 0, recordHit: true }).length, 0);
+  const picked = mem.matchGotchas('/a', query, { chars: 35, recordHit: true });
+  assert.equal(picked.length, 1);
+  assert.ok(picked[0].text.length <= 35);
+  assert.deepEqual(mem.listGotchas('/a').filter(g => g.hits).map(g => g.text), [picked[0].text]);
+  assert.equal(mem.matchGotchas('/a', '怎样修理手表', { recordHit: true }).length, 0);
+  assert.equal(mem.listGotchas('/a').reduce((sum, g) => sum + g.hits, 0), 1);
+});

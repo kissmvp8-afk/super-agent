@@ -58,6 +58,7 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
 | `src/pushward.js` | the iPhone Dynamic Island through the free PushWard app (off by default): when a piece of work moves to another big stage (`src/live-phase.js`: plan → build → accept → done, with research and writing stages of their own), starts or stops waiting for the person, or finishes, one Live Activity update is sent to PushWard's API; the small figure the computer's island draws comes along (the research curve as a timeline, module cells and chapters as a gauge, stages otherwise), its numbers at most every half hour per task and paced over the month. The key stays in the keychain; only the project name, the first 40 characters of the task and one line about the stage leave the computer. The free plan's 5 live at once and 250 updates a month are kept here, and a failed push never touches the work (`docs/desktop-pushward.md`) |
 | `src/notify.js` | calm OS notifications when the window is in the background (outline ready, auto-polished outline ready, waiting for acceptance, blocked, finished), with quiet-mode noise suppression, cooldown deduplication, and click-to-focus routing |
 | (backend) rescue, failover, handoff and hands-free mode | 出错先自救 & 自动接管: after 3 failed check rounds another AI rescues with a different approach, and after repeated provider/program failures another healthy AI automatically fails over for writer or reviewer steps without interrupting the user; explicit cross-AI `handoff` on retry (`work.retry`), batch acceptance (`work.decide_all`), and hands-free deferred acceptance (`defer_person` / `work.defer_person`) where AI reviewers verify all criteria end-to-end so the user inspects everything once at delivery; 说一句话就能改 & 花了多少 (`super_agent/local_work.py`) |
+| `src/quit-work.js` | Closing the app: asks when work is in hand, ends every AI program and the trainings on this computer before the app does, and goes on by itself at the next start |
 | `src/stop-work.js`, `src/stop-words.js`, `src/held-work.js` | 「停下」 and 「继续」 said in the chat: ends what is running, says so only once it has ended, and remembers what is held until the person goes on |
 | `src/stop-reasons.js` | Why stopped work stopped and what it lacks, collected from each floor's own ledger for the 总管, the floor's AI and the AI that mends errors |
 | `src/machine-reach.js` | Whether a training machine answers right now: one short ssh, remembered for two minutes, asked while an answer about a stopped experiment is written |
@@ -84,8 +85,10 @@ approved outline: `super_agent/local_work.py`, `docs/desktop-local-approval-desi
 
 ## Windows installer
 
-The app icon (a pixel water drop falling into water, chosen by the owner 2026-11-25) is in `build/resources/`: `icon.svg` is the
-source, `icon.png` (1024), `icon.ico` (Windows, 16 to 256) and `icon.icns` (macOS) are made from it; electron-builder picks them up.
+The app icon (one pen stroke that crosses over itself, dark on paper, chosen by the owner 2026-12-28) is in `build/resources/`:
+`icon.svg` is the source, and `icon-small.svg` is its own drawing for 32 px and below. `npm run icons` makes `icon.png` (1024),
+`icon.ico` (Windows, 16 to 256) and `icon.icns` (macOS) from them, which electron-builder picks up, and from `icon-mark.svg` (the
+symbol alone) the phone page's PNG icons in `src/mobile/` and `icon-mark.png` for the Android app.
 
     npm run dist:win     # on Windows: fetch the pinned runtimes (build/runtimes.json), then build dist/SuperAgent-Setup-<version>.exe
 

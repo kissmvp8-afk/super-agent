@@ -13,6 +13,16 @@ const KEEP_DAYS = 60;
 const DAY = 24 * 3600 * 1000;
 const MODES = new Set(['plan', 'write', 'review', 'text', 'search']);
 
+// Union of AI-call intervals. Parallel calls overlap, gaps (queueing, user input, training) are excluded.
+function activeTime(intervals) {
+  let total = 0, until = -Infinity;
+  for (const [start, end] of intervals.sort((a, b) => a[0] - b[0])) {
+    total += Math.max(0, end - Math.max(start, until));
+    until = Math.max(until, end);
+  }
+  return total;
+}
+
 class Usage {
   constructor(file, { now = () => Date.now() } = {}) {
     this.file = file;
@@ -44,16 +54,22 @@ class Usage {
   // Aggregated AI usage for one request (including any research fork branches `<request>-r<n>c<i>`).
   // since: count only runs from then on (the moment /swarm was turned on, swarm.js SwarmStore.since), so every place that shows
   // a swarm's cost counts the same runs.
-  forRequest(request, since = 0) {
+  forRequest(request, since = 0, until = Infinity) {
     if (typeof request !== 'string' || !request) return null;
-    const prefix = request + '-r';
+    const prefix = request.slice(0, 64) + '-r'; // research-fork.childId truncates the parent
+    const intervals = [];
+    let failed = 0, tokenCost = 0, costCounted = 0, promptChars = 0, promptCounted = 0;
     let runs = 0, tokens = 0, input = 0, output = 0, cached = 0, counted = 0, ms = 0;
     const byProvider = {};
     for (const r of this.runs) {
-      if (r.request !== request && !(typeof r.request === 'string' && r.request.startsWith(prefix))) continue;
-      if (since && r.at < since) continue;
+      if (r.request !== request && !(typeof r.request === 'string' && r.request.startsWith(prefix) && /^\d+c\d+$/.test(r.request.slice(prefix.length)))) continue;
+      if (r.at < since || r.at > until) continue;
       runs += 1;
       ms += r.ms || 0;
+      if (r.ok === false) failed++;
+      if (Number.isFinite(r.ms) && r.ms > 0) intervals.push([Math.max(since || -Infinity, r.at - r.ms), r.at]);
+      if (Number.isFinite(r.tokenCost)) { tokenCost += r.tokenCost; costCounted++; }
+      if (Number.isFinite(r.promptChars)) { promptChars += r.promptChars; promptCounted++; }
       const p = byProvider[r.provider] || (byProvider[r.provider] = { runs: 0, tokens: 0, counted: 0, ms: 0 });
       p.runs += 1;
       p.ms += r.ms || 0;
@@ -67,7 +83,9 @@ class Usage {
         p.counted += 1;
       }
     }
-    return runs ? { runs, tokens, input, output, cached, counted, ms, byProvider } : null;
+    // Preserve aggregate service time (ms) and report coverage so unknown cost is never read as free.
+    return runs ? { runs, failed, tokens, input, output, cached, counted, ms, activeMs: activeTime(intervals), byProvider,
+      tokenCost: costCounted ? tokenCost : null, costCounted, promptChars: promptCounted ? promptChars : null, promptCounted } : null;
   }
 
   // The last 7 days by kind of work: runs, tokens where known (and how many runs they cover), most tokens first.

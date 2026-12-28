@@ -182,7 +182,7 @@ async function main() {
     throw error;
   } finally {
     fs.rmSync(hang, { force: true });
-    await app.close().catch(() => {});
+    await require('./close-app')(app);
     fs.rmSync(work, { recursive: true, force: true });
   }
 }

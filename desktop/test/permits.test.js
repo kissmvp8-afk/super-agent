@@ -105,16 +105,25 @@ test('throttle lifts last until the given time (at most 7 days) and can be resto
   assert.throws(() => s.lift('claude', 'soon'));
 });
 
-test('everything survives a restart; the resume list is taken once; a broken file starts empty', () => {
+test('everything survives a restart; a broken file starts empty', () => {
   const { s, again, file } = store();
   const p = s.grant('project', '/p', 'r1');
-  s.resumeLater([{ folder: '/p', request: 'r1' }, { bogus: true }]);
   const t = again();
   assert.strictEqual(t.covering('/p', 'r9').id, p.id);
-  assert.deepStrictEqual(t.takeResume(), [{ folder: '/p', request: 'r1' }]);
-  assert.deepStrictEqual(again().takeResume(), []);
   fs.writeFileSync(file, '{not json');
   assert.deepStrictEqual(again().list().permits, []);
+});
+
+test('work the closing cut off goes on under any approval still alive, the 2 hours only as long as they last', () => {
+  const { s, clock } = store();
+  const p = s.grant('hours', '/p', 'r1');
+  assert.strictEqual(s.covering('/p', 'r1'), null);
+  assert.strictEqual(s.continuing('/p', 'r1').id, p.id);
+  assert.strictEqual(s.continuing('/p', 'r2'), null);
+  clock.t += 90 * 60 * 1000;
+  assert.strictEqual(PermitStore.seconds(p, clock.t), 30 * 60);
+  clock.t += 31 * 60 * 1000;
+  assert.strictEqual(s.continuing('/p', 'r1'), null);
 });
 
 test('bad input is refused', () => {

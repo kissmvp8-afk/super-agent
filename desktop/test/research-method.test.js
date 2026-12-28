@@ -316,3 +316,42 @@ test('a survey note split into sub-sections or with one bad entry never throws t
   assert.equal(m.dropped.length, 4);
   assert.deepEqual(method.survey(['wrong shape'], [], []).brief, {});
 });
+
+test('analysis and critique reuse only prior signed results, keeping failed targets and current measurements', async t => {
+  const dir = temp(t), calls = [];
+  const engine = new Research({ dir, who: () => ({ maker: 'claude', checker: 'codex' }), runAI: async (by, prompt, opts) => {
+    const cwd = fs.mkdtempSync(path.join(dir, 'job-'));
+    const note = opts.stageContext(cwd, by);
+    const body = fs.readFileSync(path.join(cwd, 'verified-rounds.md'), 'utf8');
+    calls.push({ by, prompt, note, body, inline: opts.stageContext(cwd, 'openai-compat') });
+    return { output: by === 'codex' ? wrap(MARKS.critique, { verdict: 'ok', problems: [] })
+      : wrap(MARKS.analyze, { conclusion: '当前仍未达标', options: [{ title: '调整', what: '改查摩擦' }] }) };
+  } });
+  const state = engine.create('r', dir, '刹车');
+  state.roadmap = { goal: '刹车', thresholds };
+  const prior = (title, extra = {}) => ({ n: state.rounds.length, title, step: 'decided', plan: { title, what: title },
+    run: { ok: true }, verdict: [{ key: 'brake', label: '距离', value: 0.73, pass: false }], passed: false,
+    conclusion: { by: 'claude', text: '先前实测没有达到目标。'.repeat(20) }, critique: { by: 'codex', verdict: 'ok' }, ...extra });
+  for (let i = 0; i < 7; i++) state.rounds.push(prior('已核对的负结果' + i));
+  for (const change of [{ basisChanged: '旧口径' }, { step: 'analyze' }, { critique: { verdict: 'changes' } },
+    { expertProblems: ['待补测'] }, { imported: true }, { critique: null },
+    { critique: { by: 'claude', verdict: 'ok' } }, { critique: { verdict: 'ok' } }]) state.rounds.push(prior('不可复用', change));
+  engine._begin(state, { n: state.rounds.length, plan: { title: '当前实验', what: '固定地面对照' } });
+  const r = state.rounds.at(-1);
+  r.change = { summary: '调小初速' };
+  r.run = { ok: true };
+  r.data = readMetrics(JSON.stringify({ metrics: { brake: 0.61 } }));
+  const change = engine._vars(state, r).history;
+  assert.match(change, /已核对的负结果/);
+  assert.doesNotMatch(change, /不可复用/);
+  await engine._analyze(state, signal());
+  await engine._critique(state, signal());
+  assert.deepEqual(calls.map(c => c.by), ['claude', 'codex']);
+  for (const call of calls) {
+    assert.equal(call.body, change);
+    assert.equal(call.inline, call.body);
+    assert.match(call.prompt, /0\.61/);
+    assert.doesNotMatch(call.prompt, /不可复用|已核对的负结果/);
+    assert.match(call.note, /verified-rounds\.md/);
+  }
+});

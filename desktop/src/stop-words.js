@@ -25,6 +25,8 @@ const RESUME = new RegExp('^(?:(?:好的?了?|嗯|行|那|请|麻烦|你们?|现
 // 「我不是让你暂停了吗」：不是在问，是说你没停住。「怎么还在跑」没有前文就只是在问，所以标 after：刚叫过停才算
 const SCOLD = /^(?:我|你|都|这)?(?:不是|早就|刚才|已经|明明|都).{0,3}(?:让|叫|要|说|喊)(?:你们?|了|过|要)*.{0,3}(?:停|暂停)(?:下来|下|住|一下)?(?:了|的)?(?:吗|嘛|么)?$/;
 const STILL = /^(?:你们?)?(?:怎么|为什么|为啥|咋)(?:还|又)(?:在|没)(?:继续)?(?:做|跑|干|查|写|停|动|调研|研究|运行)(?:下来|下)?(?:啊|呀|呢|了)?$/;
+// 「训练停了」「实验中断了」「调研恢复了」：多半是在说它停了，不是叫停（2026-12-27），交给对话里的 AI 听；「把调研停了」「都停了吧」照旧是叫停
+const HAPPENED = new RegExp('^(?:' + THING + '|的|层|都|全都|全部|又|突然|刚才|已经|自己)+(?:' + HALT + '|继续|恢复|重新开始)(?:下来|掉)?了$');
 const NOT = /(?:别|不要|不用|不能|不许|不准)(?:停|暂停)/;
 
 const kindIn = text => KIND.find(([, re]) => re.test(text))?.[0] || null;
@@ -38,7 +40,7 @@ function hear(text) {
   if (NOT.test(w)) return null;
   if (SCOLD.test(w)) return { do: 'stop', kind: null, training: false, scold: true };
   if (STILL.test(w)) return { do: 'stop', kind: null, training: false, scold: true, after: true };
-  if (asks) return null;
+  if (asks || HAPPENED.test(w)) return null;
   if (STOP.some(re => re.test(w))) return { do: 'stop', kind, training: /训练/.test(w), scold: false };
   if (RESUME.test(w)) return { do: 'resume', kind, training: false, scold: false };
   return null;

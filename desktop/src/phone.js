@@ -44,6 +44,7 @@ const PAGE_DIR = path.join(__dirname, 'mobile');
 const PAGE_FILES = new Map([
   // 2026-12-18 用户：手机只留白板和聊天两页。只剩聊天（小区总管 + 图文汇报 report-blocks）和白板（tree.js 一棵树 + 步骤树 step-flow）要的文件。
   'index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'sw.js',
+  'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png',   // 主屏幕图标：iPhone 不认 SVG（2026-12-28）
   '../renderer/tokens.css',   // the computer's design tokens: the board's own styles read them; the phone's style.css comes after
   '../renderer/motion.js',   // the shared motion times and curves for scripts (Web Animations), read from the page's tokens
   '../attachment-types.js', '../renderer/video-frames.js', '../renderer/chat-attachments.js',   // 照片、文件、录屏（2026-12-23）：和电脑同一份；录屏在手机上截好画面再传
@@ -69,7 +70,7 @@ const BUNDLE_TYPES = Object.freeze({
 });
 const PAGE_TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
+  '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png',
 };
 // Derive bundled stylesheets/helper scripts directly from mobile/index.html so disk HTML stays the single source of truth.
 function parseMobileBundles(html) {
