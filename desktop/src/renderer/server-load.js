@@ -141,7 +141,8 @@
     const legendRow = el('div', 'sl-legend-row');
     const legend = el('div', 'sl-legend');
     const lgD = el('span', 'sl-lg-d'), lgC = el('span', 'sl-lg-c');
-    lgD.append(el('i'), document.createTextNode('需求负载'));
+    const lgDText = document.createTextNode('需求负载');
+    lgD.append(el('i'), lgDText);
     lgC.append(el('i'), document.createTextNode('目标承载'));
     legend.append(lgD, lgC);
     const winLabel = el('span', 'sl-window', '实时');
@@ -157,10 +158,10 @@
     const demandPath = svg('path', { class: 'sl-demand-line' });
     chart.append(defs, gridBase, areaPath, capPath, demandPath);
 
-    // CPU / 显存(内存) / 负载 / 目标 四格
+    // 四格指标：有显卡时第一格突出 GPU 平均负载，其余为 显存 / CPU / 目标；无显卡时为 CPU / 内存 / 负载 / 目标。
     const metrics = el('div', 'sl-metrics');
     const mCell = label => { const w = el('div', 'sl-metric'), s = el('span', '', label), v = el('strong'); w.append(s, v); metrics.append(w); return { w, s, v }; };
-    const mCpu = mCell('CPU'), mMem = mCell('显存'), mLoad = mCell('负载'), mTarget = mCell('目标');
+    const mA = mCell('GPU 负载'), mB = mCell('显存'), mC = mCell('CPU'), mTarget = mCell('目标');
 
     const err = el('div', 'sl-err'); err.hidden = true;
     const events = el('div', 'sl-events');
@@ -168,9 +169,9 @@
     const foot = el('div', 'sl-foot');
 
     box.append(top, countRow, stripWrap, diagram, legendRow, chart, metrics, err, events, jobs, foot);
-    return { box, name, badge, healthCells, count, chip, maxText, podRect, podBar, podGlow, podDot,
+    return { box, name, badge, unit, healthCells, count, chip, maxText, podRect, podBar, podGlow, podDot,
       cursor, ticks, flowLayer, slotLayer, targetLine, targetMark, loadVal, slotsCache: null, slotRefs: [],
-      areaPath, demandPath, capPath, mCpu, mMem, mLoad, mTarget, err, events, jobs, foot, winLabel,
+      areaPath, demandPath, capPath, mA, mB, mC, mTarget, err, events, jobs, foot, winLabel, lgDText, isGpu: false,
       cur: null, from: null, to: null, startAt: 0, dur: 0, active: false, lastCard: null, evSig: '' };
   }
 
@@ -180,8 +181,9 @@
   function targetNumbers(c, drawSlots) {
     const hist = c.history || [];
     const cpu = c.cpu, mem = c.vramPct ?? c.memPct, load = c.load1;
+    const gpu = c.hasGpu ? (c.avgGpu ?? c.demand) : null;
     return {
-      count: c.activeCount ?? 0,
+      count: c.activeCount ?? 0, gpu: gpu ?? 0, gpuOn: gpu != null,
       cpu: cpu ?? 0, cpuOn: cpu != null,
       mem: mem ?? 0, memOn: mem != null,
       load: load ?? 0, loadOn: load != null,
@@ -197,8 +199,8 @@
   function lerpNumbers(a, b, t) {
     if (t >= 1) return { ...b, slots: b.slots.slice(), slotOn: b.slotOn.slice(), demandVals: b.demandVals.slice(), capVals: b.capVals.slice() };
     const out = {};
-    for (const k of ['count', 'cpu', 'load', 'target', 'demand']) out[k] = lerpNumber(a[k], b[k], t);
-    out.cpuOn = b.cpuOn; out.memOn = b.memOn; out.loadOn = b.loadOn; out.slotOn = b.slotOn;
+    for (const k of ['count', 'gpu', 'cpu', 'load', 'target', 'demand']) out[k] = lerpNumber(a[k], b[k], t);
+    out.gpuOn = b.gpuOn; out.cpuOn = b.cpuOn; out.memOn = b.memOn; out.loadOn = b.loadOn; out.slotOn = b.slotOn;
     out.mem = a.memOn ? lerpNumber(a.mem, b.mem, t) : b.mem;
     out.slots = lerpSeries(a.slots, b.slots, t);
     out.demandVals = lerpSeries(a.demandVals, b.demandVals, t);
@@ -252,10 +254,18 @@
     writeAttr(v.demandPath, 'd', dArea);
     writeAttr(v.capPath, 'd', stepLine(s.capVals, 380, 8, 58));
 
-    writeText(v.mCpu.v, s.cpuOn ? Math.round(s.cpu) + '%' : '--');
-    v.mCpu.v.className = s.cpuOn && s.cpu >= s.target ? 'hot' : 'ok';
-    writeText(v.mMem.v, s.memOn ? Math.round(s.mem) + '%' : '--');
-    writeText(v.mLoad.v, s.loadOn ? s.load.toFixed(2) : '--');
+    if (v.isGpu) {
+      writeText(v.mA.v, s.gpuOn ? Math.round(s.gpu) + '%' : '--');
+      v.mA.v.className = !s.gpuOn ? '' : s.gpu >= 92 ? 'max' : s.gpu >= s.target ? 'hot' : 'ok';
+      v.mA.w.classList.toggle('is-hot', Boolean(s.gpuOn && s.gpu >= s.target));
+      writeText(v.mC.v, s.cpuOn ? Math.round(s.cpu) + '%' : '--');
+      v.mC.v.className = s.cpuOn && s.cpu >= s.target ? 'hot' : 'ok';
+    } else {
+      writeText(v.mA.v, s.cpuOn ? Math.round(s.cpu) + '%' : '--');
+      v.mA.v.className = s.cpuOn && s.cpu >= s.target ? 'hot' : 'ok';
+      writeText(v.mC.v, s.loadOn ? s.load.toFixed(2) : '--');
+    }
+    writeText(v.mB.v, s.memOn ? Math.round(s.mem) + '%' : '--');
     writeText(v.mTarget.v, Math.round(s.target) + '%');
   }
 
@@ -288,8 +298,8 @@
   function sameArray(a, b) { return a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) < 0.05); }
   function numbersSame(a, b) {
     return a && b
-      && ['count', 'cpu', 'mem', 'load', 'target', 'demand'].every(k => Math.abs(a[k] - b[k]) < 0.05)
-      && a.cpuOn === b.cpuOn && a.memOn === b.memOn && a.loadOn === b.loadOn
+      && ['count', 'gpu', 'cpu', 'mem', 'load', 'target', 'demand'].every(k => Math.abs(a[k] - b[k]) < 0.05)
+      && a.gpuOn === b.gpuOn && a.cpuOn === b.cpuOn && a.memOn === b.memOn && a.loadOn === b.loadOn
       && sameArray(a.slots, b.slots) && sameArray(a.demandVals, b.demandVals) && sameArray(a.capVals, b.capVals);
   }
 
@@ -325,7 +335,9 @@
     const chipInfo = stateChip(c);
     writeText(v.chip, chipInfo.text);
     if (v.chip.className !== 'sl-state-chip ' + chipInfo.cls) v.chip.className = 'sl-state-chip ' + chipInfo.cls;
+    writeText(v.unit, c.hasGpu ? '张卡在忙' : '槽位在忙');
     writeText(v.maxText, 'max ' + (c.totalSlots || '—'));
+    if (v.lgDText.nodeValue !== (c.hasGpu ? 'GPU 负载' : '需求负载')) v.lgDText.nodeValue = c.hasGpu ? 'GPU 负载' : '需求负载';
 
     const podColor = !c.ok ? '#6b707b' : chipInfo.cls === 'max' ? '#e06c4f' : chipInfo.cls === 'hot' ? '#e5a54b' : chipInfo.cls === 'cool' ? '#a78bfa' : '#3ecf8e';
     v.podRect.setAttribute('stroke', podColor);
@@ -359,18 +371,20 @@
         const shell = svg('rect', { x: cx - w / 2, y: POD_TOP, width: w, height: POD_MAX_H, rx: 2.5, class: 'sl-slot-shell' });
         const fill = svg('rect', { x: cx - w / 2 + 3, width: w - 6, height: 0, y: POD_BOTTOM - 4, class: 'sl-slot-fill' });
         const vents = svg('path', { d: `${POD_TOP + 13} ${POD_TOP + 25} ${POD_TOP + 37}`.split(' ').map(y => `M${cx - w / 2 + 2} ${y}h${w - 4}`).join(''), class: 'sl-slot-vent' });
-        const label = svg('text', { x: cx, y: POD_BOTTOM + 17, 'text-anchor': 'middle', class: 'sl-slot-label' });
+        const label = svg('text', { x: cx, y: POD_BOTTOM + 15, 'text-anchor': 'middle', class: 'sl-slot-label' });
+        const code = svg('text', { x: cx, y: POD_BOTTOM + 30, 'text-anchor': 'middle', class: 'sl-slot-code' });
         const tEl = svg('title');
         g.prepend(tEl);
-        g.append(cap, shell, fill, vents, label);
+        g.append(cap, shell, fill, vents, label, code);
         v.slotLayer.append(g);
-        return { g, flow, fill, label, tEl };
+        return { g, flow, fill, label, code, tEl };
       });
     }
     v.slotRefs.forEach((r, i) => {
       const s = drawSlots[i];
       if (!s) return;
       const u = s.util == null ? 0 : clamp(s.util, 0, 100);
+      writeText(r.code, s.label || '');
       r.g.setAttribute('opacity', c.ok ? '1' : '0.4');
       const cls = 'sl-slot' + (s.active ? ' active' : '');
       if (r.g.getAttribute('class') !== cls) r.g.setAttribute('class', cls);
@@ -388,15 +402,30 @@
       writeText(v.winLabel, sec >= 55 ? '近 1 分钟' : `近 ${sec} 秒`);
     } else writeText(v.winLabel, '实时采样中');
 
-    v.mCpu.s.textContent = 'CPU';
-    if (c.vramPct != null) {
-      v.mMem.s.textContent = '显存';
-      v.mMem.w.title = '显卡显存占用：' + (c.gpuUsedText || '') + '（各卡平均值）';
+    v.isGpu = Boolean(c.hasGpu);
+    v.mA.w.className = v.isGpu ? 'sl-metric is-gpu' : 'sl-metric';
+    v.mA.w.dataset.metric = v.isGpu ? 'gpu' : 'cpu';
+    v.mB.w.dataset.metric = c.vramPct != null ? 'vram' : 'mem';
+    v.mC.w.dataset.metric = v.isGpu ? 'cpu' : 'load';
+    v.mTarget.w.dataset.metric = 'target';
+    if (v.isGpu) {
+      v.mA.s.textContent = 'GPU 负载';
+      v.mA.w.title = '各显卡平均利用率：' + c.slots.filter(s => s.kind === 'gpu').map(s => `${s.label} ${s.util == null ? '--' : Math.round(s.util)}%`).join('，');
+      v.mC.s.textContent = 'CPU';
+      v.mC.w.title = `整机 CPU 利用率（显卡服务器以 GPU 负载为主）；系统 load1 ${c.load1 != null ? c.load1.toFixed(2) : '--'}`;
     } else {
-      v.mMem.s.textContent = '内存';
-      v.mMem.w.title = c.memUsedGiB != null ? `内存已用 ${c.memUsedGiB.toFixed(1)} / ${c.memTotalGiB.toFixed(1)} GB` : '内存占用';
+      v.mA.s.textContent = 'CPU';
+      v.mA.w.title = '整机 CPU 利用率';
+      v.mC.s.textContent = '负载';
+      v.mC.w.title = `系统平均负载 load1（${c.cores || '?'} 核${c.cores && c.load1 != null ? '，每核 ' + (c.load1 / c.cores).toFixed(2) : ''}）`;
     }
-    v.mLoad.w.title = `系统平均负载 load1（${c.cores || '?'} 核${c.cores && c.load1 != null ? '，每核 ' + (c.load1 / c.cores).toFixed(2) : ''}）`;
+    if (c.vramPct != null) {
+      v.mB.s.textContent = '显存';
+      v.mB.w.title = '显卡显存占用：' + (c.gpuUsedText || '') + '（各卡平均值）';
+    } else {
+      v.mB.s.textContent = '内存';
+      v.mB.w.title = c.memUsedGiB != null ? `内存已用 ${c.memUsedGiB.toFixed(1)} / ${c.memTotalGiB.toFixed(1)} GB` : '内存占用';
+    }
 
     v.err.hidden = !c.error;
     if (c.error) writeText(v.err, (c.cpuFresh ? '' : '连不上，下面是上次读数：') + c.error);

@@ -266,7 +266,7 @@ class ServerLoadMonitor {
         id: entry.id, name: entry.name, kind: entry.kind, badge: entry.badge, hostText: entry.hostText,
         ok: Boolean(sample), error, at: sample ? at : (st.lastSampleAt || null), probeMs: sample ? Math.max(1, Math.round(this.now() - t0)) : null,
         cpu: last?.cpu ?? null, cpuFresh: Boolean(sample), memPct: last?.memPct ?? null, memUsedGiB: last?.memUsedGiB ?? null, memTotalGiB: last?.memTotalGiB ?? null,
-        vramPct: last?.vramPct ?? null, gpuUsedText: last?.gpuUsedText ?? null,
+        vramPct: last?.vramPct ?? null, gpuUsedText: last?.gpuUsedText ?? null, hasGpu: Boolean(last?.hasGpu), avgGpu: last?.avgGpu ?? null,
         load1: last?.load1 ?? null, load5: last?.load5 ?? null, load15: last?.load15 ?? null, cores: last?.cores ?? null,
         slots: sample ? sample.slots : (last?.slots || []), totalSlots: last?.totalSlots ?? 0, activeCount: sample ? sample.activeCount : (last?.activeCount ?? 0),
         ledgerBusy: last?.ledgerBusy ?? 0, demand: sample ? Math.round(sample.demand) : null, capacity: cap, target: safeTarget,

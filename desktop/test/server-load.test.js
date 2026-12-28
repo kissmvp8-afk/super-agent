@@ -71,6 +71,9 @@ test('local machine is always observed once; GPU slots show real per-card utiliz
   assert.deepEqual(remote.slots.map(s => s.util), [54, 82]);
   assert.equal(remote.activeCount, 2, 'both GPUs above 10% count as working');
   assert.equal(remote.demand, 68, 'demand on GPU server follows average GPU utilization');
+  assert.equal(remote.hasGpu, true);
+  assert.equal(remote.avgGpu, 68, 'card payload exposes explicit GPU average utilization for the primary GPU metric');
+  assert.equal(local.hasGpu, false);
   assert.equal(remote.target, 70);
   assert.equal(remote.jobs.length, 1);
   assert.equal(remote.jobs[0].name, '训练任务');

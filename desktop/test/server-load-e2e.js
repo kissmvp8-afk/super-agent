@@ -96,10 +96,12 @@ exit 0
     await page.waitForFunction(id => {
       const c = document.querySelector(`.sl-card[data-id="${id}"]`);
       return c && c.querySelectorAll('.sl-slot').length === 2 && c.querySelector('.sl-slot-label')?.textContent === '38%'
-        && c.querySelector('.sl-metric strong')?.textContent === '45%';
+        && c.querySelector('.sl-metric[data-metric="gpu"] strong')?.textContent === '40%';
     }, gpu.id);
     assert.equal(await gpuCard.locator('.sl-slot-label').allTextContents().then(a => JSON.stringify(a)), '["38%","42%"]');
-    assert.equal(await gpuCard.locator('.sl-metric').nth(0).locator('strong').innerText(), '45%');
+    assert.equal(await gpuCard.locator('.sl-slot-code').allTextContents().then(a => JSON.stringify(a)), '["G0","G1"]');
+    assert.equal(await gpuCard.locator('.sl-metric[data-metric="gpu"] strong').innerText(), '40%', 'GPU average load is the highlighted primary metric');
+    assert.equal(await gpuCard.locator('.sl-metric[data-metric="cpu"] strong').innerText(), '45%');
     assert.equal(await gpuCard.locator('.sl-metric').nth(3).locator('strong').innerText(), '60%');
     assert.equal(await gpuCard.locator('.sl-slot-label').count(), 2);
     assert.ok(await gpuCard.locator('.sl-flow.live').count() >= 1, 'active slots have animated flow lines');
@@ -147,9 +149,9 @@ exit 0
     assert.ok(tTrace[0] === 60 && tTrace.includes(70), 'target trace starts at 60 and ends at 70: ' + tTrace.join(','));
     assert.ok(tTrace.some(n => n > 60 && n < 70), 'target tween passes through intermediate numbers: ' + tTrace.join(','));
 
-    // 3. Load rises low -> high: CPU readout tweens smoothly; flow runs faster at high load.
+    // 3. Load rises low -> high: GPU load readout (40% -> 85% avg) tweens smoothly; flow runs faster at high load.
     await page.evaluate(id => {
-      const cEl = document.querySelector(`.sl-card[data-id="${id}"] .sl-metric strong`);
+      const cEl = document.querySelector(`.sl-card[data-id="${id}"] .sl-metric[data-metric="gpu"] strong`);
       window.__cpuTrace = [];
       const t0 = performance.now();
       const h = setInterval(() => {
@@ -161,11 +163,12 @@ exit 0
     fs.writeFileSync(path.join(root, 'mode'), 'high\n');
     await page.locator('.sload-refresh').click();
     await gpuCard.locator('.sl-events', { hasText: '负载升过目标 70%' }).waitFor();
-    await page.waitForFunction(id => document.querySelector(`.sl-card[data-id="${id}"] .sl-metric strong`)?.textContent === '91%', gpu.id);
+    await page.waitForFunction(id => document.querySelector(`.sl-card[data-id="${id}"] .sl-metric[data-metric="gpu"] strong`)?.textContent === '85%', gpu.id);
+    await page.waitForFunction(id => document.querySelector(`.sl-card[data-id="${id}"] .sl-metric[data-metric="cpu"] strong`)?.textContent === '91%', gpu.id);
     await page.waitForTimeout(300);
     const cpuTrace = await page.evaluate(() => window.__cpuTrace);
-    assert.ok(cpuTrace[0] === 45 && cpuTrace.at(-1) === 91, 'CPU trace goes 45 -> 91: ' + cpuTrace.slice(0, 8).join(',') + '...' + cpuTrace.at(-1));
-    assert.ok(cpuTrace.some(n => n > 45 && n < 91), 'CPU readout is interpolated rather than jumping: ' + cpuTrace.join(','));
+    assert.ok(cpuTrace[0] === 40 && cpuTrace.at(-1) === 85, 'GPU avg trace goes 40 -> 85: ' + cpuTrace.slice(0, 8).join(',') + '...' + cpuTrace.at(-1));
+    assert.ok(cpuTrace.some(n => n > 40 && n < 85), 'GPU load readout is interpolated rather than jumping: ' + cpuTrace.join(','));
     assert.ok(cpuTrace.every((n, i) => i === 0 || n >= cpuTrace[i - 1] - 1), 'rising tween never jumps backwards');
     const highFlowSec = await flowDurationOf();
     assert.ok(highFlowSec < lowFlowSec, `flow runs faster at high load (${highFlowSec}s < ${lowFlowSec}s)`);
