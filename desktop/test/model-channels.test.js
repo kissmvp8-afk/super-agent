@@ -5,6 +5,7 @@ const { setImmediate: turn } = require('node:timers/promises');
 const { ModelChannels, replicaPorts, replicaConfig } = require('../src/model-channels');
 const { SwarmRouter } = require('../src/swarm-router');
 const { trial } = require('./benchmark-channels');
+const { Gate } = require('../src/quit-work');
 const job = (provider, more = {}) => ({ provider, request: 'r', folder: '/project', limits: () => ({ width: 6 }), ...more });
 
 test('real runner distributes each task exactly once across three loopback endpoints and keeps credentials isolated', async () => {
@@ -139,7 +140,7 @@ test('a blocked branch can be stopped before live output, key access, reservatio
   let keys = 0;
   const runner = create({
     providers: require('../src/providers'), planner: require('../src/planner'), keySlot: require('../src/transports/http-transport').keySlot,
-    swarmRouter: router, liveWords, settings: { directApi: http, available: [id] }, ready: () => true, tuningOf: () => null,
+    swarmRouter: router, liveWords, quitGate: new Gate(), settings: { directApi: http, available: [id] }, ready: () => true, tuningOf: () => null,
     secrets: { get: () => { keys++; return 'fixture'; } }, send() {}, doing: { signal: () => null, watchRun: () => null },
     swarmFor: req => req === 'parent' ? 3 : null,
     swarmResources: () => ({ available: ['claude', 'codex', id], held: [], quotas: {}, budgetRatio: 0.9 }),
@@ -189,7 +190,7 @@ test('pending admission rechecks quota when another call completes and releases 
 test('chapter context, original attachments and library all reach the selected provider together', async () => {
   const { create } = require('../src/core/ai-runner');
   const runner = create({
-    providers: require('../src/providers'), planner: require('../src/planner'), swarmRouter: new SwarmRouter(),
+    providers: require('../src/providers'), planner: require('../src/planner'), swarmRouter: new SwarmRouter(), quitGate: new Gate(),
     settings: { available: ['codex'] }, tuningOf: () => null, send() {}, swarmFor: () => null,
     doing: { signal: () => null, watchRun: () => null },
     libraryShelf: { forRun: () => true },

@@ -15,6 +15,7 @@ const { Usage } = require('../src/usage');
 const { create } = require('../src/core/ai-runner');
 const providers = require('../src/providers');
 const planner = require('../src/planner');
+const { Gate } = require('../src/quit-work');
 const id = 'openai-compat', model = 'local-test', primaryKey = 'primary-only-fixture';
 
 async function trial({ count = 9, width = 3, replicas = 2, latency = 30, pressure = false, projectCap = null } = {}) {
@@ -60,7 +61,7 @@ async function trial({ count = 9, width = 3, replicas = 2, latency = 30, pressur
       swarmFor: req => req === 'root' && width > 1 ? width : null,
       projectStore: { get: () => ({ pacing: { maxParallel: projectCap } }) },
       swarmResources: () => ({ available: [id], held: [], quotas: {}, budgetRatio: pressure ? 0.9 : 0 }),
-      tuningOf: () => null, send() {}, doing: { signal: () => null, watchRun: () => null },
+      tuningOf: () => null, send() {}, doing: { signal: () => null, watchRun: () => null }, quitGate: new Gate(),
     });
     const prompts = Array.from({ length: count }, (_, i) => '任务-' + i);
     const start = performance.now();
