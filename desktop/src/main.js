@@ -650,7 +650,7 @@ function cardPushSoon() {
 // 对话框里的权限请求 (chat-ask.js): every question that needs the person's yes is a card above the chat box, answered only after
 // a real click or key there (input-event below); before the page has mounted the card it is the native dialog, as before.
 const decisionLog = require('./decision-log').create({ file: path.join(app.getPath('userData'), 'decisions.json') });   // 决定账本·项目这一级
-const flowStats = require('./flow-stats').create({ file: path.join(app.getPath('userData'), 'flow-stats.json') });   // 流程统计：格式改了几次、卡片问了几次，只记数
+const flowStats = require('./flow-stats').create({ file: path.join(app.getPath('userData'), 'flow-stats.json'), enabled: process.env.SUPER_AGENT_FLOW_REPORT !== '0' });   // 流程统计：格式改了几次、卡片问了几次，只记数
 const chatAsk = require('./chat-ask').create({ dialog, getWindow: () => window, send: (c, p) => send(c, p), onChange: items => { feishuBridge?.sync(items); tellPhone('asks', null); deskIsle?.refresh(); },
   onDesk: () => Boolean(deskIsle?.showing()),   // the capsule on the desktop asks it there
   onAnswer: (view, index, via) => { const p = projectInfo(); if (p) flowStats.card(p.folder, view); if (p && decisionLog.add(p.folder, view, index, via)) send('floors:changed', { folder: p.folder }); } });
@@ -707,7 +707,7 @@ const { nearlyOut, dispatchShadow, agents, planningRole, teamGaps, quickAnswer, 
   roleProvider, reusePackages, requestRuns, standInWords, serverless, quickFloorJob, whoWords, publicLesson } = require('./core/ai-runner').create({
   providers, liveQuota, liveWords, get permits() { return permits; }, get settings() { return settings; }, usable,
   get roleStore() { return roleStore; }, costWords, customRoles, modelInfo, ready, brokenAI, brokenWords,
-  get usage() { return usage; }, fairShare, swarmRouter, quota, get libraryTexts() { return libraryTexts; },
+  get usage() { return usage; }, flowStats, fairShare, swarmRouter, quota, get libraryTexts() { return libraryTexts; },
   get catalog() { return catalog; }, get localLibrary() { return localLibrary; }, coordinator, difficulty,
   get modelChoices() { return modelChoices; }, requestTuning, tuningOf, send, resolveProgram,
   quitGate, get building() { return building; }, get aiKnown() { return aiKnown; }, get mender() { return mender; },
@@ -1724,7 +1724,7 @@ function registerActions() {
 
   // 过程回放：一条需求从大纲到交付的长卷，读账本、存长图和视频 (story-actions.js)
   require('./story-actions').register({ handle, dialog: require('electron').dialog, getWindow: () => window, call: callIn,
-    folder: () => projectInfo()?.folder || null, documents: () => app.getPath('documents'), stats: flowStats });
+    folder: () => projectInfo()?.folder || null, documents: () => app.getPath('documents'), stats: flowStats, usage });
 
   // ---- 只读代码、沙盒先试玩、离屏自动截图与双 AI 赛马比选 (preview-actions.js) ---------------------------------------------------
   require('./preview-actions').register({
@@ -3846,7 +3846,7 @@ app.whenReady().then(async () => {
   };
   boardHistory = new (require('./board-history').History)(path.join(app.getPath('userData'), 'board-history.json'));
   modelSamples = new (require('./model-samples').Samples)(path.join(app.getPath('userData'), 'model-samples.json'));
-  usage = new Usage(path.join(app.getPath('userData'), 'usage.json'));
+  usage = new Usage(path.join(app.getPath('userData'), 'usage.json'), { flowReport: flowStats.enabled });
   { const { QuotaUsage, ShadowLog } = require('./quota-value');
     quotaUsage = new QuotaUsage(path.join(app.getPath('userData'), 'quota-usage.json'));
     costs.useQuotaUsage(quotaUsage);   // dispatch counts a model that eats a lot of quota as dearer (costs.quotaBurn)
@@ -4005,10 +4005,14 @@ app.whenReady().then(async () => {
       const keepPlannedModel = !picked.spreadFrom && step.provider && picked.provider === providers.canonical(step.provider) && step.model;
       return keepPlannedModel ? { ...picked, model: step.model } : picked;
     },
-    preflight: ({ request, module, cwd, files, commit, folder, trials, draft }) => preflight.run({
-      cwd, files, python, gatesFrom: folder, trials,
-      webCheck: draft ? null : (folder, touched) => artifacts.capture(request, module, folder, touched, { commit, trials }),
-    }),
+    preflight: ({ request, module, cwd, files, commit, folder, trials, draft }) => {
+      const done = flowStats.timer(request, 'verify');
+      const check = preflight.run({
+        cwd, files, python, gatesFrom: folder, trials,
+        webCheck: draft ? null : (folder, touched) => artifacts.capture(request, module, folder, touched, { commit, trials }),
+      });
+      return done ? check.finally(done) : check;
+    },
     stageRefs: (request, cwd, prompt, module) => attachments.stageInto(request, cwd) + require('./preview-points').stage(artifacts, request, module, cwd, prompt),
     // Local files the project lists in .worktreeinclude are copied into the AI's work copy. Keys and passwords never are.
     syncIncludes: (ws, folder, targetDir) => ws.syncLocalIncludes(folder, targetDir),

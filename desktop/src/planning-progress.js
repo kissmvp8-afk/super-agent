@@ -171,7 +171,7 @@ class PlanningProgress {
 
 // The same runner is used by the actual hearing and by its offline tests; each substitution or planner reply has its own callback.
 function reviewRunner(runAI, progress, planner, options) {
-  return async (provider, prompt, role) => {
+  return async (provider, prompt, role, { flowRepair = false } = {}) => {
     const label =
       role === 'plan'
         ? '主规划 AI 正在逐条回应会审意见'
@@ -179,7 +179,7 @@ function reviewRunner(runAI, progress, planner, options) {
           ? '规划 AI 正在自查大纲'
           : phases.review[1];
     const onProgress = progress.stage('review', provider, label);
-    return (await runAI(provider, prompt, { ...options(provider), onProgress })).tail;
+    return (await runAI(provider, prompt, { ...options(provider), onProgress, ...(flowRepair ? { flowRepair } : {}) })).tail;
   };
 }
 

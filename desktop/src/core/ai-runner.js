@@ -417,7 +417,10 @@ function create(services) {
       requestRuns.add(inHand);
     }
     const primary = id === 'openai-compat' ? services.settings.directApi : null;
+    let queued;
     const execute = async (port = 0) => {
+      queued?.();
+      queued = null;
       swarmRouter.acquire(id);
       try {
         return await runOnChannel(id, prompt, options, { request, rootReq, swFolder, isSwarmReq, primary, port });
@@ -434,9 +437,10 @@ function create(services) {
           (billingOf(id) === 'metered' && (resources.budgetExceeds || resources.budgetRatio >= 0.85));
         return { width, projectCap, constrained };
       };
+      queued = services.flowStats?.timer(rootReq, 'queue');
       return await swarmRouter.channels.run({ provider: id, request: rootReq, folder: swFolder, signal: options.signal,
         limits, replicas: replicaPorts(primary, services.localReplicas) }, execute);
-    } finally { if (inHand) requestRuns.delete(inHand); }
+    } finally { queued?.(); if (inHand) requestRuns.delete(inHand); }
   }
 
   async function runOnChannel(id, prompt, options, { request, rootReq, swFolder, isSwarmReq, primary, port }) {

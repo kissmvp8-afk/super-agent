@@ -1,11 +1,13 @@
 'use strict';
 // 流程统计（2026-12-28，用户：「是不是给 AI 套的枷锁太多了」，改造方案第 1 步）：一条需求里，格式、时长、轮数这些限制各拦下几次，另外问了用户几次。
-// 只记数，不改任何流程。大部分数从工作账本读回来（super_agent/flow_stats.py，work.flow_stats）；账本看不到的两样记在这里：
+// 只记数，不改任何流程。大部分数从工作账本读回来（super_agent/flow_stats.py，work.flow_stats）；账本看不到的部分记在这里：
 //   repaired(request, stage, fixed)   交回的格式不对，请同一家 AI 改一处（answer-repair.js），改好了没有
 //   card(folder, view)                聊天框上方的「请你定夺」卡片由真人答了一张（chat-ask.js onAnswer）
 // 存在 <userData>/flow-stats.json：只有需求号、项目文件夹、时间和代号，没有提示词、回答或卡片上的字。
 const fs = require('node:fs');
 const path = require('node:path');
+const { activeTime } = require('./usage');
+const { equivalentCost } = require('./costs');
 const { writeStateJson } = require('./state-json');
 
 const KEEP_DAYS = 60, KEEP = 2000;
@@ -14,19 +16,19 @@ const DAY = 24 * 3600 * 1000;
 const EXPECTED = new Set(['apply', 'start']);
 const WORDS = { format: '格式', time: '超时', quota: '额度', rounds: '轮数', program: '程序出错' };
 
-function create({ file, now = () => Date.now() } = {}) {
+function create({ file, now = () => Date.now(), enabled = true } = {}) {
   let data = null;
   const load = () => {
     if (data) return data;
     let raw = null;
     try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none yet */ }
     const rows = key => (Array.isArray(raw?.[key]) ? raw[key].filter(r => r && Number.isFinite(r.at)) : []);
-    return (data = { repairs: rows('repairs'), cards: rows('cards') });
+    return (data = { repairs: rows('repairs'), cards: rows('cards'), spans: rows('spans') });
   };
   const add = (key, row) => {
     const all = load(), oldest = now() - KEEP_DAYS * DAY;
     all[key].push({ at: now(), ...row });
-    for (const k of ['repairs', 'cards']) all[k] = all[k].filter(r => r.at >= oldest).slice(-KEEP);
+    for (const k of ['repairs', 'cards', 'spans']) all[k] = all[k].filter(r => r.at >= oldest).slice(-KEEP);
     try { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); writeStateJson(file, all); } catch { /* counting never stops the work */ }
   };
 
@@ -47,7 +49,63 @@ function create({ file, now = () => Date.now() } = {}) {
     return { ...ledger, repairs: { fixed: mine.filter(r => r.fixed).length, failed: mine.filter(r => !r.fixed).length }, cards };
   }
 
-  return { repaired, card, of };
+  // These two intervals aren't model runs. Always finish them on failure/cancellation too.
+  function timer(request, phase) {
+    if (!enabled || !request) return null;
+    let start;
+    try { start = now(); } catch { return null; }
+    return () => {
+      try { if (now() > start) add('spans', { request, phase, start }); } catch { /* optional timing */ }
+    };
+  }
+
+  function report(folder, request, ledger, usage) {
+    if (!enabled || !(ledger?.applied || ledger?.finished)) return null;
+    const stats = of(folder, request, ledger);
+    const end = Math.round((ledger.applied || ledger.finished) * 1000);
+    let start = Math.round(ledger.started * 1000);
+    // Charge each millisecond to the first matching phase. A waiting branch never
+    // hides another branch's work. Measure model time independently of local checks.
+    const phases = { repair: [], verify: [], execute: [], plan: [], queue: [], user: [] };
+    let priced = 0, subtotal = 0;
+    const agg = usage.forRequest(request, 0, end, run => {
+      const phase = run.repair ? 'repair' : run.mode === 'review' ? 'verify' : run.mode === 'plan' ? 'plan' : 'execute';
+      if (Number.isFinite(run.ms) && run.ms > 0) {
+        start = Math.min(start, run.at - run.ms); // planning precedes work.start
+        phases[phase].push([run.at - run.ms, run.at]);
+      }
+      const cost = equivalentCost(run);
+      if (cost !== null) { subtotal += cost; priced++; }
+    });
+    for (const span of load().spans) {
+      if (span.request !== request || !Number.isFinite(span.start) || span.at > end) continue;
+      if (span.phase !== 'queue' && span.phase !== 'verify') continue;
+      start = Math.min(start, span.start);
+      phases[span.phase].push([span.start, span.at]);
+    }
+    for (const [from, to] of stats.waits || []) {
+      phases.user.push([Math.max(start, Math.round(from * 1000)), Math.min(end, to == null ? end : Math.round(to * 1000))]);
+    }
+    let covered = 0;
+    const intervals = [], phaseMs = {};
+    for (const [phase, spans] of Object.entries(phases)) {
+      for (const span of spans) intervals.push(span);
+      const total = activeTime(intervals);
+      phaseMs[phase] = total - covered;
+      covered = total;
+    }
+    const runs = agg?.runs || 0;
+    return {
+      request, start, end, wallMs: end - start, modelMs: agg?.activeMs ?? 'unknown', phaseMs, unattributedMs: end - start - covered,
+      runs, failed: agg?.failed || 0, tokens: agg?.counted ? agg.tokens : 'unknown', tokenRuns: agg?.counted || 0,
+      equivalentCny: runs && priced === runs ? subtotal : 'unknown', knownCny: priced ? subtotal : 'unknown', unknownRuns: runs - priced,
+      steps: stats.steps, unreadable: stats.unreadable, rechecks: stats.rechecks,
+      stops: stats.stops, lost: stats.lost, asked: stats.asked, repairs: stats.repairs, firstPass: stats.first_pass, tweaks: stats.tweaks,
+      summary: words({ ...stats, cards: 0 }), // project-wide cards cannot be attributed to this request
+    };
+  }
+
+  return { repaired, card, of, timer, report, enabled };
 }
 
 // One plain line for the page, or null when the work never started. Limits that cost something first, then what the user was asked.

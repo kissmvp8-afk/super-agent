@@ -459,7 +459,7 @@ class Worker {
     try {
       const { text } = await usable(said, async t => { const problem = await wrong(t); if (problem) throw new Error(problem); }, async words => {
         const { resume, ...rest } = options;
-        return (await this.run(provider, words + '\n\n漏判的验收标准请在当前文件夹里真的核对后再补上；核对不了就写 fail，并说明为什么。', rest))?.tail || '';
+        return (await this.run(provider, words + '\n\n漏判的验收标准请在当前文件夹里真的核对后再补上；核对不了就写 fail，并说明为什么。', { ...rest, flowRepair: true }))?.tail || '';
       }, { signal: options.signal, task: prompt, onRepair: fixed => this.onRepair(request, 'check', fixed) });
       return text;
     } catch (error) {

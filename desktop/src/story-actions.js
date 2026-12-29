@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const flowStats = require('./flow-stats');
+const { writeStateJson } = require('./state-json');
 
 const KINDS = {
   png: { name: '图片', title: '存长图', ok: b => b.readUInt32BE(0) === 0x89504e47 },
@@ -14,7 +15,7 @@ const KINDS = {
 const MAX = 400 * 1024 * 1024;
 const fileName = title => (String(title || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').slice(0, 40) || '需求') + ' 过程回放';
 
-function register({ handle, dialog, getWindow, call, folder, documents, stats = null }) {
+function register({ handle, dialog, getWindow, call, folder, documents, stats = null, usage = null }) {
   handle('story:read', async request => {
     if (typeof request !== 'string' || !request) throw new Error('refused');
     return folder() ? call(folder(), 'work.story', { request }) : null;
@@ -23,7 +24,19 @@ function register({ handle, dialog, getWindow, call, folder, documents, stats = 
     if (typeof request !== 'string' || !request) throw new Error('refused');
     const at = folder();
     const found = at && stats ? stats.of(at, request, await call(at, 'work.flow_stats', { request })) : null;
-    return found ? { ...found, words: flowStats.words(found) } : null;
+    return found ? { ...found, words: flowStats.words(found), canExport: Boolean(stats.enabled && usage) } : null;
+  });
+  handle('flow:export', async request => {
+    if (typeof request !== 'string' || !request) throw new Error('refused');
+    const at = folder();
+    if (!at || !stats?.enabled || !usage) return { saved: null };
+    const report = stats.report(at, request, await call(at, 'work.flow_stats', { request }), usage);
+    if (!report || folder() !== at) throw new Error('请打开已完成的需求再导出');
+    const pick = await dialog.showSaveDialog(getWindow(), { title: '导出流程报告', buttonLabel: '存下',
+      defaultPath: path.join(documents(), '流程报告.json'), filters: [{ name: 'JSON', extensions: ['json'] }] });
+    if (pick.canceled || !pick.filePath) return { saved: null };
+    writeStateJson(pick.filePath, report, 2);
+    return { saved: path.basename(pick.filePath) };
   });
   handle('story:save', async (kind, data, title) => {
     const known = Object.hasOwn(KINDS, kind) ? KINDS[kind] : null;

@@ -50,7 +50,7 @@ function read(raw, mark) {
 
 // A reply that cannot be read costs the hearing, and the plan with it: the same AI first puts right the one thing that is wrong.
 const said = raw => (typeof raw === 'string' ? raw : raw?.text || raw?.tail || '');
-const settle = async (raw, reading, who, run, step, task, onRepair) => (await usable(said(raw), reading, async prompt => said(await run(who, prompt, step)), { task, onRepair })).value;
+const settle = async (raw, reading, who, run, step, task, onRepair) => (await usable(said(raw), reading, async prompt => said(await run(who, prompt, step, { flowRepair: true })), { task, onRepair })).value;
 
 function words(value) {
   if (typeof value !== 'string' || !value.trim()) throw new Error('会审缺少理由');

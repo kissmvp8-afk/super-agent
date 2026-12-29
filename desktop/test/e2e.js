@@ -1072,6 +1072,16 @@ read answer
     const scroll = page.locator('#done-scroll .scroll-thumb');
     await scroll.scrollIntoViewIfNeeded();
     await shot('9d-scroll-thumb.png');
+    const flowPath = path.join(shots || work, 'flow-report.json');
+    await app.evaluate(({ dialog }, filePath) => { globalThis.__save = dialog.showSaveDialog; dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, flowPath);
+    await page.getByRole('button', { name: '导出流程报告' }).click();
+    await page.getByText('流程报告已存为 flow-report.json').waitFor();
+    await app.evaluate(({ dialog }) => { dialog.showSaveDialog = globalThis.__save; });
+    const flow = JSON.parse(fs.readFileSync(flowPath, 'utf8'));
+    assert.ok(flow.wallMs >= flow.modelMs && flow.modelMs > 0 && flow.tweaks === 1);
+    assert.equal(flow.tokens, 'unknown');
+    assert.equal(flow.equivalentCny, 'unknown'); // fake programs do not report token counts
+    assert.equal(Object.values(flow.phaseMs).reduce((a, b) => a + b) + flow.unattributedMs, flow.wallMs);
     await scroll.click();
     const open = page.getByRole('dialog', { name: '过程回放' });
     await open.waitFor();
@@ -1380,7 +1390,7 @@ read answer
       ...(process.platform === 'darwin' ? ['checkEnvironment'] : []),   // the Mac check-up in 设置, takes no argument (preload.js)
       'chooseProviders', 'cleaning', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'diagnosticsStatus',
       'designAdd', 'designAttachments', 'designChoose', 'designImage', 'designList', 'designPin', 'devTools',
-      'dismissFloorRelay', 'dismissHabit', 'districtName', 'downloadAppUpdate', 'editOutline', 'expertOffice', 'exportDiagnostics', 'exportRole',
+      'dismissFloorRelay', 'dismissHabit', 'districtName', 'downloadAppUpdate', 'editOutline', 'expertOffice', 'exportDiagnostics', 'exportFlow', 'exportRole',
       'fastStart', 'fetchModel', 'fieldVerdict', 'floorDocument', 'floorRoom', 'forgetGotcha', 'foundProject', 'githubDeliver',
       'githubFeedback', 'githubMerge', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubReturnFeedback', 'githubTake',
       'githubView', 'dropLane', 'goOnRequest', 'haltRequest', 'ideaCard', 'importFloorMaterial', 'importTeam', 'input', 'isleActed', 'isleDesk', 'isleDeskOn', 'keepRule', 'launchFinished', 'launchSuggestions', 'liftThrottle',

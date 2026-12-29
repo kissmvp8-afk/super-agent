@@ -18,7 +18,7 @@ const planner = require('../src/planner');
 const { Gate } = require('../src/quit-work');
 const id = 'openai-compat', model = 'local-test', primaryKey = 'primary-only-fixture';
 
-async function trial({ count = 9, width = 3, replicas = 2, latency = 30, pressure = false, projectCap = null } = {}) {
+async function trial({ count = 9, width = 3, replicas = 2, latency = 30, pressure = false, projectCap = null, flowStats } = {}) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-channels-'));
   const servers = [], calls = [];
   let active = 0, peak = 0;
@@ -48,7 +48,7 @@ async function trial({ count = 9, width = 3, replicas = 2, latency = 30, pressur
     const ports = servers.map(s => s.address().port);
     const directApi = configOf({ model, protocol: 'chat', baseUrl: 'http://127.0.0.1:' + ports[0] + '/v1',
       prices: { input: 1, output: 2 } });
-    const usage = new Usage(path.join(folder, 'usage.json'));
+    const usage = new Usage(path.join(folder, 'usage.json'), { flowReport: flowStats?.enabled });
     const budget = new MonthlyBudget(path.join(folder, 'budget.json'), { runs: () => usage.runs });
     const router = new SwarmRouter();
     const runner = create({
@@ -57,7 +57,7 @@ async function trial({ count = 9, width = 3, replicas = 2, latency = 30, pressur
         return primaryKey;
       } },
       localReplicas: JSON.stringify({ ...directApi, ports: ports.slice(1, replicas + 1) }),
-      fetcher: fetch, keySlot, budget, usage, providers, planner, swarmRouter: router,
+      fetcher: fetch, keySlot, budget, usage, flowStats, providers, planner, swarmRouter: router,
       swarmFor: req => req === 'root' && width > 1 ? width : null,
       projectStore: { get: () => ({ pacing: { maxParallel: projectCap } }) },
       swarmResources: () => ({ available: [id], held: [], quotas: {}, budgetRatio: pressure ? 0.9 : 0 }),

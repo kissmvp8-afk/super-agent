@@ -520,6 +520,12 @@
       if (storySeen !== sig || services.current?.id !== id) return;
       show(box, Boolean(story));
       flow.textContent = stats?.words || '';
+      if (stats?.canExport) flow.append(' ', button('导出流程报告', 'secondary small', async () => {
+        try {
+          const { saved } = await api.exportFlow(id);
+          if (saved) showToast('流程报告已存为 ' + saved);
+        } catch (error) { showToast(plainError(error)); }
+      }));
       show(flow, Boolean(stats?.words));
       if (story) await window.RequestScroll.thumb(box, { story, title: requestTitle(services.current.text), onOpen: from => openScroll(id, requestTitle(services.requestsById.get(id)?.text || services.current?.text), { story, from }) });
     } catch { storySeen = ''; show(box, false); show(flow, false); }   // the finished work stays usable without its picture
