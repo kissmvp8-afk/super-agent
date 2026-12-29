@@ -186,7 +186,7 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
   const problems = [];
   const evidence = [];
   let preview = null;
-  let checkedFiles = 0;
+  let checkedFiles = 0, testsPassed = false;
 
   if (!cwd || !fs.existsSync(cwd)) return { ok: true, problems, evidence, summary: '', preview: null };
 
@@ -334,6 +334,7 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
       } else if (!r.ok) {
         problems.push('自动测试（' + runner.label + '）没有通过：' + shortError(r.stderr || r.stdout, 1200));
       } else {
+        testsPassed = true;
         evidence.push('自动测试（' + runner.label + '）运行通过');
       }
     }
@@ -421,7 +422,7 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
   }
   const ok = problems.length === 0;
   const summary = ok ? evidence.join('；') : problems.join('\n');
-  return { ok, problems: problems.slice(0, 8), evidence, summary, preview };
+  return { ok, testsPassed, problems: problems.slice(0, 8), evidence, summary, preview };
 }
 
 function readProjectProbes(projectFolder) {

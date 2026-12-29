@@ -360,8 +360,12 @@ test('buildProjects merges rank0 log stage with worker --task stage into one row
   assert.equal(vllm.stage, 'Qwen2.5-72B');
 });
 
-test('real POSIX PROC_SCAN_SCRIPT extracts stage from real child stdout log file and never reads pipe-backed fd/1', async () => {
-  const { spawn, execFile } = require('node:child_process');
+test('real Linux PROC_SCAN_SCRIPT extracts stage from real child stdout log file and never reads pipe-backed fd/1', async t => {
+  const { spawn, spawnSync, execFile } = require('node:child_process');
+  if (process.platform !== 'linux' || !fs.existsSync('/proc/self/cmdline') || !fs.existsSync('/proc/self/cwd') ||
+      !fs.existsSync('/proc/self/fd/1') || spawnSync('ps', ['-eo', 'pid=,pcpu=,args=', '--sort=-pcpu'], { stdio: 'ignore' }).status !== 0)
+    return t.skip('Requires Linux procfs and ps with --sort=-pcpu');
+  const { once } = require('node:events');
   const { promisify } = require('node:util');
   const execFileP = promisify(execFile);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sl-real-stage-'));
@@ -378,10 +382,16 @@ test('real POSIX PROC_SCAN_SCRIPT extracts stage from real child stdout log file
   ].join('\n'));
   fs.writeFileSync(scriptB, 'let x = 0; setInterval(() => { for (let i = 0; i < 3e6; i++) x += Math.sqrt(i); console.log("tick"); }, 25);');
   const fd = fs.openSync(logFile, 'w');
-  const a = spawn(process.execPath, [scriptA, '--task', 'tita_brake_speed'], { cwd: projDir, stdio: ['ignore', fd, 'ignore'] });
-  const b = spawn(process.execPath, [scriptB], { cwd: tmp, stdio: ['ignore', 'pipe', 'ignore'] });
-  b.stdout.on('data', () => {});
+  const children = [];
+  function start(args, options) {
+    const child = spawn(process.execPath, args, options);
+    children.push({ child, closed: once(child, 'close') });
+    return child;
+  }
   try {
+    start([scriptA, '--task', 'tita_brake_speed'], { cwd: projDir, stdio: ['ignore', fd, 'ignore'] });
+    const b = start([scriptB], { cwd: tmp, stdio: ['ignore', 'pipe', 'ignore'] });
+    b.stdout.resume();
     await new Promise(r => setTimeout(r, 900));
     const { stdout } = await execFileP('sh', ['-c', PROC_SCAN_SCRIPT], { timeout: 8000, maxBuffer: 64 * 1024 });
     const p = parseProbe(stdout);
@@ -394,9 +404,9 @@ test('real POSIX PROC_SCAN_SCRIPT extracts stage from real child stdout log file
     assert.equal(tita.stage, '训练刹车速度');
     assert.ok(tita.tip.includes(logFile), 'tooltip references the real log file');
   } finally {
-    try { a.kill('SIGKILL'); } catch {}
-    try { b.kill('SIGKILL'); } catch {}
-    try { fs.closeSync(fd); } catch {}
+    for (const { child } of children) child.kill('SIGKILL');
+    await Promise.all(children.map(({ closed }) => closed));
+    fs.closeSync(fd);
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

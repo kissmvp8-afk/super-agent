@@ -7,6 +7,8 @@
 //   3. Never silently crosses monthly budget cap or switches to unapproved metered providers.
 
 const costs = require('./costs');
+const providers = require('./providers');
+const fairShare = require('./fair-share');
 const stopWords = require('./stop-words');
 const QUOTA_ERR = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota|overloaded/i;
 
@@ -42,6 +44,40 @@ function pickRelayProvider({ failed, exclude = [], candidates = [], allow = () =
     if (allow(id)) return id;
   }
   return null;
+}
+
+// Apply this *after* named jobs, swarm routing and retries. Unknown quota is not proof of exhaustion.
+function blindReviewer({ writer, writers = [writer], preferred, available, reserve = [], quotas = {}, work, failed = [], requireIndependent, strict, alwaysTwo }) {
+  const authors = new Set(writers.map(w => providers.canonical(w.provider)));
+  const preferredId = providers.canonical(preferred.provider);
+  const eligible = list => [...new Set(list.map(providers.canonical))].filter(id =>
+    !failed.includes(id) && (quotas[id]?.left == null || quotas[id].left > 0));
+  const ids = eligible(available);
+  // A low subscription still has quota. Use it before falling back to an author or stopping.
+  if (ids.every(id => authors.has(id))) ids.push(...eligible(reserve).filter(id => !ids.length || !authors.has(id)));
+  const stop = message => { throw Object.assign(new Error(message), { reviewBlocked: true }); };
+  if (!ids.length) stop('没有可用的盲审额度，已暂停，等额度恢复后再继续');
+  const others = ids.filter(id => !authors.has(id));
+  if (others.length) {
+    if (requireIndependent === false && !strict && !alwaysTwo && ids.includes(preferredId) && authors.has(preferredId))
+      return { ...preferred, provider: preferredId, mode: 'micro' };
+    if (others.includes(preferredId)) return { ...preferred, provider: preferredId, mode: 'independent' };
+    const fit = fairShare.suited('review', others);
+    const first = fairShare.next(fit[0], fit, { quotas, work: work || {} });
+    const provider = pickRelayProvider({ exclude: [...authors], candidates: [first, ...others] });
+    return { provider, model: providers.modelFor(provider, 'hard'), mode: 'independent' };
+  }
+  if (strict || alwaysTwo) stop('严格异构盲审需要第二家有额度的 AI，已暂停');
+  if (ids.length !== 1) stop('可用的 AI 都参与了本轮编写，需要独立的盲审人，已暂停');
+  const author = ids[0];
+  // A different effort setting on the same model does not count as a different model.
+  const catalog = providers.MODELS[author];
+  const family = m => author === 'antigravity' ? m?.replace(/-(low|medium|high|xhigh)$/, '') : m;
+  const used = writers.filter(w => providers.canonical(w.provider) === author).map(w => family(w.model));
+  const model = catalog && used.every(Boolean) && [catalog.hard, catalog.normal, catalog.light]
+    .find(m => m && !used.includes(family(m)) && providers.modelAllowed(author, m));
+  if (!model) stop('仅剩一家 AI，无法确认有不同型号可独立盲审，已暂停');
+  return { provider: author, model, mode: 'degraded' };
 }
 
 // An AI that answers 「已暂停」 instead of doing the step took an old 「停下」 for a standing order. Another AI reads the same words and
@@ -165,4 +201,4 @@ function workPool(all, { nearlyOut, coolingDown }) {
   const healthy = all.filter(a => !nearlyOut(a.id) && !coolingDown(a.id)).length;
   return { healthy, agents: healthy >= 2 ? all.filter(a => !nearlyOut(a.id)) : all };
 }
-module.exports = { workPool, isProgramFault, replyWithRelay, reviewWithRelay, requireReport, saysStopped, STILL_STOPPED, QUOTA_ERR, UNUSABLE_ERR, AWAY_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };
+module.exports = { blindReviewer, workPool, isProgramFault, replyWithRelay, reviewWithRelay, requireReport, saysStopped, STILL_STOPPED, QUOTA_ERR, UNUSABLE_ERR, AWAY_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };

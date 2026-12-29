@@ -605,6 +605,8 @@ async function runHere(id, prompt, options) {
     }
   }
   const fallback = async () => {
+    if (options.blindReview && (options.flowRepair || options.blindReview.mode === 'degraded'))
+      throw new PlannerError('盲审型号不可用，不能切换到默认型号');
     options.onModelFallback?.({ provider: canon, model });
     const result = await runOnce(id, prompt, { ...options, model: null });
     return { ...result, modelFallback: { provider: canon, from: model } };

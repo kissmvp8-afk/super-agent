@@ -15,6 +15,8 @@
 | 「出大纲」「改一下」「拆得再细些」 | 主进程搜 `runOutline`、`refineArea`、`outline:fast`。[local_planner.py](../../../super_agent/local_planner.py) 的 `draft_prompt`、`revise_prompt`、`parse_outline` 处理模型输入和输出。[planning-review.js](../../../desktop/src/planning-review.js) 的 `convene` 组织会审。[outline_plans.py](../../../super_agent/outline_plans.py) 的 `validate` 检查模块、依赖及接口，`OutlineLedger.approve` 把批准绑定到具体版本和指纹。 |
 | 「开工」「并行做」「卡住了，继续」 | 主进程搜 `outline:approve`、`work:start`、`work:state`。[Worker.begin / recover / nextStep](../../../desktop/src/worker.js) 准备工作副本并请求下一步。[WorkLedger.next / finish](../../../super_agent/local_work.py) 判断前置依赖、授权和模块状态，按步骤号收回执。`Worker.perform` 执行账本指定的岗位。 |
 | 「这个模块做完了吗」「为什么被退回」 | [workspace.js](../../../desktop/src/workspace.js) 的 `lane` 给每个模块独立目录，`snapshot` 给检查者固定版本，`integrate` 合入主工作副本。[preflight.run](../../../desktop/src/preflight.js) 收集本地检查证据。[local_work.py](../../../super_agent/local_work.py) 搜 `parse_review`、`_send_back`、`decide_many` 分辨机审退回和人工验收。专业模式的硬约束与报告分别在 [professional.py](../../../super_agent/professional.py) 和 [professional-report.js](../../../desktop/src/professional-report.js)。 |
+| 「检查员能看见编写者的说法吗」 | [WorkLedger.next](../../../super_agent/local_work.py) 按本轮实际写入记录派单。`review_prompt`、`check_prompt` 和 `final_prompt` 只保留需求、验收要求与可核对的证据。编写者的说明、弱项、协作消息和自行修改的接口约定留在写作侧。窗体使用的交付记录仍保留作者说明。 |
+| 「小改动也需要两家吗」 | [Worker.perform](../../../desktop/src/worker.js) 用 [Workspace.reviewDiff](../../../desktop/src/workspace.js) 计算从交付基线到送审提交的完整变更，把真实 Diff 交给固定副本上的检查员。[classifyReview](../../../desktop/src/risk-classifier.js) 仅在修改一个已有普通文件、增删共计至多 40 行、无外部不可逆动作且该提交的 [preflight.run](../../../desktop/src/preflight.js) 和项目测试都通过时允许免异构。测试未跑、二进制、改名、敏感路径及关联 GitHub 的交付都按强制异构处理。额度例外见[派活](../dispatch/agent.md)。 |
 | 「合起来能用吗」「还有哪里弱」（2026-12-22） | 成品检查：全部模块并入后，`WorkLedger._final_step` 发出 `final`（两个以上模块，或标了 `ui` 的需求；最多 `MAX_FINALS` 轮；交付后的一句话修改不做），[Worker.lookAtWhole](../../../desktop/src/worker.js) 在一次性副本里跑整套自动检查，再请没参与的 AI 挑毛病，结果经 `work.final` 退回对应模块（`polish`，不再重复问用户）。没有不参与的，就找只检查过的，再不行用可用的任意一个，都新开对话。检查失败不拦交付。薄弱处 `state.weak`（最多三条）由写代码的 AI 汇报、成品检查合并，页面 `weakBlock`、总管汇报和 PR 正文都显示。 |
 | 「大纲漏了一块，怎么还要我说」（自己补漏掉的模块，2026-12-22） | 写代码、检查、第一轮成品检查的 AI 在汇报里写 `new_modules`，账本 `_propose` 记进 `work_proposals`，`work.next` 发出 `extend`。主进程 `missingModule` 决定：是另一件事 → 「范围外」卡片；[outline-gaps.js](../../../desktop/src/outline-gaps.js) 的 `costly` 说明显多花（自己补的合计超过原计划一半，且超过两个常规模块；或要用原计划没有的按量付费 AI）或 AI 标了 `changes_goal` → 问用户，别的模块照常做；其余用 `assign` 挑推荐模型直接加，在项目对话里说一声。`WorkLedger.extend` 把模块接进开工的那份大纲，批准过的版本和指纹不变。交付后的一句话修改不加模块。测试 `tests/test_missing_modules.py`、`desktop/test/outline-gaps.test.js`。 |
 | 「给另一个模块递句话」「这个按钮要改」 | 模块收件箱、接口约定与回复编号在 `WorkLedger.post_message`、`_deliver`；代码实际导出的接口由 [scanExports](../../../desktop/src/exports.js) 提取。点图反馈从主进程 `preview:feedback` 进入 `WorkLedger.point_revision`，交付后追加修改走 `work:tweak`。 |
@@ -37,7 +39,8 @@
 在仓库根目录用 Python 3.10+、Node 24+ 和 Git 执行：
 
 ```sh
-python3 -m unittest tests.test_local_backend tests.test_outline_plans tests.test_local_work
+python3 -m unittest tests.test_local_backend tests.test_outline_plans tests.test_local_work tests.test_outline_roles
+node --test desktop/test/blind-review.test.js desktop/test/workbench-learnings.test.js desktop/test/lead-tools.test.js
 node --test desktop/test/work.test.js desktop/test/takeover.test.js desktop/test/github.test.js
 node --test desktop/test/delivery-proposal.test.js desktop/test/chat-ask.test.js desktop/test/phone.test.js
 ```
@@ -48,7 +51,7 @@ node --test desktop/test/delivery-proposal.test.js desktop/test/chat-ask.test.js
 
 **能收就收**（2026-12-23，用户选定）　[outline_plans.py](../../../super_agent/outline_plans.py) 的 `tidy`、`clip` 和 [local_work.py](../../../super_agent/local_work.py) 的 `parse_*`：AI 交回的内容过长按句截短，多余栏目忽略，坏的一条单独去掉。验收结论缺判断或证据、派活人选不认识、模块成圈仍会拒绝。用户自己的编辑不走 `tidy`。
 
-**检查按难度**　`main.js` 的 `simpleOutline`：大纲只有一两个简单模块、没有开专业模式、用户没有指定点评的 AI 时不开会审，写完仍由另一家检查。[planning-review.js](../../../desktop/src/planning-review.js) 的 `convene`：点评全部同意就不再请规划 AI 回复。
+**检查按难度**　`main.js` 的 `simpleOutline`：大纲只有一两个简单模块、没有开专业模式、用户没有指定点评的 AI 时不开会审，写完由上述盲审规则决定检查人。[planning-review.js](../../../desktop/src/planning-review.js) 的 `convene`：点评全部同意就不再请规划 AI 回复。
 
 **开发插件**（2026-12-28，松绑改造方案第 3 步，设置 → 其他 → 开发插件，默认关）　[lead-tools.js](../../../desktop/src/lead-tools.js) 的 `LeadTools.forStep`：写模块的 AI 多几样可用可不用的工具。`check_run` 用交接时的体检先自测（`Workspace.laneTouched` 看还没交的改动，不记版本、不拍截图、不算一轮）；`ask_user` 带选项问用户，每步最多 2 次，托管时不问、按推荐做，不能放行红线；`library_search`、`library_read` 查愚公和自己的模块库；`guide_read` 读 [lead-guide](../../../desktop/src/lead-guide/) 里的一章。经 [server-tools.js](../../../desktop/src/server-tools.js) 的 `run` 交给 Claude、ChatGPT、DeepSeek、智谱，提问没答时先放下、答了叫回同一步；别家和检查、额外岗位没有。加一章说明只要放一个 .md。见 [lead-tools.test.js](../../../desktop/test/lead-tools.test.js)。
 

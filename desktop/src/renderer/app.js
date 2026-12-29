@@ -3486,6 +3486,7 @@
     const sum = window.Friendly.delivery(w.applied_files, w.modules);
     const lastTweak = (w.tweaks || []).filter(t => t.applied).slice(-1)[0];
     const parts = [el('h3', null, lastTweak && lastTweak.applied > (Date.now() / 1000) - 3600 ? '改好了，可以用了' : '做好了，可以用了')];
+    if (w.degraded_review) parts.push(el('strong', 'delivery-goal', window.Friendly.reviewNotice(w)));
     if (requestTitle(goal) !== requestTitle(current.text)) parts.push(el('div', 'delivery-goal', goal));
     parts.push(openRow(w, sum));
     const weak = weakBlock(w);

@@ -15,7 +15,7 @@ const hidePaths = t => String(t || '').replace(/(?:[A-Za-z]:)?[\\/](?:[^\s\\/]+[
 // providers() -> [{id, name}] every AI; connected() -> [{id}] what can work now; quotas() -> {id: reading}; building() -> floor-actions;
 // call(folder, method, params); permitted(folder, request); goOn(request, folder); planning(request) -> being planned now;
 // mender: mender.js, null = 不让 AI 修; runOutline(...); send(channel, payload); projects() -> every project folder; openStorage() -> the system's own storage page
-function register({ handle, dir, providers, connected, quotas, building, call, permitted, goOn, planning, runOutline, send, tellPhone, projectInfo, projects, openStorage, mender = null, halts = null, held = () => false, goAhead = () => {} }) {
+function register({ handle, dir, providers, connected, quotas, building, call, permitted, goOn, planning, runOutline, send, tellPhone, projectInfo, projects, openStorage, mender = null, loginRestored, halts = null, held = () => false, goAhead = () => {} }) {
   // 停住了马上在聊天里说一声 (halt-notes.js): the same line follows it from the stop to the moment it goes on
   function tellRoom(rec) {
     if (!halts) return;
@@ -275,6 +275,7 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
   handle('trouble:storage', () => openStorage());
   handle('trouble:solved', (cause, provider = null) => {
     if (!['login', 'install', 'github', 'disk', 'model', 'budget'].includes(cause) || (provider !== null && typeof provider !== 'string')) throw new Error('refused');
+    if (cause === 'login' && provider) loginRestored?.(provider);
     return desk.solved(cause, provider);
   });
   return api;

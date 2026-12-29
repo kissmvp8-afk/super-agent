@@ -479,6 +479,14 @@ read answer
     await page.locator('#dispatch-words', { hasText: '月度上限' }).waitFor();
     await dial.getByText('均衡', { exact: true }).click();
     await page.waitForFunction(async () => (await window.superAgent.state()).dispatchMode === 'balanced');
+    for (const [selector, key] of [['#review-strict', 'strict'], ['#review-always', 'alwaysTwo']]) {
+      const control = page.locator(selector);
+      assert.equal(await control.isChecked(), false);
+      for (const checked of [true, false]) {
+        await control.setChecked(checked);
+        await page.waitForFunction(async ([key, checked]) => (await window.superAgent.state()).blindReview[key] === checked, [key, checked]);
+      }
+    }
     await page.locator('#budget-limit').fill('0');
     await page.locator('#budget-form button').click();
     await page.locator('#budget-total', { hasText: '已到上限' }).waitFor();
@@ -1036,6 +1044,8 @@ read answer
     // The summary for someone who does not read code: what each module does, how many files, and how to try it (the writing AI's words).
     const delivered = page.locator('#delivery');
     await delivered.getByText('做好了，可以用了').waitFor();
+    // Claude's 8% reading puts it outside automatic routing. Codex also wrote module 3's tests.
+    await delivered.getByText(/同厂商降级盲审/).waitFor();
     await delivered.getByText('一个记录每天花销的小工具，能按月份看总数。').waitFor();
     // 做完能直接用: one button opens it; a file to double-click next time is in the project folder
     await delivered.getByRole('button', { name: '打开网页' }).waitFor();
@@ -1059,7 +1069,7 @@ read answer
     const throttled = [...early, ...dialogs.filter(d => /^Claude 的额度只剩 8%（本周），已改为一次只做/.test(d))];
     assert.equal(throttled.length, 1, 'the quota throttle is announced once');
     assert.deepEqual(dialogs.filter(d => !/^Claude 的额度只剩/.test(d)),
-      ['按第 11 版大纲开工？', '把做好的东西放进「记账小工具」文件夹？']);
+      ['按第 11 版大纲开工？', '【同厂商降级盲审】把做好的东西放进「记账小工具」文件夹？']);
     assert.deepEqual(listFiles(project).filter(f => !f.startsWith('打开')), ['index.html', 'modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
       'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
@@ -1450,7 +1460,7 @@ read answer
       'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',
       'resolveFloorReopen', 'restoreProject', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'roomPage', 'routeChoice', 'routine',
       'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'saveStory', 'sendCoordinator',
-      'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
+      'sendModuleMessage', 'setBlindReview', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
       'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'shareModule', 'shareRole', 'onShareNews', 'onTroubleNews', 'onTroubles', 'troubleCancel', 'troubleFix', 'troubleSolved', 'troubleStorage', 'shareAuto', 'onShareAuto',
       'quotaMap', 'publicLibrary', 'publicLesson', 'publicShares', 'pushwardDemo', 'pushwardOn', 'pushwardRemoveKey', 'pushwardSetKey', 'pushwardStatus', 'pushwardTest', 'retryShare', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
       'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'turnOutline', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());

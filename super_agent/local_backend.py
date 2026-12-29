@@ -398,6 +398,8 @@ def _work(channel, method, params):
                                executed=params.get('executed') is True,
                                commit=params.get('commit'), files=params.get('files'), message=params.get('message'),
                                gate_problems=params.get('gate_problems'), gate_evidence=params.get('gate_evidence'),
+                               tests_passed=params.get('tests_passed'), review_mode=params.get('review_mode'),
+                               model_default=params.get('model_default') is True,
                                exports=params.get('exports'),
                                provider=params.get('provider'), model=params.get('model'), effort=params.get('effort'),
                                extend=params.get('extend') is True)
