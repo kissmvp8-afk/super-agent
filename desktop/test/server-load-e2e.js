@@ -1,7 +1,7 @@
 'use strict';
 // 「负载」页的真窗口检查：顶栏「负载」按钮一步打开，本机（真实本地探测）+ 两台替身 SSH 服务器一起出现。
 // GPU 服务器卡片按探测文本画 2 个显卡槽、显存、负载均值；挂起的慢/死服务器不会拖住本机和其他机器采样；
-// 数值、目标线与曲线用 rAF 连续补间（采样过程里能看到旧值与新值之间的中间值），流速随负载变化，关页即停 rAF 与 SSH；
+// 数值和画布由同一个 rAF 连续推着走（采样过程里能看到旧值与新值之间的中间值），粒子疏密和快慢随负载变化，关页即停 rAF 与 SSH；
 // 切换目标水位后超过新目标会产生真实事件；连不上的服务器显示连接中断而不编造数字。不联网、用不到真账号。
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -131,23 +131,15 @@ exit 0
     assert.match(await titaRow.getAttribute('title'), /训练日志最新阶段行[\s\S]*tita_train\/train\.log[\s\S]*训练刹车速度/);
     assert.equal(await gpuCard.locator('.sl-proj', { hasText: 'vllm' }).count(), 0, 'vllm not started yet in low mode');
     assert.equal(await gpuCard.locator('.sl-slot-label').count(), 2);
-    assert.ok(await gpuCard.locator('.sl-flow.live').count() >= 1, 'active slots have animated flow lines');
     assert.equal(await gpuCard.locator('.sl-strip .tk').count(), 36);
-    // 粒子沿流线飞行：量 500ms 内主光点沿 x 方向前进的距离（忽略回绕重置的负跳），低负载慢、高负载快
-    const flowTravelPx = ms => page.evaluate(([id, dur]) => new Promise(resolve => {
-      const d = document.querySelector(`.sl-card[data-id="${id}"] .sl-particles circle`);
-      if (!d) return resolve(-1);
-      const xOf = () => { const m = /translate\(([-\d.]+)/.exec(d.getAttribute('transform') || ''); return m ? +m[1] : 0; };
-      let lastX = xOf(), travel = 0;
-      const t0 = performance.now();
-      function tick(now) {
-        const x = xOf();
-        if (x > lastX) travel += x - lastX;
-        lastX = x;
-        if (now - t0 < dur) requestAnimationFrame(tick); else resolve(travel);
-      }
-      requestAnimationFrame(tick);
-    }), [gpu.id, ms]);
+    // 整块画面是一张画布：柱子聚成形后按真实读数点亮；500ms 里所有粒子一共飞了多远，低负载少、高负载多
+    assert.equal(await gpuCard.locator('canvas').count(), 1);
+    const stats = () => page.evaluate(id => window.ServerLoadPage.stats(id), gpu.id);
+    await page.waitForFunction(id => { const s = window.ServerLoadPage.stats(id); return s && s.slots.length === 2 && s.slots.every(x => x.formed) && s.arrived > 0; }, gpu.id);
+    const first = await stats();
+    assert.ok(first.slots.every(x => x.lit >= 20 && x.lit <= 28), '38% and 42% of 60 cells are lit: ' + JSON.stringify(first.slots));
+    assert.ok(await gpuCard.locator('canvas').evaluate(c => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 60) n++; return n > 500 && c.width >= c.clientWidth; }), 'and there is a picture on it');
+    const flowTravelPx = async ms => { const a = await stats(); await page.waitForTimeout(ms); const b = await stats(); return (b.travelled - a.travelled) / Math.max(1, b.at - a.at) * 1000; };
     await page.waitForTimeout(700);
     const lowTravel = await flowTravelPx(500);
 
@@ -216,14 +208,22 @@ exit 0
     assert.ok(cpuTrace[0] === 40 && cpuTrace.at(-1) === 85, 'GPU avg trace goes 40 -> 85: ' + cpuTrace.slice(0, 8).join(',') + '...' + cpuTrace.at(-1));
     assert.ok(cpuTrace.some(n => n > 40 && n < 85), 'GPU load readout is interpolated rather than jumping: ' + cpuTrace.join(','));
     assert.ok(cpuTrace.every((n, i) => i === 0 || n >= cpuTrace[i - 1] - 1), 'rising tween never jumps backwards');
-    // 高负载下粒子确实比低负载飞得更快，且曲线在两次采样之间也随时间连续滚动
+    // 高负载下粒子确实比低负载更密更快；两次采样之间画面一直在走，历史图一列一列往左推
     await page.waitForTimeout(600);
     const highTravel = await flowTravelPx(500);
-    assert.ok(lowTravel > 0 && highTravel > lowTravel * 1.2, `flow particles travel faster at high load (${highTravel.toFixed(1)}px > ${lowTravel.toFixed(1)}px)`);
-    const scrollA = await gpuCard.locator('.sl-demand-line').getAttribute('d');
-    await page.waitForTimeout(220);
-    const scrollB = await gpuCard.locator('.sl-demand-line').getAttribute('d');
-    assert.notEqual(scrollA, scrollB, 'demand curve keeps scrolling smoothly between samples');
+    assert.ok(lowTravel > 0 && highTravel > lowTravel * 1.5, `flow is denser and faster at high load (${highTravel.toFixed(0)} px/s > ${lowTravel.toFixed(0)} px/s)`);
+    const scrollA = await stats();
+    await page.waitForTimeout(1700);
+    const scrollB = await stats();
+    assert.ok(scrollB.frames > scrollA.frames + 5, 'the canvas keeps moving between samples');
+    assert.ok(scrollB.columns > scrollA.columns, 'the history chart keeps taking new columns');
+
+    // 系统要减少动态效果：停成一张静态的图，不再起循环；取消后又动起来
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForFunction(id => window.ServerLoadPage.stats(id).still && !window.ServerLoadPage.animating(), gpu.id);
+    assert.equal((await stats()).alive, 0);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.waitForFunction(id => !window.ServerLoadPage.stats(id).still && window.ServerLoadPage.animating(), gpu.id);
 
     // Screenshots for visual check (when asked)
     if (shots) {

@@ -82,10 +82,16 @@
 .sl-state-chip.bad { color: #f0785b; background: rgba(240, 120, 91, .14); }
 .sl-max-wrap { display: flex; align-items: center; gap: 6px; }
 .sl-max { font-size: var(--fs-2xs); color: #8e939d; }
+/* 胶囊图标和右上角灯格：每种状态有自己的动法，见文件末尾 data-mood */
+.sl-card { --mood: #3ecf8e; }
+.sl-card[data-mood="hot"] { --mood: #e5a54b; }
+.sl-card[data-mood="max"], .sl-card[data-mood="bad"] { --mood: #ee6a4b; }
+.sl-card[data-mood="cool"] { --mood: #a78bfa; }
 .sl-pod-ico { width: 25px; height: 29px; overflow: visible; }
+.sl-pod-ico .shell { fill: color-mix(in srgb, var(--mood) 12%, transparent); stroke: var(--mood); stroke-width: 1.4; transition: stroke var(--motion-base) var(--ease), fill var(--motion-base) var(--ease); }
+.sl-pod-ico .bar { fill: none; stroke: var(--mood); stroke-width: 1.8; stroke-linecap: round; transition: stroke var(--motion-base) var(--ease); }
+.sl-pod-ico .dot, .sl-pod-ico .glow { fill: var(--mood); transform-box: fill-box; transform-origin: center; transition: fill var(--motion-base) var(--ease); }
 .sl-pod-ico .glow { opacity: .22; }
-.sl-pod-ico rect, .sl-pod-ico path { transition: stroke var(--motion-base) var(--ease), fill var(--motion-base) var(--ease); }
-.sl-pod-ico circle { transition: fill var(--motion-base) var(--ease); }
 
 .sl-strip-wrap { position: relative; padding-top: 6px; margin-bottom: 4px; }
 .sl-strip { display: grid; grid-template-columns: repeat(36, minmax(0, 1fr)); gap: 3px; height: 16px; }
@@ -96,48 +102,26 @@
 .sl-strip .tk.off { background: #5a3d38; }
 .sl-cursor { position: absolute; top: 0; width: 0; height: 0; margin-left: -4px; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 4.5px solid #e6e8ee; will-change: left; }
 
-.sl-diagram { width: 100%; height: auto; display: block; margin: 2px 0 4px; overflow: visible; }
-.sl-diagram .node-ring { fill: none; stroke: #8e939d; stroke-width: 1.6; }
-.sl-diagram .node-link { stroke: #c9cdd6; stroke-width: 1.6; }
-.sl-diagram .node-core { fill: #24262c; stroke: #b9bec8; stroke-width: 1.6; }
-.sl-diagram .node-bolt { fill: #e6e8ee; }
-.sl-diagram .node-ripple { fill: none; stroke: #6fe3a8; stroke-width: 1.2; pointer-events: none; }
-.sl-diagram .node-halo { fill: #3ecf8e; pointer-events: none; }
-.sl-svg-loadval { font-family: var(--font-mono); font-size: var(--fs-2xs); fill: #d4d7de; }
-.sl-svg-loadcap { font-family: var(--font-sans); font-size: var(--fs-2xs); fill: #7f858f; }
-.sl-target-line { stroke: #777b86; stroke-width: 1.3; stroke-dasharray: 2.5 4; }
-.sl-target-mark { fill: #a9aeb8; }
-/* 流线底轨保持稳定，不让脚本每帧改 animation-duration（改时长会重置 CSS 动画相位造成抖动）；动效由沿线飞行的光点承担 */
-.sl-flow { stroke-width: 1.15; transition: stroke var(--motion-base) var(--ease), opacity var(--motion-base) var(--ease); }
-.sl-flow.live { opacity: .55; }
-.sl-flow.idle { opacity: .2; }
-.sl-flow-ghost { fill: none; stroke-width: 1; stroke-dasharray: 2 5; opacity: .2; pointer-events: none; }
-.sl-slot-shell { fill: #23262c; stroke: #4c505a; stroke-width: 1.2; transition: stroke var(--motion-base) var(--ease); }
-.sl-slot.active .sl-slot-shell { stroke: #6b707c; }
-/* .sl-slot-fill 的 y/height 由页面 rAF 弹簧逐帧写入，这里不叠 CSS transition，避免互相拖慢 */
-.sl-slot-fill { transition: fill var(--motion-base) var(--ease); }
-.sl-slot-topcap { fill: rgba(255, 255, 255, .5); pointer-events: none; }
-.sl-slot-vent { stroke: #191b1f; stroke-width: 1.6; opacity: .45; pointer-events: none; }
-.sl-slot-label { font-family: var(--font-mono); font-size: var(--fs-2xs); font-weight: 600; }
-.sl-slot-code { font-family: var(--font-mono); font-size: var(--fs-2xs); fill: #7f8591; }
-.sl-slot-cap { fill: none; stroke: #7d828d; stroke-width: 1.3; }
+/* 画布：图形都在里面，叠在上面的字是真文字（读屏、悬停、测试都靠它们） */
+.sl-stage { position: relative; margin: 2px 0 8px; }
+.sl-canvas { display: block; width: 100%; }
+.sl-loadbox { position: absolute; left: 0; top: calc(var(--pod-foot) - 18px); width: 76px; text-align: center; }
+.sl-loadbox strong { display: block; font: 600 var(--fs-2xs) var(--font-mono); color: #d4d7de; font-variant-numeric: tabular-nums; }
+.sl-loadbox span { font-size: var(--fs-2xs); color: #7f858f; }
+.sl-slots { position: absolute; inset: 0; pointer-events: none; }
+.sl-slot { position: absolute; left: -19px; top: calc(var(--pod-foot) - 72px); width: 38px; padding-top: 77px; text-align: center; pointer-events: auto; }
+.sl-slot-label, .sl-slot-code { display: block; font-family: var(--font-mono); font-size: var(--fs-2xs); line-height: 1.35; font-variant-numeric: tabular-nums; }
+.sl-slot-label { font-weight: 600; color: #b3b8c2; transition: color var(--motion-base) var(--ease); }
+.sl-slot-label.hot { color: #f0a54e; }
+.sl-slot-code { color: #7f8591; }
+.is-offline .sl-slot { opacity: .55; }
 
-.sl-legend-row { display: flex; justify-content: space-between; align-items: center; margin: 2px 0 4px; }
+.sl-legend-row { position: absolute; left: 0; right: 0; top: calc(var(--pod-foot) + 42px); display: flex; justify-content: space-between; align-items: center; }
 .sl-legend { display: flex; gap: 14px; font-size: var(--fs-2xs); color: #a8adb7; }
 .sl-lg-d, .sl-lg-c { display: inline-flex; align-items: center; gap: 6px; }
-.sl-lg-d i { width: 6px; height: 6px; border-radius: 50%; background: #e8e2d9; }
-.sl-lg-c i { width: 12px; height: 2px; border-radius: 1px; background: #4ea8de; }
+.sl-lg-d i { width: 6px; height: 6px; background: #e0b083; }
+.sl-lg-c i { width: 12px; height: 2px; background: repeating-linear-gradient(90deg, #55b1ea 0 2px, transparent 2px 5px); }
 .sl-window { font-size: var(--fs-2xs); color: #7f858f; font-variant-numeric: tabular-nums; }
-.sl-chart { width: 100%; height: 62px; display: block; margin-bottom: 8px; overflow: visible; }
-.sl-demand-area { stroke: none; }
-.sl-demand-line { fill: none; stroke: #e0b083; stroke-width: 1.5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-.sl-cap-line { fill: none; stroke: #4ea8de; stroke-width: 1.7; vector-effect: non-scaling-stroke; }
-.sl-chart stop.g0 { stop-color: #d48846; stop-opacity: .36; }
-.sl-chart stop.g1 { stop-color: #d48846; stop-opacity: .03; }
-.sl-chart-base { stroke: rgba(255, 255, 255, .09); stroke-width: 1; }
-.sl-chart-grid { stroke: rgba(255, 255, 255, .045); stroke-width: 1; stroke-dasharray: 2 4; }
-.sl-now-dot { fill: #f2cf9f; }
-.sl-now-halo { fill: #d48846; opacity: .25; }
 
 .sl-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid rgba(255, 255, 255, .07); padding-top: 12px; margin-top: 4px; }
 .sl-metric { padding: 0 10px; min-width: 0; }
@@ -201,11 +185,28 @@
 .sl-projs-foot.empty { color: #767b86; }
 .sl-foot { margin-top: 10px; font-size: var(--fs-2xs); color: #757b86; }
 
-.sl-slot { transition: opacity var(--motion-base) var(--ease); }
-@keyframes slFlowMove { from { stroke-dashoffset: 14; } to { stroke-dashoffset: 0; } }
-@keyframes slGlowPulse { 0%, 100% { opacity: .16; } 50% { opacity: .38; } }
-.sl-card:not(.is-offline) .sl-pod-ico .glow { animation: slGlowPulse var(--motion-tide, 2.4s) linear infinite; }
+/* 状态各有动法，不是同一种闪：正常 = 一道光慢慢扫过；高于目标 = 一格格往上爬；接近满载 = 整块急促跳；回落 = 紫色从上往下退；断线 = 只剩最新一格在闪 */
+@keyframes slSweep { 0%, 70%, 100% { opacity: 1; } 35% { opacity: .45; } }
+@keyframes slClimb { 0%, 100% { opacity: .35; } 45%, 70% { opacity: 1; } }
+@keyframes slAlarm { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .4; transform: scale(.72); } }
+@keyframes slDrain { 0% { opacity: 1; } 60%, 100% { opacity: .22; } }
+@keyframes slLost { 0%, 45%, 100% { opacity: 1; } 55%, 90% { opacity: .15; } }
+@keyframes slBreath { 0%, 100% { opacity: .14; transform: scale(.9); } 50% { opacity: .4; transform: scale(1.15); } }
+.sl-card[data-mood="ok"] .sl-matrix i { animation: slSweep var(--motion-tide) linear infinite; animation-delay: calc((var(--c) + var(--r)) * var(--stagger) * 3); }
+.sl-card[data-mood="ok"] .glow { animation: slBreath var(--motion-tide) linear infinite; }
+.sl-card[data-mood="hot"] .sl-matrix i { animation: slClimb var(--motion-flow) linear infinite; animation-delay: calc((var(--c) + 5 * (1 - var(--r))) * var(--stagger) * 2); }
+.sl-card[data-mood="hot"] .bar { animation: slClimb var(--motion-flow) linear infinite; animation-delay: calc(var(--i) * var(--stagger) * 6); }
+.sl-card[data-mood="hot"] .glow { animation: slBreath var(--motion-flow) linear infinite; }
+.sl-card[data-mood="max"] .sl-matrix i, .sl-card[data-mood="max"] .dot { animation: slAlarm var(--motion-draw) linear infinite; }
+.sl-card[data-mood="max"] .sl-matrix i:nth-child(even) { animation-delay: calc(var(--motion-draw) / -2); }
+.sl-card[data-mood="max"] .bar { animation: slClimb var(--motion-draw) linear infinite; }
+.sl-card[data-mood="cool"] .sl-matrix i { animation: slDrain var(--motion-tide) linear infinite; animation-delay: calc((var(--r) * 5 + var(--c)) * var(--stagger) * 2); }
+.sl-card[data-mood="cool"] .bar { animation: slDrain var(--motion-tide) linear infinite; animation-delay: calc((2 - var(--i)) * var(--stagger) * 6); }
+.sl-card[data-mood="bad"] .sl-matrix i { opacity: .4; }
+.sl-card[data-mood="bad"] .sl-matrix i:last-child, .sl-card[data-mood="bad"] .dot { opacity: 1; animation: slLost var(--motion-flow) linear infinite; }
+.sl-card[data-mood="bad"] .bar { opacity: .25; }
+.sl-card[data-mood="bad"] .shell { stroke-dasharray: 3 3; }
 @media (prefers-reduced-motion: reduce) {
-  .sl-card:not(.is-offline) .sl-pod-ico .glow { animation: none; }
+  .sl-card .sl-matrix i, .sl-card .sl-pod-ico * { animation: none !important; }
   .sl-matrix i, .sl-card, .sload-tbtn { transition: none; }
 }

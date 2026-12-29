@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ServerLoadMonitor, parseProbe, remoteCommand, cpuDeltaPct, buildProjects, projectNameOf, stageFromCmd, stageFromLogLine, stageLabelFor, PROC_SCAN_SCRIPT, LOCAL_ID } = require('../src/server-load');
+const { ServerLoadMonitor, parseProbe, remoteCommand, cpuDeltaPct, buildProjects, projectNameOf, stageFromCmd, stageFromLogLine, stageLabelFor, localProcs, probeLocal, vmStatAvailKb, SHORT_FN, PROC_SCAN_SCRIPT, BSD_PROCS, WIN_PROCS, LOCAL_ID } = require('../src/server-load');
 const { MachineStore } = require('../src/machine');
 
 const sampleProbe = (cpuA, cpuB, extra = '') => [
@@ -187,20 +187,22 @@ test('ids subset probes only requested machines and does not advance others heal
   assert.equal(full.machines[1].health.length, 2, 'remote health only recorded on the two times it was actually probed');
 });
 
-test('renderer motion helpers interpolate smoothly, handle length changes and colors', () => {
-  const R = require('../src/renderer/server-load.js');
-  assert.equal(R.easeOutCubic(0), 0);
-  assert.equal(R.easeOutCubic(1), 1);
-  assert.ok(R.easeOutCubic(0.5) > 0.5, 'ease-out covers more ground early');
-  assert.ok(R.easeOutCubic(-1) === 0 && R.easeOutCubic(2) === 1, 'progress clamped to 0..1');
+const Stage = require('../src/renderer/server-load-canvas.js');
 
-  const mid = R.lerpSeries([0, 10], [20, 30], 0.5);
-  assert.ok(Math.abs(mid[0] - 10) < 1e-9 && Math.abs(mid[1] - 20) < 1e-9, 'two points meet in the middle');
-  const grown = R.lerpSeries([10, 20], [10, 15, 20], 0.5);
-  assert.equal(grown.length, 3, 'resamples old series to the new point count without collapsing');
-  assert.ok(Math.abs(grown[0] - 10) < 1e-9 && Math.abs(grown[2] - 20) < 1e-9, 'endpoints stay anchored');
-  assert.deepEqual(R.lerpSeries([], [4, 5], 0.5), [4, 5], 'first sample appears directly instead of counting from 0');
-  assert.equal(R.mixHex('#000000', '#ffffff', 0.5), 'rgb(128, 128, 128)');
+test('values chase the newest reading by time step: no overshoot, no step back, same result at any frame rate', () => {
+  const run = (fps, seconds, from, to, k = 5) => { let v = from; for (let i = 0; i < fps * seconds; i++) v = Stage.damp(v, to, 1 / fps, k); return v; };
+  let v = 40;
+  for (let i = 0; i < 120; i++) {
+    const next = Stage.damp(v, 85, 1 / 60, 5);
+    assert.ok(next >= v && next <= 85, 'rises towards the target and never past it: ' + next);
+    v = next;
+  }
+  assert.ok(Math.abs(v - 85) < 0.1, 'there within two seconds: ' + v);
+  const turned = Stage.damp(v, 20, 1 / 60, 5);
+  assert.ok(turned < v && v - turned < 8, 'a new target is taken up from where the value is, without a jump');
+  assert.ok(Math.abs(run(60, 0.5, 0, 100) - run(144, 0.5, 0, 100)) < 0.5, 'a 60 Hz and a 144 Hz screen see the same movement');
+  assert.equal(Stage.damp(50, 80, 0, 5), 50, 'no time, no movement');
+  assert.equal(require('../src/renderer/server-load.js').mixHex('#000000', '#ffffff', 0.5), 'rgb(128, 128, 128)');
 });
 
 test('probe reads GPU compute-apps and top CPU processes and folds them into real projects', () => {
@@ -260,52 +262,84 @@ test('projects stay honest offline: stale projects marked not fresh, never-read 
   assert.equal(vLocalOff.machines[0].projects.length, 0, 'online local stub without process scan does not invent projects');
 });
 
-test('critically-damped spring glides continuously without overshoot or backwards jump on retarget', () => {
-  const R = require('../src/renderer/server-load.js');
-  const st = { x: 40, v: 0 };
-  let prev = 40;
-  for (let i = 0; i < 120; i++) {   // 1 second of 120Hz integration toward 85
-    R.springTick(st, 85, 1 / 120, 9);
-    assert.ok(st.x >= prev - 1e-9, 'rising spring never steps backwards');
-    assert.ok(st.x <= 85 + 1e-6, 'critically-damped spring never overshoots target');
-    prev = st.x;
-  }
-  assert.ok(Math.abs(st.x - 85) < 0.5, 'converges close to target within a second: ' + st.x);
-  // Retarget mid-flight to 20: velocity stays smooth, value turns toward new target without jumping
-  const mid = st.x;
-  for (let i = 0; i < 180; i++) R.springTick(st, 20, 1 / 120, 9);
-  assert.ok(st.x < mid && Math.abs(st.x - 20) < 0.3, 'retargets smoothly to lower target: ' + st.x);
-
-  assert.ok(R.flowSpeed(90) > R.flowSpeed(20), 'flow speed rises with load');
-  assert.ok(R.flowSpeed(100) > R.flowSpeed(80) && R.flowSpeed(0) > 0);
+test('the flow is bound to load: nothing at 0%, thin when low, dense and fast when high', () => {
+  assert.equal(Stage.emitRate(0), 0);
+  assert.ok(Stage.emitRate(10) > 0 && Stage.emitRate(10) < 5, 'sparse at low load: ' + Stage.emitRate(10));
+  assert.ok(Stage.emitRate(95) > Stage.emitRate(30) * 2);
+  assert.ok(Stage.flowSpeed(90) > Stage.flowSpeed(20) * 1.5);
+  assert.deepEqual(Stage.cubicAt([0, 0], [10, 20], [20, 20], [30, 0], 0), [0, 0]);
+  assert.deepEqual(Stage.cubicAt([0, 0], [10, 20], [20, 20], [30, 0], 1), [30, 0]);
 });
 
-test('cubic point lies on endpoints, smooth line stays in bounds, and rolling time window scrolls by timestamp', () => {
-  const R = require('../src/renderer/server-load.js');
-  assert.deepEqual(R.cubicAt([0, 0], [10, 20], [20, 20], [30, 0], 0), [0, 0]);
-  assert.deepEqual(R.cubicAt([0, 0], [10, 20], [20, 20], [30, 0], 1), [30, 0]);
-  const mid = R.cubicAt([0, 0], [10, 20], [20, 20], [30, 0], 0.5);
-  assert.ok(Math.abs(mid[0] - 15) < 1e-9 && Math.abs(mid[1] - 15) < 1e-9);
+test('the history between two samples is real time, and a stretch without samples stays empty', () => {
+  const hist = [{ at: 1000, demand: 20, capacity: 60 }, { at: 3000, demand: 40, capacity: 70 }, { at: 30000, demand: 90, capacity: 70 }];
+  assert.deepEqual(Stage.historyAt(hist, 2000), { d: 30, c: 60 });
+  assert.deepEqual(Stage.historyAt(hist, 3000), { d: 40, c: 70 }, 'a sample is shown as it was read');
+  assert.equal(Stage.historyAt(hist, 15000), null, '27 seconds without a sample is a gap, not a line drawn across it');
+  assert.equal(Stage.historyAt(hist, 500), null);
+  assert.equal(Stage.historyAt(hist, 31000), null);
+  assert.equal(Stage.historyAt([], 1), null);
+});
 
-  // Sharp peak must not overshoot into a fake spike above 100% or below 0%
-  const d = R.smoothLineD([{ x: 0, y: 58 }, { x: 100, y: 8 }, { x: 200, y: 58 }], 8, 58);
-  const nums = d.match(/-?\d+(?:\.\d+)?/g).map(Number);
-  for (const y of nums.filter((_, i) => i % 2 === 1)) assert.ok(y >= 7.9 && y <= 58.1, 'curve y stays inside [8,58]: ' + y);
+// 一张假画布：只记下画了多少块，画面逻辑照跑
+function fakeCanvas() {
+  const ctx = new Proxy({ rects: 0 }, { get: (t, k) => (k in t ? t[k] : k === 'fillRect' ? () => { t.rects++; } : k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
+  return { style: {}, width: 0, height: 0, ctx, getContext: () => ctx };
+}
+function stageOf(card, calm = false) {
+  let n = 0;
+  const canvas = fakeCanvas(), scene = Stage.create(canvas, { random: () => ((n = (n * 16807 + 11) % 2147483647) / 2147483647), makeCanvas: () => fakeCanvas() });
+  scene.resize(380, 2);
+  const nums = { demand: card.demand, target: 60 };
+  let now = 1e6;
+  scene.update(card, calm); scene.settle(nums);
+  const run = s => { for (let i = 0; i < s * 60; i++) { now += 1000 / 60; scene.step(1 / 60, now, nums); scene.draw(now); } return scene.stats(); };
+  return { scene, canvas, run, set: next => { nums.demand = next.demand; scene.update(next, calm); } };
+}
+const slotsAt = (...utils) => utils.map((util, i) => ({ id: 'g' + i, util, active: util >= 10 }));
 
-  const now = 100000, win = 60000, w = 380;
-  const hist = [
-    { at: now - 90000, demand: 10 }, { at: now - 65000, demand: 20 },
-    { at: now - 30000, demand: 50 }, { at: now - 10000, demand: 80 }, { at: now, demand: 90 },
-  ];
-  const pts1 = R.windowDemandSeries(hist, now, win, w, 90);
-  const pts2 = R.windowDemandSeries(hist, now + 500, win, w, 90);
-  assert.equal(pts1[0].x, 0);
-  assert.equal(pts1[pts1.length - 1].x, w);
-  const pAt40k1 = pts1.find(p => Math.abs(p.x - ((now - 30000 - (now - win)) / win) * w) < 1e-6);
-  const pAt40k2 = pts2.find(p => Math.abs(p.x - ((now - 30000 - (now + 500 - win)) / win) * w) < 1e-6);
-  assert.ok(pAt40k1 && pAt40k2, 'sample at now-30s is present at both times');
-  assert.ok(Math.abs(pAt40k2.x - (pAt40k1.x - (500 / win) * w)) < 1e-6, 'sample slides left by exact time delta (no index-resample warp)');
-  assert.equal(pAt40k1.v, 50, 'historical sample y value is never rewritten while scrolling');
+test('one canvas: particles only on busy slots, faster and denser with load, and they light the slot they reach', () => {
+  const low = stageOf({ ok: true, slots: slotsAt(20, 0), history: [], demand: 10 }), high = stageOf({ ok: true, slots: slotsAt(95, 0), history: [], demand: 48 });
+  const a = low.run(4), b = high.run(4);
+  assert.equal(low.canvas.width, 760, 'drawn at the pixel density of the screen');
+  assert.ok(a.emitted > 0 && b.emitted > a.emitted * 2, `${b.emitted} > ${a.emitted}`);
+  assert.ok(b.travelled > a.travelled * 2);
+  assert.ok(b.arrived > 0 && b.slots[0].pulse > 0 && b.slots[1].pulse === 0, 'only the slot that is fed lights up');
+  assert.ok(b.slots[0].lit > 50 && b.slots[1].lit === 0, 'the pod is lit as high as the reading');
+  const idle = stageOf({ ok: true, slots: slotsAt(0, 0), history: [], demand: 0 }).run(3);
+  assert.equal(idle.emitted, 0, 'no load, no flow');
+  high.set({ ok: true, slots: slotsAt(0, 0), history: [], demand: 0 });
+  high.run(4);
+  const after = high.run(1);
+  assert.equal(after.alive, 0, 'the flow is cut off once the load is gone');
+});
+
+test('pods gather when a slot appears or the machine is back, scatter when it goes or the line drops; readings freeze meanwhile', () => {
+  const s = stageOf({ ok: true, slots: slotsAt(40, 50), history: [], demand: 45 });
+  let st = s.run(0.2);
+  assert.equal(st.gathered, 2); assert.ok(st.debris > 60, 'blue pixels on their way: ' + st.debris);
+  st = s.run(2);
+  assert.ok(st.debris === 0 && st.slots.every(x => x.formed));
+  s.set({ ok: false, slots: slotsAt(40, 50), history: [], demand: 0 });
+  const columns = st.columns, off = s.run(0.2);
+  assert.equal(off.scattered, 2); assert.ok(off.debris > 0);
+  const emitted = off.emitted, still = s.run(3);
+  assert.equal(still.emitted, emitted, 'nothing flows to a machine that cannot be reached');
+  assert.ok(still.columns <= columns + 1, 'and the chart takes no column for time that was not read');
+  s.set({ ok: true, slots: slotsAt(40, 50), history: [], demand: 45 });
+  assert.equal(s.run(0.1).gathered, 4);
+  s.set({ ok: true, slots: slotsAt(40), history: [], demand: 40 });
+  assert.equal(s.run(0.1).scattered, 3);
+  assert.equal(s.run(2).slots.length, 1);
+});
+
+test('with motion turned off the canvas is one still picture of the real readings', () => {
+  const s = stageOf({ ok: true, slots: slotsAt(75, 25), history: [], demand: 50 }, true);
+  s.scene.draw(1e6);
+  const st = s.scene.stats();
+  assert.deepEqual([st.still, st.alive, st.debris, st.frames], [true, 0, 0, 1]);
+  assert.deepEqual(st.slots.map(x => [x.u, x.lit, x.formed]), [[75, 45, true], [25, 15, true]]);
+  assert.ok(s.canvas.ctx.rects > 200);
 });
 
 test('stage extraction reads Chinese and English log banners and CLI flags without swallowing numbers or models', () => {
@@ -360,11 +394,16 @@ test('buildProjects merges rank0 log stage with worker --task stage into one row
   assert.equal(vllm.stage, 'Qwen2.5-72B');
 });
 
-test('real POSIX PROC_SCAN_SCRIPT extracts stage from real child stdout log file and never reads pipe-backed fd/1', async () => {
+// Linux 走 /proc 那一支；macOS 走 ps + lsof 那一支。后一支在装了 lsof 的 Linux 上也跑得通，两边都验一次。
+const hasLsof = process.platform !== 'win32' && ['/usr/bin/lsof', '/usr/sbin/lsof'].some(f => fs.existsSync(f));
+for (const [name, script, skip] of [
+  ['this system', PROC_SCAN_SCRIPT, process.platform === 'win32' && 'no POSIX shell on Windows'],
+  ['the macOS way', 'echo "PROC_MARK 1"\n' + SHORT_FN + '\n' + BSD_PROCS, !hasLsof && 'no lsof here'],
+]) test(`real process scan (${name}) reads the stage from a real child's log file and never reads a pipe`, { skip }, async () => {
   const { spawn, execFile } = require('node:child_process');
   const { promisify } = require('node:util');
   const execFileP = promisify(execFile);
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sl-real-stage-'));
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sl-real-stage-')));
   const projDir = path.join(tmp, 'tita_train');
   fs.mkdirSync(projDir);
   const logFile = path.join(projDir, 'train.log');
@@ -382,14 +421,18 @@ test('real POSIX PROC_SCAN_SCRIPT extracts stage from real child stdout log file
   const b = spawn(process.execPath, [scriptB], { cwd: tmp, stdio: ['ignore', 'pipe', 'ignore'] });
   b.stdout.on('data', () => {});
   try {
-    await new Promise(r => setTimeout(r, 900));
-    const { stdout } = await execFileP('sh', ['-c', PROC_SCAN_SCRIPT], { timeout: 8000, maxBuffer: 64 * 1024 });
-    const p = parseProbe(stdout);
-    assert.equal(p.procProbed, true);
-    assert.ok(Buffer.byteLength(stdout, 'utf8') < 7500, 'probe output stays under machines.exec 8000-char tail budget: ' + Buffer.byteLength(stdout));
-    assert.ok(!p.procLogs.some(l => l.pid === b.pid), 'pipe-backed fd/1 (or non-log pipe) must not be tailed for process B');
-    const r = buildProjects(p.rawProcs, [], p.procProbed, p.procLogs);
-    const tita = r.projects.find(x => x.name === 'tita训练');
+    // ps 的 CPU 占用要跑一会儿才升上来（macOS 更慢），等到它认出来为止
+    let p, r, tita;
+    for (const until = Date.now() + 15000; !tita?.stage && Date.now() < until;) {
+      await new Promise(r => setTimeout(r, 600));
+      const { stdout } = await execFileP('sh', ['-c', script], { timeout: 8000, maxBuffer: 64 * 1024 });
+      p = parseProbe(stdout);
+      assert.equal(p.procProbed, true);
+      assert.ok(Buffer.byteLength(stdout, 'utf8') < 7500, 'probe output stays under machines.exec 8000-char tail budget: ' + Buffer.byteLength(stdout));
+      assert.ok(!p.procLogs.some(l => l.pid === b.pid), 'pipe-backed fd/1 (or non-log pipe) must not be tailed for process B');
+      r = buildProjects(p.rawProcs, [], p.procProbed, p.procLogs);
+      tita = r.projects.find(x => x.name === 'tita训练');
+    }
     assert.ok(tita, 'real child recognized as tita训练: ' + JSON.stringify(r.projects));
     assert.equal(tita.stage, '训练刹车速度');
     assert.ok(tita.tip.includes(logFile), 'tooltip references the real log file');
@@ -399,4 +442,81 @@ test('real POSIX PROC_SCAN_SCRIPT extracts stage from real child stdout log file
     try { fs.closeSync(fd); } catch {}
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('a line cut to length never ends in half a character', { skip: process.platform === 'win32' && 'no POSIX shell on Windows' }, () => {
+  const { execFileSync } = require('node:child_process');
+  const cut = (text, n) => execFileSync('sh', ['-c', SHORT_FN + '\nprintf "%s\\n" "$1" | short ' + n, 'sh', text]);
+  assert.equal(new TextDecoder('utf-8', { fatal: true }).decode(cut('当前阶段：训练刹车速度', 20)).trim(), '当前阶段：训');
+  assert.equal(cut('short', 20).toString().trim(), 'short');
+  assert.equal(cut('训练', 6).toString().trim(), '训练', 'a line that fits is left alone');
+});
+
+test('Windows: processes come from PowerShell with CPU share and command line, and name the project', () => {
+  assert.doesNotMatch(WIN_PROCS, /Stop-Process|Remove-Item|Set-|taskkill/i);
+  const p = parseProbe(['PROC_MARK 1', 'PPROC 4120 187.5 |"C:/Python312/python.exe" D:/work/tita_train/train.py --stage brake_speed', 'PPROC 900 2.0 |C:/Windows/explorer.exe'].join('\r\n'));
+  const r = buildProjects(p.rawProcs, [], p.procProbed, p.procLogs);
+  assert.deepEqual(r.projects.map(x => [x.name, x.stage, x.metric]), [['tita训练', '训练刹车速度', { kind: 'cpu', value: 188 }]]);
+});
+
+test('Windows: the real PowerShell scan finds a real busy child', { skip: process.platform !== 'win32' && 'needs Windows' }, async () => {
+  const { spawn } = require('node:child_process');
+  const { Machines } = require('../src/machine');
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sl-win-')));
+  const dir = path.join(tmp, 'tita_train');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'train.js'), 'for (;;) Math.sqrt(Math.random());');
+  const child = spawn(process.execPath, [path.join(dir, 'train.js'), '--stage', 'brake_speed'], { stdio: 'ignore' });
+  const machines = Object.create(Machines.prototype);
+  Object.assign(machines, { spawnFn: spawn, children: new Set(), platform: 'win32', leaving: false });
+  try {
+    const r = await machines.exec('powershell', ['-NoProfile', '-NonInteractive', '-Command', WIN_PROCS], { signal: AbortSignal.timeout(60000) });
+    assert.equal(r.code, 0, r.tail);
+    const p = parseProbe(r.tail), hit = buildProjects(p.rawProcs, [], p.procProbed, p.procLogs).projects.find(x => x.name === 'tita训练');
+    assert.ok(hit, r.tail);
+    assert.equal(hit.stage, '训练刹车速度');
+    assert.ok(hit.metric.kind === 'cpu' && hit.metric.value > 20, JSON.stringify(hit.metric));
+  } finally {
+    const gone = new Promise(done => child.once('exit', done));
+    child.kill('SIGKILL'); await gone;
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});
+
+test('the heavier scans on macOS and Windows run now and then and never hold up the readings', async () => {
+  for (const [platform, file] of [['linux', 'sh'], ['darwin', 'sh'], ['win32', 'powershell']]) {
+    const calls = [];
+    let finish;
+    const scan = localProcs({ exec: f => { calls.push(f); return new Promise(done => { finish = () => done({ code: 0, tail: 'PROC_MARK 1' }); }); } }, platform);
+    const first = scan();
+    if (platform !== 'linux') assert.equal(await first, '', platform + ': a slow first scan does not keep the page waiting');
+    finish(); await new Promise(r => setTimeout(r, 5));
+    if (platform === 'linux') assert.equal(await first, 'PROC_MARK 1');
+    else assert.equal(await scan(), 'PROC_MARK 1', platform + ': the last result is shown again');
+    assert.deepEqual(calls, [file]);
+  }
+  const broken = localProcs({ exec: () => Promise.reject(new Error('no such program')) }, 'win32');
+  assert.equal(await broken(), '');
+});
+
+test('macOS memory in use is counted as Activity Monitor does, not as "everything but the free pages"', () => {
+  const text = ['Mach Virtual Memory Statistics: (page size of 16384 bytes)', 'Pages free:                               4000.', 'Pages active:                           300000.',
+    'Pages inactive:                         290000.', 'Pages wired down:                       100000.', 'Pages purgeable:                         10000.', '"Translation faults":                 123456.',
+    'Anonymous pages:                        310000.', 'Pages stored in compressor:             200000.', 'Pages occupied by compressor:            50000.'].join('\n');
+  const total = 16 * 1048576;
+  assert.equal(vmStatAvailKb(text, total), total - (310000 - 10000 + 100000 + 50000) * 16);
+  assert.equal(vmStatAvailKb('something else', total), null);
+});
+
+test('this computer gives real readings on every system', async () => {
+  const { spawn } = require('node:child_process');
+  const { Machines } = require('../src/machine');
+  const machines = Object.create(Machines.prototype);
+  Object.assign(machines, { spawnFn: spawn, children: new Set(), platform: process.platform, leaving: false });
+  const scan = localProcs(machines);
+  let p;
+  for (const until = Date.now() + 60000; !p?.procProbed && Date.now() < until;) p = await probeLocal(machines, scan);
+  assert.ok(p.cores >= 1 && p.cpu >= 0 && p.cpu <= 100 && p.memTotalGiB > 0.5);
+  assert.ok(p.memPct > 0 && p.memPct < 100, 'memory in use: ' + p.memPct);
+  assert.equal(p.procProbed, true, 'running programs can be read here');
 });
