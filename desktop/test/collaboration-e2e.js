@@ -68,9 +68,11 @@ async function main() {
       values: { F2: '6.8 分钟', F4: '5.2 分钟' },
       factInfo: { F2: { request: 'r0', key: '换乘等待时间', round: 2, checkpoint: 'da4eb17' },
         F4: { request: 'r0', key: '换乘等待时间', round: 4, checkpoint: 'c914b6a' } } };
-    Object.assign(raw.document.paper.sections[1], { proofIdentity: 'demo', sourceChecks: [{ id: 'S1', supported: true, evidence: '样本覆盖工作日七点至九点的早高峰。' }],
+    Object.assign(raw.document.paper.sections[1], { proofIdentity: 'demo', sourceChecks: [{ id: 'S1', supported: true, evidence: '样本覆盖工作日七点至九点的早高峰' }],
       proof: { identity: 'demo', results: [{ text: '工作日早高峰[[S1]]，平均换乘等待时间从 {{F2}} 降至 {{F4}}。', decision: 'ALLOW' },
         { text: '周末是否有同样的效果？', decision: 'REVIEW', reason: '缺少周末数据' }] } });
+    raw.document.paper.evidence.texts = { S1: '样本覆盖工作日七点至九点的早高峰（第 6 页表 2）。' };
+    Object.assign(raw.document.paper.sections[2], { title: '实验结果', body: '优化后等待 {{F4}}。周末另记为 {{F9}}。' });
     const data = collaboration(paper, raw, {});
     const t = now - 65000;
     data.history = [['codex', '研究方法 · 核查', 0, 15, 'returned'], ['antigravity', '实验结果 · 核查', 2, 34, 'returned'],
@@ -141,6 +143,29 @@ async function main() {
     assert.equal(await page.evaluate(() => window.opened), 'r0');
     await page.locator('.sw-picker').selectOption({ index: 1 });
     assert.match(await page.locator('.sw').innerText(), /缺少周末数据/);
+    // the other way round: a measurement to every sentence that cites it, two chapters of one name kept apart
+    await page.locator('.sw-bar').getByRole('button', { name: '从依据查原句' }).click();
+    await page.locator('.sw-picker').selectOption('F4');
+    assert.match(await page.locator('.sw-chart').textContent(), /2 句 · 2\/3 章/);
+    assert.equal(await page.locator('.sw-node[role=button]').count(), 4);
+    await page.locator('.sw-node[role=button]').nth(2).click();
+    assert.match(await page.locator('.sw-quote').innerText(), /第 3 章 · 实验结果.*优化后等待 5\.2 分钟/s);
+    await page.locator('.co-thread').filter({ hasText: '说不准的' }).locator('summary').click();
+    assert.match(await page.locator('.sw').innerText(), /F9 没有登记，1 句在引用/);
+    await render();
+    assert.equal(await page.locator('.sw-picker').inputValue(), 'F4', 'a refresh keeps the chosen measurement');
+    assert.match(await page.locator('.sw').innerText(), /F9 没有登记/, 'and what was unfolded');
+    await capture('reverse');
+    await page.locator('.sw-picker').selectOption('F2');
+    assert.match(await page.locator('.sw-chart').textContent(), /1 句 · 1\/3 章/);
+    await page.locator('.sw-picker').selectOption('S1');
+    assert.match(await page.locator('.sw-chart').textContent(), /第 6 页、表 2/);
+    await capture('reverse-source');
+    await page.getByRole('button', { name: '看这一句的全部依据' }).click();
+    assert.equal(await page.locator('.sw-picker').evaluate(n => n.selectedIndex), 0);
+    await page.locator('.sw-node[role=button]').last().click();
+    await page.getByRole('button', { name: '还有哪些原句用到它' }).click();
+    assert.equal(await page.locator('.sw-picker').inputValue(), 'F4');
     assert.deepEqual(await page.locator('.sw-tabs .sw-button').allInnerTexts(), ['实时动态', '任务关系', '执行回放', '证据追溯'], 'the experience of every project is on 排行榜, not on one task');
     await tab('任务关系');
     assert.equal(await page.locator('.sw-node[role=button][data-state=working]').count(), 2);
@@ -154,6 +179,7 @@ async function main() {
       for (const label of ['实时动态', '执行回放', '证据追溯', '任务关系']) {
         await tab(label);
         if (label === '实时动态') { await page.locator('.cs-pcard-toggle').first().click(); await capture('stream-' + width); }
+        if (label === '证据追溯') await capture('reverse-' + width);
         assert.ok(await page.locator('.co-detail').evaluate(n => n.scrollWidth <= n.clientWidth + 1), label + width);
       }
       if (process.env.SUPER_AGENT_E2E_SHOTS)

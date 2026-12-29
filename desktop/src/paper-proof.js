@@ -64,6 +64,15 @@ function normalize(s) {
     .replace(/以后|之后|随后|然后|再|后/g, '')
     .replace(/资料记载|资料指出|原文指出|文中记载|本研究|我们|在相同条件下/g, '');
 }
+// The sentences a chapter's text is checked by. claim-links.js reads a chapter that has no finished check yet with the same cut.
+function sentences(value) {
+  // The existing editor permits a citation immediately after the full stop.
+  return String(value).replace(/([。！？])\s*((?:\[\[S\d+\]\])+)/g, '$2$1')
+    .split(/(?:[。！？；;\n]+|(?<!\d)\.(?=\s|$))/)
+    .map((x) => x.trim())
+    // a small section's heading (章 → 小节, swarm-tree.js mergeBody): a short title, not a claim
+    .filter((x) => x && !/^#{3,6}\s+[^\[{#]{1,40}$/.test(x));
+}
 function assess(
   section,
   data,
@@ -181,15 +190,8 @@ function assess(
     return add(text, 'insufficient', 'REVIEW', 'UNCHECKED');
   }
   function scan(value, location) {
-    // The existing editor permits a citation immediately after the full stop.
     const { fold } = require('./paper-sources');
-    const text = String(value).replace(/([。！？])\s*((?:\[\[S\d+\]\])+)/g, '$2$1');
-    for (const sentence of text
-      .split(/(?:[。！？；;\n]+|(?<!\d)\.(?=\s|$))/)
-      .filter((x) => x.trim())) {
-      const s = sentence.trim();
-      // a small section's heading (章 → 小节, swarm-tree.js mergeBody): a short title, not a claim
-      if (/^#{3,6}\s+[^\[{#]{1,40}$/.test(s)) continue;
+    for (const s of sentences(value)) {
       const sRefs = [...s.matchAll(/\[\[(S\d+)\]\]/g)].map((m) => m[1]);
       const sWords = s.replace(/\[\[S\d+\]\]|\{\{F\d+\}\}/g, '').trim();
       // Do not break a cited compound sentence on "并且/and/therefore" when the whole sentence already matches a cited source sentence.
@@ -274,4 +276,4 @@ function spelled(text, data = {}) {
     .replace(/\{\{(F\d+)\}\}/g, (m, id) => data.prose?.[id] ?? data.facts?.[id] ?? m)
     .replace(/\[\[(S\d+)\]\]/g, '[$1]');
 }
-module.exports = { assess, feedback, signoff, accepted, waitingSection, spelled };
+module.exports = { assess, sentences, feedback, signoff, accepted, waitingSection, spelled };
