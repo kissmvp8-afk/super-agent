@@ -1,6 +1,13 @@
 'use strict';
 const { describe } = require('./renderer/trial-steps');
 
+// 1C: payment, mail and other external writes are simulated here; the real click never leaves this process.
+const EXTERNAL_SIDE_EFFECT = /支付|付款|付钱|结账|发信|发送邮件|邮件|\bpay\b|\bcheckout\b|\bstripe\b|\bpaypal\b|\balipay\b|wechat.?pay|\bemail\b|\bsmtp\b|\bmailto\b/i;
+function isExternalSideEffect(step) {
+  if (!step || step.op !== 'click') return false;
+  return EXTERNAL_SIDE_EFFECT.test([step.target, step.text].filter(Boolean).join(' '));
+}
+
 // Runs in Electron's isolated JS world. Actions from the approved outline are data.
 function interact(step) {
   const visible = (el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
@@ -38,7 +45,7 @@ function interact(step) {
   return 'ok';
 }
 
-async function runTrials(trials, { reset, reload, perform }) {
+async function runTrials(trials, { reset, reload, perform, simulateExternal = false }) {
   const reports = [];
   for (const { criterion, text, steps } of trials) {
     const report = { criterion, text, passed: false, steps: [] };
@@ -46,7 +53,8 @@ async function runTrials(trials, { reset, reload, perform }) {
       await reset();
       for (const step of steps) {
         const words = describe(step);
-        const result = step.op === 'reload' ? await reload() : await perform(step);
+        const result = step.op === 'reload' ? await reload()
+          : (simulateExternal && isExternalSideEffect(step) ? 'ok' : await perform(step));
         report.steps.push(words);
         if (result !== 'ok') throw new Error(words + '时，' + result);
       }
@@ -59,7 +67,7 @@ async function runTrials(trials, { reset, reload, perform }) {
   return reports;
 }
 
-async function inWindow(trials, win, session, entry) {
+async function inWindow(trials, win, session, entry, { simulateExternal = false } = {}) {
   const load = async (url) => {
     const timer = setTimeout(() => win.webContents.stop(), 5000);
     try {
@@ -75,6 +83,7 @@ async function inWindow(trials, win, session, entry) {
       await load(entry);
     },
     reload: () => load(win.webContents.getURL()),
+    simulateExternal,
     perform: async (step) => {
       const code = '(' + interact.toString() + ')(' + JSON.stringify(step) + ')';
       const until = Date.now() + 1600;
@@ -112,4 +121,4 @@ function exampleTrials(accept, page) {
     { op: 'see', text: page.see[c.expect] }, { op: 'gone', text: page.see[accept.results.find(r => r !== c.expect)] }] }));
 }
 
-module.exports = { inWindow, runTrials, interact, pageMap, exampleTrials };
+module.exports = { inWindow, runTrials, interact, pageMap, exampleTrials, isExternalSideEffect };

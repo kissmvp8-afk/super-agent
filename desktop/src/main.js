@@ -259,6 +259,7 @@ const coordRunning = new Set(); // project folders currently running a Coordinat
 let launches = null;            // 做完能直接用: the projects opened from the delivery card (launch.js)
 let previewLaunches = null;     // 沙盒先试玩: isolated preview launcher before applying to project folder
 let artifacts = null;           // 自动截图与页面报错体检制品 (preview.js)
+let counterexampleArchive = null;   // 1C 稳定反例回归库（userData，不进项目文件夹）
 let works = null;               // 作品页：各项目交付的东西 (works.js)
 let designs = null;             // 私有设计稿存档与版本墙 (design-actions.js)
 let attachments = null;         // 用户贴入的参考图与截图反馈 (attachments.js)
@@ -607,7 +608,7 @@ function appState() {
     keychain: secrets.available(), modelStore:settings.modelStore,
     usage: usage ? usage.summary() : {}, usageKinds: usage ? usage.kinds() : [],
     modelChoices: modelChoices ? modelChoices.summary(providerNames()) : [],
-    dispatchMode: settings.dispatchMode, blindReview: settings.blindReview,
+    dispatchMode: settings.dispatchMode, blindReview: settings.blindReview, counterexamples: settings.counterexamples,
     bill: weeklyBill(),
     customRoles: custom,
     planRole: planningRole() ? settings.planRole : null,
@@ -1187,7 +1188,7 @@ function registerActions() {
     trackRecord, get localLibrary() { return localLibrary; }, get publicShares() { return publicShares; }, githubOf,
     attachReports, fs, launch, get previewLaunches() { return previewLaunches; }, app, workKey,
     get quotaStarts() { return quotaStarts; }, openerOf, get artifacts() { return artifacts; }, Workspace,
-    get arenaStore() { return arenaStore; }, PERMIT_KINDS, get phoneActions() { return phoneActions; }, stopPressed,
+    get arenaStore() { return arenaStore; }, get counterexampleArchive() { return counterexampleArchive; }, PERMIT_KINDS, get phoneActions() { return phoneActions; }, stopPressed,
     get heldWork() { return heldWork; }, decisionCards, ready, get spinOffIfOutside() { return spinOffIfOutside; },
     dialog, NOTES_FOLDER_WORDS, notesStart, importVerifiedLessons, notesTitles, syncNotes, flowStats
   });
@@ -1571,6 +1572,16 @@ function registerActions() {
   handle('settings:blind-review', policy => {
     settings.setBlindReview(policy);
     return settings.blindReview;
+  });
+
+  handle('settings:counterexamples', on => {
+    if (typeof on === 'boolean') settings.setCounterexamples(on);
+    return settings.counterexamples;
+  });
+  handle('counterexample:revoke', (request, module, id) => {
+    if (typeof request !== 'string' || !Number.isInteger(module) || typeof id !== 'string') throw new Error('refused');
+    if (!counterexampleArchive) throw new Error('refused');
+    return counterexampleArchive.revoke(request, module, id);
   });
 
   handle('settings:dispatch-mode', async mode => {
@@ -3923,6 +3934,7 @@ app.whenReady().then(async () => {
   artifacts = new preview.ArtifactStore(path.join(app.getPath('userData'), 'artifacts'), {
     electron: { BrowserWindow, session },
   });
+  counterexampleArchive = new (require('./counterexample').Archive)(path.join(app.getPath('userData'), 'counterexamples'));
   attachments = new attachmentsMod.AttachmentStore(path.join(app.getPath('userData'), 'attachments'));
   arenaStore = new arena.ArenaStore(path.join(app.getPath('userData'), 'arenas'));
   // SUPER_AGENT_OFFLINE=1 (tests): the public library is never downloaded; only what is already cached is used.
@@ -4046,12 +4058,22 @@ app.whenReady().then(async () => {
     },
     preflight: ({ request, module, cwd, files, commit, folder, trials, draft }) => {
       const done = flowStats.timer(request, 'verify');
+      const regressions = !draft && settings.counterexamples && counterexampleArchive
+        ? counterexampleArchive.regressions(request, module) : [];
+      const allTrials = [...(trials || []), ...regressions];
       const check = preflight.run({
-        cwd, files, python, gatesFrom: folder, trials,
-        webCheck: draft ? null : (folder, touched) => artifacts.capture(request, module, folder, touched, { commit, trials }),
+        cwd, files, python, gatesFrom: folder, trials, regressions,
+        webCheck: draft ? null : (folder, touched) => artifacts.capture(request, module, folder, touched, { commit, trials: allTrials }),
       });
       return done ? check.finally(done) : check;
     },
+    counterexamples: ({ request, module, cwd, files, commit, folder, trials }) => require('./counterexample').hunt({
+      cwd, files, trials, enabled: settings.counterexamples, archive: counterexampleArchive, request, module, python,
+      playTrials: async (copy, list) => {
+        const cap = await artifacts.capture(request, module, copy, files, { commit, trials: list, tag: 'cx', simulateExternal: true });
+        return cap?.trials || [];
+      },
+    }),
     stageRefs: (request, cwd, prompt, module) => attachments.stageInto(request, cwd) + require('./preview-points').stage(artifacts, request, module, cwd, prompt),
     // Local files the project lists in .worktreeinclude are copied into the AI's work copy. Keys and passwords never are.
     syncIncludes: (ws, folder, targetDir) => ws.syncLocalIncludes(folder, targetDir),

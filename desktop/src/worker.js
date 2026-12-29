@@ -54,12 +54,12 @@ class Worker {
   // now (a Set or array of ids); helpers(): [{provider, model}] the AIs that may take over a module the checks keep failing (出错先自救).
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
     held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, workEffort = null, named = null, pickJob = null, extraRunningProviders = null,
-    preflight = null, reviewContext = null, stageRefs = null, syncIncludes = null,
+    preflight = null, counterexamples = null, reviewContext = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null, lessonsFor = null,
     maxParallelFor = null, swarmFor = null, floorManager = null, finalCheck = false, selfLook = false, onModuleVerified = null, onOutOfScope = null, onNewModule = null, onRepair = () => {}, onOutside = () => {}, serverHolds = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel, workEffort, named, pickJob, extraRunningProviders,
-      preflight, reviewContext, stageRefs, syncIncludes, placeReviewPreview,
+      preflight, counterexamples, reviewContext, stageRefs, syncIncludes, placeReviewPreview,
       gotchasFor, briefFor, layeredContextFor, lessonsFor, maxParallelFor, swarmFor, floorManager, finalCheck, selfLook, onModuleVerified, onOutOfScope, onNewModule, onRepair, onOutside, serverHolds, workspaceOptions, retryDelayMs,
     });
     this.outsideRuns = new Map();   // request -> the project's changes being taken into its resting work copy
@@ -835,16 +835,33 @@ class Worker {
           // what the person settled with examples (lead-tools.js) is played back on the page along with the outline's own trials
           const check = () => this.preflight({ request, module: step.module, trials: [...(step.trials || []), ...(this.leadTools?.trialsFor?.(folder, { request, module: step.module }) || [])], cwd: options.cwd, files, commit, folder }).catch(() => null);
           let gate = await check();
+          const hunt = async (current) => {
+            if (typeof this.counterexamples !== 'function') return current;
+            const extra = await this.counterexamples({
+              request, module: step.module, cwd: options.cwd, files, commit, folder,
+              trials: [...(step.trials || []), ...(this.leadTools?.trialsFor?.(folder, { request, module: step.module }) || [])],
+            }).catch(() => null);
+            if (!extra || extra.skipped) return current ? { ...current, counterexamples: extra } : current;
+            const problems = [...(current?.problems || []), ...(extra.problems || [])].slice(0, 8);
+            return {
+              ...(current || { ok: true, problems: [], evidence: [], summary: '' }),
+              ok: extra.ok !== false && current?.ok !== false,
+              problems,
+              summary: extra.ok === false ? problems.join('\n') : (current?.summary || ''),
+              counterexamples: extra,
+            };
+          };
+          gate = await hunt(gate);
           const looked = await this.lookAtOwn({ ws, step, gate, files, commit, options, provider: runProvider, session: result?.session });
           if (looked) {
             const first = { commit, files, gate };
             commit = looked;
             files = (await ws.changesBetween(before, commit)).files.map(f => f.path);
-            gate = await check();
+            gate = await hunt(await check());
             if (!gate?.ok) {   // the second pass broke something the first had right: the first one goes on to the checker
               await ws.laneRewind(step.module, first.commit);
               ({ commit, files } = first);
-              gate = await check() || first.gate;
+              gate = await hunt(await check()) || first.gate;
               this.sessions?.forget(request, step.module);
             }
           }

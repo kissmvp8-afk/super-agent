@@ -182,7 +182,8 @@ function detectTestRunner(cwd, { platform = process.platform, python = null } = 
 }
 
 async function run({ cwd, files = [], env = process.env, platform = process.platform, node = process.execPath, python = null,
-  runTests = true, trials = [], testTimeout = DEFAULT_TEST_TIMEOUT_MS, webCheck = null, gatesFrom = null } = {}) {
+  runTests = true, trials = [], testTimeout = DEFAULT_TEST_TIMEOUT_MS, webCheck = null, gatesFrom = null, regressions = [] } = {}) {
+  trials = [...(trials || []), ...(regressions || [])];
   const problems = [];
   const evidence = [];
   let preview = null;

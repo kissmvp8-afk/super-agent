@@ -254,6 +254,13 @@ class Settings {
   get devTools() { return this.value.devTools === true; }
   setDevTools(on) { this._save({ ...this.value, devTools: on === true }); }
 
+  // 1C 反例生成：默认开；关掉后独立盲审（0C）仍照常进行
+  get counterexamples() { return this.value.counterexamples !== false; }
+  setCounterexamples(on) {
+    if (typeof on !== 'boolean') throw new Error('refused');
+    this._save({ ...this.value, counterexamples: on });
+  }
+
   // 难度分的两个门槛 (difficulty.js): changed only when the user agrees to a suggestion; asked: when one was last turned down
   get difficultyLimits() { return difficulty.clean(this.value.difficultyLimits); }
   setDifficultyLimits(value) { this._save({ ...this.value, difficultyLimits: difficulty.clean(value) }); }
@@ -393,6 +400,7 @@ function load(file) {
     ...(raw.deskIsle === false ? { deskIsle: false } : {}),
     ...(raw.pushward === true ? { pushward: true } : {}),
     ...(raw.devTools === true ? { devTools: true } : {}),
+    ...(raw.counterexamples === false ? { counterexamples: false } : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
     ...(raw.personalRouting === true ? { personalRouting: true } : {}),
     ...(raw.researchPinned === true ? { researchPinned: true } : {}),

@@ -37,7 +37,7 @@
 | 各家 AI 的头像（官方标志，官方颜色），干活的金光、换人翻面 | [ai-face.js](../../../desktop/src/renderer/ai-face.js) 的 `AiFace.fill / svg`，动效在 [ai-face.css](../../../desktop/src/renderer/ai-face.css)；步骤上写的和查的两位一起画用 step-flow.js 的 `stepBadges` | 电脑和手机共用。加一家 AI 就在 `MARK` 和 `NAME` 各添一行，`ai-face.test.js` 会查漏。楼层里干活的像素小人仍在 mascots.js。 |
 | 左栏行尾「AI 在干什么」的圈（谁在做、此刻在做哪一类事），需求清单里也有 | [doing-ring.js](../../../desktop/src/renderer/doing-ring.js) 的 `DoingRing.make / hear`，样子在 [doing-ring.css](../../../desktop/src/renderer/doing-ring.css)；转不转、停着的几种样子由 app.js 的 `projectStanding().ring` 定 | [ai-doing.js](../../../desktop/src/ai-doing.js) 的 `kindOf / kindOfLine` 归类，`ai:doing` 推、`ai:doing-now` 查，由 [ai-runner.js](../../../desktop/src/core/ai-runner.js) 报起止。加一种动作要同时加 `KINDS`、`ICON` 和 `SAYS`，`ai-doing.test.js` 会查漏。 |
 | 颜色、字号、页面切换和重复播放的动效 | [tokens.css](../../../desktop/src/renderer/tokens.css)、[style.css](../../../desktop/src/renderer/style.css)、[water.css](../../../desktop/src/renderer/water.css)、[motion.css](../../../desktop/src/renderer/motion.css) | 两端共用 [redraw.js](../../../desktop/src/renderer/redraw.js) 的 `Settle.observe`，让重新渲染的元素保留动效状态。桌面跳过的流式面板在 [settle.js](../../../desktop/src/renderer/settle.js)。改办公室或首页小区时也查 [building.css](../../../desktop/src/renderer/building.css)、[home-sky.css](../../../desktop/src/renderer/home-sky.css) 和减少动态效果的分支。 |
-| 小窗选哪家 AI、试玩是否完成了点按步骤 | [browser-agent.js](../../../desktop/src/browser-agent.js) 的 `runTask` 接工具栏发出的任务。 | 预览里的试玩步骤走 [browser-trials.js](../../../desktop/src/browser-trials.js) 的 `inWindow`，步骤文字由 [trial-steps.js](../../../desktop/src/renderer/trial-steps.js) 生成。 |
+| 小窗选哪家 AI、试玩是否完成了点按步骤 | [browser-agent.js](../../../desktop/src/browser-agent.js) 的 `runTask` 接工具栏发出的任务。 | 预览里的试玩步骤走 [browser-trials.js](../../../desktop/src/browser-trials.js) 的 `inWindow`，步骤文字由 [trial-steps.js](../../../desktop/src/renderer/trial-steps.js) 生成。验收折里的反例最短步骤和「撤销误报」也用同一套 `trial-steps.js` 文字，不另开浮层。 |
 | 聊天上方决定卡里的例子和「都不对」 | [ask-card.js](../../../desktop/src/renderer/ask-card.js) 的 `render`、`ownWords`；白板菱形的悬停文字在 board.js 的 `decisionDots` | 例子、结果、适用条件是主进程写好的 `detail`，带 `example` 的卡默认展开；点 `free` 那颗，按钮行原地换成一行输入，写字时来了别的卡不重画。手机是 app.js 的 `drawAsks`，两边一起改。测试 `desktop/test/isle-decide-e2e.js`、`desktop/test/phone-e2e.js`。 |
 
 **同屏信息的显示位置**
@@ -54,6 +54,7 @@
 
 ```sh
 cd desktop
+node --test test/counterexample.test.js
 node --test test/chat-attachments.test.js
 node --test test/project-intake.test.js
 xvfb-run -a node test/idea-intake-e2e.js

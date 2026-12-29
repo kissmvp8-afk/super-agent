@@ -599,6 +599,9 @@ function register(services) {
       opener: state.applied && project ? openerOf(project.folder, request, state.applied_files) : null,
       previewOpener,
       artifacts: services.artifacts ? services.artifacts.viewFor(request) : {},
+      counterexamples: services.counterexampleArchive
+        ? Object.fromEntries((state.modules || []).map(m => [String(m.index), services.counterexampleArchive.view(request, m.index)]))
+        : {},
       backups: Workspace.listBackups(backupDir),
       arenas: services.arenaStore ? services.arenaStore.read(request) : {},
       attachments: services.attachments ? services.attachments.list(request) : [],

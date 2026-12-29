@@ -1074,8 +1074,10 @@
     if (m.professional) parts.push(window.ProfessionalView.report(m.professional, {
       part: 'module', index: m.index, openPr: () => api.githubOpen(request), read: (...args) => api.reportDiff(request, ...args),
     }));
+    const cex = counterexampleBox(m);
     if (deciding) {
       if (art) parts.push(art);
+      if (cex) parts.push(cex);
       if (modPreview) parts.push(modPreview);
       if (race) parts.push(race);
       if (retry) parts.push(retry);
@@ -1099,7 +1101,7 @@
       parts.push(more);
     } else {
       const talk = (services.workState.messages || []).some(x => x.from === m.index || x.to === m.index);
-      parts.push(...facts, ...(art ? [art] : []), ...(modPreview ? [modPreview] : []), ...(race ? [race] : []), dev, el('div', 'tag', '验收标准'), criteriaList(m),
+      parts.push(...facts, ...(art ? [art] : []), ...(cex ? [cex] : []), ...(modPreview ? [modPreview] : []), ...(race ? [race] : []), dev, el('div', 'tag', '验收标准'), criteriaList(m),
         ...(talk ? [el('div', 'tag', '和别的模块的消息'), messageList(services.workState.messages, m.index)] : []),
         ...(steps ? [el('div', 'tag', '过程'), steps] : []));
     }
@@ -1253,6 +1255,25 @@
           renderWork();
         } catch (error) { ui.outlineError.textContent = plainError(error); }
       }));
+    }
+    return box;
+  }
+
+  function counterexampleBox(m) {
+    const found = services.workState?.counterexamples?.[String(m.index)]?.found || [];
+    if (!found.length) return null;
+    const box = el('div', 'artifact-box');
+    box.append(el('div', 'tag', '验收反例'));
+    for (const item of found) {
+      const detail = document.createElement('details');
+      detail.open = true;
+      detail.append(el('summary', null, window.TrialSteps.counterexample(item)),
+        el('div', 'note', item.words || ''),
+        button('撤销误报', 'link', () => act(async () => {
+          await api.revokeCounterexample(services.current.id, m.index, item.id);
+          loadOutline();
+        })));
+      box.append(detail);
     }
     return box;
   }
