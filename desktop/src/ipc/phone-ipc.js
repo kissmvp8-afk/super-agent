@@ -32,7 +32,7 @@ function register(services) {
     attentionSeen,
     // 对话框里的权限请求 (chat-ask.js): the phone sees and answers the same cards, red lines too
     asks: () => chatAsk.list(),
-    answerAsk: (id, index, picked, always) => chatAsk.answer(id, index, 'phone', picked, always),
+    answerAsk: (id, index, picked, always, said) => chatAsk.answer(id, index, 'phone', picked, always, said),
     cardAct,
     mergePr: async (request, approved) => mergeWith(request, async pr => {
       if (approved.number !== pr.number || approved.targetDigest !== pr.targetDigest) throw new Error('合并提案已失效，请重新确认');

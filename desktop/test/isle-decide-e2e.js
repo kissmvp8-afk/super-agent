@@ -24,7 +24,7 @@ function stub() {
     listProjects: async () => ({ projects: [project('a', '向量库选型', [room('r1', '选哪个向量数据库', held('r1'))]), project('b', '城市热岛调研', [room('r2', '热岛成因综述', held('r2')), room('r3', '遥感数据对比', held('r3'))])],
       district: { name: '小区', items: w.items, cards: w.cards } }),
     cardAct: async input => { w.calls.push(input); await new Promise(r => setTimeout(r, 200)); if (w.fails) throw new Error("Error invoking remote method 'card:act': Error: " + w.fails); if (w.how !== 'asked') { w.items = []; w.cards = []; } return { how: w.how || 'done', words: w.words || '' }; },
-    attentionSeen: async () => null, isleDesk: async v => { w.desk = v; }, isleActed: async (...a) => { w.acted = a; },
+    askAnswer: async (...a) => { w.answered = a; w.on.onAsks([]); }, attentionSeen: async () => null, isleDesk: async v => { w.desk = v; }, isleActed: async (...a) => { w.acted = a; },
   };
   window.superAgent = new Proxy(known, { get: (t, k) => (k in t ? t[k] : /^on[A-Z]/.test(k) ? cb => { w.on[k] = cb; } : async () => null) });
 }
@@ -124,6 +124,26 @@ async function run(browser, scheme) {
   await tell(paid);
   await page.waitForFunction(() => w.desk?.card?.detail.includes('¥42'));
   const paidDesk = await page.evaluate(() => w.desk.card);
+
+  // 实例澄清 above the chat box (ask-card.js): 例子、结果、适用条件 read whole, and 都不对 takes the person's own words in the same row
+  const example = require('./example-shipping').askView(), exampleAsk = page.locator('#ask-dock .ask-card');
+  await page.evaluate(v => w.on.onAsks([v]), example);
+  await exampleAsk.waitFor();
+  assert.equal(await exampleAsk.locator('.ask-detail').evaluate(n => n.textContent), example.detail);
+  assert.deepEqual(await exampleAsk.locator('.ask-btn').allInnerTexts(), ['你来定', '包邮', '收运费', '都不对']);
+  await shot(page, '9-example');
+  await exampleAsk.locator('.ask-btn', { hasText: '都不对' }).click();
+  const words = exampleAsk.locator('input');
+  await words.fill('都不对，会员');
+  await page.evaluate(v => w.on.onAsks([v, { ...v, id: 'f'.repeat(24) }]), example);   // another question comes in while they write
+  assert.equal(await words.evaluate(n => n === document.activeElement && n.value), '都不对，会员');
+  await words.pressSequentially('免邮');
+  await shot(page, '10-words');
+  await words.press('Enter');
+  await page.waitForFunction(() => w.answered);
+  assert.deepEqual(await page.evaluate(() => w.answered), [example.id, 2, null, false, '都不对，会员免邮']);
+  await page.locator('#ask-dock').waitFor({ state: 'hidden' });
+  await page.evaluate(() => { w.answered = null; });
 
   // the capsule on the desktop
   const desk = await context.newPage();

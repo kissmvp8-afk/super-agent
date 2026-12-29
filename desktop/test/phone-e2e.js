@@ -97,7 +97,7 @@ function fakeApp(root) {
     answerResearch: (folder, id, version, option) => { log.push(['choose', folder, id, version, option]); app.fork = null; },
     asks: () => asks,
     askList: asks,
-    answerAsk: (id, index, picked, always) => { log.push(['ask', index, picked, always]); asks.length = 0; },
+    answerAsk: (id, index, picked, always, said) => { log.push(['ask', index, picked, always, ...(said ? [said] : [])]); asks.length = 0; },
     appState: async () => state,
     listProjects: async () => projects(),
     listRequests: async folder => (folder === TOMATO ? tomato : ledger),
@@ -337,6 +337,30 @@ async function main() {
       await redCard.getByRole('button', { name: '放进去' }).tap();
       await page.waitForFunction(() => document.getElementById('ask-dock').hidden);
       assert.deepEqual(app.log.filter(l => l[0] === 'ask').at(-1).slice(0, 2), ['ask', 0]);
+
+      // 实例澄清: the example, the results and what it is about are read whole; 都不对 takes the person's own words in the card
+      const example = require('./example-shipping').askView();
+      app.askList.push(example);
+      link.notify('asks');
+      const exampleAsk = page.locator('#ask-dock .ask-card', { hasText: '包邮还是收运费' });
+      await exampleAsk.waitFor();
+      assert.equal(await exampleAsk.locator('.ask-detail').evaluate(n => n.textContent), example.detail);
+      await page.waitForTimeout(700);
+      await snap('2e-example');
+      await exampleAsk.getByRole('button', { name: '都不对' }).tap();
+      await exampleAsk.getByRole('button', { name: '返回' }).tap();
+      await exampleAsk.getByRole('button', { name: '都不对' }).tap();
+      const words = exampleAsk.locator('textarea'), sendWords = exampleAsk.getByRole('button', { name: '按我写的做' });
+      assert.equal(await sendWords.isDisabled(), true);
+      await words.fill('都不对，会员');
+      link.notify('asks');   // the page draws again while they write: nothing is lost
+      await page.waitForTimeout(400);
+      assert.equal(await words.evaluate(n => n === document.activeElement && n.value), '都不对，会员');
+      await words.pressSequentially('免邮');
+      await snap('2f-words');
+      await sendWords.tap();
+      await page.waitForFunction(() => document.getElementById('ask-dock').hidden);
+      assert.deepEqual(app.log.filter(l => l[0] === 'ask').at(-1), ['ask', 2, null, false, '都不对，会员免邮']);
       link.allowStart = mayStart;
 
       // what waits for you: a card with the options, what each leads to and the recommended one

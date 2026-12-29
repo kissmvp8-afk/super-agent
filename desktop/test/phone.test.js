@@ -1304,6 +1304,28 @@ test('红线手机上也能点: a red card and a paid card are answered on the p
   } finally { await t.cleanup(); }
 });
 
+test('实例澄清: the phone gets the example of a card as the computer has it, and may send 都不对 with the person\'s own words', async () => {
+  const { exampleSpec, exampleCard, nextExample } = require('../src/decision-cards');
+  const t = await setup(), heard = [], shown = [];
+  try {
+    const token = await t.pair(), call = (name, body = {}) => t.call('POST', '/api/' + name, { token, body });
+    const ChatAsk = require('../src/chat-ask');
+    const ask = ChatAsk.create({ dialog: { showMessageBox: () => assert.fail('native') }, getWindow: () => ({ webContents: { id: 7 } }), send: (_, cards) => shown.push(...cards), onAnswer: (view, index, via, more) => heard.push([index, via, more]) });
+    ask.ready(7);
+    t.actions.asks = ask.list;
+    t.actions.answerAsk = (id, index, picked, always, said) => ask.answer(id, index, 'phone', picked, always, said);
+    const spec = exampleSpec(require('./example-shipping').SHIPPING);
+    const back = ChatAsk.picker(ask.dialog.showMessageBox)({ ...exampleCard(spec, nextExample(spec)), recommended: 0, folder: '/Users/x/shop' });
+    const [card] = (await call('state')).json.asks, { at: _, defaultId: __, ...same } = shown[0];
+    assert.deepEqual(card, same);
+    assert.doesNotMatch(JSON.stringify(card), /Users/, 'which folder asked stays on the computer');
+    assert.equal((await call('ask-answer', { id: card.id, index: card.free, said: 'x'.repeat(501) })).status, 400);
+    assert.equal((await call('ask-answer', { id: card.id, index: card.free, said: '都不对，会员免邮' })).status, 200);
+    assert.deepEqual(await back, { said: '都不对，会员免邮' });
+    assert.deepEqual(heard, [[2, 'phone', { folder: '/Users/x/shop', said: '都不对，会员免邮' }]]);
+  } finally { await t.cleanup(); }
+});
+
 test('a desktop click racing the paired phone on one delivery card writes once and clears both views', async () => {
   const { Workspace } = require('../src/workspace');
   const t = await setup();

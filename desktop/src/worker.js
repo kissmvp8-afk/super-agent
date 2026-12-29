@@ -674,7 +674,7 @@ class Worker {
           this.serverHolds.hold(options, before);
         };
         // 开发插件 (lead-tools.js): tools the writer may use as it sees fit; null while the switch is off
-        const lead = step.role ? null : this.leadTools?.forStep({ name: step.name, check: typeof this.preflight !== 'function' ? null : async () => {
+        const lead = step.role ? null : this.leadTools?.forStep({ name: step.name, folder, request, module: step.module, cwd: options.cwd, check: typeof this.preflight !== 'function' ? null : async () => {
           const { commit, files } = await ws.laneTouched(step.module, before);
           return { files, gate: await this.preflight({ request, module: step.module, trials: [], cwd: options.cwd, files, commit, folder, draft: true }).catch(() => null) };
         } });
@@ -832,7 +832,8 @@ class Worker {
         let files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
         let gateExtra = {};
         if (typeof this.preflight === 'function') {
-          const check = () => this.preflight({ request, module: step.module, trials: step.trials, cwd: options.cwd, files, commit, folder }).catch(() => null);
+          // what the person settled with examples (lead-tools.js) is played back on the page along with the outline's own trials
+          const check = () => this.preflight({ request, module: step.module, trials: [...(step.trials || []), ...(this.leadTools?.trialsFor?.(folder, { request, module: step.module }) || [])], cwd: options.cwd, files, commit, folder }).catch(() => null);
           let gate = await check();
           const looked = await this.lookAtOwn({ ws, step, gate, files, commit, options, provider: runProvider, session: result?.session });
           if (looked) {

@@ -15,6 +15,9 @@
 //   · 页面还没准备好（没装上卡片、窗口没了），或者调用方要 native: true，就回到原来的原生对话框，绝不默认同意。
 //   · 测试里替换了 dialog.showMessageBox 的（e2e 全是这样），照用替换后的那个，行为和以前一模一样。
 //
+//   · 实例澄清的卡片带着例子（opts.example，decision-cards.js）；opts.free 是「都不对」那颗按钮，点它时可以带一句自己的话（said）。
+//     opts.folder 是哪个项目问的，只留在主进程，记账时用。
+//
 //   · 分享到愚公的卡片带着逐件清单（opts.share，share-offers.js）：回答时带上勾着的几件，主进程只认清单里没被扣下的。
 //
 // 用法：main.js 建一个 ask = ChatAsk.create({ dialog, getWindow, send })，把 ask.dialog 当成 dialog 传给各处；它的 showMessageBox
@@ -22,11 +25,12 @@
 
 const crypto = require('node:crypto');
 const { redline, remoteAllowed } = require('./permits');
+const { exampleView } = require('./decision-cards');
 
 const MIN_SHOWN_MS = 350;      // 卡片出现后多久才接受回答
 const INPUT_FRESH_MS = 3000;   // 回答前多久之内要有真人输入
 const MAX_PENDING = 30;        // 同时挂着的问题上限（再多就走原生对话框）
-const TEXT_MAX = 4000;
+const TEXT_MAX = 4000, SAID_MAX = 500;
 
 const clip = (v, n = TEXT_MAX) => String(v ?? '').slice(0, n);
 // what a share card lists: each thing, what was hidden in it, and its whole text; held = kept out, cannot be ticked
@@ -70,7 +74,8 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     const at = now();
     const category = opts.permitCategory || opts.category;
     const view = { id, at, ...(Number.isSafeInteger(opts.fileCount) ? { summary: '涉及 ' + opts.fileCount + ' 个文件。' } : {}), ...(category ? { category } : {}), message: clip(opts.message, 400), detail: clip(opts.detail), buttons, defaultId, cancelId,
-      level: red ? 'red' : opts.type === 'info' ? 'info' : 'ask', ...(opts.share ? { share: shareView(opts.share) } : {}) };
+      level: red ? 'red' : opts.type === 'info' ? 'info' : 'ask', ...(opts.share ? { share: shareView(opts.share) } : {}),
+      ...(exampleView(opts.example) ? { example: exampleView(opts.example) } : {}), ...(Number.isInteger(opts.free) && opts.free >= 0 && opts.free < buttons.length ? { free: opts.free } : {}) };
     if (proposal) {
       const { proposalId, targetDigest, reviewDigest, expiresAt } = proposal;
       view.proposal = { proposalId, targetDigest, reviewDigest, expiresAt };
@@ -78,7 +83,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     return new Promise(resolve => {
       const timer = proposal && setTimeout(() => settle(id, cancelId, { expired: true }), proposal.expiresAt - at);
       timer?.unref();
-      pending.set(id, { view, resolve, cancelId, red, createdAt: at, timer });
+      pending.set(id, { view, resolve, cancelId, red, createdAt: at, timer, folder: typeof opts.folder === 'string' ? opts.folder : null });
       changed();
       const w = win(), from = b === undefined ? null : a;
       if (onDesk()) return;   // the capsule on the desktop is out: the question is there, nothing has to come forward
@@ -99,7 +104,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
   const touched = () => now() - Math.max(lastInput.page, lastInput.desk) <= INPUT_FRESH_MS;
 
   // via 'page': the computer's card; via 'desk': the capsule on the desktop; via 'phone': a paired phone (phone.js checks its start permission).
-  function answer(id, index, via = 'page', picked = null, always = false) {
+  function answer(id, index, via = 'page', picked = null, always = false, said = null) {
     if (typeof id !== 'string' || !/^[0-9a-f]{24}$/.test(id)) throw new Error('refused');
     const p = pending.get(id);
     if (!p) throw new Error('这个问题已经答过或者不在了');
@@ -115,6 +120,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
       if (!picked.length) throw new Error('先勾上要分享的');
       extra = { picked: [...new Set(picked)], ...(always === true && p.view.share.always ? { always: true } : {}) };   // 以后默认分享: only with a yes, only when the card offered it
     }
+    if (typeof said === 'string' && said.trim() && index === p.view.free) extra.said = said.trim().slice(0, SAID_MAX);
     if (via === 'feishu') {
       if (p.red || !remoteAllowed(p.view.category) || p.view.share) throw new Error('这件事请在电脑或手机上确认');
     } else if (via !== 'phone') {
@@ -125,7 +131,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     try { w?.flashFrame?.(false); } catch {}
     if ((via === 'phone' || via === 'feishu') && p.view.category) extra.via = via;
     const ok = settle(id, index, extra);
-    if (ok) try { onAnswer(p.view, index, via); } catch {}   // 决定账本（decision-log.js）: only a real answer, never a cancel
+    if (ok) try { onAnswer(p.view, index, via, { folder: p.folder, said: extra.said || '' }); } catch {}   // 决定账本（decision-log.js）: only a real answer, never a cancel
     return ok;
   }
 
@@ -144,7 +150,17 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
   return { dialog: proxy, isReady: pageReady, ready, input, touched, answer, list, cancelAll, get pending() { return pending.size; } };
 }
 
+// A question an AI puts with its choices (lead-tools.js) as a card: the index of the button, { said } for the one that takes the person's own
+// words, or null: 你来定, also what closing the card means. A question with a way out of its own (cancelId) gets no 你来定.
+const picker = show => async q => {
+  const out = Number.isInteger(q.cancelId) ? q.cancelId : q.buttons.length;
+  const { response, said } = await show({ type: 'question', message: q.message, detail: q.detail, buttons: out < q.buttons.length ? q.buttons : [...q.buttons, '你来定'],
+    defaultId: q.recommended, cancelId: out, noLink: true, folder: q.folder, example: q.example, free: q.free });
+  if (response === q.free) return { said: said || '' };
+  return response < q.buttons.length ? response : null;
+};
+
 // webContents 'input-event' types that only a person makes
 const REAL_INPUT = /^(mouse(Down|Up)|rawKeyDown|keyDown|keyUp|char|touch(Start|End)|gestureTap)$/;
 
-module.exports = { create, REAL_INPUT, MIN_SHOWN_MS, INPUT_FRESH_MS };
+module.exports = { create, picker, REAL_INPUT, MIN_SHOWN_MS, INPUT_FRESH_MS };

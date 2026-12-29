@@ -654,7 +654,7 @@ const decisionLog = require('./decision-log').create({ file: path.join(app.getPa
 const flowStats = require('./flow-stats').create({ file: path.join(app.getPath('userData'), 'flow-stats.json'), enabled: process.env.SUPER_AGENT_FLOW_REPORT !== '0' });   // 流程统计：格式改了几次、卡片问了几次，只记数
 const chatAsk = require('./chat-ask').create({ dialog, getWindow: () => window, send: (c, p) => send(c, p), onChange: items => { feishuBridge?.sync(items); tellPhone('asks', null); deskIsle?.refresh(); },
   onDesk: () => Boolean(deskIsle?.showing()),   // the capsule on the desktop asks it there
-  onAnswer: (view, index, via) => { const p = projectInfo(); if (p) flowStats.card(p.folder, view); if (p && decisionLog.add(p.folder, view, index, via)) send('floors:changed', { folder: p.folder }); } });
+  onAnswer: (view, index, via, { folder, said }) => { const p = folder ? { folder } : projectInfo(); if (p) flowStats.card(p.folder, view); if (p && decisionLog.add(p.folder, view, index, via, said)) send('floors:changed', { folder: p.folder }); } });
 const askDialog = chatAsk.dialog;
 function startFeishu() {
   feishuBridge?.stop();
@@ -883,7 +883,7 @@ function registerActions() {
     setTimeout(() => shareOffers?.resume().catch(() => {}), 4000).unref?.();   // a share card nobody answered before the app closed
     return chatAsk.ready(window && !window.isDestroyed() ? window.webContents.id : null);
   });
-  handle('ask:answer', async (id, index, picked, always) => chatAsk.answer(id, index, 'page', picked, always));
+  handle('ask:answer', async (id, index, picked, always, said) => chatAsk.answer(id, index, 'page', picked, always, said));
   // 以后默认分享: read, or switched in 设置 → 其他; turning it on takes a real click, like the card it stands in for
   handle('share:auto', async on => {
     if (typeof on === 'boolean') {
@@ -1068,10 +1068,7 @@ function registerActions() {
   serverTools = new ServerTools({
     file: path.join(app.getPath('userData'), 'servers.json'), dir: path.join(app.getPath('userData'), 'server-bridge'),
     machines: building.machineRunner, store: building.machineStore, ask: askServer, budget, secretOf, projectId,
-    pick: async q => {   // 写代码的 AI 带选项问一句 (lead-tools.js)；关掉卡片就是「你来定」
-      const { response } = await askDialog.showMessageBox(window, { type: 'question', message: q.message, detail: q.detail, buttons: [...q.buttons, '你来定'], defaultId: q.recommended, cancelId: q.buttons.length, noLink: true });
-      return response < q.buttons.length ? response : null;
-    },
+    pick: require('./chat-ask').picker(options => askDialog.showMessageBox(window, options)),   // 写代码的 AI 带选项问一句 (lead-tools.js)
     operator: () => {   // 「尽量用 ds 在服务器上执行命令，因为他比较便宜」
       if (!agents().some(a => a.id === 'deepseek') || coolingDown('deepseek')) return null;
       const job = { provider: 'deepseek', model: providers.modelFor('deepseek', 'normal') };
@@ -4161,7 +4158,7 @@ app.whenReady().then(async () => {
   });
   worker.sessions = new AiSessions(path.join(app.getPath('userData'), 'ai-sessions.json'));   // the same AI goes on in its own session
   worker.leadTools = new (require('./lead-tools').LeadTools)({ on: () => settings.devTools, handsOff: () => settings.handsOff !== 'watch',
-    shelf: () => libraryTexts.shelf(), text: (kind, entry) => libraryTexts.read(kind, entry) });
+    shelf: () => libraryTexts.shelf(), text: (kind, entry) => libraryTexts.read(kind, entry), log: decisionLog });
   registerActions();
   patrol = new Patrol(path.join(app.getPath('userData'), 'patrol.json'), {
     read: async () => {
