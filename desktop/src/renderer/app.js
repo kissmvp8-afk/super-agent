@@ -1633,6 +1633,12 @@
     try { await api.restoreProject(folder); return true; }
     catch (error) { showToast({ text: plainError(error), tone: 'warn' }); await loadProjects(); return false; }
   }
+  window.ProjectShelf.archive = async (folder, redact) => {
+    try {
+      const { saved, omitted } = await api.exportProject(folder, redact);
+      if (saved) showToast({ text: '归档已存为 ' + saved + (omitted ? '，有 ' + omitted + ' 项没收进去，原因在里面的 README' : ''), tone: 'ok' });
+    } catch (error) { showToast({ text: plainError(error), tone: 'warn' }); }
+  };
   api.onProjectShelf?.(async what => {
     if (what.kind === 'restored') {
       await loadProjects();

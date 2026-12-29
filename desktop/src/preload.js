@@ -267,6 +267,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   // 从列表移除（文件都留着）：正在干活时先回 { busy }，stop 为 true 才停下再移除
   removeProject: (folder, stop = false) => ipcRenderer.invoke('project:remove', String(folder), stop === true),
   restoreProject: folder => ipcRenderer.invoke('project:restore', String(folder)),
+  exportProject: (folder, redact = false) => ipcRenderer.invoke('project:export', String(folder), redact === true),
   onProjectShelf: callback => ipcRenderer.on('project:shelf', (_event, what) => callback(what)),
   switchProject: folder => ipcRenderer.invoke('project:switch', String(folder)),
   launchFinished: request => ipcRenderer.invoke('finished:launch', String(request)),

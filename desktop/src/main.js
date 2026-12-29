@@ -2062,6 +2062,10 @@ function registerActions() {
       return last ? artifacts.image(last.request, last.module, 'desktop') : null;
     },
     tell: (folder, text) => phoneActions.sendCoordinator(text, folder), log: error => diagnosticsLog.record('works', { error }) });
+  // 导出项目归档 (project-export.js): 决定、证据、作品和记忆打成一个断网也能看的 zip
+  require('./project-export').register({ handle, dialog: require('electron').dialog, getWindow: () => window, documents: () => app.getPath('documents'),
+    known: knownFolder, delivered: folder => works.delivered(folder), appVersion: app.getVersion(),
+    sourceOf: async folder => ({ folder, requests: await callIn(folder, 'request.list', { all: true }), building, projectStore, decisionLog, stopReasons, callIn }) });
 
   // ---- 项目记忆 (memory.js) -------------------------------------------------------------------------------------------------
   handle('memory:share-lesson', async text => {

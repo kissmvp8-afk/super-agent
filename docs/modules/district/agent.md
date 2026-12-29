@@ -64,4 +64,12 @@ cd desktop && xvfb-run -a node test/idea-intake-e2e.js
 
 [project-records.js](../../../desktop/src/project-records.js) 经项目已有模块读任务、楼层、归档聊天、决定和记忆。[project-files.js](../../../desktop/src/project-files.js) 从绑定的项目根目录逐段检查，不跟随链接，按 [github.js](../../../desktop/src/github.js) 的 `looksSecret` 排除密钥，递归搜索不进依赖和构建目录（`BUILT`）。单读 `tasks/编号` 时才试训练机连不连得上。提示词里的目录（[stop-reasons.js](../../../desktop/src/stop-reasons.js) `researchHolds`）只点名记录里还有什么，比如伦理没过、预审几条风险；单读时 `record` 给全文，不剪字、不减条，最近一次预审 `latestReview` 排在前面。工具没有切换项目的参数，也没有增加手机成员或团队共享入口。
 
+**导出项目归档（2026-12-29，演进基线 0F）**　[project-export.js](../../../desktop/src/project-export.js) 的 `build` 把一个项目的决定、证据快照、作品、记忆、任务、楼层、聊天和文件清单打成一个断网也能看的 zip：给人看的 Markdown、给程序读的 `data/*.json`、JSON Schema（`schema.json`）和带 SHA-256 的 `manifest.json`。改了 `data/` 的字段要同时改 `ENTRIES`，不兼容的改动加 `SCHEMA_VERSION`。
+
+- 只拼现有的读取和脱敏：记录走 `project-records.js` 的 `entries`（同一套读取，给的是还没转成文字的值），文件清单走 `project-files.js`，作品走 [works.js](../../../desktop/src/works.js) 的 `delivered`（不替用户构建或运行），脱敏规则在 [redaction.js](../../../desktop/src/redaction.js) 和 [research-design-export.js](../../../desktop/src/research-design-export.js)。加一种密钥写法改 `redaction.js`，不要写在这里。
+- 两种都隐藏认得出的密钥。原样版留着本机路径和邮箱；脱敏版连它们一起去掉，图片、PDF 这类没法检查文字的文件不收。`cleaned` 按行看，也认写成文字的 JSON 里的 `\n` 和 `\"`；`assertSafe` 对最后要写的每个文件再查一遍，查出一处整份不导出，报错只说文件和种类。
+- 没读出来、不敢收、要先构建才有的，都写进 `manifest.json` 的 `omitted` 和包里的 README。全程不联网、不调 AI，也不去试训练机。
+- 入口是项目行「⋯」里的「导出项目归档」，IPC 是 `project:export`，只收列表里的项目，只写到系统保存框选的地方。
+- 测试 `node --test desktop/test/project-export.test.js`，真窗口在 `desktop/test/project-shelf-e2e.js`。
+
 **总管上下文的各层实时进度**　[main.js](../../../desktop/src/main.js) 的 `coordinatorTurn` 将轻量 `projectBrief(folder, requests, false, false, false).floors` 传入 [project-store.js](../../../desktop/src/project-store.js) 的 `buildRollingContext`，在有楼层步骤时追加「各楼层当前步骤与实时判断」段落及 `:::steps <标题> floor=<楼层id> request=<任务id>` 绑定提示（未传 `floors` 时输出不变）。测试见 [live-ai-progress.test.js](../../../desktop/test/live-ai-progress.test.js)。

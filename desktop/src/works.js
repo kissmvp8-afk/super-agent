@@ -106,7 +106,8 @@ class Works {
     const pdf = bundle?.pdf && names.includes('main.pdf') ? path.join(dir, 'main.pdf') : null;
     const pictures = Object.fromEntries(names.filter(f => /\.(svg|png|jpe?g)$/i.test(f)).map(f => [f, file(f)]));
     const abstract = text.replace(/^#\s.*$/m, '');
-    return { pdf, item: { ...base, id: idOf('doc', s.request), kind: 'doc', look: survey ? 'book' : 'paper', title, at,
+    const own = () => (names.length ? names.map(rel => ({ rel, data: file(rel)() })) : [{ rel: 'document.md', data: Buffer.from(text) }]);   // as it was written, not only as a page
+    return { pdf, own, item: { ...base, id: idOf('doc', s.request), kind: 'doc', look: survey ? 'book' : 'paper', title, at,
       text: survey ? '选了「' + d.chosen + '」' : plain(abstract).slice(0, 420), ...(pdf ? { pdf: true } : {}) },
     site: () => siteOf.documentSite(siteOf.pageOf(title, siteOf.markdown(/^#\s/m.test(text) ? text : '# ' + title + '\n\n' + text)), pictures) };
   }
@@ -142,6 +143,17 @@ class Works {
     const w = this.found.get(id);
     if (!w) throw new Error('这件作品已经不在了');
     return w;
+  }
+
+  // For the project archive (project-export.js): one project's works, each with its files. files() is null when the work has to be built
+  // or run first, which an export never does.
+  async delivered(folder) {
+    return (await this._of(folder)).map(({ item, site, own }) => ({ item, files: () => {
+      const made = site();
+      if (!made) return null;
+      const files = made.files(), have = new Set(files.map(f => f.rel));
+      return [...files, ...(own?.() || []).filter(f => !have.has(f.rel))];
+    } }));
   }
 
   // ---- a web project, as files --------------------------------------------------------------------------------------------------

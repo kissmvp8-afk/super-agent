@@ -67,7 +67,7 @@ function records({ folder, requests, building, projectStore, decisionLog, stopRe
     }
   }
 
-  return async function* (section, path, list, signal) {
+  async function* shown(section, path, list, signal) {
     for await (const [key, label, read] of entries(section, path, signal)) {
       signal?.throwIfAborted();
       if (path && path !== section && path !== key) continue;
@@ -75,7 +75,9 @@ function records({ folder, requests, building, projectStore, decisionLog, stopRe
       if (value != null) yield [key, scrubText(value)?.text || ''];
       if (path === key) break;
     }
-  };
+  }
+  // 归档（project-export.js）要逐个字段脱敏，拿的是还没转成文字的值：[编号, 标题, 读它的函数]
+  return Object.assign(shown, { entries });
 }
 
 module.exports = { records, sections };

@@ -61,9 +61,28 @@ setInterval(() => {}, 1000);
     await expect(page.locator('.shelf-menu')).toHaveCount(0);
     assert.deepEqual(shelved(), []);
 
+    // 导出项目归档 (project-export.js): the menu asks which kind; the archive lands where the save dialog says, whole, and the project stays
+    const archive = path.join(root, '归档.zip');
+    await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async (_, o) => { dialog.asked = o; return { canceled: false, filePath }; }; }, archive);
+    await row(idle).hover(); await row(idle).locator('.project-more').click();
+    await menu.getByRole('menuitem', { name: '导出项目归档' }).click();
+    await expect(menu).toContainText('要哪一种？');
+    await expect(menu.getByRole('menuitem')).toHaveCount(3);
+    await shoot('5-导出哪一种');
+    await menu.getByRole('menuitem', { name: '脱敏' }).click();
+    await expect(page.locator('.shelf-menu')).toHaveCount(0);
+    await expect(page.locator('#isle')).toContainText('归档已存为 归档.zip');
+    await shoot('6-导出好了');
+    assert.match(await app.evaluate(({ dialog }) => dialog.asked.defaultPath), /归档 脱敏 \d{4}-\d\d-\d\d\.zip$/);
+    const packed = JSON.parse(execFileSync('python3', ['-c', 'import sys,json,zipfile\nz=zipfile.ZipFile(sys.argv[1])\nassert z.testzip() is None\nm=json.loads(z.read("manifest.json"))\nprint(json.dumps({"names":z.namelist(),"redacted":m["redacted"],"project":m["project"]["name"],"files":json.loads(z.read("data/files.json"))["entries"],"omitted":m["omitted"]}))', archive], { encoding: 'utf8' }));
+    assert.equal(packed.redacted, true); assert.equal(packed.project, names[0]); assert.deepEqual(packed.omitted, []);
+    assert.ok(packed.names.includes('README.md') && packed.names.includes('decisions.md'));
+    assert.deepEqual(packed.files, [{ id: 'README.md', bytes: 4 }]);
+    await expect(row(idle)).toHaveCount(1);
+
     // off the list, and back at once with 撤销
     await row(idle).hover(); await row(idle).locator('.project-more').click();
-    await menu.getByRole('menuitem').click();
+    await menu.getByRole('menuitem', { name: '从列表移除' }).click();
     await expect(row(idle)).toHaveCount(0);
     await expect(page.locator('.shelf-group')).toContainText('已移除 · 1');
     assert.ok(fs.existsSync(path.join(idle, 'README.md')));
@@ -73,7 +92,7 @@ setInterval(() => {}, 1000);
 
     // a right click; later, from the folded list
     await row(idle).click({ button: 'right' });
-    await menu.getByRole('menuitem').click();
+    await menu.getByRole('menuitem', { name: '从列表移除' }).click();
     await expect(row(idle)).toHaveCount(0);
     await page.locator('.shelf-group .project-group-head').click();
     await expect(page.locator('.shelf-row')).toHaveCount(1);
@@ -137,7 +156,7 @@ setInterval(() => {}, 1000);
     assert.equal(fs.readFileSync(pids, 'utf8'), calls);
 
     // the last one leaves: an empty list says so, and what was removed is still offered
-    for (const f of [idle, second]) { await row(f).hover(); await row(f).locator('.project-more').click(); await menu.getByRole('menuitem').click(); await expect(row(f)).toHaveCount(0); }
+    for (const f of [idle, second]) { await row(f).hover(); await row(f).locator('.project-more').click(); await menu.getByRole('menuitem', { name: '从列表移除' }).click(); await expect(row(f)).toHaveCount(0); }
     await expect(page.locator('#projects-empty')).toBeVisible();
     await expect(page.locator('.shelf-group')).toContainText('已移除 · 3');
     assert.equal((await page.evaluate(() => window.superAgent.state())).project, null);
