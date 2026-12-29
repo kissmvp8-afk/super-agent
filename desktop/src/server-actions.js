@@ -3,8 +3,10 @@
 // 里，研究层选的「训练机」和这里是同一份（「就是这台电脑」也列出来，但只给研究层训练用）；软件用它们做事的规矩在 server-tools.js。
 const { hosts } = require('./ssh-setup');
 const cloud = require('./cloud-drivers');
+const { ServerLoadMonitor } = require('./server-load');
 
-function register({ handle, tools, store, machines, setup, listHosts = hosts, removeMachine, confirm }) {
+function register({ handle, tools, store, machines, setup, listHosts = hosts, removeMachine, confirm, loadMonitor }) {
+  const monitor = loadMonitor || new ServerLoadMonitor({ store, machines, tools });
   const text = (v, max) => { if (typeof v !== 'string' || !v || v.length > max) throw new Error('refused'); return v; };
   const view = () => {
     const known = store.list();
@@ -13,6 +15,11 @@ function register({ handle, tools, store, machines, setup, listHosts = hosts, re
       hosts: listHosts().filter(h => !known.some(m => m.host === h.host)), ...tools.view() };
   };
   handle('servers:list', async () => view());
+  // 顶栏「负载」页的实时工作负载（server-load.js）：本机总在列，外加已配的 SSH 服务器；只读探测，页面关了就不再轮询。
+  handle('servers:load', async (input = {}) => monitor.view({
+    target: input && typeof input === 'object' ? input.target : undefined,
+    ids: input && typeof input === 'object' && Array.isArray(input.ids) ? input.ids : undefined,
+  }));
   // What the form may add to a machine besides where it is (machine-form.js); machine.js normalize checks each of them.
   const settingsOf = input => ({ ...(input.paid === true ? { paid: true, ...(input.price == null ? {} : { price: input.price }), ...(input.maxHours == null ? {} : { maxHours: input.maxHours }) } : {}), ...(input.autoEarlyStop === true ? { autoEarlyStop: true } : {}),
     ...(cloud.managed(input) ? { platform: input.platform, instance: input.instance } : {}),

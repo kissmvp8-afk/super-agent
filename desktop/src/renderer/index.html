@@ -59,6 +59,7 @@
   <link rel="stylesheet" href="controls.css">
   <link rel="stylesheet" href="control-room.css">
   <link rel="stylesheet" href="servers.css">
+  <link rel="stylesheet" href="server-load.css">
   <link rel="stylesheet" href="ask-card.css">
   <link rel="stylesheet" href="share-card.css">
   <link rel="stylesheet" href="share-isle.css">
@@ -100,6 +101,9 @@
     <div class="brand">Super Agent</div>
     <div id="page-title" class="page-title" aria-live="polite">首页</div>
     <div class="spacer"></div>
+    <!-- 服务器负载：顶栏一步到「负载」页，实时看本机与各服务器的 CPU、显卡槽位与负载曲线 (server-load.js) -->
+    <button id="load-open" class="chip lb-open" type="button" aria-controls="load-page" aria-expanded="false" title="实时看本机和各服务器的 CPU、显卡、内存与工作负载">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19v-5M9.5 19V6M15 19v-8M20.5 19V9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>负载</button>
     <!-- (2026-12-19) 模型排行榜: every model at every thinking level, per kind of task, the public score and your own use (leaderboard.js) -->
     <button id="rank-open" class="chip lb-open" type="button" aria-haspopup="dialog" aria-controls="rank-sheet" aria-expanded="false" title="各家模型和思考强度按任务类型的排名">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>排行榜</button>
@@ -353,6 +357,7 @@
     <section id="document-page" class="research-page" aria-label="楼层报告" hidden></section>
     <section id="research-page" class="research-page" hidden aria-label="研究层"></section>
     <section id="memory-page" class="mem" aria-label="Memory" hidden></section>
+    <section id="load-page" class="sload" aria-label="服务器负载" hidden></section>
     <section id="works-page" class="wk" aria-label="作品" hidden></section>
     <!-- 控制室 (2026-12-22, 「四个抽屉合成一间控制室」): AI 班底, 花销, 点头, 手机 and the rest of 设置 on one page
          over the main area; it grows out of the 设置 button (control-room.js/.css). ⌘, opens it, as on a Mac. -->
@@ -782,6 +787,7 @@
   <script src="work-face.js"></script>
   <script src="works-page.js"></script>
   <script src="servers.js"></script>
+  <script src="server-load.js"></script>
   <script src="board-dock.js"></script>
   <script src="helpers-drawer.js"></script>
   <script src="outline-work-view.js"></script>

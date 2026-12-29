@@ -1373,7 +1373,7 @@ read answer
     assert.deepEqual(locked.api, [
       'academicKeyRemove', 'academicKeySet', 'academicKeyStatus', 'researchMockReview', 'researchDesignUpdate', 'researchPowerCalc', 'researchExportPrereg', 'researchFigureImage',
       'surveyFramingOptions', 'surveyFramingUpdate', 'surveyExportPrisma', 'surveyVerifySource',
-      'activateFloor', 'addAttachments', 'addFloors', 'addServer', 'checkServer', 'listServers', 'onServersChanged', 'removeServer', 'revokeServer', 'stopServerJob', 'adoptRole', 'aiDoing', 'onAiDoing', 'answerBudget', 'answerDecision', 'answerRecommended', 'appUpdateStatus', 'backstage',
+      'activateFloor', 'addAttachments', 'addFloors', 'addServer', 'checkServer', 'listServers', 'serverLoad', 'onServersChanged', 'removeServer', 'revokeServer', 'stopServerJob', 'adoptRole', 'aiDoing', 'onAiDoing', 'answerBudget', 'answerDecision', 'answerRecommended', 'appUpdateStatus', 'backstage',
       'applyWork', 'approveOutline', 'askAnswer', 'askReady', 'arenaAdopt', 'arenaStart', 'askAssistant', 'assistantAct', 'assistantPrep', 'attentionSeen',
       'cardAct', 'collaborationView', 'saveCollaboration', 'appendTeam',
       'authorizeModelDrive', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkAppUpdate', 'checkMachine', 'checkQuota', 'chooseProject',
