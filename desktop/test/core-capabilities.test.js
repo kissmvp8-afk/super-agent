@@ -116,6 +116,12 @@ test('1. Paper single-chapter revision skips untouched chapters, hot-switches te
 
   docs.create(folder, 'p1', 'writing', '写一篇研究论文', { chapters: ['引言', '实验'], format: 'article' });
   await docs.start('p1');
+  {
+    const pending = docs.get('p1');
+    await require('./paper-export-fixture').approve(pending);
+    docs.save(pending);
+    await docs.start('p1');
+  }
   assert.equal(docs.get('p1').status, 'done');
   assert.equal(calls.length, 4); // 2 chapters * (draft + review)
 
@@ -125,6 +131,12 @@ test('1. Paper single-chapter revision skips untouched chapters, hot-switches te
   paperWork.reviseSection(s, 0, '请把引言写得更精简');
   docs.save(s);
   await docs.start('p1');
+  {
+    const pending = docs.get('p1');
+    await require('./paper-export-fixture').approve(pending);
+    docs.save(pending);
+    await docs.start('p1');
+  }
   assert.equal(docs.get('p1').status, 'done');
   assert.equal(calls.length, 2, 'only revised chapter drafted + reviewed; untouched chapter skipped');
   assert.deepEqual(calls.map(c => c.chapter), ['引言', '引言']);

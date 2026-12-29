@@ -566,6 +566,7 @@ test('paper.js supports academic venues (neurips/cvpr/lncs), non-paper deliverab
         lookups++;
         return { entryType:'article', title:'Verified Scientific Title', author:'Smith', year:'2025' };
       } };
+      await require('./paper-export-fixture').approve(state);
       const bundle = await work.buildBundle(engine, state);
       assert.ok(bundle.pdf, bundle.reason);
       assert.equal((await work.buildBundle(engine, state, true)).revision, bundle.revision);

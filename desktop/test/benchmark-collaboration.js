@@ -86,7 +86,7 @@ async function replay(src, { lanes, scenario = 'normal', latency = 0 }) {
   try {
     const start = performance.now();
     let blocked = false;
-    try { await paperWork.advance(engine, s, new AbortController().signal); }
+    try { await require('./paper-export-fixture').deliver(engine, s, new AbortController().signal, paperWork); }
     catch (e) {
       if (scenario !== 'solo' || !/独立复核/.test(e.message)) throw e;
       blocked = true;

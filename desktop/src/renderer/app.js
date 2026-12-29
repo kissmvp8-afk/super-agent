@@ -2951,6 +2951,20 @@
           const body = el('div', 'doc-section-body');
           if (c.existing && !c.body) body.append(el('p', 'note', '接手前已有初稿 · ' + c.existing.path));
           if (c.body) body.append(el('p', 'document-text', spellFacts(c.body, d.paper.evidence, c.factStyle)));
+          const audit = d.paper.finalEval;
+          const sample = audit?.rows?.find(r => r.id === audit.pending && r.index === idx);
+          if (sample && d.status === 'waiting' && idx === d.paper.index && !sample.human) {
+            row.open = true;
+            const box = el('div', 'doc-proof');
+            const verdict = { supported: '支持', unsupported: '不支持', uncertain: '存疑' }[sample.verdict];
+            box.append(el('p', 'doc-proof-issue', '封存前抽检 · ' + verdict + ' · ' + sample.text));
+            box.append(el('p', 'note', sample.where.join('、') || '未定位到页、表或图，请核对原始材料'));
+            for (const excerpt of sample.excerpts) box.append(el('p', 'note', excerpt));
+            const answer = supported => () => ({ sample: sample.id, identity: audit.identity, supported });
+            box.append(docAct('原文支持', 'primary', 'confirm-evidence', answer(true)),
+              docAct('依据不足，退回修订', 'link', 'confirm-evidence', answer(false)));
+            body.append(box);
+          }
           if (needsReview) {
             row.open = true;
             const proof = el('div', 'doc-proof');

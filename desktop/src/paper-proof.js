@@ -13,6 +13,7 @@ const messages = {
   DIFFERENT_MEASURE: '指标、统计方式或数值的性质不一致',
   SOURCE_CHANGED: '原文或实验记录有变动，需要重新核查',
   REJECTED: '上一轮独立审核或专家必须项没有通过',
+  MISMATCH: '数值、单位、区间或引用位置与原始依据不一致',
   BAD_QUOTE: '出处或引文未通过核对',
   FORMAT: '正文格式或占位符有问题',
 };
@@ -73,6 +74,37 @@ function sentences(value) {
     // a small section's heading (章 → 小节, swarm-tree.js mergeBody): a short title, not a claim
     .filter((x) => x && !/^#{3,6}\s+[^\[{#]{1,40}$/.test(x));
 }
+// Page, table and figure numbers as the source states them. A number nobody wrote down is not guessed.
+const SPOTS = [
+  [/第\s*(\d+(?:\s*[-–—~～至到]\s*\d+)?)\s*页|(?:\b(?:pages?|pp?\.)\s*|#page=)(\d+(?:\s*[-–—]\s*\d+)?)(?!\.?\d)/gi, n => '第 ' + n + ' 页'],
+  [/(?<![代发列])表\s*(\d+[a-z]?)(?!\.?\d)|\btable\s*(\d+[a-z]?)(?!\.?\d)/gi, n => '表 ' + n],
+  [/图\s*(\d+[a-z]?)(?!\.?\d)|\bfig(?:ure|\.)?\s*(\d+[a-z]?)(?!\.?\d)/gi, n => '图 ' + n],
+];
+const spots = text => [...new Set(SPOTS.flatMap(([re, say]) => [...String(text || '').matchAll(re)].map(m => say((m[1] || m[2]).replace(/\s+/g, '')))))];
+// The source's own sentence around a checked quote: 「(Table 2)」 often stands just outside the words that were quoted.
+const END = /[。！？]|(?<!\b(?:[Tt]able|[Ff]ig(?:ure)?)\.?\s*\d{1,3}[a-z]?)[.!?](?=\s+[A-Z\u4e00-\u9fff])/g;
+function around(source, quote) {
+  const at = quote ? String(source || '').indexOf(quote) : -1;
+  if (at < 0) return quote;
+  const from = Math.max(0, at - 400), near = source.slice(from, at + quote.length + 400), start = at - from;
+  const ends = [...near.matchAll(END)].map(m => m.index + 1);
+  return near.slice(ends.findLast(e => e <= start) || 0, ends.find(e => e >= start + quote.length) || near.length);
+}
+
+// Preserve signs, units and interval order. Never compare numbers as substrings.
+function quantities(text) {
+  return String(text).normalize('NFKC').replace(/[−]/g, '-').replace(/(\d)\s*[-–—~～至到]\s*(?=\d)/g, '$1~')
+    .match(/[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?(?:\s*(?:[%‰℃°]|[a-zA-Zμµ]+(?:\/[a-zA-Z]+)?|毫秒|秒|分钟|小时|千克|公斤|克|毫米|厘米|米|倍|次|人|例|分))?/g)
+    ?.map(x => x.replace(/\s/g, '')) || [];
+}
+function matchesNumbers(words, evidence) {
+  const claims = quantities(words);
+  if (!claims.length) return true;
+  return evidence.some(q => {
+    const values = quantities(SPOTS.reduce((text,[re]) => text.replace(re,''), String(q)));
+    return values.some((_, i) => claims.every((n, j) => values[i+j] === n));
+  });
+}
 function assess(
   section,
   data,
@@ -130,6 +162,23 @@ function assess(
       if (label.test(words) || goal.test(words) || topic || genericAcademicTitle) return;
     }
     const evidence = [...quotes, ...facts.map((id) => data.facts[id] + ' ' + (data.factInfo?.[id]?.scope || ''))];
+    const locations = quotes.flatMap((q,i) => spots(data.sources?.[Number(refs[i].slice(1))-1] + ' ' + around(data.texts?.[refs[i]],q)));
+    const measured = SPOTS.reduce((text,[re]) => text.replace(re,''), words).replace(/\b[A-Za-z]+\d+\b/gi,'');
+    const mismatch = facts.some(id => {
+      const shown = (section.factStyle === 'value' ? data.values?.[id] : null) ?? data.prose?.[id] ?? data.facts[id];
+      return !data.facts[id] || !matchesNumbers(shown, [data.facts[id]]);
+    });
+    if (!draft && (mismatch || spots(words).some(place => !locations.includes(place)) ||
+        refs.some(id => !data.sources?.[Number(id.slice(1))-1]) || (evidence.length && !matchesNumbers(measured,evidence))))
+      return add(text, 'contradicted', 'BLOCK', 'MISMATCH');
+    for (const id of facts) {
+      const info = data.factInfo?.[id];
+      if (info?.type !== 'measurement' || info.alternative || info.value != null || !data.values?.[id]) continue;
+      const round = data.experiments?.find(e => e.request === info.request)?.rounds?.find(r => r.n === info.round);
+      const value = round?.metrics?.[info.key];
+      if (!Number.isFinite(value) || String(data.values[id]).replace(/\s/g,'') !== Number(value.toPrecision(6)) + (info.unit || '').replace(/\s/g,''))
+        return add(text, 'contradicted', 'BLOCK', 'MISMATCH');
+    }
     let registers = (data.registers || []).filter(Boolean);
     const bindings = facts.map((id) => data.factInfo?.[id]).filter((f) => f?.register);
     if (bindings.length)
@@ -276,4 +325,4 @@ function spelled(text, data = {}) {
     .replace(/\{\{(F\d+)\}\}/g, (m, id) => data.prose?.[id] ?? data.facts?.[id] ?? m)
     .replace(/\[\[(S\d+)\]\]/g, '[$1]');
 }
-module.exports = { assess, sentences, feedback, signoff, accepted, waitingSection, spelled };
+module.exports = { around, spots, universal, assess, sentences, feedback, signoff, accepted, waitingSection, spelled };

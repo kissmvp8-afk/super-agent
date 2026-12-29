@@ -233,7 +233,7 @@ test('真实分章流程先写两章，定稿后只重写方法并完成独立�
   await a.finish(lab,'采用新的对照方案');
   a.answers.push({items:[keep(1),{id:2,action:'edit',reason:'对照方法换了'}],ready:[2],summary:'方法改一处'});
   await a.early.sync(s,signal);
-  await work.advance(engine,s,signal);
+  await require('./paper-export-fixture').deliver(engine,s,signal);
   assert.equal(tickets.length,1);
   assert.equal(s.paper.sections[0].body,intro);
   assert.match(s.paper.sections[1].body,/配对试验/);

@@ -165,7 +165,7 @@ test('chapter drafting and independent review share an argument map; exports and
     } };
   const state = { request: 'p', folder: dir, goal: '受控测量方法', status: 'idle', step: 'draft' };
   work.configure(state, { format: 'markdown', chapters: ['方法'] });
-  await work.advance(engine, state, signal());
+  await require('./paper-export-fixture').deliver(engine, state, signal());
   assert.deepEqual(calls.map(c => c[0]), ['claude', 'codex']);
   assert.match(calls[0][1], /exitCode/); assert.match(calls[1][1], /控制初速可比较/);
   const files = paper.filesFor(state);
@@ -214,6 +214,7 @@ test('double-blind JSON redacts Windows paths without corrupting keys, strips co
   assert.equal(parsed.methods[0].rounds[0].trace.commit, undefined);
   assert.doesNotMatch(files.get('research-process.json'), /C:\\\\Users|run\.log|MIT team|deadbeef1234/);
   assert.match(parsed.methods[0].rounds[0].deviations, /ONYMOUS_PATH|ANONYMIZED/);
+  await require('./paper-export-fixture').approve(state);
   const bundle = await paper.build(dir, state, async () => { throw Object.assign(new Error('no tex'), { code: 'ENOENT' }); });
   state.paper.bundle = bundle;
   const zip = paper.exportZip(dir, state);
@@ -251,7 +252,7 @@ test('null/blank optional fields, pass-3 failure recovery, and legacy chapters w
     } };
   const state = { request: 'legacy', folder: dir, goal: '受控测量方法', status: 'idle', step: 'draft' };
   work.configure(state, { format: 'markdown', chapters: ['方法'] });
-  await work.advance(engine, state, signal());
+  await require('./paper-export-fixture').deliver(engine, state, signal());
   assert.equal(reviewPrompts.length, 1);
   assert.doesNotMatch(reviewPrompts[0], /论证工作图.*undefined/);
 });

@@ -44,7 +44,37 @@ function manuscript(folder, figures = true) {
         barComparisons: figures ? [{ title: 'A & B', yLabel: 'Distance', bars: [{ label: 'A', value: 1.2 }, { label: 'B', value: 0.91 }] }] : [] } } };
 }
 async function build(root, s = manuscript(root)) {
+  await approve(s);
   s.paper.bundle = await paper.build(root, s, async () => { throw Error('offline fixture'); });
   return s;
 }
 module.exports = { temp, unzip, manuscript, build };
+
+// Exercise the real sign-off path with offline human decisions for delivery fixtures.
+async function approve(s) {
+  const work = require('../src/paper-work');
+  const status = s.status, index = s.paper.index;
+  try {
+    for (;;) {
+      try { await work.sealFinal({}, s); return; }
+      catch (e) {
+        const audit = s.paper.finalEval;
+        if (!audit?.pending || !/逐项核对/.test(e.message)) throw e;
+        s.status = 'waiting';
+        work.confirmEvidence(s, { identity: audit.identity, sample: audit.pending, supported: true });
+      }
+    }
+  } finally { s.status = status; s.paper.index = index; }
+}
+async function deliver(engine, s, signal, work = require('../src/paper-work')) {
+  for (let i=0; i<8; i++) {
+    try { return await work.advance(engine,s,signal); }
+    catch (e) {
+      if (!/逐项核对/.test(e.message)) throw e;
+      await approve(s);
+    }
+  }
+  throw Error('终评未完成');
+}
+module.exports.approve = approve;
+module.exports.deliver = deliver;

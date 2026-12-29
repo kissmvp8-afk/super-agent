@@ -106,7 +106,7 @@ const SECTIONS = marked({ sections: [{ title: '实验的提出', brief: '为什�
 
 test('writing: a chapter split into small sections, drafted side by side within /swarm N, put together in order, then checked whole', async () => {
   const t = writing({ swarm: 2, split: (i) => (i === 1 ? SECTIONS : marked({ sections: [] })) });
-  await paperWork.advance(t.engine, t.s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(t.engine, t.s, new AbortController().signal);
   assert.equal(t.s.status, 'done');
   const c = t.s.paper.sections[1];
   assert.deepEqual(tree.leaves(c.tree.nodes).map(l => l.path.join('›')), ['实验的提出', '实验目的', '实验的进行›准备', '实验的进行›操作', '实验结果']);
@@ -136,13 +136,13 @@ test('writing: a chapter split into small sections, drafted side by side within 
 
 test('writing: a small section that fails sends the chapter back to one whole draft; 「不细分」 keeps a chapter whole', async () => {
   const t = writing({ swarm: 3, split: () => SECTIONS, fail: (step) => step === '1-draft-1' });
-  await paperWork.advance(t.engine, t.s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(t.engine, t.s, new AbortController().signal);
   assert.equal(t.s.status, 'done');
   const c = t.s.paper.sections[1];
   assert.match(c.tree.fallback, /没写成/);
   assert.ok(t.log.some(e => e.step === '1-draft'), 'drafted whole after the failed section');
   const whole = writing({ swarm: 3, split: () => SECTIONS, splits: { 实验: 'none' } });
-  await paperWork.advance(whole.engine, whole.s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(whole.engine, whole.s, new AbortController().signal);
   assert.equal(whole.log.some(e => e.step === '1-split'), false);
   assert.equal(whole.s.paper.sections[1].tree.none, true);
   fs.rmSync(t.dir, { recursive: true, force: true });
@@ -151,7 +151,7 @@ test('writing: a small section that fails sends the chapter back to one whole dr
 
 test('no /swarm: nothing is split', async () => {
   const t = writing({ swarm: null, split: () => SECTIONS });
-  await paperWork.advance(t.engine, t.s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(t.engine, t.s, new AbortController().signal);
   assert.equal(t.log.some(e => /split/.test(e.step)), false);
   fs.rmSync(t.dir, { recursive: true, force: true });
 });
@@ -245,7 +245,7 @@ test('a relayed section writer cannot review the assembled chapter, including af
     const answer = await run(pid, prompt, opts);
     return opts.activity.step === '1-draft-1' ? { ...answer, actualProvider: 'b' } : answer;
   };
-  const advance = () => paperWork.advance(job.engine, job.s, new AbortController().signal);
+  const advance = () => require('./paper-export-fixture').deliver(job.engine, job.s, new AbortController().signal);
   await assert.rejects(advance(), /需要连接另一家 AI/);
   const c = job.s.paper.sections[1];
   assert.equal(c.author, 'a');
