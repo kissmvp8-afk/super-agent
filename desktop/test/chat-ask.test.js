@@ -136,3 +136,14 @@ test('the capsule on the desktop answers with one real tap of its own, red lines
   s.ask.answer(card.id, 0, 'desk');
   assert.equal((await answer).response, 0);
 });
+
+test('expired delivery answers cancel the pending question and old ids cannot be replayed after restart', async () => {
+  const s = setup();
+  const proposal = { proposalId: 'a'.repeat(24), targetDigest: 'b'.repeat(64), reviewDigest: 'c'.repeat(64), expiresAt: s.now() + 1000 };
+  const result = s.ask.dialog.showMessageBox({ proposal, buttons: ['放进去', '先不了'], cancelId: 1 });
+  assert.throws(() => setup().ask.answer(proposal.proposalId, 0, 'phone'), /不在了/);
+  s.tick(1000);
+  assert.throws(() => s.ask.answer(proposal.proposalId, 0, 'phone'), /已失效/);
+  assert.deepEqual(await result, { response: 1, checkboxChecked: false, expired: true });
+  assert.deepEqual(s.sent.at(-1), ['ask:changed', []]);
+});

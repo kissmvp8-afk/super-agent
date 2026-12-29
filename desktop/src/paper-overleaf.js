@@ -5,7 +5,8 @@ const { tex } = require('./paper');
 
 // Overleaf's upload is a separate compile-only package. Never copy arbitrary files from the project.
 async function exportOverleaf(root, state, { rasterize } = {}) {
-  const { files, dir, revision } = reviewed(root, state);
+  const approved = reviewed(root, state);
+  const { files, dir, revision } = approved;
   if (!files.has('main.tex')) throw Error('请先选择 LaTeX 论文模板并重新生成');
   const flat = new Map();
   function add(name, data) {
@@ -38,6 +39,7 @@ async function exportOverleaf(root, state, { rasterize } = {}) {
   add('latexmkrc', '$pdf_mode = 5;\n');
   for (const name of ['references.bib', 'main.bbl']) if (files.has(name)) add(name, files.get(name));
   const bytes = createZip([...flat].map(([name, data]) => ({ name, data })));
+  reviewed(root, state, approved);
   return { ...publish(dir, 'overleaf-flat-' + revision + '.zip', bytes), files: [...flat.keys()] };
 }
 module.exports = { exportOverleaf };

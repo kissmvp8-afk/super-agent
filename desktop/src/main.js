@@ -76,7 +76,7 @@ const floorTalk = require('./floor-talk');
 const floorLevel = (folder, f) => { try { return building.floors.list(folder).find(x => x.id === f.id)?.level ?? null; } catch { return null; } };
 const { MonthlyBudget } = require('./budget');
 const modelInfo = require('./model-info');
-const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
+const { PermitStore, KINDS: PERMIT_KINDS } = require('./permits');
 const RoutineWork = require('./routine-work');
 const { buildingBrief, districtBrief, experimentCard, answerExperiment, floorScope } = require('./neighborhood');
 const deliveryEta = require('./renderer/delivery-eta');
@@ -99,6 +99,7 @@ const ideaGuide = require('./idea-guide');
 const contextRules = require('./context-rules');
 const snooze = require('./request-snooze');   // 「这条先放 3 天」
 const riskClassifier = require('./risk-classifier');
+const { SingleFlight } = require('./single-flight');
 const { Notifier } = require('./notify');
 const reportDigest = require('./report-digest');
 const floorActions = require('./floor-actions');
@@ -1624,43 +1625,59 @@ function registerActions() {
     runAI, secretOf,
   });
 
-  // Putting the finished work into the project folder, listing the files. With a deletion in it this is a red line (asked every time);
-  // otherwise it is asked until the person has approved it LEARN_AFTER times in a row in this project, then it goes ahead by itself and
-  // says so (permits.js).
-  async function applyWork(request, project = projectInfo()) {
-    if (typeof request !== 'string') throw new Error('refused');
-    const state = project && await callIn(project.folder, 'work.state', { request });
-    if (!project || !state || !state.finished) throw new Error('还有模块没做完');
+  // The work page and both card surfaces share one question and one ledger update per request.
+  const deliveries = new SingleFlight();
+  function applyWork(request, project = projectInfo()) {
+    if (typeof request !== 'string' || !project) throw new Error('refused');
+    return deliveries.run(JSON.stringify([project.folder, request]), () => applyOnce(request, project));
+  }
+
+  async function applyOnce(request, project) {
+    const readState = () => callIn(project.folder, 'work.state', { request });
+    const state = await readState();
+    if (!state?.finished) throw new Error('还有模块没做完');
     if (state.applied) throw new Error('已经放进项目文件夹了');
     if (github.link(project.folder)) throw new Error('这个项目在 GitHub 上：做好的改动会开成合并请求，你点「合并」就放进去了');
     const ws = worker.workspace(request);
     await alignFirst(project.folder, request);
-    const { files } = await ws.changes();
+    const proposal = await ws.propose(project.folder, async () => {
+      const current = await readState();
+      if (!current?.finished || current.applied || current.running || github.link(project.folder))
+        throw new Error('交付提案已失效，请重新查看项目状态');
+      if (decisionCards.openCards(current).length) throw new Error('还有决定没确认，请先确认后再放进项目文件夹');
+      const { outline_version, modules, finals, weak, decisions, tweaks } = current;
+      return { request, outline_version, modules, finals, weak, decisions, tweaks };
+    });
+    const { files } = proposal;
     const words = { A: '新增', M: '修改', D: '删除' };
+    const describe = items => items.slice(0, 15).map(f => words[f.status] + '  ' + f.path).join('\n') + (items.length > 15 ? '\n……' : '');
     const risk = riskClassifier.classifyDelivery(files);
-    const deletes = risk.counts.deleted;
     const what = '放进「' + project.name + '」：' + files.length + ' 个文件（' + risk.summary + '）';
     const category = risk.permitCategory;
-    const decision = permits.decide(category, project.folder);
-    let learned = null;
-    if (decision.ask) {
-      const lines = files.slice(0, 15).map(f => words[f.status] + '  ' + f.path);
-      const answer = await askDialog.showMessageBox(window, {
-        permitCategory: category, fileCount: files.length, type: risk.level === 'redline' ? 'warning' : 'question', buttons: ['放进去', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
-        message: '把做好的东西放进「' + project.name + '」文件夹？',
-        detail: '安全分级：' + risk.summary + '\n\n会改动 ' + files.length + ' 个文件：\n' + lines.join('\n') + (files.length > 15 ? '\n……' : '') +
-          '\n\n被替换或删除的原文件会先备份到软件自己的文件夹里。' + (risk.level === 'redline' ? '\n\n命中高风险红线，这类操作每次都会问你。' : ''),
-      });
-      learned = permits.record(category, project.folder, request, answer.response === 0, what, answer.via).learned;
-      if (learned) memoryPage.allowed(learned);
-      if (answer.response !== 0) return { applied: false };
-    } else {
-      permits.used(decision.rule, project.folder, request, what + '（安全分级通过，按你的习惯自动放行）');
-    }
+    const answer = await askDialog.showMessageBox(window, {
+      proposal, redline: true, permitCategory: category, fileCount: files.length, type: risk.level === 'redline' ? 'warning' : 'question',
+      buttons: ['放进去', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '把做好的东西放进「' + project.name + '」文件夹？',
+      detail: '安全分级：' + risk.summary + '\n版本：' + proposal.headCommit.slice(0, 12) +
+        '\n\n会改动 ' + files.length + ' 个文件：\n' + describe(files) +
+        '\n\n被替换或删除的原文件会先备份到软件自己的文件夹里。每次写回都需确认，15 分钟内有效。',
+    });
+    if (answer.expired) throw new Error('交付提案已失效，请重新查看差异并确认');
+    permits.record(category, project.folder, request, answer.response === 0, what, answer.via, { once: true });
+    if (answer.response !== 0) return { applied: false };
     if (previewLaunches) previewLaunches.stop(request);
     const pendingTweak = (state.tweaks || []).find(t => !t.applied);
-    const applyLabel = pendingTweak ? '一句话修改：' + pendingTweak.text.slice(0, 60) : '放进项目';
-    const result = await ws.apply(project.folder, path.join(app.getPath('userData'), 'backups', workKey(request)), { label: applyLabel });
+    const label = pendingTweak ? '一句话修改：' + pendingTweak.text.slice(0, 60) : '放进项目';
+    let result;
+    try {
+      result = await ws.apply(project.folder, path.join(app.getPath('userData'), 'backups', workKey(request)), { label, proposal });
+    } catch (error) {
+      if (error.code === 'STALE_PROPOSAL') {
+        const current = await ws.changes().catch(() => null);
+        if (current) error.message += '。当前版本 ' + current.head.slice(0, 12) + ' 的差异：\n' + describe(current.files);
+      }
+      throw error;
+    }
     await callIn(project.folder, 'work.applied', { request, files: result.files });
     await building.buildApplied(project.folder, request);
     memory.noteProject(project.folder);
@@ -1678,9 +1695,10 @@ function registerActions() {
     }
     offerShare(project.folder);
     alignOthers(project.folder, request, '交付了', result.files, state);
-    return { applied: true, files: result.files, backedUp: Boolean(result.backup), restoreId: result.restoreId, auto: !decision.ask,
-      risk: { level: risk.level, summary: risk.summary },
-      learned: learned ? PERMIT_LEARNABLE[learned.category] : null };
+    send('work:event', { kind: 'changed', request });
+    tellPhone('work', request);
+    return { applied: true, files: result.files, backedUp: Boolean(result.backup), restoreId: result.restoreId,
+      risk: { level: risk.level, summary: risk.summary }, auto: false, learned: null };
   }
   handle('work:apply', request => applyWork(request));
 
@@ -3315,7 +3333,7 @@ async function githubOf(folder, request) {
   const link = await github.detect(folder).catch(() => null);
   if (!link) return null;
   let pr = github.pr(request);
-  if (pr && pr.state === 'open' && Date.now() - (prChecked.get(request) || 0) > 30000) {
+  if (pr && pr.state === 'open' && (!pr.targetDigest || Date.now() - (prChecked.get(request) || 0) > 30000)) {
     prChecked.set(request, Date.now());
     pr = await github.refresh(request).catch(() => pr);
     if (pr && pr.state === 'merged') pr = (await afterMerge(request).catch(() => null)) || github.pr(request);
@@ -3376,19 +3394,22 @@ async function deliverToGitHub(folder, request) {
   }
 }
 
-// Merge requires confirmation on this computer.
+const merges = new SingleFlight();
 async function mergeWith(request, confirm) {
-  const pr = await github.refresh(request).catch(() => github.pr(request));
+  const pr = await github.refresh(request);
   if (pr && pr.state === 'merged') return { merged: true, ...(await afterMerge(request)) };
   if (!pr || pr.state !== 'open') throw new Error('没有等你合并的改动');
+  if (!pr.targetDigest) throw new Error('无法核对合并请求的版本，请刷新后重新查看');
   if (!(await confirm(pr, github.link(pr.folder)))) return { merged: false };
-  await github.merge(request);
-  return { merged: true, ...(await afterMerge(request)) };
+  return merges.run(JSON.stringify([request, pr.number, pr.targetDigest]), async () => {
+    const merged = await github.merge(request, pr);
+    return { merged: true, ...(await afterMerge(request, merged)) };
+  });
 }
 
 // After a merge (here or on GitHub's page): the folder brought down from GitHub, later changes of this request start from it.
-async function afterMerge(request) {
-  const { pr, synced } = await github.merge(request);   // already merged: only brings the folder up to date
+async function afterMerge(request, merged) {
+  const { pr, synced } = merged || await github.merge(request);   // already merged: only brings the folder up to date
   const ws = worker.workspace(request);
   const from = ws.exists() ? ws.base().projectHead || null : null;
   if (ws.exists() && pr.work) await ws.markDelivered(pr.folder, pr.work, pr.mergedSha || (synced.updated ? await github.head(pr.folder) : null)).catch(() => {});

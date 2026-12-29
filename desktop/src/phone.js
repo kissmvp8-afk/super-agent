@@ -348,6 +348,7 @@ function githubView(g) {
   return {
     repo: String(g.link.owner) + '/' + String(g.link.repo), branch: String(g.link.branch || 'main'), url: url(g.link.url), delivering: Boolean(g.delivering),
     pr: pr ? { state: ['open', 'merged', 'closed', 'empty', 'none'].includes(pr.state) ? pr.state : 'none', number: Number.isInteger(pr.number) ? pr.number : null,
+      ...(pr.targetDigest ? { targetDigest: pr.targetDigest, head: pr.head } : {}),
       url: url(pr.url), files: (pr.files || []).slice(0, 40).map(f => ({ status: ['A', 'M', 'D'].includes(f.status) ? f.status : 'M', path: String(f.path || '').slice(0, 300) })),
       count: (pr.files || []).length, error: pr.error ? String(pr.error).slice(0, 300) : null, synced: pr.synced !== false } : null,
   };
@@ -1324,7 +1325,7 @@ class PhoneLink {
             pending: s.budget.pending.map(p => ({ label: p.label, amount: p.amount, words: p.words })),
           } } : {}),
           ideas: a.ideaCount?.() ?? 0,...(a.machineViews?{machines:a.machineViews()}:{}),
-          ...(a.asks ? { asks: a.asks().map(q => ({ id: q.id, message: q.message, detail: q.detail, buttons: q.buttons, cancelId: q.cancelId, level: q.level,
+          ...(a.asks ? { asks: a.asks().map(q => ({ id: q.id, ...(q.proposal ? { proposal: q.proposal } : {}), message: q.message, detail: q.detail, buttons: q.buttons, cancelId: q.cancelId, level: q.level,
             ...(q.share ? { detail: '', share: { foot: q.share.foot, always: q.share.always, items: q.share.items.map(i => ({ ...i, text: i.text.length > 3000 ? i.text.slice(0, 3000) + '\n……（完整内容在电脑上看）' : i.text })) } } : {}) })) } : {}),
           allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
           ...(gh ? { github: gh } : {}), addresses: this.addresses() };
@@ -1781,7 +1782,8 @@ class PhoneLink {
         if (!this.allowStart) throw new PhoneLinkError(403, '合并请在电脑上确认');
         if (typeof a.mergePr !== 'function') throw new PhoneLinkError(404, '不支持的操作');
         const id = request();
-        const out = await scoped(a.mergePr, id);
+        if (!Number.isSafeInteger(b.number) || typeof b.targetDigest !== 'string' || !/^[a-f0-9]{64}$/.test(b.targetDigest)) throw new PhoneLinkError(400, '请重新查看合并请求');
+        const out = await scoped(a.mergePr, id, { number: b.number, targetDigest: b.targetDigest });
         this.notify('work', id);
         return { merged: Boolean(out && out.merged), synced: Boolean(out && out.synced), words: out && out.words ? String(out.words).slice(0, 300) : null };
       }

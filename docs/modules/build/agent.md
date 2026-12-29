@@ -19,9 +19,9 @@
 | 「大纲漏了一块，怎么还要我说」（自己补漏掉的模块，2026-12-22） | 写代码、检查、第一轮成品检查的 AI 在汇报里写 `new_modules`，账本 `_propose` 记进 `work_proposals`，`work.next` 发出 `extend`。主进程 `missingModule` 决定：是另一件事 → 「范围外」卡片；[outline-gaps.js](../../../desktop/src/outline-gaps.js) 的 `costly` 说明显多花（自己补的合计超过原计划一半，且超过两个常规模块；或要用原计划没有的按量付费 AI）或 AI 标了 `changes_goal` → 问用户，别的模块照常做；其余用 `assign` 挑推荐模型直接加，在项目对话里说一声。`WorkLedger.extend` 把模块接进开工的那份大纲，批准过的版本和指纹不变。交付后的一句话修改不加模块。测试 `tests/test_missing_modules.py`、`desktop/test/outline-gaps.test.js`。 |
 | 「给另一个模块递句话」「这个按钮要改」 | 模块收件箱、接口约定与回复编号在 `WorkLedger.post_message`、`_deliver`；代码实际导出的接口由 [scanExports](../../../desktop/src/exports.js) 提取。点图反馈从主进程 `preview:feedback` 进入 `WorkLedger.point_revision`，交付后追加修改走 `work:tweak`。 |
 | 「让我看一下」「给两个版本选」 | [preview-actions.js](../../../desktop/src/preview-actions.js) 注册 `preview:launch`、`preview:capture`、`arena:start`、`arena:adopt`。[preview.js](../../../desktop/src/preview.js) 保存截图并提供本地预览；[arena.js](../../../desktop/src/arena.js) 在隔离的候选工作副本跑两套方案。 |
-| 「放进项目」「撤回」「打开成果」 | 主进程搜 `work:apply`、`work:rollback`。交付风险分类在 [classifyDelivery](../../../desktop/src/risk-classifier.js)。`Workspace.apply` 在写入前对照原文件指纹并备份，`Workspace.rollback` 读取备份清单恢复。[launch.js](../../../desktop/src/launch.js) 的 `detect`、`writeLauncher` 负责找到和生成启动入口。 |
+| 「放进项目」「撤回」「打开成果」 | 主进程搜 `work:apply`、`work:rollback`。[Workspace.propose](../../../desktop/src/workspace.js) 固定基线与交付提交，[classifyDelivery](../../../desktop/src/risk-classifier.js) 只读这份差异。主进程 `applyWork` 用 [SingleFlight](../../../desktop/src/single-flight.js) 让同一需求共享一张 [确认卡](../../../desktop/src/chat-ask.js)。每次写回都要本人确认，15 分钟有效。`Workspace.apply` 一次性消费提案，核对版本、复核证据和原文件指纹，备份后只写固定提交。`Workspace.rollback` 读取备份清单恢复。[launch.js](../../../desktop/src/launch.js) 的 `detect`、`writeLauncher` 负责找到和生成启动入口。 |
 | 「那条交付了，这条知道吗」「两条需求改到同一处」（总管主动对齐，2026-12-22） | [align.js](../../../desktop/src/align.js) 的 `Aligner.changed` 收下一处变化（交付、合并、退回、某层交了结论、`ProjectStore.onDecision` 的新决定），主进程搜 `alignOthers`、`alignFirst`、`watchPrs`。代码不经 AI：`Worker.takeProject` 记进工作副本的 `outside.json`，在做的下一步接上、停着的当场接上（`Workspace.takeIn` 三方合并，基准前移，所以交付只带自己的改动）；改到同一处走 `holdConflict` + 账本 `work.align`，退回那个模块合好两边。谁受影响由总管的轻量 AI 判断，经 `work.align` 的 notes 进收件箱，没有账本的层走 `floor-mail.tell`，没开工的存 `align-notes.json`。测试 `desktop/test/align.test.js` |
-| 「接手已有仓库」「建 PR」「处理 PR 意见」 | [github-actions.js](../../../desktop/src/github-actions.js) 注册 `github:take`、`github:deliver`、`github:merge`。[github.js](../../../desktop/src/github.js) 的 `clone`、`deliver`、`merge` 操作仓库；[PrFeedback.collect](../../../desktop/src/github-feedback.js) 读取评审意见。已有代码、分支、测试的盘点另走 [project-inventory.scan](../../../desktop/src/project-inventory.js) → [Takeover.preview / confirm / context](../../../desktop/src/takeover.js)。用户确认过的盘点才作为后续规划背景。 |
+| 「接手已有仓库」「建 PR」「处理 PR 意见」 | [github-actions.js](../../../desktop/src/github-actions.js) 注册 `github:take`、`github:deliver`、`github:merge`。[github.js](../../../desktop/src/github.js) 的 `refresh` 根据远端基线与交付提交计算 [targetDigest](../../../desktop/src/target-digest.js)。`merge` 再次核对批准时的 PR 与摘要，并向 GitHub 提交获批的 `sha`。[PrFeedback.collect](../../../desktop/src/github-feedback.js) 读取评审意见。已有代码、分支、测试的盘点另走 [project-inventory.scan](../../../desktop/src/project-inventory.js) → [Takeover.preview / confirm / context](../../../desktop/src/takeover.js)。用户确认过的盘点才作为后续规划背景。 |
 | “已有的测试能不能跑”“怎么没把权重复制进去” | [inventory-tests.js](../../../desktop/src/inventory-tests.js) 的 `inspect` 在接手时检查测试；[project-assets.js](../../../desktop/src/project-assets.js) 的 `assetPath / largeProjectFile` 同时供盘点和工作副本使用。 |
 
 ## 状态归属与排查
@@ -39,9 +39,10 @@
 ```sh
 python3 -m unittest tests.test_local_backend tests.test_outline_plans tests.test_local_work
 node --test desktop/test/work.test.js desktop/test/takeover.test.js desktop/test/github.test.js
+node --test desktop/test/delivery-proposal.test.js desktop/test/chat-ask.test.js desktop/test/phone.test.js
 ```
 
-前一条覆盖从本地请求到版本、状态流转，后一条覆盖真实 Python 账本与临时 Git 工作副本、模拟仓库接手和 PR。改窗口入口时再跑 [开发流程 E2E](../../../desktop/test/e2e.js) 和 [GitHub E2E](../../../desktop/test/github-e2e.js)。模型选错或超支停住，转到[派活与费用](../dispatch/agent.md)。
+上述测试覆盖真实 Python 账本、临时 Git 工作副本、模拟仓库接手和 PR，以及版本变更、双端确认与重放。改窗口入口时再跑 [开发流程 E2E](../../../desktop/test/e2e.js) 和 [GitHub E2E](../../../desktop/test/github-e2e.js)。模型选错或超支停住，转到[派活与费用](../dispatch/agent.md)。
 
 正在规划、细化模块或征求点评时，`runOutline` 和 `refineArea` 在实际准备、模型调用、会审与入库边界更新 `PlanningProgress`。`outline:state` 读取本项目与需求的快照，切页后沿用原起始时间。[规划进度](../../../desktop/src/planning-progress.js) · [断网回归](../../../desktop/test/planning-progress.test.js)
 

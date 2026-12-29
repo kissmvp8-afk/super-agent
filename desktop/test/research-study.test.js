@@ -80,3 +80,23 @@ test('租机报价：一次写明一共几次、合计最多多少钱，机器�
   assert.match(quote.words, /不跑也可以直接交付/);
   assert.notEqual(rentalQuote(s, { ...machine, price: 7 }, null).version, quote.version);
 });
+
+test('paid quote signs the commit, command specification, cap and machine before approval', () => {
+  const { rentalQuote } = require('../src/research');
+  const machine = { id: 'm', name: '租的卡', paid: true, price: 6, maxHours: 2 };
+  const s = state({ train: 'train', eval: 'eval' }, [round(1, { step: 'run' })]);
+  const approved = rentalQuote(s, machine);
+  assert.match(approved.targetDigest, /^[a-f0-9]{64}$/);
+  for (const changed of [
+    rentalQuote({ ...s, rounds: [round(1, { step: 'run', change: { commit: 'b'.repeat(40) } })] }, machine),
+    rentalQuote({ ...s, roadmap: { ...s.roadmap, train: 'other' } }, machine),
+    rentalQuote({ ...s, roadmap: { ...s.roadmap, eval: 'other' } }, machine),
+    rentalQuote({ ...s, roadmap: { ...s.roadmap, datasets: ['other'] } }, machine),
+    rentalQuote({ ...s, resume: { checkpoint: 'other' } }, machine),
+    rentalQuote(s, { ...machine, maxHours: 3 }),
+    rentalQuote(s, { ...machine, id: 'other' }),
+  ]) {
+    assert.notEqual(changed.targetDigest, approved.targetDigest);
+    assert.notEqual(changed.version, approved.version);
+  }
+});

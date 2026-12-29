@@ -59,3 +59,20 @@ test('failed rendering, active SVG and unsupported PDF-only images never publish
     await assert.rejects(exportDocx(root, doc), error);
   }
 });
+
+test('export binds both the document and the evidence manifest and rechecks after rendering', async t => {
+  const { reviewed } = require('../src/paper-export');
+  const { paperTarget } = require('../src/target-digest');
+  const root = temp(t), s = await build(root);
+  const approved = reviewed(root, s);
+  const doc = approved.files.get('paper.md'), manifest = approved.files.get('evidence-manifest.json');
+  assert.ok(doc && manifest);
+  assert.equal(approved.targetDigest, paperTarget(doc, manifest));
+  for (const targetDigest of [paperTarget('changed', manifest), paperTarget(doc, 'changed')]) {
+    assert.throws(() => reviewed(root, s, { ...approved, targetDigest }), /提案已失效/);
+  }
+  const next = manuscript(root, false);
+  await build(root, next);
+  await assert.rejects(exportDocx(root, s, { rasterize: () => { s.paper = next.paper; return png; } }), /提案已失效/);
+  assert.ok(!fs.existsSync(path.join(approved.dir, 'paper-' + approved.revision + '.docx')));
+});

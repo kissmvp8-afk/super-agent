@@ -34,7 +34,10 @@ function register(services) {
     asks: () => chatAsk.list(),
     answerAsk: (id, index, picked, always) => chatAsk.answer(id, index, 'phone', picked, always),
     cardAct,
-    mergePr: async request => mergeWith(request, async () => true),
+    mergePr: async (request, approved) => mergeWith(request, async pr => {
+      if (approved.number !== pr.number || approved.targetDigest !== pr.targetDigest) throw new Error('合并提案已失效，请重新确认');
+      return true;
+    }),
     machineViews:()=>services.building.machineViews(),
     officeAction:(name,body,folder)=>services.building.actions[name](folder,body),
     researchPivot,

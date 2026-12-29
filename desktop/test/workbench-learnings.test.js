@@ -161,7 +161,7 @@ test('workspace: rollback restores replaced/deleted files, removes newly added f
     const changed = (await ws.changes()).files.map(f => f.path);
     assert.ok(!changed.some(p => p.includes('node_modules')));
 
-    const applied = await ws.apply(project, backups, { label: '首次交付' });
+    const applied = await ws.apply(project, backups, { proposal: await ws.propose(project), label: '首次交付' });
     assert.ok(applied.restoreId);
     assert.equal(fs.readFileSync(path.join(project, 'keep.txt'), 'utf8'), 'modified\n');
     assert.equal(fs.existsSync(path.join(project, 'gone.txt')), false);

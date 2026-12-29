@@ -138,10 +138,10 @@ test('the work copy: the project is copied, versions are recorded outside it, a 
       assert.deepEqual(files.sort((a, b) => a.path.localeCompare(b.path)),
         [{ status: 'A', path: 'new.txt' }, { status: 'D', path: 'old.txt' }, { status: 'M', path: 'src/app.js' }]);
       fs.writeFileSync(path.join(project, 'src', 'app.js'), 'the user changed it meanwhile\n');
-      await assert.rejects(ws.apply(project, path.join(dir, 'backups')), /被改过（src\/app\.js）/);
+      await assert.rejects(ws.apply(project, path.join(dir, 'backups'), { proposal: await ws.propose(project) }), /被改过（src\/app\.js）/);
       assert.equal(fs.existsSync(path.join(project, 'new.txt')), false, 'a refused apply changes nothing');
       fs.writeFileSync(path.join(project, 'src', 'app.js'), 'v1\n');
-      const applied = await ws.apply(project, path.join(dir, 'backups'));
+      const applied = await ws.apply(project, path.join(dir, 'backups'), { proposal: await ws.propose(project) });
       assert.deepEqual(applied.files.sort(), ['new.txt', 'old.txt', 'src/app.js']);
       assert.equal(fs.readFileSync(path.join(project, 'src', 'app.js'), 'utf8'), 'v2\n');
       assert.equal(fs.readFileSync(path.join(project, 'new.txt'), 'utf8'), 'new\n');
@@ -155,7 +155,7 @@ test('the work copy: the project is copied, versions are recorded outside it, a 
       fs.writeFileSync(path.join(ws.files, 'new.txt'), 'bigger\n');
       await ws.commit('一句话改：再大一点');
       assert.deepEqual((await ws.changes()).files, [{ status: 'M', path: 'new.txt' }]);
-      const again = await ws.apply(project, path.join(dir, 'backups'));
+      const again = await ws.apply(project, path.join(dir, 'backups'), { proposal: await ws.propose(project) });
       assert.deepEqual(again.files, ['new.txt']);
       assert.equal(fs.readFileSync(path.join(project, 'new.txt'), 'utf8'), 'bigger\n');
       assert.equal(ws.base().first, first, 'the version before any work is kept');
@@ -175,7 +175,7 @@ test('a link made in the work copy is never put into the project', { skip: !hasG
     await ws.create(project);
     fs.symlinkSync('/etc/passwd', path.join(ws.files, 'link'));
     await ws.commit('x');
-    await assert.rejects(ws.apply(project, path.join(dir, 'b')), /链接或特殊文件/);
+    await assert.rejects(ws.propose(project), /链接或特殊文件/);
     assert.deepEqual(fs.readdirSync(project), []);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -309,7 +309,7 @@ test('the worker does each module in turn, each step with the model the module w
       const done = await box.call('work.state', { request: box.request });
       assert.equal(done.finished, true);
       const ws = worker.workspace(box.request);
-      const applied = await ws.apply(box.project, path.join(box.dir, 'backups'));
+      const applied = await ws.apply(box.project, path.join(box.dir, 'backups'), { proposal: await ws.propose(box.project) });
       assert.deepEqual(applied.files.sort(), ['module1.txt', 'module2.txt'], 'the reused files are never applied');
       assert.equal(applied.backup, null);
       await box.call('work.applied', { request: box.request, files: applied.files });

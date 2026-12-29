@@ -737,22 +737,23 @@ test('point feedback exposes only visible anchors and checks the delivered versi
 
 test('a project on GitHub: the phone sees its pull request (never a folder), and 合并 goes through its own confirm', async () => {
   const t = await setup();
-  const merged = [];
+  const merged = [], approval = { number: 3, targetDigest: 'b'.repeat(64) };
   Object.assign(t.actions, {
     workState: async () => ({ goal: 'g', finished: true, applied: true, modules: [{ index: 0, name: '首页', state: 'done' }],
       github: { link: { owner: 'mvp', repo: 'shop', branch: 'main', url: 'https://github.com/mvp/shop', folder: '/Users/x/shop' }, delivering: false,
-        pr: { folder: '/Users/x/shop', state: 'open', number: 3, url: 'https://github.com/mvp/shop/pull/3', files: [{ status: 'M', path: 'index.html' }], left: [] } } }),
-    mergePr: async request => { merged.push(request); return { merged: true, synced: true, words: null }; },
+        pr: { folder: '/Users/x/shop', state: 'open', ...approval, head: 'a'.repeat(40), url: 'https://github.com/mvp/shop/pull/3', files: [{ status: 'M', path: 'index.html' }], left: [] } } }),
+    mergePr: async (request, bound) => { assert.deepEqual(bound, approval); merged.push(request); return { merged: true, synced: true, words: null }; },
     githubView: async () => ({ installed: true, login: 'mvp', repoDefault: true }),
   });
   try {
     const token = await t.pair();
     const work = await t.call('POST', '/api/work', { token, body: { request: 'r1' } });
     assert.deepEqual(work.json.github, { repo: 'mvp/shop', branch: 'main', url: 'https://github.com/mvp/shop', delivering: false,
-      pr: { state: 'open', number: 3, url: 'https://github.com/mvp/shop/pull/3', files: [{ status: 'M', path: 'index.html' }], count: 1, error: null, synced: true } });
+      pr: { state: 'open', ...approval, head: 'a'.repeat(40), url: 'https://github.com/mvp/shop/pull/3', files: [{ status: 'M', path: 'index.html' }], count: 1, error: null, synced: true } });
     assert.ok(!work.text.includes('/Users/'), 'never a folder');
     assert.deepEqual((await t.call('POST', '/api/state', { token, body: {} })).json.github, { login: 'mvp', repoDefault: true });
-    assert.deepEqual((await t.call('POST', '/api/merge', { token, body: { request: 'r1' } })).json, { merged: true, synced: true, words: null });
+    assert.equal((await t.call('POST', '/api/merge', { token, body: { request: 'r1' } })).status, 400);
+    assert.deepEqual((await t.call('POST', '/api/merge', { token, body: { request: 'r1', ...approval } })).json, { merged: true, synced: true, words: null });
     assert.deepEqual(merged, ['r1']);
     const { requestView } = require('../src/phone');
     const view = requestView({ id: 'r1', text: 't', work: { applied: true, finished: true, done: 1, total: 1 }, pr: { state: 'open', number: 3 } });
@@ -895,14 +896,15 @@ test('a neighborhood link keeps its project for previews and decisions; a mismat
   t.actions.listProjects = async () => [{ folder: a }, { folder: b }];
   t.actions.ownsRequest = async (folder, request) => folder === b && request === 'two';
   t.actions.outlineState = async (request, folder) => { assert.deepEqual([request,folder], ['two',b]); return {}; };
-  t.actions.mergePr = async (request, folder) => { t.actions.log.push(['merge',request,folder]); return { merged: true }; };
+  t.actions.mergePr = async (request, approval, folder) => { t.actions.log.push(['merge',request,folder]); return { merged: true }; };
   try {
     const token = await t.pair();
     const call = (name, body) => t.call('POST', '/api/' + name, { token, body: { project: id, request: 'two', ...body } });
     assert.equal((await call('outline')).status, 200);
     assert.equal((await call('stop', { project: projectId(a) })).status, 404);
-    assert.equal((await call('merge', { request: 'one' })).status, 404);
-    assert.equal((await call('merge')).json.merged, true);
+    const approved = { number: 1, targetDigest: 'b'.repeat(64) };
+    assert.equal((await call('merge', { request: 'one', ...approved })).status, 404);
+    assert.equal((await call('merge', approved)).json.merged, true);
     assert.deepEqual(t.actions.log, [['merge','two',b]]);
   } finally { await t.cleanup(); }
 });
@@ -1299,5 +1301,52 @@ test('红线手机上也能点: a red card and a paid card are answered on the p
     assert.equal((await call('card-act', { act: card.options[0].act })).status, 403);
     assert.equal((await call('ask-answer', { id: 'a'.repeat(24), index: 0 })).status, 403);
     assert.deepEqual(done, [['a'.repeat(24), 0], 'pay']);
+  } finally { await t.cleanup(); }
+});
+
+test('a desktop click racing the paired phone on one delivery card writes once and clears both views', async () => {
+  const { Workspace } = require('../src/workspace');
+  const t = await setup();
+  try {
+    const token = await t.pair(), call = (name, body = {}) => t.call('POST', '/api/' + name, { token, body });
+    let now = Date.now(), desktop;
+    const ask = require('../src/chat-ask').create({
+      dialog: { showMessageBox: () => assert.fail('expected a shared card') },
+      getWindow: () => ({ webContents: { id: 7 } }), now: () => now,
+      send: (_, cards) => { desktop = cards; },
+    });
+    ask.ready(7);
+    t.actions.asks = ask.list;
+    t.actions.answerAsk = (id, index) => ask.answer(id, index, 'phone');
+    const project = path.join(t.dir, 'project'), backups = path.join(t.dir, 'backups');
+    fs.mkdirSync(project);
+    const ws = new Workspace(path.join(t.dir, 'work'));
+    await ws.create(project);
+    for (const first of ['page', 'phone']) {
+      fs.writeFileSync(path.join(ws.files, 'app.js'), first);
+      await ws.commit(first);
+      const proposal = await ws.propose(project);
+      const result = ask.dialog.showMessageBox({ proposal, redline: true, buttons: ['放进去', '先不了'] })
+        .then(answer => answer.response === 0 && ws.apply(project, backups, { proposal }));
+      const [phone] = (await call('state')).json.asks;
+      assert.deepEqual(phone.proposal, desktop[0].proposal);
+      assert.equal(phone.id, proposal.proposalId);
+      assert.equal(phone.proposal.targetDigest, proposal.targetDigest);
+      assert.ok(!('files' in phone.proposal));
+      const click = () => { now += 500; ask.input(); return ask.answer(phone.id, 0); };
+      const remote = call('ask-answer', { id: phone.id, index: 0 });
+      if (first === 'page') {
+        assert.ok(click());
+        assert.equal((await remote).status, 409);
+      } else {
+        assert.equal((await remote).status, 200);
+        assert.throws(click, /答过/);
+      }
+      assert.ok((await result).restoreId);
+      assert.deepEqual(desktop, []);
+      assert.deepEqual((await call('state')).json.asks, []);
+      assert.equal(fs.readFileSync(path.join(project, 'app.js'), 'utf8'), first);
+      assert.equal(Workspace.listBackups(backups).length, first === 'page' ? 1 : 2);
+    }
   } finally { await t.cleanup(); }
 });
