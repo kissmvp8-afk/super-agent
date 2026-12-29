@@ -604,6 +604,7 @@
       if (confirm) main = button('都按推荐', 'primary', () => act(() => api.answerRecommended(services.current.id)));
       else if (!waiting && !blocked) main = button('继续做', 'primary', () => act(() => api.continueWork(services.current.id)));
     }
+    if (w.finished && !w.applied && w.degraded_review) status.unshift(el('strong', 'delivery-goal', window.Friendly.reviewNotice(w)));
     const weak = w.finished && !w.applied && !w.live ? weakBlock(w) : null;   // once applied it is on the delivery card
     if (weak) status.splice(Math.min(2, status.length), 0, weak);
     const row = el('div', 'status-row');

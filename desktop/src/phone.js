@@ -348,6 +348,7 @@ function githubView(g) {
   return {
     repo: String(g.link.owner) + '/' + String(g.link.repo), branch: String(g.link.branch || 'main'), url: url(g.link.url), delivering: Boolean(g.delivering),
     pr: pr ? { state: ['open', 'merged', 'closed', 'empty', 'none'].includes(pr.state) ? pr.state : 'none', number: Number.isInteger(pr.number) ? pr.number : null,
+      ...(pr.degradedReview ? { degradedReview: true } : {}),
       ...(pr.targetDigest ? { targetDigest: pr.targetDigest, head: pr.head } : {}),
       url: url(pr.url), files: (pr.files || []).slice(0, 40).map(f => ({ status: ['A', 'M', 'D'].includes(f.status) ? f.status : 'M', path: String(f.path || '').slice(0, 300) })),
       count: (pr.files || []).length, error: pr.error ? String(pr.error).slice(0, 300) : null, synced: pr.synced !== false } : null,
