@@ -74,6 +74,8 @@ test('preflight: catches conflict markers, empty code, broken JSON/JS/Python, fa
         webCheck: async () => ({ captured: true, blank: false, errors: [] }),
       });
       assert.equal(okRes.ok, true);
+      assert.equal(okRes.testsPassed, true);
+      assert.equal((await preflight.run({ cwd: goodDir, files: ['app.js'], runTests: false })).testsPassed, false);
       assert.match(okRes.summary, /基础语法和冲突检查通过/);
       assert.match(okRes.summary, /自动测试.*通过/);
       assert.match(okRes.summary, /无控制台报错/);
@@ -269,6 +271,8 @@ test('worker + backend: zero-token preflight gate rejects broken JS before invok
   const project = path.join(dir, 'project');
   fs.mkdirSync(project);
   fs.writeFileSync(path.join(project, 'README.md'), 'demo\n');
+  fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'node check.js' } }));
+  fs.writeFileSync(path.join(project, 'check.js'), "require('node:assert/strict').equal(require('./calc')(2, 3), 5);");
   const backend = new Backend({ python: PYTHON, repository: REPO, dataDir: path.join(dir, 'data') });
   try {
     const req = await backend.request('request.submit', { folder: project, text: '加一个计算脚本' });
@@ -290,13 +294,14 @@ test('worker + backend: zero-token preflight gate rejects broken JS before invok
       call: (method, params) => backend.request(method, { folder: project, ...params }),
       workRoot: path.join(dir, 'work'),
       secretOf: () => null,
-      preflight: ({ cwd, files }) => preflight.run({ cwd, files, python: PYTHON, runTests: false }),
-      run: async (provider, prompt, { mode, cwd }) => {
-        calls.push({ provider, mode, prompt });
+      preflight: ({ cwd, files }) => preflight.run({ cwd, files, python: PYTHON }),
+      reviewContext: () => ({ available: ['claude', 'codex'], quotas: { codex: { left: 0 } }, externalAction: false }),
+      run: async (provider, prompt, { mode, cwd, model, resume, blindReview }) => {
+        calls.push({ provider, mode, prompt, model, resume, blindReview });
         if (mode === 'write') {
           writeCount += 1;
           // Round 1 writes broken syntax -> preflight MUST catch and send back WITHOUT calling review!
-          fs.writeFileSync(path.join(cwd, 'calc.js'), writeCount === 1 ? 'function add(a, b { return a + b; }\n' : 'function add(a, b) { return a + b; }\n');
+          fs.writeFileSync(path.join(cwd, 'calc.js'), writeCount === 1 ? 'function add(a, b { return a + b; }\n' : 'module.exports = function add(a, b) { return a + b; };\n');
           return { tail: '<<<RESULT_JSON\n{"summary":"写了 calc.js","how_to_try":"运行 node calc.js","parts":[]}\nRESULT_JSON>>>' };
         }
         return { tail: '<<<REVIEW_JSON\n{"verdict":"ok","problems":[],"criteria":[{"index":1,"result":"pass","evidence":"通过"},{"index":2,"result":"pass","evidence":"打开看"}]}\nREVIEW_JSON>>>' };
@@ -307,7 +312,19 @@ test('worker + backend: zero-token preflight gate rejects broken JS before invok
     assert.equal(calls.filter(c => c.mode === 'write').length, 2);
     assert.equal(calls.filter(c => c.mode === 'review').length, 1);
     assert.match(calls[1].prompt, /语法错误/);
-    assert.match(calls[2].prompt, /自动体检与试跑证据/);
+    const review = calls[2];
+    assert.match(review.prompt, /加一个计算脚本/);
+    assert.match(review.prompt, /自动体检与试跑证据/);
+    assert.match(review.prompt, /npm test/);
+    assert.match(review.prompt, /\+module.exports = function add/);
+    assert.doesNotMatch(review.prompt, /写了 calc.js|运行 node calc.js/);
+    assert.equal(review.resume, undefined);
+    assert.deepEqual(review.blindReview, { provider: 'claude', model: 'opus', mode: 'degraded' });
+    assert.equal(review.provider, calls[1].provider);
+    assert.notEqual(review.model, calls[1].model);
+    const state = await backend.request('work.state', { folder: project, request: req.id });
+    assert.ok(state.degraded_review);
+    assert.match(require('../src/renderer/friendly').reviewNotice(state), /同厂商降级盲审/);
   } finally {
     await cleanup(backend, dir);
   }

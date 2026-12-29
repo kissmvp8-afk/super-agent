@@ -589,6 +589,14 @@
     balanced: '简单的活优先省钱，难活和检查优先选更可靠的模型。',
     quality: '优先保证决策和复核质量，研究执行员仍优先用轻量模型。预计超过月度上限时会先问你。',
   };
+  const strict = $('review-strict'), alwaysTwo = $('review-always');
+  $('blind-review').addEventListener('change', async () => {
+    strict.disabled = alwaysTwo.disabled = true;
+    try {
+      services.state.blindReview = await api.setBlindReview({ strict: strict.checked, alwaysTwo: alwaysTwo.checked });
+    } catch { showToast('盲审设置没能保存，请再试一次'); }
+    finally { strict.disabled = alwaysTwo.disabled = false; renderCost(); }
+  });
   let pendingMode = null;
   ui.dial.addEventListener('change', async ({ target }) => {
     const saving = pendingMode !== null;
@@ -873,6 +881,10 @@
     renderCleaning();
     show(ui.costStep, true);
     renderBudget();
+    if (!strict.disabled) {
+      strict.checked = Boolean(services.state.blindReview?.strict);
+      alwaysTwo.checked = Boolean(services.state.blindReview?.alwaysTwo);
+    }
     const mode = pendingMode || services.state.dispatchMode || 'balanced';
     for (const radio of ui.dial.querySelectorAll('input')) radio.checked = radio.value === mode;
     ui.dialWords.textContent = DIAL_WORDS[mode];

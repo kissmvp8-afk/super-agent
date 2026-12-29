@@ -169,7 +169,7 @@ class LedgerTests(unittest.TestCase):
         self.ledger.finish('r1', first['step'], 'ok', output=result(), commit=COMMIT, now=T0 + 2)
         check = self.begin()
         self.assertEqual((check['action'], check['provider'], check['model']), ('review', 'codex', None))
-        self.assertIn('做好了', check['prompt'])
+        self.assertNotIn('写代码的 AI 说它做了', check['prompt'])
         self.ledger.finish('r1', check['step'], 'ok', output=review(), now=T0 + 3)
         self.merge(0, T0 + 3)   # module 2 waits for module 1 (its outline `after`): it begins once module 1 is in the main work copy
         second = self.begin()
@@ -177,6 +177,32 @@ class LedgerTests(unittest.TestCase):
         self.ledger.finish('r1', second['step'], 'ok', output=result(), commit=COMMIT, now=T0 + 4)
         check = self.begin()
         self.assertEqual((check['action'], check['provider'], check['model']), ('review', 'codex', 'gpt-x'))
+
+    def test_blind_review_uses_actual_writer_and_gate_never_the_writers_report(self):
+        self.start()
+        write = self.begin()
+        self.ledger.finish('r1', write['step'], 'ok', commit=COMMIT, provider='claude', model='opus',
+                           output=result('作者自述标记', '作者试用方法', weak=['作者辩解标记']),
+                           tests_passed=True, gate_evidence='项目自动测试通过')
+        check = self.begin()
+        self.assertEqual(('claude', 'opus'), (check['last_writer'], check['last_writer_model']))
+        self.assertEqual({'ok': True, 'testsPassed': True}, check['preflight'])
+        for phrase in ('作者自述标记', '作者试用方法', '作者辩解标记', '写代码的 AI 说'):
+            self.assertNotIn(phrase, check['prompt'])
+        self.assertIn('做一个记账小工具', check['prompt'])
+        self.assertIn('项目自动测试通过', check['prompt'])
+        self.ledger.finish('r1', check['step'], 'ok', output=review(), provider='claude', model='sonnet', review_mode='degraded')
+        state = self.ledger.state('r1')
+        self.assertTrue(state['degraded_review'])
+        self.assertIn('作者自述标记', state['modules'][0]['steps'][0]['summary'])
+
+    def test_skipped_tests_and_an_unknown_cli_default_are_not_evidence(self):
+        self.start()
+        write = self.begin()
+        self.ledger.finish('r1', write['step'], 'ok', commit=COMMIT, model_default=True, output=result(), tests_passed=False)
+        check = self.begin()
+        self.assertIsNone(check['last_writer_model'])
+        self.assertEqual({'ok': True, 'testsPassed': False}, check['preflight'])
 
     def test_the_dispatch_comes_from_the_outline_and_every_module_must_be_handed_out(self):
         missing = json.loads(json.dumps(OUTLINE))
@@ -868,7 +894,7 @@ class FinalLookTests(unittest.TestCase):
         self.start(self.outline())
         step = self.drive(weak=['没在手机上试过'])
         self.assertEqual((step['action'], step['round'], step['provider']), ('final', 1, 'deepseek'))   # the one that took no part
-        self.assertIn('没在手机上试过', step['prompt'])
+        self.assertNotIn('没在手机上试过', step['prompt'])
         self.assertFalse(self.state()['finished'])
         self.assertEqual(self.next()['version'], step['version'])   # an interrupted look simply starts again
         self.assertEqual(self.report(step, output=final('changes', [(2, '总数和明细对不上')]))['outcome'], 'changes')
@@ -1158,7 +1184,7 @@ class CollaborationWorkbenchTests(unittest.TestCase):
         self.ledger.close()
         self.dir.cleanup()
 
-    def test_living_contracts_and_review_messages_flow_to_downstream_and_checkers(self):
+    def test_writer_handoffs_stay_out_of_blind_review_but_scanned_paths_are_visible(self):
         commit2 = 'b' * 40
         clean = validate(OUTLINE)
         approval = {'version': 1, 'digest': fingerprint(clean)}
@@ -1172,8 +1198,8 @@ class CollaborationWorkbenchTests(unittest.TestCase):
                                          messages=[{'to': 'monthly-total', 'text': '请调用 saveEntry 的分值字段'}]),
                            commit=COMMIT, files=['modules/ledger-entry/store.js', 'modules/ledger-entry/index.js'], now=T0 + 2)
         r0 = self.ledger.next('r1', '记账', now=T0 + 3)
-        self.assertIn('和这个模块有关的协作消息', r0['prompt'])
-        self.assertIn('请调用 saveEntry 的分值字段', r0['prompt'])
+        self.assertNotIn('和这个模块有关的协作消息', r0['prompt'])
+        self.assertNotIn('请调用 saveEntry 的分值字段', r0['prompt'])
         self.ledger.finish('r1', r0['step'], 'ok', output=review('ok', [], ('pass',)), now=T0 + 4)
         merge = self.ledger.next('r1', '记账', now=T0 + 5)
         self.assertEqual(merge['action'], 'merge')
@@ -1195,18 +1221,21 @@ class CollaborationWorkbenchTests(unittest.TestCase):
         st = self.ledger.state('r1', now=T0 + 7)
         self.assertEqual(st['modules'][0]['steps'][0]['file_count'], 2)
         self.assertEqual(st['modules'][0]['files'], ['modules/ledger-entry/store.js', 'modules/ledger-entry/index.js'])
-        # Module 1 review sees both living contracts and the cross-module message it had to follow
+        # The other module’s version and paths are verifiable. Its writer’s account is not evidence.
         self.ledger.finish('r1', w1['step'], 'ok', output=result('按月汇总做好了'), commit=commit2,
                            files=['modules/monthly-total/index.js'], now=T0 + 8)
         r1 = self.ledger.next('r1', '记账', now=T0 + 9)
         self.assertEqual((r1['action'], r1['module']), ('review', 1))
         self.assertIn('别的模块的实际产出（项目公告板', r1['prompt'])
-        self.assertIn(accepted, r1['prompt'])
+        self.assertIn(commit2, r1['prompt'])
+        self.assertIn('modules/ledger-entry/store.js', r1['prompt'])
+        self.assertNotIn('完成了记账存储接口', r1['prompt'])
+        self.assertNotIn('按月汇总做好了', r1['prompt'])
         with self.ledger.db:
             self.ledger.db.execute("UPDATE work_modules SET state='waiting', merged_commit=NULL WHERE request_id='r1' AND idx=0")
         self.assertNotIn(accepted, self.ledger.prompt_for('r1', 1, '记账')['prompt'])
-        self.assertIn('和这个模块有关的协作消息', r1['prompt'])
-        self.assertIn('请调用 saveEntry 的分值字段', r1['prompt'])
+        self.assertNotIn('和这个模块有关的协作消息', r1['prompt'])
+        self.assertNotIn('请调用 saveEntry 的分值字段', r1['prompt'])
 
     def test_retry_handoff_to_original_reviewer_swaps_checker_to_preserve_cross_review(self):
         clean = validate(OUTLINE)
@@ -1460,6 +1489,9 @@ class AgreementTests(unittest.TestCase):
         check = self.next(T0 + 4)
         self.assertEqual((check['action'], check['module']), ('review', 0))
         self.assertIn('请核对这个模块是否照约定实现', check['prompt'])
+        self.assertIn('save(entry) 存一笔', check['prompt'])
+        self.assertNotIn('save(entry, when) 存一笔', check['prompt'])
+        self.assertNotIn('要记时间', check['prompt'])
         value = {'verdict': 'ok', 'problems': [], 'criteria': [{'index': 1, 'result': 'pass', 'evidence': '看了'}],
                  'messages': [{'to': 'store', 'text': 'list() 没有按时间排序'}]}
         self.ledger.finish('p', check['step'], 'ok', now=T0 + 5, output='%s\n%s\n%s' % (

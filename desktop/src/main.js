@@ -607,7 +607,7 @@ function appState() {
     keychain: secrets.available(), modelStore:settings.modelStore,
     usage: usage ? usage.summary() : {}, usageKinds: usage ? usage.kinds() : [],
     modelChoices: modelChoices ? modelChoices.summary(providerNames()) : [],
-    dispatchMode: settings.dispatchMode,
+    dispatchMode: settings.dispatchMode, blindReview: settings.blindReview,
     bill: weeklyBill(),
     customRoles: custom,
     planRole: planningRole() ? settings.planRole : null,
@@ -1571,6 +1571,11 @@ function registerActions() {
   handle('models:leaderboard', async () => (modelChoices
     ? { ...modelChoices.leaderboard({ names: providerNames(), available: settings.available || [] }), results: trackRecord.results(scorecard?.cells) } : null));
 
+  handle('settings:blind-review', policy => {
+    settings.setBlindReview(policy);
+    return settings.blindReview;
+  });
+
   handle('settings:dispatch-mode', async mode => {
     if (!costs.MODES.includes(mode)) throw new Error('refused');
     settings.setDispatchMode(mode);
@@ -1657,7 +1662,7 @@ function registerActions() {
     const answer = await askDialog.showMessageBox(window, {
       proposal, redline: true, permitCategory: category, fileCount: files.length, type: risk.level === 'redline' ? 'warning' : 'question',
       buttons: ['放进去', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
-      message: '把做好的东西放进「' + project.name + '」文件夹？',
+      message: (state.degraded_review ? '【同厂商降级盲审】' : '') + '把做好的东西放进「' + project.name + '」文件夹？',
       detail: '安全分级：' + risk.summary + '\n版本：' + proposal.headCommit.slice(0, 12) +
         '\n\n会改动 ' + files.length + ' 个文件：\n' + describe(files) +
         '\n\n被替换或删除的原文件会先备份到软件自己的文件夹里。每次写回都需确认，15 分钟内有效。',
@@ -3364,7 +3369,7 @@ async function deliverToGitHub(folder, request) {
     const tweak = (state.tweaks || []).find(t => !t.applied);
     const title = ((tweak ? '一句话修改：' + tweak.text : said) || 'Super Agent 做的改动').slice(0, 80);
     const words = { A: '新增', M: '修改', D: '删除' };
-    const body = ['由 Super Agent 自动开的合并请求。', '', '**需求**：' + String((item && item.text) || state.goal || '').slice(0, 2000),
+    const body = ['由 Super Agent 自动开的合并请求。', ...(state.degraded_review ? ['**同厂商降级盲审**'] : []), '', '**需求**：' + String((item && item.text) || state.goal || '').slice(0, 2000),
       ...(tweak ? ['', '**这次的修改**：' + tweak.text] : []),
       '', '**做了哪些模块**', ...state.modules.map(m => '- ' + m.name + (m.what ? '：' + m.what : '')),
       ...((state.weak || []).length ? ['', '**还弱的、没能核实的**', ...state.weak.map(w => '- ' + w)] : []),
@@ -3372,7 +3377,7 @@ async function deliverToGitHub(folder, request) {
       ...(d.files.length > 60 ? ['- ……'] : []),
       '', '看过没问题，在 Super Agent 里点「合并」就好，也可以直接在这里合并。'].join('\n');
     const pr = await github.deliver(folder, request, { changes: d.files, base: d.base, title, body });
-    github._setPr(request, { ...pr, work: d.head });
+    github._setPr(request, { ...pr, work: d.head, degradedReview: state.degraded_review });
     await call('work.applied', { request, files: (pr.files || []).map(f => f.path) });
     await building.buildApplied(folder,request);
     if (projectStore && pr.state === 'open') {
@@ -3971,6 +3976,18 @@ app.whenReady().then(async () => {
     run: (id, prompt, options) => runAI(id, prompt, { ...options, ends: true }), floorManager: () => building?.manager, workRoot: path.join(app.getPath('userData'), 'work'), secretOf, reuse: reusePackages,
     held: throttledProviders,
     helpers: rescueHelpers,
+    reviewContext: (folder, preferred, author) => {
+      const available = [], reserve = [];
+      for (const { id } of agents([preferred])) {
+        if (coolingDown(id)) continue;
+        const metered = costs.billingOf(id) === 'metered';
+        if (metered && id !== preferred && id !== author) continue;
+        if (feasibleJob({ provider: id, model: providers.modelFor(id, 'hard') }, 'review')) available.push(id);
+        else if (!metered && liveQuota.low(id)?.left > 0) reserve.push(id);
+      }
+      return { ...settings.blindReview, externalAction: Boolean(github.link(folder)), available, reserve,
+        quotas: liveQuota.forRouting(quota.LIVE), work: workload() };
+    },
     helperOrders: list => costs.helperOrders(list, scorecard?.cells, settings.dispatchMode, { quotas: liveQuota.forRouting(quota.LIVE) }),
     escalateModel: step => costs.escalateWrite(step, {
       modelFor: providers.modelFor,

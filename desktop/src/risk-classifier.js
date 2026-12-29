@@ -114,10 +114,29 @@ function classifyDelivery(files = []) {
   };
 }
 
+// Review risk is stricter than the permission to copy a file. Keep the latter's three existing tiers unchanged.
+const REVIEW_SENSITIVE = [
+  /security|auth|login|session|secret|token|password|crypto|credential|permission|permit|privilege|policy|sso|oauth|access[-_]?control|budget|billing|payment|paywall|stripe|paypal|checkout|pricing|costs?|deliver|write[-_]?back|workspace|github|publish|release|deploy|config|settings|安全|鉴权|权限|预算|支付|交付|写回|配置|脚本/i,
+  /(?:^|\/)(?:\.|ci(?:[./_-]|$)|scripts?(?:[./_-]|$)|pay(?:[./_-]|$)|acl\b|rbac\b|makefile|jenkinsfile|procfile|dockerfile|requirements|package\.json|gemfile|cargo\.|go\.(?:sum|mod)|pom\.xml|build\.gradle|composer\.|pipfile|setup\.py|deps\.|pip-compile|environment\.|dependenc(?:y|ies))/i,
+  /\.(?:lock|sh|bash|zsh|ps1|bat|cmd|ya?ml|toml|ini|cfg|conf|env|json5?|properties)$/i,
+];
+
+// All five facts come from the app. Missing tests, binary diffs and unknown operations cannot grant an exception.
+function classifyReview({ files, changedLines, externalAction, preflight, alwaysTwo = false } = {}) {
+  const file = Array.isArray(files) && files.length === 1 ? files[0] : null;
+  const path = norm(file?.path);
+  const micro = !alwaysTwo && file?.status === 'M' && !!path && !file.oldPath &&
+    Number.isSafeInteger(changedLines) && changedLines > 0 && changedLines <= 40 &&
+    classifyDelivery(files).level === 'safe' && !REVIEW_SENSITIVE.some(rx => rx.test(path)) &&
+    externalAction === false && preflight?.ok === true && preflight.testsPassed === true;
+  return { micro, requireIndependent: !micro };
+}
+
 module.exports = {
   isSensitivePath,
   isInfraRedline,
   isCautionPath,
   classifyDelivery,
+  classifyReview,
   LARGE_BLAST_RADIUS,
 };

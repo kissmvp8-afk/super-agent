@@ -233,6 +233,15 @@ class Settings {
 
   setAutopilot(yes) { this.setHandsOff(yes === true ? 'easy' : 'watch'); }
 
+  get blindReview() {
+    return { strict: this.value.blindReview?.strict === true, alwaysTwo: this.value.blindReview?.alwaysTwo === true };
+  }
+
+  setBlindReview({ strict, alwaysTwo }) {
+    if (typeof strict !== 'boolean' || typeof alwaysTwo !== 'boolean') throw new Error('refused');
+    this._save({ ...this.value, blindReview: { strict, alwaysTwo } });
+  }
+
   // 派活旋钮: how modules are handed out by cost (costs.js); 均衡 until the user turns it
   get dispatchMode() { return DISPATCH_MODES.includes(this.value.dispatchMode) ? this.value.dispatchMode : 'balanced'; }
 
@@ -388,6 +397,7 @@ function load(file) {
     ...(raw.personalRouting === true ? { personalRouting: true } : {}),
     ...(raw.researchPinned === true ? { researchPinned: true } : {}),
     ...(raw.difficultyLimits ? { difficultyLimits: difficulty.clean(raw.difficultyLimits) } : {}),
+    ...(raw.blindReview ? { blindReview: { strict: raw.blindReview.strict === true, alwaysTwo: raw.blindReview.alwaysTwo === true } } : {}),
     ...(DISPATCH_MODES.includes(raw.dispatchMode) ? { dispatchMode: raw.dispatchMode } : {}),
     ...(raw.surveyDepth == null || raw.surveyDepth === '' ? {} : {
       surveyDepth: typeof raw.surveyDepth === 'string' && Object.hasOwn(DEPTH_TIERS, raw.surveyDepth) ? raw.surveyDepth : 'quick',

@@ -237,7 +237,11 @@
     });
   }
 
-  const api = { diagnose, delivery, quotaBack, backWords, providerIn, OPENABLE, locate, cost };
+  function reviewNotice(work) {
+    return work.degraded_review ? '同厂商降级盲审 · 使用不同型号的独立会话' : '';
+  }
+
+  const api = { diagnose, delivery, reviewNotice, quotaBack, backWords, providerIn, OPENABLE, locate, cost };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Friendly = Object.freeze(api);
 })(typeof window === 'undefined' ? globalThis : window);

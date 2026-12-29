@@ -123,6 +123,8 @@ cat > /dev/null; echo "done with the default model"
     assert.deepEqual(told, [{ provider: 'codex', model: 'astra' }]);
     assert.equal(planner.modelTurnedDown('codex', 'astra'), true);
     assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'turned-down.json'), 'utf8'))['codex astra'] > 0);
+    await assert.rejects(planner.run('codex', 'check', { env, mode: 'review', model: 'astra', blindReview: { mode: 'degraded' } }),
+      /盲审型号不可用/);
     // the next run does not ask for it again; a week later it is tried again
     await planner.run('codex', 'hi', { env, model: 'astra' });
     assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n').map(l => /-m astra/.test(l)), [true, false, false]);

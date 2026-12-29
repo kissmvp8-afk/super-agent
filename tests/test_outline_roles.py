@@ -218,7 +218,8 @@ class ExtraJobTests(unittest.TestCase):
         self.assertEqual(t['reuse'], [])
         r = step(lambda b: review())
         self.assertEqual(r['commit'], 'b' * 40, 'the checker sees the version after the acting extra job')
-        self.assertIn('「测试工程师」：好了', r['prompt'])
+        self.assertNotIn('「测试工程师」：好了', r['prompt'])
+        self.assertEqual([w['provider'], t['provider']], [job['provider'] for job in r['writers']])
         ambiguous = step(lambda b: check('ok', ['确认手机号是否写进日志']))
         s1 = step(lambda b: check('changes', ['把手机号写进了日志']))
         for field in ('role', 'provider', 'model', 'round', 'commit'):

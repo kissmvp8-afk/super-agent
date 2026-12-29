@@ -49,7 +49,7 @@ test('each module, and each expert on it, has server tasks of its own', async ()
   const seen = [];
   const h = harness(async options => { seen.push(ServerTools.prototype.scopeOf.call(null, options)); return { tail: '好了' }; });
   for (const over of [{}, { action: 'review' }, { action: 'review', role: '安全专家' }, { action: 'review', role: '性能专家' }]) {
-    for (const module of [0, 1]) await h.perform({ ...over, module });
+    for (const module of [0, 1]) await h.perform({ ...over, module, provider: over.action === 'review' ? 'codex' : 'claude' });
   }
   assert.equal(seen.length, 8);
   assert.equal(new Set(seen).size, 8);
