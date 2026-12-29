@@ -117,6 +117,7 @@ const DESKTOP = path.resolve(__dirname, '..');
 
     // more than fit: the last seat says how many more, and opens the list
     await stand(Object.fromEntries(names.map((n, i) => [n, i < 3 ? { waiting: 1, ask: '等你' } : { working: 1 }])));
+    await expect(page.locator('.project-row.k-ask')).toHaveCount(3);   // the list has been read again before it is folded
     await toggle.click();
     await expect(chips).toHaveCount(4);
     await expect(page.locator('.rail-more')).toHaveText('+4');
