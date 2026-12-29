@@ -3,9 +3,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const paper = require('./paper');
+const { paperTarget } = require('./target-digest');
 
 // All derivative formats consume precisely the reviewed, redacted manuscript and its checked assets.
-function reviewed(root, state) {
+function reviewed(root, state, expected) {
   const p = state?.paper, bundle = p?.bundle;
   if (!p?.sections?.length || !p.evidence || !bundle?.files?.length || (state.status && state.status !== 'done'))
     throw Error('请等全部章节独立复核并生成论文后再导出');
@@ -14,7 +15,11 @@ function reviewed(root, state) {
   if (p.anonymous && bundle.anonymousVersion !== 2) throw Error('请重新核对身份并生成匿名稿');
   const files = new Map(paper.checkStoredBundle(root, state).map(({ name, data }) => [name, data]));
   if (!files.has('paper.md')) throw Error('缺少核验过的论文正文');
-  return { files, dir: path.join(root, state.request, bundle.revision), revision: bundle.revision };
+  const targetDigest = paperTarget(files.get('paper.md'), files.get('evidence-manifest.json'));
+  const dir = path.join(root, state.request, bundle.revision);
+  if (expected && (expected.dir !== dir || expected.revision !== bundle.revision || expected.targetDigest !== targetDigest))
+    throw Error('论文导出提案已失效，请重新核对正文和证据清单');
+  return { files, dir, revision: bundle.revision, targetDigest };
 }
 
 function publish(dir, name, bytes) {

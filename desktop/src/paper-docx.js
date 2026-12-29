@@ -123,7 +123,10 @@ async function documentBytes(files, rasterize) {
 }
 
 async function exportDocx(root, state, { rasterize } = {}) {
-  const { files, dir, revision } = reviewed(root, state);
-  return publish(dir, 'paper-' + revision + '.docx', await documentBytes(files, rasterize));
+  const approved = reviewed(root, state);
+  const { files, dir, revision } = approved;
+  const bytes = await documentBytes(files, rasterize);
+  reviewed(root, state, approved);
+  return publish(dir, 'paper-' + revision + '.docx', bytes);
 }
 module.exports = { exportDocx };

@@ -187,6 +187,47 @@ function listFiles(root, prefix = '') {
     ? listFiles(root, path.posix.join(prefix, e.name)) : [path.posix.join(prefix, e.name)]).sort();
 }
 
+// Optional paired-device check. Hold the phone's actual HTTP answer until the desktop has consumed the same card.
+async function raceDelivery(app, page, userData, apply) {
+  const { chromium, devices } = playwright();
+  const browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
+  try {
+    const phone = await browser.newPage({ ...devices['iPhone 13'] });
+    const url = new URL((await page.evaluate(() => window.superAgent.phonePair('owner'))).url);
+    assert.equal(url.protocol, 'http:');
+    url.hostname = '127.0.0.1';
+    await phone.goto(url.href);
+    await phone.locator('#link.on').waitFor();
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.__original; });
+    await apply.click();
+    const desktop = page.locator('#ask-dock .ask-card'), mobile = phone.locator('#ask-dock');
+    await Promise.all([desktop.waitFor(), mobile.waitFor()]);
+    const id = await desktop.getAttribute('data-id');
+    assert.match(id, /^[0-9a-f]{24}$/);
+    assert.equal(await mobile.getAttribute('data-id'), id);
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    await phone.route('**/api/ask-answer', async route => { await held; await route.continue(); });
+    const late = phone.waitForResponse('**/api/ask-answer');
+    await phone.waitForTimeout(700);  // respect the mobile card's input guard
+    await Promise.all([phone.waitForRequest('**/api/ask-answer'), mobile.getByText('放进去', { exact: true }).click()]);
+    await desktop.getByText('放进去', { exact: true }).click();
+    await desktop.waitFor({ state: 'hidden' });
+    release();
+    assert.equal((await late).status(), 409);
+    await mobile.waitFor({ state: 'hidden' });
+    await page.getByText('改好了，可以用了', { exact: true }).first().waitFor();
+    const root = path.join(userData, 'backups');
+    const receipts = listFiles(root).filter(f => f.endsWith('.super-agent-backup.json'))
+      .map(f => JSON.parse(fs.readFileSync(path.join(root, f), 'utf8')));
+    assert.equal(receipts.filter(r => r.proposalId === id).length, 1);
+    console.log('delivery race: same card, late phone 409, both dismissed, one receipt');
+  } finally {
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.__stub; });
+    await browser.close();
+  }
+}
+
 async function main() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-e2e-'));
   const home = path.join(work, 'home'); fs.mkdirSync(home);
@@ -1059,7 +1100,9 @@ read answer
     await page.getByText('✓ 改好了：“导出的表格再加一列备注”').waitFor({ timeout: 60000 });
     await page.locator('#work-status .cost-list li').first().waitFor();
     await shot('9c-tweaked.png');
-    await page.getByRole('button', { name: '放进我的项目文件夹' }).click();
+    const applyTweak = page.getByRole('button', { name: '放进我的项目文件夹' });
+    if (process.env.SUPER_AGENT_E2E_DUAL_DELIVERY) await raceDelivery(app, page, userData, applyTweak);
+    else await applyTweak.click();
     await delivered.getByText('改好了，可以用了').waitFor();
     assert.match(fs.readFileSync(path.join(project, 'modules', 'excel-export', 'index.txt'), 'utf8'), /照用户的话改了一处/);
     const tweakRuns = fs.readFileSync(plannerLog, 'utf8').split('已经交付给用户用了');

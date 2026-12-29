@@ -221,7 +221,7 @@ class PermitStore {
   }
 
   // The user answered a native question. Returns {learned: the new rule} when this made a habit clear.
-  record(cat, folder, request, approved, words, via = 'page') {
+  record(cat, folder, request, approved, words, via = 'page', { once = false } = {}) {
     if (via === 'phone' || via === 'feishu') {
       category(cat);
       if ((via === 'feishu' && !remoteAllowed(cat)) || !isText(folder)) throw new Error('请在电脑或手机上确认');
@@ -234,7 +234,7 @@ class PermitStore {
     if (!isText(folder)) throw new Error('refused');
     const key = this.streakKey(cat, folder);
     let learned = null;
-    if (RED[cat]) {
+    if (once || RED[cat]) {
       this.note({ category: cat, folder, request, decision: approved ? 'approved' : 'denied', words });
     } else if (approved) {
       const count = (this.data.streaks[key] || 0) + 1;

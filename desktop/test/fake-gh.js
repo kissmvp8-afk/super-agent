@@ -69,8 +69,10 @@ m = /^repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)(\/merge)?$/.exec(route);
 if (m) {
   const pr = state.prs.find(p => p.number === Number(m[3]) && p.repo === m[2]);
   if (!pr) fail({ message: 'Not Found', status: 404 });
-  if (!m[4]) out({ state: pr.state, merged: pr.merged, mergeable: true });
   const repo = repoDir(m[2]);
+  if (!m[4]) out({ state: pr.state, merged: pr.merged, mergeable: true,
+    base: { sha: git(repo, ['rev-parse', 'refs/heads/' + pr.base]) },
+    head: pr.merged ? null : { sha: git(repo, ['rev-parse', 'refs/heads/' + pr.head]) } });
   const tip = git(repo, ['rev-parse', 'refs/heads/' + pr.head]);
   if (fields.sha && fields.sha !== tip) fail({ message: 'Head branch was modified', status: 409 });
   const tree = git(repo, ['rev-parse', tip + '^{tree}']);

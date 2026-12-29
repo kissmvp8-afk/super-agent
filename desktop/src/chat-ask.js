@@ -49,6 +49,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     const p = pending.get(id);
     if (!p) return false;
     pending.delete(id);
+    clearTimeout(p.timer);
     p.resolve({ response, checkboxChecked: false, ...extra });
     changed();
     return true;
@@ -60,7 +61,9 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     if (dialog.showMessageBox !== original) return dialog.showMessageBox(...(b === undefined ? [a] : [a, b]));
     const buttons = Array.isArray(opts.buttons) && opts.buttons.length ? opts.buttons.map(x => clip(x, 60)) : ['好'];
     if (opts.native || !pageReady() || pending.size >= MAX_PENDING) return original.call(dialog, ...(b === undefined ? [a] : [a, b]));
-    const id = crypto.randomBytes(12).toString('hex');
+    const proposal = opts.proposal;
+    const id = proposal?.proposalId || crypto.randomBytes(12).toString('hex');
+    if (pending.has(id)) throw new Error('这次确认已经在等待回答');
     const cancelId = Number.isInteger(opts.cancelId) && opts.cancelId >= 0 && opts.cancelId < buttons.length ? opts.cancelId : buttons.length - 1;
     const defaultId = Number.isInteger(opts.defaultId) && opts.defaultId >= 0 && opts.defaultId < buttons.length ? opts.defaultId : cancelId;
     const red = opts.redline === true || opts.type === 'warning' || redline(opts.category) || redline(opts.permitCategory);
@@ -68,8 +71,14 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     const category = opts.permitCategory || opts.category;
     const view = { id, at, ...(Number.isSafeInteger(opts.fileCount) ? { summary: '涉及 ' + opts.fileCount + ' 个文件。' } : {}), ...(category ? { category } : {}), message: clip(opts.message, 400), detail: clip(opts.detail), buttons, defaultId, cancelId,
       level: red ? 'red' : opts.type === 'info' ? 'info' : 'ask', ...(opts.share ? { share: shareView(opts.share) } : {}) };
+    if (proposal) {
+      const { proposalId, targetDigest, reviewDigest, expiresAt } = proposal;
+      view.proposal = { proposalId, targetDigest, reviewDigest, expiresAt };
+    }
     return new Promise(resolve => {
-      pending.set(id, { view, resolve, cancelId, red, createdAt: at });
+      const timer = proposal && setTimeout(() => settle(id, cancelId, { expired: true }), proposal.expiresAt - at);
+      timer?.unref();
+      pending.set(id, { view, resolve, cancelId, red, createdAt: at, timer });
       changed();
       const w = win(), from = b === undefined ? null : a;
       if (onDesk()) return;   // the capsule on the desktop is out: the question is there, nothing has to come forward
@@ -94,6 +103,10 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     if (typeof id !== 'string' || !/^[0-9a-f]{24}$/.test(id)) throw new Error('refused');
     const p = pending.get(id);
     if (!p) throw new Error('这个问题已经答过或者不在了');
+    if (p.view.proposal && now() >= p.view.proposal.expiresAt) {
+      settle(id, p.cancelId, { expired: true });
+      throw new Error('提案已失效，请重新确认');
+    }
     if (!Number.isInteger(index) || index < 0 || index >= p.view.buttons.length) throw new Error('refused');
     let extra = {};
     if (p.view.share && index !== p.cancelId) {   // which of the listed things: only ones on the card, never one held back

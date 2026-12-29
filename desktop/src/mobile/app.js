@@ -961,10 +961,16 @@
     refresh();
   }
   async function mergeFlow(c) {
-    const answer = await confirmSheet({ title: '合并这次改动？', words: c.question + '\n\n合并会改动 GitHub 上的主线，合并后电脑上同步。', yes: '合并', no: '先不' });
-    if (!answer.ok) return;
-    try { const r = await api('merge', { project: c.project, request: c.request }, { keep: false }); toast(r.merged ? '合并好了' : r.words || '没能合并'); }
-    catch (error) { toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message); }
+    try {
+      const target = { project: c.project, request: c.request };
+      const pr = (await api('work', target, { keep: false }))?.github?.pr;
+      if (!pr?.targetDigest || pr.state !== 'open') throw new Error('无法核对合并请求的版本，请刷新后重新查看');
+      const answer = await confirmSheet({ title: '合并这次改动？', words: c.question + '\n合并请求 #' + pr.number + '（版本 ' + pr.head.slice(0, 12) +
+        '）\n\n合并会改动 GitHub 上的主线，合并后电脑上同步。', yes: '合并', no: '先不' });
+      if (!answer.ok) return;
+      const r = await api('merge', { ...target, number: pr.number, targetDigest: pr.targetDigest }, { keep: false });
+      toast(r.merged ? '合并好了' : r.words || '没能合并');
+    } catch (error) { toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message); }
     refresh();
   }
 

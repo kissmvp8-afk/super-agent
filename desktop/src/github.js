@@ -12,6 +12,7 @@ const { writeStateJson } = require('./state-json');
 // computer has none. Git calls in the project run with no hooks, no signing and the user's GitHub login as the author.
 
 const crypto = require('node:crypto');
+const { codeTarget } = require('./target-digest');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -563,21 +564,31 @@ class GitHub {
     const pr = this.pr(request);
     if (!pr || !pr.number || pr.state !== 'open') return pr;
     const now = await this.api(['repos/' + pr.owner + '/' + pr.repo + '/pulls/' + pr.number]).catch(() => null);
-    if (!now) return pr;
+    const current = this.pr(request);
+    if (current?.state !== 'open' || current.head !== pr.head || current.number !== pr.number ||
+        current.owner !== pr.owner || current.repo !== pr.repo)
+      throw new GitHubError('合并请求已变化，请重新查看');
+    if (!now) return { ...pr, targetDigest: null };
+    // Keep the file list bound to our own head. A remote edit must never inherit that list's approval.
+    const targetDigest = SHA.test(now.base?.sha) && SHA.test(pr.head) && now.head?.sha === pr.head
+      ? codeTarget(now.base.sha, pr.head) : null;
     const state = now.merged ? 'merged' : now.state === 'closed' ? 'closed' : 'open';
-    return this._setPr(request, { ...pr, state, mergeable: now.mergeable === false ? false : now.mergeable === true ? true : null });
+    return this._setPr(request, { ...pr, state, targetDigest, mergeable: now.mergeable === false ? false : now.mergeable === true ? true : null });
   }
 
   // The user's 「合并」: merged on GitHub as one version (squash), its branch removed, the project folder brought up to date.
-  async merge(request) {
+  async merge(request, approved) {
     const pr = await this.refresh(request);
     if (!pr || !pr.number) throw new GitHubError('找不到这个合并请求');
     if (pr.state === 'closed') throw new GitHubError('这个合并请求在 GitHub 上被关掉了');
     let mergedSha = pr.mergedSha || null;
     if (pr.state === 'open') {
+      if (!pr.targetDigest || approved?.targetDigest !== pr.targetDigest || approved.number !== pr.number ||
+          approved.owner !== pr.owner || approved.repo !== pr.repo || approved.head !== pr.head)
+        throw new GitHubError('合并提案已失效，请重新查看合并请求');
       try {
         const done = await this.api(['repos/' + pr.owner + '/' + pr.repo + '/pulls/' + pr.number + '/merge', '-X', 'PUT', '-f', 'merge_method=squash',
-          '-f', 'sha=' + pr.head]);
+          '-f', 'sha=' + approved.head]);
         if (done && typeof done.sha === 'string' && SHA.test(done.sha)) mergedSha = done.sha;
       } catch (error) {
         if (/not mergeable|conflict|405/i.test(error.detail || '')) throw new GitHubError('GitHub 上的主分支在这期间变了，和这次的改动有冲突，暂时合并不了');

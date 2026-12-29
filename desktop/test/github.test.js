@@ -106,6 +106,7 @@ test('a request becomes a pull request; a later change adds to it; 合并 brings
   assert.strictEqual(show(remote('shop'), 'main', 'index.html'), '<h1>old</h1>');   // the default branch waits for 合并
   assert.strictEqual(fs.readFileSync(path.join(folder, 'index.html'), 'utf8'), before);   // and the folder is untouched
 
+  const approved = await hub.refresh('req-1');
   // one more change of the same request goes into the same pull request
   fs.writeFileSync(path.join(ws.files, 'app.js'), 'console.log(2)');
   await ws.commit('一句话修改');
@@ -115,7 +116,12 @@ test('a request becomes a pull request; a later change adds to it; 合并 brings
   assert.strictEqual(ghState().prs.length, 1);
   assert.strictEqual(show(remote('shop'), pr.branch, 'app.js'), 'console.log(2)');
 
-  const { pr: merged, synced } = await hub.merge('req-1');
+  await assert.rejects(hub.merge('req-1', approved), /提案已失效/);
+  const latest = await hub.refresh('req-1');
+  assert.notEqual(latest.targetDigest, approved.targetDigest);
+  await assert.rejects(hub.merge('req-1', { ...latest, targetDigest: approved.targetDigest }), /提案已失效/);
+  assert.strictEqual(show(remote('shop'), 'main', 'index.html'), '<h1>old</h1>');
+  const { pr: merged, synced } = await hub.merge('req-1', latest);
   assert.strictEqual(merged.state, 'merged');
   assert.ok(synced.updated);
   assert.strictEqual(fs.readFileSync(path.join(folder, 'index.html'), 'utf8'), '<h1>new</h1>');
@@ -169,4 +175,25 @@ test('the signed-in token is read for survey searches, remembered, and null once
   const state = ghState(); state.loggedIn = false;
   fs.writeFileSync(path.join(root, 'gh', 'state.json'), JSON.stringify(state));
   assert.equal(await hub.token({ fresh: true }), null);
+});
+
+test('merge rechecks both GitHub refs and refuses stale or missing confirmation before any PUT', async t => {
+  const { root, hub } = setup();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const base = 'a'.repeat(40), head = 'b'.repeat(40);
+  hub._setPr('req', { owner: 'org', repo: 'project', number: 7, state: 'open', base, head });
+  let remote = { base: { sha: base }, head: { sha: head }, state: 'open' };
+  const calls = [];
+  hub.api = async args => { calls.push(args); return remote; };
+  const approved = await hub.refresh('req');
+  assert.equal(approved.targetDigest, require('../src/target-digest').codeTarget(base, head));
+  await assert.rejects(hub.merge('req'), /提案已失效/);
+  for (const ref of ['base', 'head']) {
+    remote[ref].sha = 'c'.repeat(40);
+    await assert.rejects(hub.merge('req', approved), /提案已失效/);
+    remote[ref].sha = ref === 'base' ? base : head;
+  }
+  remote = null;
+  await assert.rejects(hub.merge('req', approved), /提案已失效/);
+  assert.ok(calls.every(args => args.length === 1 && args[0] === 'repos/org/project/pulls/7'));
 });

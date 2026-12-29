@@ -23,6 +23,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { globMatch } = require('./context-rules');
+const { sha256, digest, codeTarget } = require('./target-digest');
 const { isSensitivePath } = require('./risk-classifier');
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', '.super-agent']);
@@ -45,7 +46,9 @@ function laneNumber(module) {
   return module;
 }
 
-function sha256(buffer) { return crypto.createHash('sha256').update(buffer).digest('hex'); }
+function staleProposal() {
+  return Object.assign(new WorkspaceError('交付提案已失效，请重新查看差异并确认'), { code: 'STALE_PROPOSAL' });
+}
 
 function key(requestId) { return crypto.createHash('sha256').update(String(requestId)).digest('hex').slice(0, 24); }
 
@@ -723,12 +726,47 @@ class Workspace {
     return commit;
   }
 
+  // Only the issuing main process holds this capability. The two screens get its id, never a writable file list.
+  #pendingDelivery;
+
+  async propose(project, readReview = () => null) {
+    const base = this.base(), head = await this.head();
+    const { files } = await this.changesBetween(base.commit, head);
+    if (files.length > MAX_FILES) throw new WorkspaceError('交付文件过多，请分批交付');
+    const proposal = Object.freeze({
+      proposalId: crypto.randomBytes(12).toString('hex'), targetDigest: codeTarget(base.commit, head),
+      baseCommit: base.commit, headCommit: head, files: Object.freeze(files.map(Object.freeze)),
+      reviewDigest: digest(await readReview()), expiresAt: Date.now() + 15 * 60 * 1000,
+    });
+    this.#pendingDelivery = { project, proposal, readReview, baseDigest: digest(base) };
+    return proposal;
+  }
+
   // Copy the changes into the project folder. Refused, changing nothing, if the user changed any of these files since the copy, or
   // if a target path goes through a link. Every replaced or deleted file is first copied to `backupRoot`, and a manifest is written
   // so the user can roll back any delivery (including newly added files) with one click.
-  async apply(project, backupRoot, { label = '放进项目' } = {}) {
-    const { head, files } = await this.changes();
-    const { files: base } = this.base();
+  async apply(project, backupRoot, { proposal, label = '放进项目' } = {}) {
+    const pending = this.#pendingDelivery;
+    if (!pending || pending.proposal !== proposal || pending.project !== project) throw staleProposal();
+    this.#pendingDelivery = null;   // consume before the first await, even if the write later fails
+    const { headCommit: head, files, expiresAt, targetDigest, reviewDigest, proposalId } = proposal;
+    if (Date.now() >= expiresAt || await this.head() !== head) throw staleProposal();
+
+    // Fetch only pinned blobs, before the final conflict check. No awaits between checking the originals and writing.
+    const contents = new Map();
+    let bytes = 0;
+    for (const item of files) {
+      if (item.status === 'D') continue;
+      const data = await this.blob(head, item.path);
+      bytes += data.length;
+      if (bytes > MAX_BYTES) throw new WorkspaceError('交付文件超过工作副本的大小上限，请分批交付');
+      contents.set(item.path, data);
+    }
+    const review = digest(await pending.readReview());
+    const current = await this.head(), before = this.base();
+    if (Date.now() >= expiresAt || review !== reviewDigest || digest(before) !== pending.baseDigest ||
+        codeTarget(before.commit, current) !== targetDigest) throw staleProposal();
+    const { files: base } = before;
     const conflicts = [];
     const targets = [];
     for (const item of files) {
@@ -772,21 +810,20 @@ class Workspace {
         manifestFiles.push({ path: t.path, status: 'D', existed: true, prevSha256: t.prevSha256, appliedSha256: null });
         continue;
       }
-      const data = await this.blob(head, t.path);
+      const data = contents.get(t.path);
       fs.mkdirSync(path.dirname(t.target), { recursive: true });
-      const temporary = t.target + '.super-agent-new';
-      fs.writeFileSync(temporary, data);
+      const temporary = t.target + '.super-agent-new-' + proposalId;
+      fs.writeFileSync(temporary, data, { flag: 'wx' });
       fs.renameSync(temporary, t.target);
       const nextHash = sha256(data);
       now[t.path] = nextHash;
       manifestFiles.push({ path: t.path, status: t.status, existed: t.exists, prevSha256: t.prevSha256, appliedSha256: nextHash });
     }
-    const before = this.base();
     if (targets.length) {
       fs.mkdirSync(backup, { recursive: true, mode: 0o700 });
       fs.writeFileSync(path.join(backup, BACKUP_MANIFEST), JSON.stringify({
         id: stamp, at: Date.now(), label: String(label || '放进项目').slice(0, 120),
-        prevCommit: before.commit, appliedCommit: head, files: manifestFiles,
+        proposalId, targetDigest, reviewDigest, expiresAt, prevCommit: before.commit, appliedCommit: head, files: manifestFiles,
       }, null, 2), { mode: 0o600 });
     }
     // 说一句话就能改: a later change to this request starts from what was just put there, so applying it again only carries what changed

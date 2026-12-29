@@ -33,14 +33,14 @@ test('what another request delivered is taken in; only this request\'s own chang
   await a.commit('a');
   write(b.files, 'shared.txt', LINES.replace('seven', 'SEVEN')); write(b.files, 'new-b.txt', 'b\n');
   await b.commit('b');
-  const done = await a.apply(project, backup);
+  const done = await a.apply(project, backup, { proposal: await a.propose(project) });
   const taken = await b.takeIn(project, done.files);
   assert.equal(taken.state, 'clean');
   assert.deepEqual(taken.files.sort(), ['new-a.txt', 'old.txt', 'shared.txt']);
   assert.deepEqual(taken.both, ['shared.txt']);
   assert.equal(read(b.files, 'new-a.txt'), 'a\n');
   assert.deepEqual((await b.changes()).files.map(f => f.status + f.path).sort(), ['Anew-b.txt', 'Mshared.txt']);
-  await b.apply(project, backup);   // was refused before: 「相关文件被改过」
+  await b.apply(project, backup, { proposal: await b.propose(project) });   // was refused before: 「相关文件被改过」
   assert.equal(read(project, 'shared.txt'), LINES.replace('one', 'ONE').replace('seven', 'SEVEN'));
   assert.equal(fs.existsSync(path.join(project, 'old.txt')), false);
   assert.equal((await b.takeIn(project, ['shared.txt'])).state, 'same');
@@ -50,7 +50,7 @@ test('a clash waits in the finished module\'s lane; the request keeps its own st
   const { project, a, b, backup } = await twoRequests(t);
   write(a.files, 'shared.txt', LINES.replace('one', 'A')); await a.commit('a');
   write(await b.lane(0), 'shared.txt', LINES.replace('one', 'B')); await b.laneCommit(0, 'b'); await b.integrate(0, 'b');
-  const { files } = await a.apply(project, backup);
+  const { files } = await a.apply(project, backup, { proposal: await a.propose(project) });
   const clash = await b.takeIn(project, files);
   assert.equal(clash.state, 'conflict');
   assert.deepEqual(clash.files, ['shared.txt']);
@@ -61,7 +61,7 @@ test('a clash waits in the finished module\'s lane; the request keeps its own st
   assert.equal((await b.takeIn(project, files)).state, 'later');
   write(b.laneDir(0), 'shared.txt', LINES.replace('one', 'A and B')); await b.laneCommit(0, 'both');
   assert.ok((await b.integrate(0, 'both')).commit);
-  await b.apply(project, backup);
+  await b.apply(project, backup, { proposal: await b.propose(project) });
   assert.equal(read(project, 'shared.txt'), LINES.replace('one', 'A and B'));
 });
 
@@ -76,7 +76,7 @@ test('keys, ignored folders and links of the project are never taken in', async 
 test('the worker: a resting request takes it in now, one at work at its next step, a note survives a restart', async t => {
   const { root, project, a, b, backup } = await twoRequests(t);
   write(a.files, 'new-a.txt', 'a\n'); await a.commit('a');
-  const { files } = await a.apply(project, backup);
+  const { files } = await a.apply(project, backup, { proposal: await a.propose(project) });
   const seen = [];
   const make = () => new Worker({ call: async method => (method === 'work.next' ? { action: 'finished' } : method === 'work.interrupted' ? { steps: [] } : null),
     workRoot: path.join(root, 'work'), onOutside: r => seen.push(r.state) });
@@ -115,7 +115,7 @@ async function twoAtWork(t, write) {
       await write(prompt, options.cwd);
       return { tail: '<<<RESULT_JSON\n{"summary":"做好了","how_to_try":"看"}\nRESULT_JSON>>>' };
     } });
-  const deliver = async id => { const r = await worker.workspace(id).apply(project, path.join(root, 'backup', id)); await call('work.applied', { request: id, files: r.files }); return r.files; };
+  const deliver = async id => { const ws = worker.workspace(id); const r = await ws.apply(project, path.join(root, 'backup', id), { proposal: await ws.propose(project) }); await call('work.applied', { request: id, files: r.files }); return r.files; };
   return { root, project, call, add, worker, clashes, deliver };
 }
 
@@ -238,7 +238,7 @@ test('a pull request merged on GitHub\'s page: the next change opens a new one; 
     write(a.files, 'shared.txt', LINES.replace('one', 'ONE')); await a.commit('a'); await send('a', a);
     write(b.files, 'shared.txt', LINES.replace('seven', 'SEVEN')); await b.commit('b'); await send('b', b);
     assert.deepEqual(hub.openPrs().map(p => p.request).sort(), ['a', 'b']);
-    await hub.merge('a');
+    await hub.merge('a', await hub.refresh('a'));
     assert.equal((await b.takeIn(folder, [])).state, 'clean');   // found from the project's own git
     const pr = await send('b', b);
     assert.equal(pr.number, 2);

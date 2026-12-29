@@ -132,3 +132,11 @@ test('bad input is refused', () => {
   assert.throws(() => s.grant('hours', '', 'r'));
   assert.throws(() => s.record('apply', '', 'r', true, 'x'));
 });
+
+test('repeated one-off delivery confirmations never become a standing permission', () => {
+  const { s } = store();
+  for (let n = 0; n <= LEARN_AFTER; n++) {
+    assert.equal(s.record('apply', '/p', 'r', true, '交付', 'page', { once: true }).learned, null);
+  }
+  assert.equal(s.decide('apply', '/p').ask, true);
+});

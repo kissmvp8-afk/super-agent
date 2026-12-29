@@ -33,6 +33,7 @@ const { pending: pendingOpinion } = require('./planning-review');
 // Stored under <dir>/<request>.json (the app's data folder, never the user's project folder).
 
 const crypto = require('node:crypto');
+const { trainingTarget, digest } = require('./target-digest');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -80,16 +81,23 @@ function rentalQuote(state, machine, budget) {
   // Bind the approval to the same next seed before and after _replicate archives the previous run.
   const next = r.step === 'decided' ? nextAction(state, { paid: true }) : {};
   const study = next.study || null, pending = next.ask === 'paid' && !study;
+  const resume = state.jointBase || state.cycleResume || state.resume;
+  const commands = [state.roadmap?.train, state.roadmap?.eval, state.roadmap?.datasets,
+    state.roadmap?.optimization && comparison.runBudget(state, r),
+    resume && [resume.sourceFolder, resume.checkpoint, resume.config, resume.remote]];
   if (study) {
     const cap = Math.ceil(study.runs * amount * 100) / 100;
-    const version = crypto.createHash('sha256').update(JSON.stringify([state.request, 'study', study, rental, layout, gpus, state.roadmap?.train, state.roadmap?.eval, terms.key, cap])).digest('hex');
-    return { version, study: { runs: study.runs, cap }, terms: terms.key, words: studyWords(state, study, machine, cap) + terms.words };
+    const targetDigest = trainingTarget(r.change?.commit, [...commands, study], cap, machine.id);
+    const version = digest(state.request, 'study', targetDigest, rental, layout, gpus, terms.key);
+    return { version, targetDigest, study: { runs: study.runs, cap }, terms: terms.key, words: studyWords(state, study, machine, cap) + terms.words };
   }
   const seed = pending ? replicationPlan(state, r).nextSeed : r.nextSeed;
   const trials = (r.expertTrials?.length || 0) + (pending ? ownTrials(r).length : 0);
-  const version = crypto.createHash('sha256').update(JSON.stringify([state.request, r.n, r.change?.commit, rental,layout,gpus,
-    state.roadmap?.train, state.roadmap?.eval, terms.key, ...(r.comparison ? [r.comparison.scope, r.nextSeed, comparison.runBudget(state, r)] : []), ...(r.ablationId ? [r.ablationId, r.nextSeed, state.ablation.evaluatorDigest] : []), seed, trials, state.roadmap?.targetSeeds])).digest('hex');
-  return { version, ...(pending ? { verified: independentSeedCount(r) } : {}), terms: terms.key, words: paidWords(state, r, machine) + terms.words };
+  if (r.comparison) commands.push(r.comparison.scope, r.nextSeed);
+  if (r.ablationId) commands.push(r.ablationId, r.nextSeed, state.ablation.evaluatorDigest);
+  const targetDigest = trainingTarget(r.change?.commit, [...commands, seed, trials, state.roadmap?.targetSeeds], amount, machine.id);
+  const version = digest(state.request, r.n, targetDigest, rental, layout, gpus, terms.key);
+  return { version, targetDigest, ...(pending ? { verified: independentSeedCount(r) } : {}), terms: terms.key, words: paidWords(state, r, machine) + terms.words };
 }
 
 const { attachReports, verifyReview } = require('./professional-report');
