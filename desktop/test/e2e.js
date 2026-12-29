@@ -1443,7 +1443,7 @@ read answer
       ...(process.platform === 'darwin' ? ['checkEnvironment'] : []),   // the Mac check-up in 设置, takes no argument (preload.js)
       'chooseProviders', 'cleaning', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'diagnosticsStatus',
       'designAdd', 'designAttachments', 'designChoose', 'designImage', 'designList', 'designPin', 'devTools',
-      'dismissFloorRelay', 'dismissHabit', 'districtName', 'downloadAppUpdate', 'editOutline', 'expertOffice', 'exportDiagnostics', 'exportFlow', 'exportRole',
+      'dismissFloorRelay', 'dismissHabit', 'districtName', 'downloadAppUpdate', 'editOutline', 'expertOffice', 'exportDiagnostics', 'exportFlow', 'exportProject', 'exportRole',
       'fastStart', 'fetchModel', 'fieldVerdict', 'floorDocument', 'floorRoom', 'forgetGotcha', 'foundProject', 'githubDeliver',
       'githubFeedback', 'githubMerge', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubReturnFeedback', 'githubTake',
       'githubView', 'dropLane', 'goOnRequest', 'haltRequest', 'ideaCard', 'importFloorMaterial', 'importTeam', 'input', 'isleActed', 'isleDesk', 'isleDeskOn', 'keepRule', 'launchFinished', 'launchSuggestions', 'liftThrottle',

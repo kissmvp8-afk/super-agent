@@ -2,6 +2,7 @@
 // 左栏里把项目移出列表、放回来 (2026-12-23)，主进程那半是 ../project-shelf.js。
 //   ProjectShelf.dress(li, p, { remove, name })   一行项目：右边悬停出现「⋯」，右键也开同一张小菜单
 //   ProjectShelf.open(at, p, { remove })           小菜单：从列表移除；它还在干活时菜单原地变成一句问话，点头才停下再移除
+//   ProjectShelf.archive = (folder, redact) => …   小菜单第一项「导出项目归档」做的事，由 app.js 给；菜单原地问要哪一种，点了就收起
 //   ProjectShelf.section(removed, { open, toggle, restore })   列表最下面折起的「已移除 · N」
 //   ProjectShelf.leave(li) / arrive(li)            一行收拢离开 / 展开回来
 (function () {
@@ -60,17 +61,23 @@
       }
       delete m.dataset.busy;
     }
-    // still at work: the menu itself becomes the one question
-    function ask(busy) {
-      const was = m.offsetHeight, words = el('p', 'shelf-ask', '它还在干活');
-      words.append(el('span', 'shelf-ask-what', busy.slice(0, 2).join('、') + (busy.length > 2 ? ' 等 ' + busy.length + ' 件' : '')));
-      const yes = item('go', '停下并移除', '做过的都留着', () => go(true)), no = item('', '先不了', null, () => close(true));
-      m.replaceChildren(words, yes, no);
+    // the menu itself becomes the one question: the words, a smaller line under them, and what can be tapped (the last one leaves)
+    function turn(title, note, ...answers) {
+      const was = m.offsetHeight, words = el('p', 'shelf-ask', title), no = answers.at(-1);
+      words.append(el('span', 'shelf-ask-what', note));
+      m.replaceChildren(words, ...answers);
       place();
       M()?.animate(m, [{ height: was + 'px' }, { height: m.offsetHeight + 'px' }], { duration: 'base', easing: 'out' });
       for (const [i, n] of [...m.children].entries()) M()?.animate(n, [{ opacity: 0, translate: '0 4px' }, { opacity: 1, translate: '0 0' }], { duration: 'base', easing: 'out', delay: i * 40, fill: 'backwards' });
       no.focus({ preventScroll: true });
     }
+    const leave = () => item('', '先不了', null, () => close(true));
+    // still at work
+    const ask = busy => turn('它还在干活', busy.slice(0, 2).join('、') + (busy.length > 2 ? ' 等 ' + busy.length + ' 件' : ''),
+      item('go', '停下并移除', '做过的都留着', () => go(true)), leave());
+    const pack = redact => () => { close(true); window.ProjectShelf.archive(p.folder, redact); };
+    if (window.ProjectShelf.archive) m.append(item('', '导出项目归档', '决定、证据、作品和记忆，断网也能看', () => turn('要哪一种？', '认得出的密钥，两种都会隐藏',
+      item('', '原样', '自己留底，本机路径和邮箱都在', pack(false)), item('', '脱敏', '给别人看，路径、邮箱和图片都不带', pack(true)), leave())));
     m.append(item('go', '从列表移除', '文件和 GitHub 仓库都留着', () => go(false)));
     // inside the panel, so that a panel which opens under the pointer (motion.css .slim) stays open while the pointer is in the menu
     const side = button.closest('.side-left') || document.body;

@@ -13,6 +13,7 @@
 | 手机上点开 | [phone.js](../../../desktop/src/phone.js) 的 `work-open` 发一个 12 小时的随机地址 `/w/<票>/`，只能取这件作品的文件；手机被移除立即失效。作品在没有来源的隔离框里跑，拿不到手机的凭证；它的 localStorage 由 `workStorage` 垫片代替，内容存在这台手机上。电脑要开着。 |
 | 底下说一句想改哪里 | `Works.say` 交给那个项目的总管，和在聊天室说一样。 |
 | 公开一条链接、更新、收回 | [works-share.js](../../../desktop/src/works-share.js) 的 `WorksShare`：用户自己 GitHub 上的公开仓库 `super-agent-works`，一件一个文件夹，开 GitHub Pages。先 `check`：像密钥的内容直接拦下；邮箱、手机号、本机路径列在「请你定夺」卡片上，默认「先不了」。只有真人点了「公开」才上传。仓库里没有 `.super-agent-works` 标记就不碰；普通推送，不强推。收回会删掉文件夹，但那个仓库的 Git 历史里还在，收回后的提示会说明。 |
+| 随项目归档一起导出 | `Works.delivered(folder)`：一个项目的作品和各自的文件，论文另带证据清单和 PDF，由 [project-export.js](../../../desktop/src/project-export.js) 收进归档。要先构建或运行的给 `null`，不替用户做。 |
 | 存成一个文件 | `works-site.js` 的 `single`：样式、脚本、图片都并进一个 HTML；并不进去时改成 zip。 |
 
 ## 验证

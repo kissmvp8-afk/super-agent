@@ -13,7 +13,8 @@ const KINDS = {
   webm: { name: '视频', title: '存视频', ok: b => b.readUInt32BE(0) === 0x1a45dfa3 },
 };
 const MAX = 400 * 1024 * 1024;
-const fileName = title => (String(title || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').slice(0, 40) || '需求') + ' 过程回放';
+const safeName = (title, otherwise) => String(title || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').slice(0, 40) || otherwise;
+const fileName = title => safeName(title, '需求') + ' 过程回放';
 
 function register({ handle, dialog, getWindow, call, folder, documents, stats = null, usage = null }) {
   handle('story:read', async request => {
@@ -51,4 +52,4 @@ function register({ handle, dialog, getWindow, call, folder, documents, stats = 
   });
 }
 
-module.exports = { register, fileName };
+module.exports = { register, fileName, safeName };
