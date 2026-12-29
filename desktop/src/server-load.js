@@ -27,20 +27,44 @@ const GPU_QUERY_LINE = 'if command -v nvidia-smi >/dev/null 2>&1; then nvidia-sm
 // 2) /proc/<pid>/fd/1 只在 [ -f ]（普通文件）时用 tail -c 读末尾 16KB——管道、tty、socket 一律跳过，
 //    绝不阻塞也不偷走管道里的输出。
 const STAGE_GREP_RE = '当前阶段|训练阶段|阶段名称|当前任务|stage[ _:#-]|phase[ :#=_-]|subtask[ :#=-]|curriculum|task[:：=]';
-const PROC_SCAN_SCRIPT = [
-  'echo "PROC_MARK 1"',
-  'if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits 2>/dev/null | head -n 16 | while IFS= read -r gl; do gpid=$(echo "$gl" | cut -d, -f1 | tr -dc "0-9"); gmem=$(echo "$gl" | cut -d, -f2 | tr -dc "0-9."); [ -n "$gpid" ] || continue; gcwd=$(readlink "/proc/$gpid/cwd" 2>/dev/null || true); gcmd=$(tr "\\000" " " < "/proc/$gpid/cmdline" 2>/dev/null | cut -c1-140); echo "GPROC $gpid $gmem $gcwd|$gcmd"; done; fi',
-  'ps -eo pid=,pcpu=,args= --sort=-pcpu 2>/dev/null | head -n 12 | while read -r ppid pcpu prest; do [ -n "$ppid" ] || continue; pcwd=$(readlink "/proc/$ppid/cwd" 2>/dev/null || true); pcmd=$(tr "\\000" " " < "/proc/$ppid/cmdline" 2>/dev/null | cut -c1-140); echo "PPROC $ppid $pcpu $pcwd|$pcmd"; done',
+// 每行最多留 n 个字节；正好切在一个汉字中间时把那半个字去掉，不然这一行会被当成别的编码读成乱码。
+const SHORT_FN = 'short() { LC_ALL=C awk -v n="$1" \'{ if (length($0) > n) { $0 = substr($0, 1, n); sub(/[\\300-\\377][\\200-\\277]*$/, "") } print }\'; }';
+const LINUX_PROCS = [
+  'if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits 2>/dev/null | head -n 16 | while IFS= read -r gl; do gpid=$(echo "$gl" | cut -d, -f1 | tr -dc "0-9"); gmem=$(echo "$gl" | cut -d, -f2 | tr -dc "0-9."); [ -n "$gpid" ] || continue; gcwd=$(readlink "/proc/$gpid/cwd" 2>/dev/null || true); gcmd=$(tr "\\000\\r\\n" "   " < "/proc/$gpid/cmdline" 2>/dev/null | short 140); echo "GPROC $gpid $gmem $gcwd|$gcmd"; done; fi',
+  'ps -eo pid=,pcpu=,args= --sort=-pcpu 2>/dev/null | head -n 12 | while read -r ppid pcpu prest; do [ -n "$ppid" ] || continue; pcwd=$(readlink "/proc/$ppid/cwd" 2>/dev/null || true); pcmd=$(tr "\\000\\r\\n" "   " < "/proc/$ppid/cmdline" 2>/dev/null | short 140); echo "PPROC $ppid $pcpu $pcwd|$pcmd"; done',
   '{ if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi --query-compute-apps=pid --format=csv,noheader,nounits 2>/dev/null | head -n 6 | cut -d, -f1; fi; ps -eo pid=,pcpu= --sort=-pcpu 2>/dev/null | head -n 10 | awk \'$2>=5{print $1}\'; } 2>/dev/null | tr -dc "0-9\\n" | awk \'NF && $1>1 && !s[$1]++\' | head -n 6 | while read -r spid; do',
   '  [ -n "$spid" ] || continue',
-  '  scmd=$(tr "\\000" " " < "/proc/$spid/cmdline" 2>/dev/null || true)',
+  '  scmd=$(tr "\\000\\r\\n" "   " < "/proc/$spid/cmdline" 2>/dev/null || true)',
   '  case "$scmd" in *query-compute-apps*|*PSTG*) continue;; esac',
   '  scwd=$(readlink "/proc/$spid/cwd" 2>/dev/null || true)',
   '  slf=$(readlink "/proc/$spid/fd/1" 2>/dev/null || true)',
   '  if [ -z "$slf" ] || [ ! -f "$slf" ]; then slf=""; if [ -n "$scwd" ] && [ -d "$scwd" ]; then slf=$(ls -t "$scwd"/*.log "$scwd"/log.txt "$scwd"/logs/*.log 2>/dev/null | head -n 1); fi; fi',
-  '  if [ -n "$slf" ] && [ -f "$slf" ]; then sline=$(tail -c 16384 "$slf" 2>/dev/null | grep -aEi "' + STAGE_GREP_RE + '" | tail -n 1 | tr -d "\\r\\n" | cut -c1-180); [ -n "$sline" ] && echo "PSTG $spid $slf|$sline"; fi',
+  '  if [ -n "$slf" ] && [ -f "$slf" ]; then sline=$(tail -c 16384 "$slf" 2>/dev/null | grep -aEi "' + STAGE_GREP_RE + '" | tail -n 1 | tr -d "\\r\\n" | short 180); [ -n "$sline" ] && echo "PSTG $spid $slf|$sline"; fi',
   'done',
 ].join('\n');
+// macOS 没有 /proc，ps 也不认 --sort（「-o a=,b=」还会被它读成一列的标题）：排序交给 sort，工作目录和标准输出文件一次 lsof 问齐。
+// 同样只在输出是普通文件时才读末尾 16KB。lsof 在 /usr/sbin，从图标启动的软件不一定带着这个目录；路径里的中文要 UTF-8 才不会被转义。
+const BSD_PROCS = [
+  'PATH="$PATH:/usr/sbin"',
+  'top=$(LC_ALL=C ps -A -o pid= -o pcpu= 2>/dev/null | LC_ALL=C sort -k2 -rn | awk \'$2>=1\' | head -n 12)',
+  'ids=$(printf "%s\\n" "$top" | awk \'NF{printf "%s%s", (n++ ? "," : ""), $1}\')',
+  'open=$(LC_ALL=en_US.UTF-8 lsof -nP -a -d cwd,1 -p "$ids" -Ffn 2>/dev/null)',
+  'opened() { printf "%s\\n" "$open" | awk -v p="p$1" -v w="f$2" \'/^p/{on=($0==p)} /^f/{f=$0} /^n/&&on&&f==w&&!hit{print substr($0,2); hit=1}\'; }',
+  'printf "%s\\n" "$top" | { n=0; while read -r ppid pcpu; do',
+  '  [ -n "$ppid" ] || continue',
+  '  pfull=$(LC_ALL=en_US.UTF-8 ps -ww -p "$ppid" -o command= 2>/dev/null | tr "\\r\\n" "  ")',
+  '  [ -n "$pfull" ] || continue',
+  '  pcwd=$(opened "$ppid" cwd)',
+  '  printf "PPROC %s %s %s|%s\\n" "$ppid" "$pcpu" "$pcwd" "$(printf "%s" "$pfull" | short 140)"',
+  '  case "$pfull" in *PSTG*) continue;; esac',
+  '  [ "${pcpu%%.*}" -ge 5 ] 2>/dev/null && [ "$ppid" -gt 1 ] && [ "$n" -lt 6 ] || continue',
+  '  n=$((n + 1))',
+  '  slf=$(opened "$ppid" 1)',
+  '  if [ -z "$slf" ] || [ ! -f "$slf" ]; then slf=""; if [ -n "$pcwd" ] && [ -d "$pcwd" ]; then slf=$(ls -t "$pcwd"/*.log "$pcwd"/log.txt "$pcwd"/logs/*.log 2>/dev/null | head -n 1); fi; fi',
+  '  if [ -n "$slf" ] && [ -f "$slf" ]; then sline=$(tail -c 16384 "$slf" 2>/dev/null | grep -aEi "' + STAGE_GREP_RE + '" | tail -n 1 | tr -d "\\r\\n" | short 180); [ -n "$sline" ] && printf "PSTG %s %s|%s\\n" "$ppid" "$slf" "$sline"; fi',
+  'done; }',
+].join('\n');
+const PROC_SCAN_SCRIPT = ['echo "PROC_MARK 1"', SHORT_FN, 'if [ -r /proc/self/cmdline ]; then', LINUX_PROCS, 'else', BSD_PROCS, 'fi', 'true'].join('\n');
 
 // Linux/Unix 远端只读探针：0.35 秒间隔读两次整机 CPU jiffies，加内存、负载均值、显卡和在跑项目，不装任何东西。
 const UNIX_PROBE_SCRIPT = [
@@ -62,7 +86,19 @@ const WIN_PROBE_SCRIPT = [
   '"MEM " + [int64]$o.TotalVisibleMemorySize + " " + [int64]$o.FreePhysicalMemory',
   'Get-Process -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 6 | ForEach-Object { "WPROC " + $_.Id + " " + $_.ProcessName }',
 ].join('; ');
-const GPU_QUERY = '--query-gpu=index,name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits';
+// 本机是 Windows 时的「在跑项目」：隔半秒读两次各进程累计用掉的 CPU 秒数，算出和 ps 一样的单核口径百分比，再取前 12 名的命令行。
+// 反斜杠换成斜杠，下面认项目名的代码只认一种路径。Windows 不告诉别人一个进程的工作目录，这里就空着，阶段名只能来自命令行。
+const WIN_PROCS = [
+  '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
+  '$was = @{}; $clock = [Diagnostics.Stopwatch]::StartNew()',
+  'Get-Process -ErrorAction SilentlyContinue | ForEach-Object { if ($_.Id -gt 4 -and $null -ne $_.CPU) { $was[$_.Id] = $_.CPU } }',
+  'Start-Sleep -Milliseconds 500',
+  '$s = $clock.Elapsed.TotalSeconds',
+  '$top = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID -and $was.ContainsKey($_.Id) -and $null -ne $_.CPU } | ForEach-Object { [pscustomobject]@{ Id = $_.Id; Name = $_.ProcessName; Pct = 100 * ($_.CPU - $was[$_.Id]) / $s } } | Where-Object { $_.Pct -ge 1 } | Sort-Object Pct -Descending | Select-Object -First 12)',
+  '"PROC_MARK 1"',
+  'if ($top.Count) { $lines = @{}; Get-CimInstance Win32_Process -Filter (($top | ForEach-Object { "ProcessId=" + $_.Id }) -join " OR ") -ErrorAction SilentlyContinue | ForEach-Object { $lines[[int]$_.ProcessId] = $_.CommandLine }',
+  'foreach ($p in $top) { $c = [string]$lines[$p.Id]; if (-not $c) { $c = $p.Name }; $c = ($c -replace "[\\r\\n]", " ").Replace("\\", "/"); if ($c.Length -gt 200) { $c = $c.Substring(0, 200) }; "PPROC " + $p.Id + " " + $p.Pct.ToString("0.0", [Globalization.CultureInfo]::InvariantCulture) + " |" + $c } }',
+].join('; ');
 const GPU_ARGS = ['--query-gpu=index,name,utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'];
 
 function remoteCommand(m) {
@@ -136,6 +172,32 @@ function localMem() {
   } catch { /* not Linux */ }
   const t = Math.round(os.totalmem() / 1024), f = Math.round(os.freemem() / 1024);
   return { memTotalKb: t, memAvailKb: f };
+}
+
+// macOS 会拿空闲内存当文件缓存，os.freemem() 只剩一点点，照着画永远接近 100%。
+// 按「活动监视器」的口径算已用：应用内存（匿名页减可清除页）+ 联动内存 + 被压缩的内存；返回还能用的 KB。
+function vmStatAvailKb(text, totalKb) {
+  const page = Number(String(text || '').match(/page size of (\d+) bytes/)?.[1]);
+  const pages = name => Number(String(text || '').match(new RegExp('^"?' + name + '"?:\\s+(\\d+)', 'm'))?.[1]);
+  const used = pages('Anonymous pages') - pages('Pages purgeable') + pages('Pages wired down') + pages('Pages occupied by compressor');
+  if (!page || !Number.isFinite(used)) return null;
+  return clamp(Math.round(totalKb - (used * page) / 1024), 0, totalKb);
+}
+
+// 本机「在跑项目」：Linux 每次都扫；macOS 的 lsof、Windows 的 PowerShell 比较重，隔几秒扫一次，扫得慢也不拖住 CPU 和内存的读数。
+function localProcs(machines, platform = process.platform) {
+  const win = platform === 'win32', every = win ? 10000 : platform === 'darwin' ? 4000 : 0;
+  const cmd = win ? ['powershell', ['-NoProfile', '-NonInteractive', '-Command', WIN_PROCS]] : ['sh', ['-c', PROC_SCAN_SCRIPT]];
+  let text = '', next = 0, running = null;
+  return async () => {
+    if (!running && Date.now() >= next) {
+      running = machines.exec(...cmd, { signal: AbortSignal.timeout(win ? 15000 : platform === 'darwin' ? 6000 : 2500) })
+        .then(r => { text = r.code === 0 ? String(r.tail || '') : ''; }, () => { text = ''; /* 扫不到就没有这一栏 */ })
+        .then(() => { running = null; next = Date.now() + every; });
+    }
+    if (running) await Promise.race([running, new Promise(r => setTimeout(r, every ? 700 : 2600).unref())]);
+    return text;
+  };
 }
 
 // ---- 把真实进程归纳成「在跑项目」 ----------------------------------------------------------------------------------
@@ -506,7 +568,7 @@ function buildProjects(rawProcs, agentJobs, procProbed, procLogs) {
   return { projects: out.slice(0, 8), projectTotal: out.length, procProbed: Boolean(procProbed) };
 }
 
-async function probeLocal(machines) {
+async function probeLocal(machines, procs = machines && localProcs(machines)) {
   const sample = () => os.cpus().map(c => ({ idle: c.times.idle, total: c.times.user + c.times.nice + c.times.sys + c.times.idle + c.times.irq }));
   const a = sample();
   await new Promise(r => setTimeout(r, 300));
@@ -526,11 +588,13 @@ async function probeLocal(machines) {
           if (r.code === 0) gpus = String(r.tail || '').split('\n').map(l => l.trim() && parseGpuLine('GPU ' + l.trim())).filter(Boolean);
         } catch { /* no NVIDIA GPU or no driver on this machine */ }
       })(),
+      (async () => { procText = await procs(); })(),
       (async () => {
+        if (process.platform !== 'darwin') return;
         try {
-          const r = await machines.exec('sh', ['-c', PROC_SCAN_SCRIPT], { signal: AbortSignal.timeout(2500) });
-          if (r.code === 0) procText = String(r.tail || '');
-        } catch { /* process scan unavailable */ }
+          const r = await machines.exec('vm_stat', [], { signal: AbortSignal.timeout(2500) });
+          mem.memAvailKb = (r.code === 0 ? vmStatAvailKb(r.tail, mem.memTotalKb) : null) ?? mem.memAvailKb;
+        } catch { /* os.freemem() 顶着 */ }
       })(),
     ]);
   }
@@ -555,7 +619,8 @@ class ServerLoadMonitor {
     this.store = store;
     this.machines = machines;
     this.tools = tools;
-    this.localProbe = localProbe || (() => probeLocal(machines));
+    const procs = machines && !localProbe ? localProcs(machines) : null;
+    this.localProbe = localProbe || (() => probeLocal(machines, procs));
     this.sshProbe = sshProbe || (async m => {
       const r = await this.machines.exec('ssh', [...sshArgs(m), m.host, remoteCommand(m)], { signal: AbortSignal.timeout(9000) });
       if (r.code !== 0) throw new Error(r.code === 255 ? sshWords(r.tail) : (r.tail || '').trim().slice(0, 120) || ('退出码 ' + r.code));
@@ -698,4 +763,4 @@ class ServerLoadMonitor {
   }
 }
 
-module.exports = { ServerLoadMonitor, parseProbe, remoteCommand, LOCAL_ID, cpuDeltaPct, buildProjects, projectNameOf, stageFromCmd, stageFromLogLine, stageLabelFor, UNIX_PROBE_SCRIPT, PROC_SCAN_SCRIPT, HISTORY_MAX };
+module.exports = { ServerLoadMonitor, parseProbe, remoteCommand, LOCAL_ID, cpuDeltaPct, buildProjects, projectNameOf, stageFromCmd, stageFromLogLine, stageLabelFor, probeLocal, localProcs, vmStatAvailKb, SHORT_FN, UNIX_PROBE_SCRIPT, PROC_SCAN_SCRIPT, BSD_PROCS, WIN_PROCS, HISTORY_MAX };
