@@ -43,6 +43,14 @@ async function requestsOf(projects, { stateOf, fixedOf = () => null, parallelOf 
 const titleOf = text => { const t = Array.from(String(text || '').split(/\r?\n/)[0].trim()); return t.length > 18 ? t.slice(0, 17).join('') + '…' : t.join('') || '一条需求'; };
 
 class QuotaPlan {
+  // A local quote counts training units. A rental must fit the whole seed set in yuan.
+  static validationTerms({ allowed, cost, paid }, budget) {
+    if (allowed !== true || !Number.isFinite(cost) || cost <= 0) return null;
+    if (paid === false) return 'local';
+    const terms = paid === true && budget?.terms(cost);
+    return terms?.exceeds === false ? terms.key : null;
+  }
+
   // deps: { read?(): Promise, runs(), usage(), rounds(), budget(), ais(), requests(): Promise, ask({ message, detail, buttons }) -> index, say(words), release(change), now? }
   constructor(deps) {
     Object.assign(this, { now: () => Date.now() }, deps);

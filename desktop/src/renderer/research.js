@@ -426,6 +426,13 @@
       const c = r.conclusion;
       if (c) {
         const opts = el('div', 'rs-options');
+        if (v.exploration) {
+          const button = el('button', 'rs-option');
+          button.type = 'button';
+          button.append(el('b', '', '保留本轮候选'), el('span', '', v.exploration.words));
+          button.addEventListener('click', () => act(() => api.researchChoose(request, { exploration: v.exploration.version })));
+          opts.append(button);
+        }
         c.options.forEach((o, i) => {
           if (o.stop && v.early) return;
           const b = el('button', 'rs-option' + (i === c.recommended ? ' rec' : ''));

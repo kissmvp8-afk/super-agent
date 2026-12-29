@@ -264,3 +264,160 @@ test('exhausted counts only the active scope, shortPilot enforces expert/evaluat
   await new Machines().cleanupIsolated({ kind: 'local', sourceFolder: isolated }, 'job-123456');
   assert.equal(fs.existsSync(tokenDir), false);
 });
+
+const { MonthlyBudget } = require('../src/budget');
+function cohort() {
+  const state = { roadmap: { ...roadmap, optimization: { ...optimization, rounds: 4, pilotBudget: 5 } }, rounds: [] };
+  const scope = comparison.scope(state);
+  // Baseline, early plateau, late improvement, flat loser. Store the complete outcomes separately.
+  const pairs = [[.4,.42,.36],[.35,.35,.39],[.42,.54,.28],[.47,.47,.46]].map(([distance, prior, end], n) => {
+    const commit = 'rev' + n;
+    const pilot = { n, step: 'decided', critique: { verdict: 'ok' }, change: { commit }, trace: { commit, seed: 42 },
+      run: { ok: true, job: { token: commit } }, comparison: { scope, evaluator: 'fixed' },
+      data: { metrics: { steps: 5, distance }, curves: { distance: [[3, prior], [5, distance]] } } };
+    const final = structuredClone(pilot);
+    final.comparison.pilot = { metrics: pilot.data.metrics };
+    final.data = { metrics: { steps: 20, distance: end }, seedRuns: [42,137].map(seed => ({ seed, metrics: { steps: 20, distance: end } })) };
+    return { pilot, final, slow: n === 2 };
+  });
+  return { state, pairs };
+}
+
+test('VOI filters permissions, prices, budget, scope and evaluator without changing final scoring', t => {
+  const { state, pairs } = cohort();
+  state.rounds.push(pairs[0].final);
+  const budget = new MonthlyBudget(path.join(temp(t), 'budget.json'));
+  budget.setLimit(10);
+  const offer = { round: pairs[2].pilot, allowed: true, paid: true, cost: 5 };
+  const before = structuredClone(state);
+  for (const override of [{ allowed: false }, { allowed: undefined }, { cost: 11 }, { cost: NaN }, { cost: null }, { cost: 0 }])
+    assert.equal(comparison.recommend(state, [{ ...offer, ...override }], budget), null);
+  for (const change of [{ evaluator: 'other' }, { scope: comparison.scope({ ...state,
+    roadmap: { ...state.roadmap, optimization: { ...optimization, direction: 'max' } } }) }]) {
+    const round = structuredClone(offer.round);
+    Object.assign(round.comparison, change);
+    assert.equal(comparison.recommend(state, [{ ...offer, round }], budget), null);
+  }
+  const pick = comparison.recommend(state, [{ ...offer, round: pairs[1].pilot, cost: 10 }, offer], budget);
+  assert.equal(pick.n, 2);
+  assert.equal(pick.exploration && pick.requiresApproval, true);
+  assert.equal(comparison.recommend(state, [{ ...offer, round: pairs[1].pilot, cost: 1 }, offer], budget).n, 1);
+  assert.deepEqual(state, before);
+  assert.equal(comparison.ranking(state, [offer.round]), null);
+  state.rounds[0].comparison.exploration = true;
+  assert.equal(comparison.recommend(state, [offer], budget), null);
+  assert.equal(budget.data.charges.length, 0);
+});
+
+test('same approval reserves once across reload and settlement', t => {
+  const file = path.join(temp(t), 'monthly.json');
+  const budget = new MonthlyBudget(file);
+  budget.setLimit(5);
+  const args = ['approval', 5, 60000, budget.terms(5).key, 'project'];
+  const first = budget.reserveValidation(...args);
+  assert.equal(first.created, true);
+  const reopened = new MonthlyBudget(file);
+  assert.deepEqual(reopened.reserveValidation(...args), { id: first.id, created: false });
+  assert.equal(reopened.totals().reserved, 5);
+  reopened.finish(first.id, 60000);
+  assert.equal(reopened.reserveValidation(...args).created, false);
+  assert.equal(reopened.data.charges.length, 1);
+});
+
+// Input pairs are snapshots before and after full training. Only reveal approved results to subsequent decisions.
+function replay({ state, pairs }) {
+  const full = [], selected = [], legacy = [];
+  let cost = 0, baseline = 0, slow = 0, misses = 0, legacyCost = 0;
+  for (const { pilot, final, slow: late } of pairs) {
+    assert.equal(typeof late, 'boolean');
+    assert.equal(pilot.n, final.n);
+    assert.equal(pilot.comparison.scope, comparison.scope(state));
+    assert.equal(pilot.change.commit, final.change.commit);
+    assert.deepEqual(pilot.data.metrics, final.comparison.pilot.metrics);
+    assert.equal(pilot.comparison.evaluator, final.comparison.evaluator);
+    assert.ok(comparison.shortPilot(state, pilot) && comparison.eligibleRun(state, pilot));
+    assert.ok(comparison.ranking(state, [final]));
+    const screen = comparison.runBudget(state, pilot);
+    const validation = comparison.runBudget(state, final) * comparison.requiredSeeds(state).length;
+    baseline += screen + validation;
+    cost += screen;
+    legacyCost += screen;
+    if (comparison.needsConfirmation({ ...state, rounds: legacy }, pilot)) {
+      legacyCost += validation;
+      legacy.push(final);
+    }
+    const pick = comparison.recommend({ ...state, rounds: selected }, [{ round: pilot, allowed: true, paid: false, cost: validation }]);
+    full.push(final);
+    if (late) { slow++; if (!pick) misses++; }
+    if (!pick) continue;
+    cost += validation;
+    selected.push({ ...final, comparison: { ...final.comparison, exploration: pick.exploration } });
+  }
+  const reference = comparison.ranking(state, full).mean, actual = comparison.ranking(state, selected)?.mean;
+  const qualityDelta = state.roadmap.optimization.direction === 'min' ? reference - actual : actual - reference;
+  const saved = (baseline - cost) / baseline, missRate = slow ? misses / slow : null;
+  return { reference, actual, qualityDelta, baseline, cost, saved, missRate, legacyCost, legacyMean: comparison.ranking(state, legacy)?.mean,
+    passes: qualityDelta >= 0 && saved >= .15 && missRate !== null && missRate <= .05 };
+}
+
+test('offline replay includes every pilot, protects late improvement and rejects a missed winner', () => {
+  const sample = cohort();
+  const report = replay(sample);
+  console.log('2A synthetic', report);
+  assert.deepEqual(report, { reference: .28, actual: .28, qualityDelta: 0, baseline: 180, cost: 140, saved: 40/180, missRate: 0, legacyCost: 100, legacyMean: .36, passes: true });
+  const max = cohort();
+  max.state.roadmap.optimization.direction = 'max';
+  for (const { pilot, final } of max.pairs) {
+    for (const r of [pilot, final]) {
+      r.comparison.scope = comparison.scope(max.state);
+      r.data.metrics.distance *= -1;
+    }
+    for (const point of pilot.data.curves.distance) point[1] *= -1;
+    for (const run of final.data.seedRuns) run.metrics.distance *= -1;
+  }
+  assert.equal(replay(max).passes, true);
+  const expensive = cohort();
+  expensive.pairs.pop();
+  assert.equal(replay(expensive).passes, false);
+  sample.pairs[2].pilot.data.curves = {};
+  assert.equal(replay(sample).missRate, 1);
+  assert.equal(replay(sample).passes, false);
+  if (process.env.RESEARCH_REPLAY) console.log('2A historical', replay(JSON.parse(fs.readFileSync(process.env.RESEARCH_REPLAY, 'utf8'))));
+});
+
+test('manual exploration rechecks the quote and waits for paid approval before running', t => {
+  const dir = temp(t);
+  const machine = { id: 'rental', paid: true, price: 2, maxHours: 1 };
+  const budget = new MonthlyBudget(path.join(dir, 'monthly.json'));
+  const engine = new Research({ dir, budget, machineStore: { get: () => machine, list: () => [machine] } });
+  const { state, pairs } = cohort();
+  const current = pairs[2].pilot;
+  current.comparison.result = 'screened';
+  state.rounds = [pairs[0].final, current];
+  state.machine = machine.id;
+  for (const r of state.rounds) {
+    r.comparison.scope = comparison.scope(state);
+    r.plan = plan;
+    r.conclusion = conclusion;
+  }
+  engine.save({ ...engine.create('case', dir, roadmap.goal), ...state, confirmed: true, ask: { kind: 'choose' } });
+  engine.planOnlyFor = () => true;
+  assert.equal(engine.view('case').exploration, null);
+  engine.planOnlyFor = () => false;
+  machine.price = null;
+  assert.equal(engine.view('case').exploration, null);
+  machine.price = 2;
+  const pick = { exploration: engine.view('case').exploration.version };
+  budget.setLimit(3);
+  assert.equal(engine.view('case').exploration, null);
+  assert.throws(() => engine.choose('case', pick), /复验条件/);
+  assert.equal(engine.get('case').rounds.at(-1).step, 'decided');
+  budget.setLimit(10);
+  engine.choose('case', { exploration: engine.view('case').exploration.version });
+  const pending = engine.get('case');
+  assert.equal(nextAction(pending, { paid: true }).ask, 'paid');
+  assert.equal(comparison.runBudget(pending, pending.rounds.at(-1)), 20);
+  assert.equal(comparison.ranking(pending).mean, .36);
+  assert.equal(budget.data.charges.length, 0);
+  assert.throws(() => engine.choose('case', pick));
+});

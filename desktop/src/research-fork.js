@@ -70,6 +70,19 @@ function valueOf(c, key) {
   const hit = Array.isArray(c.verdict) && c.verdict.find(t => t && t.key === key);
   return num(hit && hit.value) ?? num(c.metrics?.[key]);
 }
+// Pilot-only value per unit of validation cost. Never use this score to choose a final result.
+function validationValue(data, key, sign, incumbent, cost) {
+  const value = valueOf(data, key);
+  const lead = incumbent ? sign * (value - incumbent.pilot) : 0;
+  const points = data.curves?.[key];
+  const prev = points?.at?.(-2), last = points?.at?.(-1);
+  const gain = last?.[1] === value && last[0] > prev?.[0] && Number.isFinite(prev[1])
+    ? Math.max(0, sign * (value - prev[1])) : 0;
+  const exploration = Boolean(incumbent && lead <= 0);
+  // Equal weight to a plateau and continued improvement. First establish a baseline.
+  const voi = incumbent ? (Math.max(0, lead) + Math.max(0, lead + gain)) / (2 * cost) : 1 / cost;
+  return { voi, exploration };
+}
 const fmt = v => (Math.abs(v) >= 100 ? String(+v.toFixed(1)) : String(+v.toPrecision(4)));
 
 // The plans tried beside the adopted one: [{ title, key, value, passed, met, total }] (or { title, failed } when it did not finish).
@@ -145,4 +158,4 @@ function trace(c, now = Date.now()) {
   if ((c.done || c.failed) && !c.endedAt) c.endedAt = now;
 }
 
-module.exports = { trace, snapshot, eligible, plans, childId, childState, winner, summary, alternatives, result, valueOf, MAX };
+module.exports = { trace, snapshot, eligible, plans, childId, childState, winner, summary, alternatives, result, valueOf, validationValue, MAX };

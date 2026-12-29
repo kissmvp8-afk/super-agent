@@ -65,13 +65,39 @@ function ranking(state, rounds = state.rounds, cohort = scope(state)) {
   }
   return winner;
 }
+function validPilot(state, round) {
+  return round.step === 'decided' && round.critique?.verdict === 'ok' && !round.expertProblems?.length &&
+    Boolean(round.comparison?.evaluator) && round.comparison.scope === scope(state) &&
+    round.trace?.seed === requiredSeeds(state)[0] && eligibleRun(state, round);
+}
+// Read-only. Compare only pilot evidence, never the candidate's future seed results.
+// A second gain like the last observed interval is an optimistic scenario, not a forecast.
+function recommend(state, offers, budget) {
+  const { QuotaPlan } = require('./quota-plan');
+  const fork = require('./research-fork');
+  const o = state.roadmap.optimization;
+  if (!o?.pilotBudget) return null;
+  const cohort = scope(state), incumbent = ranking(state);
+  const sign = o.direction === 'min' ? -1 : 1;
+  const explored = state.rounds.some(r => r.comparison?.scope === cohort && r.comparison.exploration);
+  const choices = [];
+  for (const { round: r, allowed, cost, paid } of offers) {
+    if (!r?.comparison || !shortPilot(state, r) ||
+        !r.trace?.commit || !r.data?.metrics || !validPilot(state, r) ||
+        (incumbent && r.comparison.evaluator !== incumbent.round.comparison.evaluator)) continue;
+    const terms = QuotaPlan.validationTerms({ allowed, cost, paid }, budget);
+    if (!terms) continue;
+    const { voi, exploration } = fork.validationValue(r.data, o.key, sign, incumbent, cost);
+    if (exploration && (explored || voi <= 0)) continue;
+    if (Number.isFinite(voi)) choices.push({ n: r.n, cost, voi, exploration, terms, requiresApproval: true });
+  }
+  return fork.winner(choices, (a, b) => a.voi > b.voi);
+}
 function needsConfirmation(state, round) {
   const required = requiredSeeds(state);
   let pilotValue;
   if (shortPilot(state, round)) {
-    if (round.step !== 'decided' || round.critique?.verdict !== 'ok' || round.expertProblems?.length ||
-        !round.comparison?.evaluator || round.comparison.scope !== scope(state) ||
-        round.trace?.seed !== required[0] || !eligibleRun(state, round)) return false;
+    if (!validPilot(state, round)) return false;
     pilotValue = round.data.metrics[state.roadmap.optimization.key];
   } else {
     const values = samples(state, round, scope(state));
@@ -99,4 +125,4 @@ async function startFrom(ws, round, base) {
   if ((await ws.git(['status', '--porcelain'])).trim()) throw Error('研究工作副本里有未保存的改动，请先核对再切换候选');
   await ws.git(['switch', '--no-overwrite-ignore', '-c', branch, base]);
 }
-module.exports = { objective, scope, requiredSeeds, eligibleRun, shortPilot, runBudget, ranking, needsConfirmation, exhausted, stamp, startFrom };
+module.exports = { recommend, objective, scope, requiredSeeds, eligibleRun, shortPilot, runBudget, ranking, needsConfirmation, exhausted, stamp, startFrom };
