@@ -131,7 +131,7 @@ test('the card says the example, the results and what it is about; a choice such
   const card = exampleCard(spec, nextExample(spec));
   assert.equal(card.message, '商品金额 100 元、优惠券 0 元：包邮还是收运费？');
   assert.deepEqual([card.buttons, card.free], [['包邮', '收运费', '都不对'], 2]);
-  assert.match(card.detail, /^例子：商品金额 100 元、优惠券 0 元\n结果：「包邮」就是用券前满 100 就包邮，或者用券后满 100 才包邮；.*\n适用条件：普通订单；核对的范围是商品金额 95 到 105 元、优惠券 0 到 5 元$/);
+  assert.match(card.detail, /^例子：商品金额 100 元、优惠券 0 元\n结果：选「包邮」，就是用券前满 100 就包邮，或者用券后满 100 才包邮；.*\n适用条件：普通订单；核对的范围是商品金额 95 到 105 元、优惠券 0 到 5 元$/);
   const member = exampleSpec({ ...SHIPPING, inputs: [SHIPPING.inputs[0], { name: '会员', choices: ['否', '是'] }], rules: [
     { text: '满 100 包邮', if: [{ sum: { 商品金额: 1 }, op: '>=', value: 100 }], result: '包邮', otherwise: '收运费' },
     { text: '会员才包邮', if: [{ input: '会员', value: '是' }], result: '包邮', otherwise: '收运费' }] });

@@ -160,7 +160,7 @@ const cardWords = e => ['例子：' + e.given, '结果：' + e.result, '适用�
 // The card for one example: the results are the buttons, 都不对 stands beside them (free: the one that takes the person's own words).
 function exampleCard(spec, given, answers = []) {
   const left = standing(spec, answers), when = whenWords(spec);
-  const means = r => '「' + r + '」就是' + left.filter(x => resultOf(x, given) === r).map(x => x.text).join('，或者');
+  const means = r => '选「' + r + '」，就是' + left.filter(x => resultOf(x, given) === r).map(x => x.text).join('，或者');
   const at = givenWords(spec.inputs, given);
   return { message: at + '：' + spec.results.join('还是') + '？', buttons: [...spec.results, NEITHER], free: spec.results.length,
     detail: cardWords({ given: at, result: spec.results.map(means).join('；'), when }),
