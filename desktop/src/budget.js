@@ -122,14 +122,23 @@ class MonthlyBudget {
     this.changed();
   }
 
-  begin(rate, ms, version, project = null, reserve = null) {
+  reserveValidation(approval, rate, ms, version, project) {
+    if (!approval) throw Error('缺少复验审批');
+    const key = JSON.stringify([approval, rate, ms, version, project]);
+    const prior = this.data.charges.find(c => c.validation === key);
+    if (prior) return { id: prior.id, created: false };
+    if (this.terms(maximum(rate, ms)).exceeds) throw Error('复验费用超出预算');
+    return { id: this.begin(rate, ms, version, project, null, key), created: true };
+  }
+
+  begin(rate, ms, version, project = null, reserve = null, validation = null) {
     if (this.error) throw new Error(this.error);
     if (!Number.isFinite(rate) || rate < 0 || !Number.isFinite(ms) || ms <= 0) throw new Error('请先填写价格和最长运行时间');
     if (version !== this.terms(reserve ?? maximum(rate, ms)).key) throw new Error('预算已变化，请重新确认这一次的费用');
     const id = randomUUID();
     const start = this.now();
     const charges = this.data.charges.filter(c => (c.ended ?? c.start + c.ms) > start - 62 * 86400000);
-    charges.push({ id, start, rate, ms, ended: null, ...(reserve != null ? { reserve } : {}), ...(project ? {project} : {}) });
+    charges.push({ id, ...(validation ? { validation } : {}), start, rate, ms, ended: null, ...(reserve != null ? { reserve } : {}), ...(project ? {project} : {}) });
     this.save({ ...this.data, charges });
     this.update();
     return id;

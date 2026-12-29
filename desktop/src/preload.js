@@ -138,6 +138,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   researchStart: request => ipcRenderer.invoke('research:start', String(request)),
   researchStop: request => ipcRenderer.invoke('research:stop', String(request)),
   researchChoose: (request, pick) => ipcRenderer.invoke('research:choose', String(request), typeof pick === 'number' ? pick | 0
+    : typeof pick?.exploration === 'string' ? { exploration: pick.exploration }
     : { title: String((pick && pick.title) || ''), what: String((pick && pick.what) || '') }),
   floorDocument: (request, action = 'view', input = null) => {
     const metadataActions = [

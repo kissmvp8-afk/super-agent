@@ -69,6 +69,23 @@ function replicationPlan(state, r) {
   return { used, candidates, pilot, nextSeed };
 }
 
+// Extra validation is offered only on the existing manual choice card.
+function explorationOffer(state, machine, budget, planOnly) {
+  const r = state.rounds.at(-1);
+  if (planOnly || state.ask?.kind !== 'choose' || !state.roadmap?.optimization || !r?.run?.job?.token ||
+      state.early || !state.confirmed || !machine || state.budgetEnvelope ||
+      r?.comparison?.result !== 'screened' || direction.rejected(r) || comparison.exhausted(state)) return null;
+  if (machine.paid && (!Number.isFinite(machine.price) || machine.price <= 0 || !(machine.maxHours > 0))) return null;
+  const seeds = comparison.requiredSeeds(state).length;
+  const unit = machine.paid ? maximum(machine.price / 60, machine.maxHours * 3600000) : state.roadmap.optimization.budget;
+  const offer = comparison.recommend(state, [{ round: r, cost: unit * seeds, paid: machine.paid,
+    allowed: machine.id === state.machine && state.status !== 'done' && !state.forkOf }], budget);
+  if (!offer?.exploration) return null;
+  return { version: digest(state.request, r.n, r.change.commit, r.comparison, r.data.metrics, offer, machine.paid, machine.price, machine.maxHours),
+    words: '短程仍在改善，可能反超。用 ' + seeds + ' 个种子正式复验' +
+      (machine.paid ? '，最多 ¥' + offer.cost.toFixed(2) + '，逐次确认租机' : '，共 ' + offer.cost + ' ' + state.roadmap.optimization.budgetKey) };
+}
+
 // One displayable quote for both devices, bound to the machine, commands, code and budget.
 function rentalQuote(state, machine, budget) {
   const r = state.rounds.at(-1);
@@ -805,6 +822,7 @@ class Research extends FloorRuns {
       compliance:design, mockReview:state.mockReviews?.at(-1) || null, audit:state.designAudit || {} },
       mockVenues:require('./research-mock-review').venues.map(v=>({ id:v.id, name:v.name })),
       mockVenue:require('./research-mock-review').planVenue(state) || require('./research-mock-review').DEFAULT_VENUE,
+      exploration: explorationOffer(state, machine, this.budget, this.planOnlyFor?.(request)),
       availableProtocols: registry.matchGoal(state.goal).map(registry.metadata), ask, quote, envelopeActive: envelopeOk, envelopeRoundMax: bound?.roundMax ?? null, running: this.running(request), next, best: top ? top.n : null,
       // Ending is offered whenever the floor is paused with a finished round to hand over; _finish still checks the review.
       canEnd: !state.early && state.status !== 'done' && !state.publicationPending && state.rounds.some(r => !r.basisChanged && r.step === 'decided' && r.verdict),
@@ -1284,6 +1302,15 @@ class Research extends FloorRuns {
     const r = state && state.rounds[state.rounds.length - 1];
     const seedReplay = Boolean(pick && typeof pick === 'object' && pick.newSeed === true);
     if (!r || r.step !== 'decided' || direction.rejected(r) || (!r.basisChanged && r.passed && !state.roadmap.optimization && !seedReplay) || (state.roadmap.optimization && comparison.exhausted(state) && !seedReplay) || state.pivotTransfer || ['asked', 'judging'].includes(state.pivot?.status)) throw new ResearchError('现在不用选方案');
+    if (pick?.exploration) {
+      const offer = explorationOffer(state, this.machineStore.get(state.machine), this.budget, this.planOnlyFor?.(request));
+      if (!offer || offer.version !== pick.exploration) throw new ResearchError('复验条件已变化，请重新选择');
+      r.comparison.exploration = true;
+      delete r.comparison.result;
+      this._replicate(state);
+      this._recordAnswer(state, '同意保留慢热候选，按原口径复验');
+      return;
+    }
     let plan;
     if (typeof pick === 'number') {
       plan = r.conclusion && r.conclusion.options[pick];
@@ -1839,7 +1866,8 @@ class Research extends FloorRuns {
     r.passed = false;
     r.verdict = null;
     r.step = 'run';
-    this._log(state, { who: 'app', text: pilot ? '短程初筛通过，接下来按正式训练量验证' : '第 ' + r.n + ' 轮换随机种子 ' + nextSeed + ' 复现（目标 ' + targetSeeds + ' 个独立种子）' });
+    const pilotWords = r.comparison?.exploration ? '保留慢热候选，按正式训练量验证' : '短程初筛通过，接下来按正式训练量验证';
+    this._log(state, { who: 'app', text: pilot ? pilotWords : '第 ' + r.n + ' 轮换随机种子 ' + nextSeed + ' 复现（目标 ' + targetSeeds + ' 个独立种子）' });
   }
 
   _vars(state, r, extra = {}) {
@@ -2559,7 +2587,12 @@ class Research extends FloorRuns {
           if (!useEnvelope && (!quote || quote.version !== r.approvedRun)) { r.approvedRun = null; return; }
           if (useEnvelope && (!bound || !this._envelopeOk(state, this.machineStore.get(state.machine)))) { r.approvedRun = null; return; }
           const terms = useEnvelope ? bound.terms : quote.terms;
-          if (this.budget) r.run.charge = this.budget.begin(machine.price / 60, machine.maxHours * 3600000, terms, require('./attention').projectId(state.folder));
+          if (this.budget && r.comparison?.exploration) {
+            const hold = this.budget.reserveValidation(quote.version, machine.price / 60, machine.maxHours * 3600000,
+              terms, require('./attention').projectId(state.folder));
+            if (!hold.created) throw new ResearchError('这次复验已预留，请核对运行记录');
+            r.run.charge = hold.id;
+          } else if (this.budget) r.run.charge = this.budget.begin(machine.price / 60, machine.maxHours * 3600000, terms, require('./attention').projectId(state.folder));
           if (useEnvelope) {
             state.budgetEnvelope.remainingRounds = Math.max(0, state.budgetEnvelope.remainingRounds - 1);
             r.run.fromEnvelope = true;
