@@ -194,7 +194,7 @@ function register(services) {
       if (!first?.dispatch) throw new Error('这部分还没分配由谁来写');
       const ask = await callIn(folder, 'outline.prompt', { request, kind: 'refine', area });
       const {job,result} = await services.building.offices.withLead('algorithm', job=>runAI(job.provider, ask.prompt, {
-        folder, purpose: '细化大纲 · ' + area, secret: secretOf(job.provider), signal: controller.signal, model: job.model,
+        folder, flowRequest: request, purpose: '细化大纲 · ' + area, secret: secretOf(job.provider), signal: controller.signal, model: job.model,
         stageRefs: dir => services.attachments ? services.attachments.stageInto(request, dir) : '',
         onProgress: progress.stage('refine', job.provider),
       }));

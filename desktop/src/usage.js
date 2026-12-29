@@ -24,18 +24,20 @@ function activeTime(intervals) {
 }
 
 class Usage {
-  constructor(file, { now = () => Date.now() } = {}) {
+  constructor(file, { now = () => Date.now(), flowReport = true } = {}) {
+    this.flowReport = flowReport;
     this.file = file;
     this.now = now;
     this.runs = load(file);
   }
 
-  record(provider, model, mode, ms, ok, budgetId = null, { tokens = null, tokenCost = null, promptChars = null, kind = null, detail = null, effort = null, request = null } = {}) {
+  record(provider, model, mode, ms, ok, budgetId = null, { tokens = null, tokenCost = null, promptChars = null, kind = null, detail = null, effort = null, request = null, repair = false } = {}) {
     if (typeof provider !== 'string' || !MODES.has(mode)) return;
     const used = tokenCount(tokens);
     this.runs.push({ at: this.now(), provider, model: typeof model === 'string' ? model : null, mode,
       ms: Math.max(0, Math.round(Number(ms) || 0)), ok: ok === true, ...(budgetId ? { budgetId } : {}),
       ...(typeof request === 'string' && request ? { request: request.slice(0, 100) } : {}),
+      ...(this.flowReport && repair === true ? { repair: true } : {}),
       ...(Number.isFinite(tokenCost) && tokenCost >= 0 ? { tokenCost } : {}),
       ...(used ? { tokens: used } : {}), ...(Number.isFinite(promptChars) && promptChars >= 0 ? { promptChars: Math.round(promptChars) } : {}),
       ...(typeof kind === 'string' && kind ? { kind: kind.slice(0, 40) } : {}),
@@ -54,7 +56,7 @@ class Usage {
   // Aggregated AI usage for one request (including any research fork branches `<request>-r<n>c<i>`).
   // since: count only runs from then on (the moment /swarm was turned on, swarm.js SwarmStore.since), so every place that shows
   // a swarm's cost counts the same runs.
-  forRequest(request, since = 0, until = Infinity) {
+  forRequest(request, since = 0, until = Infinity, visit = null) {
     if (typeof request !== 'string' || !request) return null;
     const prefix = request.slice(0, 64) + '-r'; // research-fork.childId truncates the parent
     const intervals = [];
@@ -64,6 +66,7 @@ class Usage {
     for (const r of this.runs) {
       if (r.request !== request && !(typeof r.request === 'string' && r.request.startsWith(prefix) && /^\d+c\d+$/.test(r.request.slice(prefix.length)))) continue;
       if (r.at < since || r.at > until) continue;
+      visit?.(r);   // 流程对照报告 shares the exact same branch and time filters
       runs += 1;
       ms += r.ms || 0;
       if (r.ok === false) failed++;
@@ -167,4 +170,4 @@ const IN_SESSION = Object.freeze({
   kimi: '在下面的窗口里输入 /help 回车，找到查看用量的命令。',
 });
 
-module.exports = { Usage, QUOTA, IN_SESSION, KEEP_DAYS };
+module.exports = { Usage, activeTime, QUOTA, IN_SESSION, KEEP_DAYS };

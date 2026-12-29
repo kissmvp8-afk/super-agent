@@ -90,7 +90,10 @@ class LedgerStatsTests(unittest.TestCase):
         stats = self.ledger.flow_stats('r1')
         self.assertEqual(stats['lost'], {'format': 2, 'time': 0, 'quota': 0, 'program': 0})
         self.assertEqual((stats['stops']['user']['format'], stats['asked']['stops']), (1, 1))   # still open: it waits for the user
+        stopped = self.now
+        self.assertEqual(stats['waits'], [[stopped, None]])
         self.ledger.retry('r1', 0, now=self.tick())
+        self.assertEqual(self.ledger.flow_stats('r1')['waits'], [[stopped, self.now]])
         stats = self.ledger.flow_stats('r1')
         self.assertEqual((stats['stops']['user']['format'], sum(stats['stops']['ai'].values())), (1, 0))
 
@@ -105,6 +108,7 @@ class LedgerStatsTests(unittest.TestCase):
             self.step(outcome='failed', message='Claude 的额度用完了')
         self.ledger.retry('r1', 0, by='ai', now=self.tick())
         stats = self.ledger.flow_stats('r1')
+        self.assertEqual(stats['waits'], [])
         self.assertEqual((stats['stops']['ai']['quota'], stats['asked']['stops'], stats['lost']['quota']), (1, 0, 2))
 
     def test_the_round_limit_is_counted_once_for_the_takeover_and_once_when_it_reaches_the_user(self):

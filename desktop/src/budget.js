@@ -189,13 +189,14 @@ class MonthlyBudget {
       const amount = tokenCost(tokens, prices);
       try {
         usage.record(id, options.model ?? null, mode, this.now() - started, ok, charge, {
-          tokens, tokenCost: amount, promptChars: typeof prompt === 'string' ? prompt.length : null,
+          tokens, tokenCost: amount, repair: options.flowRepair, promptChars: typeof prompt === 'string' ? prompt.length : null,
           kind: purposeKind(options.purpose, options.activity?.folder || options.folder),
           detail: failure && !failure.aborted ? failure.detail : null,
           effort: result?.effort || options.effortRecord || null,
-          request: options.request || options.activity?.request || null,
+          request: options.request || options.activity?.request || (usage.flowReport && options.flowRequest) || null,
         });
-      } finally { if (charge) this.finish(charge, null, amount); }
+      } catch { /* usage statistics cannot replace a result or its error */ }
+      finally { if (charge) this.finish(charge, null, amount); }
     }
   }
 

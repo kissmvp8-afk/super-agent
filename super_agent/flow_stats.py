@@ -81,7 +81,11 @@ def stats(db, request_id, *, recheck):
         if row['kind'] == 'review' and row['role_id'] is None and row['outcome'] in ('ok', 'changes'):
             first.setdefault(row['idx'], row['outcome'])
     stops = {'user': dict.fromkeys(CAUSES, 0), 'ai': dict.fromkeys(CAUSES, 0)}
-    for row in db.execute('SELECT cause, ended_by FROM work_stops WHERE request_id=?', (request_id,)):
+    waits = [[r['asked_at'], r['answered_at']] for r in db.execute(
+        "SELECT asked_at, answered_at FROM work_decisions WHERE request_id=? AND status IN ('waiting', 'answered')", (request_id,))]
+    for row in db.execute('SELECT cause, ended_by, at, ended_at FROM work_stops WHERE request_id=?', (request_id,)):
+        if row['ended_by'] != 'ai':
+            waits.append([row['at'], row['ended_at']])
         stops['ai' if row['ended_by'] == 'ai' else 'user'][row['cause']] += 1   # one still open waits for the user
     asked = {
         'stops': sum(stops['user'].values()),
@@ -94,7 +98,7 @@ def stats(db, request_id, *, recheck):
     return {
         'started': plan['created_at'], 'finished': plan['finished_at'], 'applied': plan['applied_at'],
         'steps': len(rows), 'lost': lost, 'unreadable': unreadable, 'rechecks': rechecks,
-        'stops': stops, 'asked': asked,
+        'stops': stops, 'asked': asked, 'waits': waits,
         'first_pass': {'passed': sum(v == 'ok' for v in first.values()), 'modules': len(first)},
         'tweaks': len(json.loads(plan['tweaks'])),
     }

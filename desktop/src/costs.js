@@ -66,6 +66,20 @@ function tokenCost(tokens, prices) {
     cached * (prices.cached ?? prices.input) + cacheWrite * (prices.cacheWrite ?? prices.input);
   return Number.isFinite(total) && total >= 0 ? total / 1e6 : null;
 }
+// 流程对照报告 only. Exact input/output list prices quoted above (¥/million, $1 = ¥6.7).
+// No per-minute fallback or default model. Unlisted cache prices cannot be inferred from input.
+const TOKEN_PRICES = new Map([
+  ['claude:sonnet', { input: 13.4, output: 67 }],
+  ['claude:opus', { input: 26.8, output: 134 }],
+  ['glm:zhipuai/glm-5.3-flash', { input: 0.8, output: 2.8 }],
+  ['glm:zhipuai/glm-5.4', { input: 8, output: 28 }],
+]);
+function equivalentCost(run) {
+  if (Number.isFinite(run.tokenCost) && run.tokenCost >= 0) return run.tokenCost; // settled direct API price
+  const prices = TOKEN_PRICES.get(run.provider + ':' + run.model);
+  if (!prices || (run.tokens?.cached && prices.cached == null) || (run.tokens?.cacheWrite && prices.cacheWrite == null)) return null;
+  return tokenCost(run.tokens, prices);
+}
 const rateOf = (provider, model) => priceOf(provider, model).rate;
 const billingOf = provider => BILLING[provider] || 'subscription';
 
@@ -508,6 +522,6 @@ function weeklyBill(runs, scorecard, { now = Date.now(), names = {} } = {}) {
 }
 
 pickQuickJob.HANDOFF = HANDOFF;
-module.exports = { tokenCost, MODES, MODE_WORDS, DEFAULT_MODE, BILLING, PRICES, KINDS, KIND_NAME, TOP_RATE, MIN_SAMPLES, priceOf, tierOf, rateOf, billingOf, effectiveRate,
+module.exports = { tokenCost, equivalentCost, MODES, MODE_WORDS, DEFAULT_MODE, BILLING, PRICES, KINDS, KIND_NAME, TOP_RATE, MIN_SAMPLES, priceOf, tierOf, rateOf, billingOf, effectiveRate,
   useQuotaUsage, quotaBurn, QUOTA_PRIOR, BURN_REF,
   expectedCost, helperOrders, recommend, pickQuickJob, escalateWrite, escalateWriteModel, classify, sampleOf, Scorecard, quotaOf, quotaUrgency, quality, orderHelpers, fastLevels, costNote, policy, weeklyBill };
