@@ -19,7 +19,7 @@ const JOBS = { write: { provider: 'claude', model: 'sonnet' }, review: { provide
 const OUTLINE = { goal: '一个随手记账的网页。', questions: [], modules: [
   { name: '记账首页', folder: 'home', what: '填金额和用途，点一下就记下来。', criteria: [{ text: '记完能在列表里看到', check: 'auto' }], dispatch: JOBS }] };
 
-const MEND = `printf '%s\\n' '<<<MEND_JSON' '{"why":"交回的内容少了字段","how":"补全字段","fix":"按要求的格式把缺的字段补全再交","code":true,"person":false}' 'MEND_JSON>>>'`;
+const MEND = `printf '%s\\n' '<<<MEND_JSON' '{"why":"交回的内容少了字段","how":"补全字段","fix":"按要求的格式把缺的字段补全再交 MENDER_NOTE_497","code":true,"person":false}' 'MEND_JSON>>>'`;
 
 function fakes(bin, broken) {
   const gate = `if [ -f '${broken}' ]; then cat '${broken}' >&2; exit 1; fi`;
@@ -29,7 +29,7 @@ input=$(cat)
 ${panelFixture()}
 case " $* " in *" acceptEdits "*) ${gate}
   echo '<!doctype html><title>记账</title><h1>记账</h1>' > index.html
-  printf '<<<RESULT_JSON\\n{"summary": "做好了", "how_to_try": "打开 index.html"}\\nRESULT_JSON>>>\\n' ;;
+  printf '<<<RESULT_JSON\\n{"summary": "做好了 AUTHOR_SUMMARY_497", "how_to_try": "打开 index.html"}\\nRESULT_JSON>>>\\n' ;;
 *) case "$input" in
   *MEND_JSON*) ${MEND} ;;
   *照下面的诊断修正*) printf '%s\\n' '<<<OUTLINE_JSON' '${JSON.stringify(OUTLINE)}' 'OUTLINE_JSON>>>' ;;
@@ -43,10 +43,10 @@ input=$(cat)
 ${panelFixture()}
 case "$input" in
   *RESULT_JSON*) ${gate}
-    printf '<<<RESULT_JSON\\n{"summary": "做好了", "how_to_try": "打开"}\\nRESULT_JSON>>>\\n' ;;
+    printf '<<<RESULT_JSON\\n{"summary": "做好了 AUTHOR_SUMMARY_497", "how_to_try": "打开"}\\nRESULT_JSON>>>\\n' ;;
   *FINAL_JSON*) printf '<<<FINAL_JSON\\n{"verdict": "ok", "problems": [], "weak": []}\\nFINAL_JSON>>>\\n' ;;
   *MEND_JSON*) ${MEND} ;;
-  *REVIEW_JSON*诊断修正*) printf '<<<REVIEW_JSON\\n{"verdict": "ok", "problems": [], "criteria": [{"index": 1, "result": "pass", "evidence": "看过页面"}]}\\nREVIEW_JSON>>>\\n' ;;
+  *REVIEW_JSON*诊断修正*) printf '%s\\n' "$input" > '${broken}.review-input'; printf '<<<REVIEW_JSON\\n{"verdict": "ok", "problems": [], "criteria": [{"index": 1, "result": "pass", "evidence": "看过页面"}]}\\nREVIEW_JSON>>>\\n' ;;
   *REVIEW_JSON*) echo x >> '${broken}.reviews'; printf '<<<REVIEW_JSON\\n{"verdict": "fine"}\\nREVIEW_JSON>>>\\n' ;;
   *) printf '<<<SUGGESTIONS_JSON\\n{"suggestions": []}\\nSUGGESTIONS_JSON>>>\\n' ;;
 esac
@@ -146,6 +146,9 @@ async function main() {
     assert.equal(await page.evaluate(() => window.superAgent.troubleSolved('login', 'claude')) + await page.evaluate(() => window.superAgent.troubleSolved('login', 'codex')), 1);
     await until('the work is done', finished, 60000);   // its check too was in the wrong form at first
     assert.ok(fs.existsSync(broken + '.reviews'));
+    const repaired = fs.readFileSync(broken + '.review-input', 'utf8');
+    assert.match(repaired, /照下面的诊断修正/);
+    assert.doesNotMatch(repaired, /AUTHOR_SUMMARY_497|MENDER_NOTE_497/);
     assert.deepEqual(await troubles(), []);
     assert.deepEqual((await lines()).map(h => h.state), ['on', 'on', 'on']);
     assert.deepEqual(errors, []);

@@ -97,13 +97,17 @@ class Mender {
   // The step about to be tried again: `steps` names it when nothing was recorded (the app was restarted in between).
   prepare(rec, plan, { step = null, round = null } = {}) {
     this.guides.delete(rec.key);
-    this.guides.set(rec.key, { request: rec.request, note: plan.note, avoid: plan.avoid || [], takeover: plan.takeover === true, round,
-      key: plan.takeover ? null : this.last(rec)?.key || step, used: false });
+    // Only the kind of validation failure may cross into a blind check. Never forward the diagnosis or the failed run.
+    const last = this.last(rec);
+    const reviewFormat = rec.type === 'module' && last?.stage === 'check' && last.key === 'module:' + rec.module + ':check' &&
+      /检查结果的格式不对|检查员没有逐条判断验收标准|AI 的汇报格式不对|AI 没有按要求的格式汇报|AI 的汇报里(?:缺少|有重复的项)|没有收到完整报告/.test(rec.message);
+    this.guides.set(rec.key, { request: rec.request, reviewFormat, note: plan.note, avoid: plan.avoid || [], takeover: plan.takeover === true, round,
+      key: plan.takeover ? null : last?.key || step, used: false });
   }
   aim(rec, key) { const g = this.guides.get(rec.key); if (g) g.key = key; }
   done(key) { this.guides.delete(key); }
 
-  // Called for every run about to start -> { provider?, model?, note? }.
+  // A blind check gets at most a format flag. Other runs may receive { provider?, model?, note? }.
   guide(id, run) {
     const request = run.request || run.activity?.request;
     if (request) for (const [key, g] of this.guides) if (g.request === request) {
@@ -119,6 +123,11 @@ class Mender {
     } else if (g.key && keyOf(run) !== g.key) {
       if (g.used) this.guides.delete(key);   // that step got through: what follows is on its own again
       return null;
+    }
+    if (run.blindReview) {
+      if (!g.reviewFormat || run.stage !== 'check' || run.part !== g.key) return null;
+      this.guides.delete(key);
+      return { reviewFormat: true };
     }
     g.used = true;
     const out = g.note ? { note: '\n\n【上一次这一步没做成，请照下面的诊断修正后再交】\n' + g.note } : {};

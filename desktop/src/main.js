@@ -703,7 +703,7 @@ function clearProgress(key) {
 }
 
 const { nearlyOut, dispatchShadow, agents, planningRole, teamGaps, quickAnswer, critic, runAI, secretOf, workPool,
-  connectedAgents, coolingDown, workload, activeOfficeSteps, writerTiers, workEffortFor, withRoleCopies, agentsShown,
+  connectedAgents, coolingDown, loginRestored, workload, activeOfficeSteps, writerTiers, workEffortFor, withRoleCopies, agentsShown,
   offeredRoles, libraryShelfNow, checkDispatch, dispatchWords, coordinatorJobFor, replyWithRelay, lightMode,
   roleProvider, reusePackages, requestRuns, standInWords, serverless, quickFloorJob, whoWords, publicLesson } = require('./core/ai-runner').create({
   providers, liveQuota, liveWords, get permits() { return permits; }, get settings() { return settings; }, usable,
@@ -1487,7 +1487,7 @@ function registerActions() {
     toast: (text, folder, request) => send('trouble:news', { text, request, folder }),
   });
   troubles = require('./trouble-actions').register({
-    halts: haltNotes, mender, handle, dir: app.getPath('userData'), send, tellPhone, projectInfo, goOn, runOutline, held: id => heldWork.has(id), goAhead,
+    halts: haltNotes, mender, loginRestored, handle, dir: app.getPath('userData'), send, tellPhone, projectInfo, goOn, runOutline, held: id => heldWork.has(id), goAhead,
     providers: () => providers.PROVIDERS, connected: connectedAgents, quotas: () => Object.fromEntries(quota.LIVE.map(id => [id, liveQuota.reading(id)])),
     building: () => building, call: callIn, permitted: (folder, request) => Boolean(permits.covering(folder, request)),
     planning: request => planning.has(request), projects: () => settings.projects.filter(directoryExists),

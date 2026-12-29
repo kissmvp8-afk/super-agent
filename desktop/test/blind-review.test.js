@@ -124,3 +124,51 @@ test('named and pinned checks, retries and quota stops go through the same gate'
     assert.ok(stopped.calls.every(([id]) => id === 'codex'));
   }
 });
+
+test('a blind retry gets one format flag for its own module, never the mender note or a replacement', () => {
+  const { Mender } = require('../src/mender');
+  const mender = new Mender({ pick: () => assert.fail('only blindReviewer may dispatch') });
+  const run = { request: 'r', part: 'module:0:check', stage: 'check', blindReview: { provider: 'codex' } };
+  const rec = { key: 'module|r|0', request: 'r', type: 'module', module: 0, message: 'AI 连续 2 次没能完成这一步：检查结果的格式不对' };
+  const plan = { note: 'PRIVATE_DIAGNOSIS', avoid: ['codex'] };
+  mender.ran({ ...run, stage: 'code', part: 'module:0' }, { provider: 'claude', tail: 'PRIVATE_AUTHOR' });
+  mender.prepare(rec, plan);
+  assert.equal(mender.guide('codex', run), null);
+  mender.ran(run, { provider: 'codex', tail: 'PRIVATE_REPORT' });
+  mender.prepare({ ...rec, message: '网络断开' }, plan);
+  assert.equal(mender.guide('codex', run), null);
+  mender.prepare(rec, plan);
+  assert.equal(mender.guide('codex', { ...run, request: 'other' }), null);
+  assert.equal(mender.guide('codex', { ...run, part: 'module:1:check' }), null);
+  assert.deepEqual(mender.guide('codex', run), { reviewFormat: true });
+  assert.equal(mender.guide('codex', run), null);
+});
+
+test('only the original blind reviewer and model can submit a format repair to the ledger', async () => {
+  const bad = '{"verdict":"fine"}', good = '{"verdict":"ok","problems":[],"criteria":[]}';
+  for (const job of [select({ strict: true }), select({ available: ['claude'] })]) {
+    const options = { mode: 'review', model: job.model, blindReview: job, resume: 'PRIVATE', cwd: '/snapshot' };
+    const at = { request: 'r', step: { step: 9 }, prompt: '验收要求和真实改动', provider: job.provider, options };
+    const repair = async override => {
+      const validated = [], calls = [];
+      const worker = new Worker({
+        call: async (method, args) => {
+          validated.push(args.output);
+          return { problem: args.output === bad ? '检查结果的格式不对' : null };
+        },
+        run: async (provider, prompt, opts) => {
+          calls.push({ provider, model: opts.model, resume: opts.resume, repair: opts.flowRepair });
+          return { tail: good, actualProvider: provider, actualModel: opts.model, ...override };
+        },
+      });
+      const answer = await worker.readableReview(at, bad);
+      assert.deepEqual(calls, [{ provider: job.provider, model: job.model, resume: undefined, repair: true }]);
+      return { answer, validated };
+    };
+    assert.deepEqual(await repair({}), { answer: good, validated: [bad, good] });
+    for (const override of [{ actualProvider: 'other' }, { actualModel: 'other' }, { actualModel: null },
+      { actualProvider: undefined }, { actualModel: undefined, model: job.model }, { modelFallback: { from: job.model } }]) {
+      assert.deepEqual(await repair(override), { answer: bad, validated: [bad] });
+    }
+  }
+});

@@ -37,6 +37,16 @@ const LEVEL_DIFFICULTY = Object.freeze({ light: '轻', normal: '常规', hard: '
 // The AI programs that can open a picture file themselves; DeepSeek and 智谱 run here as text models.
 const SEES_PICTURES = new Set(['claude', 'codex', 'antigravity', 'kimi']);
 
+// A format repair belongs to the exact reviewer that returned the unreadable report.
+function checkReviewer(job, result, repair = false) {
+  if (!job) return;
+  const model = repair || result.actualModel !== undefined ? result.actualModel : result.model;
+  const changedProvider = (repair || result.actualProvider !== undefined) && result.actualProvider !== job.provider;
+  const changedModel = (repair || model !== undefined) && model !== job.model;
+  if (changedProvider || ((repair || job.mode === 'degraded') && (result.modelFallback || changedModel)))
+    throw new Error('实际盲审人或型号发生变化，检查结果已作废');
+}
+
 class Worker {
   // call(method, params): the backend (params carry the request's project folder); run: planner.run; workRoot: where work copies live;
   // secretOf(id); reuse(ids): the checked packages of reused modules (library.js); onEvent(kind, payload); askAgain(request, folder): the
@@ -461,7 +471,10 @@ class Worker {
     try {
       const { text } = await usable(said, async t => { const problem = await wrong(t); if (problem) throw new Error(problem); }, async words => {
         const { resume, ...rest } = options;
-        return (await this.run(provider, words + '\n\n漏判的验收标准请在当前文件夹里真的核对后再补上；核对不了就写 fail，并说明为什么。', { ...rest, flowRepair: true }))?.tail || '';
+        const fixed = await this.run(provider, words + '\n\n漏判的验收标准请在当前文件夹里真的核对后再补上；核对不了就写 fail，并说明为什么。',
+          { ...rest, flowRepair: true });
+        checkReviewer(options.blindReview, fixed, true);
+        return fixed?.tail || '';
       }, { signal: options.signal, task: prompt, onRepair: fixed => this.onRepair(request, 'check', fixed) });
       return text;
     } catch (error) {
@@ -791,10 +804,12 @@ class Worker {
       const result = await runWithTransientRetry();
       if (result?.modelFallback || result?.actualModel === null) actualModel = null;
       else if (result?.actualModel || result?.model) actualModel = result.actualModel || result.model;
-      if (reviewing && ((result?.actualProvider && result.actualProvider !== runProvider) ||
-          (reviewMode === 'degraded' && (result?.modelFallback || actualModel !== options.blindReview.model))))
-        throw new Error('实际盲审人或型号发生变化，检查结果已作废');
-      if (!reviewing) {
+      if (reviewing) {
+        checkReviewer(options.blindReview, result);
+        // Pin the actual model (including a resolved catalog name) for any subsequent format-only call.
+        options.model = actualModel;
+        options.blindReview = { ...options.blindReview, model: actualModel };
+      } else {
         runProvider = result?.actualProvider || runProvider;
         (active.moduleWriters ??= new Map()).set(step.module, runProvider);
         (active.writerModels ??= new Map()).set(step.module, actualModel);
