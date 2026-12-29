@@ -1327,15 +1327,16 @@ class PhoneLink {
           } } : {}),
           ideas: a.ideaCount?.() ?? 0,...(a.machineViews?{machines:a.machineViews()}:{}),
           ...(a.asks ? { asks: a.asks().map(q => ({ id: q.id, ...(q.proposal ? { proposal: q.proposal } : {}), message: q.message, detail: q.detail, buttons: q.buttons, cancelId: q.cancelId, level: q.level,
+            ...(q.example ? { example: q.example } : {}), ...(Number.isInteger(q.free) ? { free: q.free } : {}),
             ...(q.share ? { detail: '', share: { foot: q.share.foot, always: q.share.always, items: q.share.items.map(i => ({ ...i, text: i.text.length > 3000 ? i.text.slice(0, 3000) + '\n……（完整内容在电脑上看）' : i.text })) } } : {}) })) } : {}),
           allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
           ...(gh ? { github: gh } : {}), addresses: this.addresses() };
       }
       case 'ask-answer': {   // 对话框里的权限请求: a card the computer is waiting on (chat-ask.js), red lines too
-        if (typeof b.id !== 'string' || !/^[0-9a-f]{24}$/.test(b.id) || !Number.isInteger(b.index) || b.index < 0 || b.index > 10) throw new PhoneLinkError(400, '请求格式不对');
+        if (typeof b.id !== 'string' || !/^[0-9a-f]{24}$/.test(b.id) || !Number.isInteger(b.index) || b.index < 0 || b.index > 10 || (b.said !== undefined && (typeof b.said !== 'string' || b.said.length > 500))) throw new PhoneLinkError(400, '请求格式不对');
         if (!a.answerAsk) throw new PhoneLinkError(404, '不支持的操作');
         if (!this.allowStart) throw new PhoneLinkError(403, '需要开工权限');
-        try { a.answerAsk(b.id, b.index, Array.isArray(b.picked) ? b.picked.slice(0, 10) : null, b.always === true); } catch (error) { throw new PhoneLinkError(409, error.message === 'refused' ? '请求格式不对' : error.message); }
+        try { a.answerAsk(b.id, b.index, Array.isArray(b.picked) ? b.picked.slice(0, 10) : null, b.always === true, b.said ?? null); } catch (error) { throw new PhoneLinkError(409, error.message === 'refused' ? '请求格式不对' : error.message); }
         this.notify('asks');
         return { ok: true };
       }

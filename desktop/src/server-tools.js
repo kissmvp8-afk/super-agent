@@ -130,12 +130,13 @@ class ServerTools {
   }
   // The same for a question with several answers (lead-tools.js): the index of the button, 'later' (no choice made: go by what was recommended)
   // or 'waiting'. pick(question) shows the card; it is not one of the yes/no questions above and never lets a command through.
+  // question.run(pick): a question that takes more than one card (ask_example); to the AI it is still one, and what it gives back may be words.
   async choose(run, key, question) {
     const id = run.scope + '\n' + key, had = this.picks.get(id);
     if (had !== undefined) { this.picks.delete(id); return had; }
     if (!this.asks.has(id)) {
       const entry = { scope: run.scope, words: question.message, question };
-      entry.promise = Promise.resolve(this.pick(question)).then(n => (Number.isInteger(n) && n >= 0 && n < question.buttons.length ? n : 'later'), () => 'later').then(answer => {
+      entry.promise = (question.run ? question.run(q => this.pick(q)) : Promise.resolve(this.pick(question))).then(n => (typeof n === 'string' || Number.isInteger(n) && n >= 0 && n < question.buttons.length ? n : 'later'), () => 'later').then(answer => {
         this.asks.delete(id);
         if (!this.closing) { this.picks.set(id, answer); entry.answer = answer; entry.id = id; (this.heard ??= []).push(entry); }
         this.events.emit('changed');
@@ -585,7 +586,7 @@ class ServerTools {
   }
 }
 
-const picked = (answer, { buttons, recommended }) => (Number.isInteger(answer) ? '用户选了「' + buttons[answer] + '」。请照这个做。' : '用户让你来定。请按你推荐的「' + buttons[recommended] + '」做，并在汇报里写明。');
+const picked = (answer, { buttons, recommended }) => (typeof answer === 'string' && answer !== 'later' ? answer : Number.isInteger(answer) ? '用户选了「' + buttons[answer] + '」。请照这个做。' : '用户让你来定。请按你推荐的「' + buttons[recommended] + '」做，并在汇报里写明。');
 const WAITING = '已经问用户了，还没有回答。先做不需要它的部分；没有别的可做就结束这一步，用户回答后会叫你回来。不要重复提问。';
 
 module.exports = { ServerTools, WANTS, RUN_MAX_MINUTES };

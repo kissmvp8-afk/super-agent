@@ -134,6 +134,21 @@ test('worker.js gives them to the writer of a module, not to its checker or an e
   for (const over of [{}, { role: '补测试' }, { action: 'review', provider: 'codex' }]) await worker.perform(ws, active, { ...step, ...over });
   assert.deepEqual(seen, [true, false, false]);
   assert.deepEqual(gates.map(g => [g.draft === true, g.files]), [[true, ['a.js']], [false, ['a.js']], [false, ['a.js']]]);   // its own try, then the usual gates
+  // what the person settled with examples is played back with the outline's own trials (实例澄清), for this module and as long as the switch is on
+  const { SHIPPING, PAGE } = require('./example-shipping');
+  const { acceptance, exampleSpec } = require('../src/decision-cards');
+  const accept = acceptance(exampleSpec({ ...SHIPPING, rules: [SHIPPING.rules[2]] })), own = { criterion: 1, text: '能算', steps: [] };
+  let on = true;
+  worker.leadTools = lead({ on: () => on, log: { toPlay: (folder, m) => (folder === '/project' && m.request === 'r1' && m.module === 0 ? [{ accept, page: PAGE }] : []) } });
+  assert.ok(worker.leadTools.forStep({ name: 'x' }).tools.some(t => t.name === 'ask_example'));
+  gates.length = 0;
+  await worker.perform(ws, active, { ...step, trials: [own] });
+  on = false;
+  await worker.perform(ws, active, { ...step, trials: [own] });
+  const [mine, off] = gates.filter(g => !g.draft).map(g => g.trials);
+  assert.deepEqual([mine[0], mine.length], [own, 1 + accept.cases.length]);
+  assert.match(mine[1].text, /商品金额 .* → /);
+  assert.deepEqual(off, [own]);
 });
 
 test('the library and the guide are read only, by what is really there', async () => {

@@ -20,7 +20,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onDiagnosticsNotice: cb => ipcRenderer.on('diagnostics:notice', (_event, notice) => cb(notice)),
   // 对话框里的权限请求 (chat-ask.js): what is waiting for the person's answer, and the answer (only after a real click there)
   askReady: () => ipcRenderer.invoke('ask:ready'),
-  askAnswer: (id, index, picked = null, always = false) => ipcRenderer.invoke('ask:answer', String(id), Number(index), Array.isArray(picked) ? picked.map(Number) : null, always === true),
+  askAnswer: (id, index, picked = null, always = false, said = null) => ipcRenderer.invoke('ask:answer', String(id), Number(index), Array.isArray(picked) ? picked.map(Number) : null, always === true, typeof said === 'string' ? said : null),
   onAsks: cb => ipcRenderer.on('ask:changed', (_event, items) => cb(items)),
   openBrowser: () => ipcRenderer.invoke('browser:open'),
   chooseProject: () => ipcRenderer.invoke('project:choose'),

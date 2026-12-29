@@ -5,6 +5,7 @@ const { describe } = require('./renderer/trial-steps');
 function interact(step) {
   const visible = (el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
   if (step.op === 'see') return document.body?.innerText.includes(step.text) ? 'ok' : '找不到预期文字';
+  if (step.op === 'gone') return document.body?.innerText.includes(step.text) ? '页面上还写着它' : 'ok';
   const fill = step.op === 'fill';
   const candidates = [
     ...document.querySelectorAll(
@@ -93,4 +94,22 @@ async function inWindow(trials, win, session, entry) {
   });
 }
 
-module.exports = { inWindow };
+// 实例澄清 (1B): what the person settled with examples (decision-cards.js acceptance), as trials on the module's own page.
+// page: { fill: { input: label of its box }, click: label, see: { result: the words the page then shows } }. Both results are looked for,
+// so a page that always shows both passes nothing.
+function pageMap(accept, raw) {
+  if (accept.inputs.some(i => i.choices)) throw new Error('输入里有选项（choices）时还不能在页面上自动试，请去掉 page');
+  const label = (v, what) => { const s = String(v ?? '').trim(); if (!s || s.length > 100) throw new Error('page 里' + what); return s; };
+  const fill = Object.fromEntries(accept.inputs.map(i => [i.name, label(raw?.fill?.[i.name], '要写「' + i.name + '」填在哪个输入框')]));
+  const see = Object.fromEntries(accept.results.map(r => [r, label(raw?.see?.[r], '要写出现「' + r + '」时页面上显示的字')]));
+  const [a, b] = Object.values(see);
+  if (a.includes(b) || b.includes(a)) throw new Error('page.see 的两种字不能互相包含，否则分不出是哪种结果');
+  return { fill, click: label(raw?.click, '要写点哪个按钮'), see };
+}
+function exampleTrials(accept, page) {
+  return accept.cases.map((c, n) => ({ criterion: '例' + (n + 1) + ' ' + accept.topic, text: c.text + ' → ' + c.expect, steps: [
+    ...accept.inputs.map(i => ({ op: 'fill', target: page.fill[i.name], value: String(c.given[i.name]) })), { op: 'click', target: page.click },
+    { op: 'see', text: page.see[c.expect] }, { op: 'gone', text: page.see[accept.results.find(r => r !== c.expect)] }] }));
+}
+
+module.exports = { inWindow, runTrials, interact, pageMap, exampleTrials };
