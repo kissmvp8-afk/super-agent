@@ -14,20 +14,15 @@ class RepositoryTests(unittest.TestCase):
     def test_the_rehearsal_harness_is_reachable_from_no_shipped_file(self):
         result = import_graph.report()
         self.assertEqual(result['rehearsal_support_reachable_from'], [])
-        self.assertGreater(result['shipped_files'], 90)   # the scan saw the code base, not an empty tree
+        self.assertGreater(result['shipped_files'], 15)   # the scan saw the remaining live tree, not an empty directory
 
     def test_the_only_test_modules_reached_are_the_reviewed_ones(self):
         result = import_graph.report()
         reached = {(f['chain'][0], f['reaches']) for f in result['test_only_reached']}
         self.assertEqual(reached, import_graph.REVIEWED)
 
-    def test_the_supervisor_reaches_the_driver_it_starts_by_path(self):
-        graph, _, _, _ = import_graph.build()
-        self.assertIn('runtimes/resource_review/resource_queue_card_review.py',
-                      import_graph.reachable(graph, 'runtimes/resource_review/resource_review_supervisor.py'))
-
     def test_dynamic_imports_are_listed_for_review(self):
-        self.assertEqual(sorted(import_graph.report()['dynamic_imports']), ['super_agent/lark_sdk_decryptor.py'])
+        self.assertEqual(sorted(import_graph.report()['dynamic_imports']), [])
 
     def test_the_check_passes_on_the_repository(self):
         self.assertEqual(import_graph.unreviewed(import_graph.report()), [])

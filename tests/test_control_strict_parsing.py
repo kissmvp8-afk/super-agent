@@ -1,17 +1,25 @@
-"""Control documents are parsed as strict JSON, command_ids is validated before anything uses it, and the final claim re-check also
-re-checks the source (docs/planning-run-protocol.md, sections 3 and 5)."""
+"""Control documents are parsed as strict JSON, and command_ids is validated before anything uses it.
+
+These checks stay with the desktop-packaged planning_hold reader. Claim-path tests that needed the
+archived Athena intake live under archive/server-prototypes/tests/.
+"""
 import json
 import os
 from pathlib import Path
 import sys
+import tempfile
+import time
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_planning_run_protocol import Base, NOW, OWNER, OTHER   # noqa: E402
-from run_control import HOLD, run_document, write_control   # noqa: E402
+from run_control import HOLD, answer_grant, run_document, run_v3_document, write_control   # noqa: E402
 from super_agent import planning_hold   # noqa: E402
+from super_agent.command_inbox import Source   # noqa: E402
 from super_agent.planning_hold import parse_run_document, strict_json   # noqa: E402
+
+NOW = 1_800_000_000.0
+OWNER = Source('tenant', 'app', 'chat', 'owner')
 
 
 def raw_control(root, text):
@@ -24,13 +32,21 @@ def raw_control(root, text):
     os.replace(path, root / 'control.json')
 
 
-class StrictJSONTests(Base):
+class StrictJSONTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.control = Path(self.tmp.name) / 'control'
+        self.control.mkdir(mode=0o700)
+
     def valid_text(self):
         return json.dumps(run_document(['command-1'], [OWNER], granted_at=NOW - 60))
 
-    def test_a_valid_document_still_claims(self):
+    def test_a_valid_document_still_parses(self):
         raw_control(self.control, self.valid_text())
-        self.assertEqual(self.intake.claim_for_planning('command-1', claim_id='worker').state, 'planning_claimed')
+        kind, authorization = planning_hold.read_control(self.control)
+        self.assertEqual(kind, 'run')
+        self.assertEqual(authorization.command_ids, frozenset(['command-1']))
 
     def test_every_non_strict_document_is_control_unavailable(self):
         valid = self.valid_text()
@@ -42,13 +58,15 @@ class StrictJSONTests(Base):
             'Infinity': valid.replace('"protocol": 1', '"protocol": Infinity', 1),
             'overflowing float': valid.replace('"protocol": 1', '"protocol": 1e400', 1),
             'trailing data': valid + ' {}',
-            'byte order mark': '﻿' + valid,
+            'byte order mark': '\ufeff' + valid,
             'invalid UTF-8': valid.encode('utf-8').replace(b'"owner"', b'"\xff"', 1),
         }
         for name, text in cases.items():
             with self.subTest(case=name):
                 raw_control(self.control, text)
-                self.refused('control_unavailable')
+                with self.assertRaises(ValueError):
+                    planning_hold.load_control(self.control)
+                self.assertEqual(planning_hold.classify(self.control), 'invalid')
 
     def test_a_duplicate_key_in_a_hold_document_is_not_hold(self):
         raw_control(self.control, json.dumps(HOLD)[:-1] + ', "mode": "hold"}')
@@ -63,7 +81,7 @@ class StrictJSONTests(Base):
                 strict_json(text)
 
 
-class CommandIdsFirstTests(Base):
+class CommandIdsFirstTests(unittest.TestCase):
     def test_unhashable_or_wrong_command_ids_are_a_validation_failure_not_a_crash(self):
         for accept in ({}, {'accept_v2': True, 'accept_v3': True}):
             for bad in ([{'a': 1}], [['x']], 'command-1', None, [], ['x'] * 21, ['x', 'x'], [1]):
@@ -74,43 +92,12 @@ class CommandIdsFirstTests(Base):
                         parse_run_document(value, **accept)
 
     def test_a_v3_document_with_unhashable_command_ids_fails_validation_before_its_answers_are_read(self):
-        from run_control import answer_grant, run_v3_document
         value = run_v3_document(['command-1'], [OWNER], [], [answer_grant('command-1', 'k', 'a' * 64, ('t', 'c', 'a'))],
                                 granted_at=NOW - 60)
         value['authorization']['command_ids'] = [{'unhashable': True}]
         with mock.patch.object(planning_hold, '_answer_grants', side_effect=AssertionError('read before command_ids')):
             with self.assertRaises(ValueError):
                 parse_run_document(value, accept_v2=True, accept_v3=True)
-
-
-class SourceRecheckTests(Base):
-    def test_a_source_removed_under_the_same_authorization_id_mid_claim_refuses(self):
-        """Step 6 now re-checks the source too: same id, same command, window still open, but this source was taken out."""
-        self.grant(sources=(OWNER, OTHER))
-        before = self.snapshot()
-        from super_agent import preflight_bindings
-        original = preflight_bindings.claim_locked
-
-        def rewrite_then_claim(*args, **kwargs):
-            write_control(self.control, run_document(['command-1'], [OTHER], granted_at=NOW - 60))   # same default id 'auth-1'
-            return original(*args, **kwargs)
-        with mock.patch.object(preflight_bindings, 'claim_locked', side_effect=rewrite_then_claim):
-            from super_agent.first_module import PlanningClaimPaused
-            with self.assertRaises(PlanningClaimPaused) as caught:
-                self.intake.claim_for_planning('command-1', claim_id='worker')
-        self.assertEqual(caught.exception.reason, 'revoked')
-        self.assertEqual(self.snapshot(), before)
-
-    def test_the_same_rewrite_that_keeps_the_source_still_claims(self):
-        self.grant(sources=(OWNER, OTHER))
-        from super_agent import preflight_bindings
-        original = preflight_bindings.claim_locked
-
-        def rewrite_then_claim(*args, **kwargs):
-            write_control(self.control, run_document(['command-1'], [OWNER], granted_at=NOW - 60))
-            return original(*args, **kwargs)
-        with mock.patch.object(preflight_bindings, 'claim_locked', side_effect=rewrite_then_claim):
-            self.assertEqual(self.intake.claim_for_planning('command-1', claim_id='worker').state, 'planning_claimed')
 
 
 if __name__ == '__main__':

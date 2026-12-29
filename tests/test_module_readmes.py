@@ -5,7 +5,7 @@ import unittest
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRECTORIES = ('super_agent', 'runtimes/heracles', 'runtimes/resource_review', 'tools')
+DIRECTORIES = ('super_agent', 'tools')
 SECTIONS = ('## Responsibility', '## Entry points', '## Switches', '## Tests')
 
 

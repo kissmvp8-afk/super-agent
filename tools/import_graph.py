@@ -34,14 +34,12 @@ REHEARSAL = 'runtimes/resource_review/rehearsal_support.py'
 # there with tests/run_control.py. It is not deployed and is not a service.
 # It also borrows FixtureGitHub from tests/test_action_preflight.py for an offline search fixture.
 # `from tests.run_control import ...` runs the package's tests/__init__.py first, so that is reached as well.
-REVIEWED = {('tools/verify_protected_runtime.py', 'tests/__init__.py'),
-            ('tools/verify_protected_runtime.py', 'tests/run_control.py'),
-            ('tools/verify_protected_runtime.py', 'tests/test_action_preflight.py')}
+REVIEWED = set()
 # Reviewed dynamic import sites: (file, enclosing function, callee as written, target expression as written) -> how many such calls
 # are reviewed. A different callee, target or function, or one more call than reviewed, is a new site and fails --check.
 # - the optional Lark SDK's cipher: a fixed name of an installed package, never a repository file.
 # Each key is reviewed for exactly the number of calls given here: a repeated identical call is a new, unreviewed site.
-REVIEWED_DYNAMIC = {('super_agent/lark_sdk_decryptor.py', 'OfficialSDKDecryptor.__init__', 'import_module', "'lark_oapi.core.utils'"): 1}
+REVIEWED_DYNAMIC = {}
 LOADERS = {'import_module', '__import__', 'run_path', 'run_module', 'spec_from_file_location'}
 LOADER_MODULES = {'importlib', 'importlib.util', 'runpy', 'builtins'}
 
