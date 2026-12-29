@@ -340,18 +340,18 @@
   }
 
   let scope = '';
+  let scopeTabs = null;
   function paintScope() {
     const personal = root.querySelector('.mem-grid'), slot = root.querySelector('.mem-project-slot');
-    const tabs = root.querySelector('.mem-scope');
+    const tabs = scopeTabs;   // in the left bar while that is open, on the page when it is folded (side-bar.js)
     if (!data.project) scope = 'personal';
     if (!scope) scope = data.project.entries.length || data.project.gotchas?.length ? 'project' : 'personal';
     tabs.replaceChildren();
-    if (data.project) {
-      for (const [key, label] of [['project', '项目记忆'], ['personal', '偏好与习惯']]) {
-        const tab = action(label, () => { scope = key; paintScope(); }, scope === key ? 'on' : '');
-        tab.setAttribute('aria-pressed', String(scope === key));
-        tabs.append(tab);
-      }
+    tabs.classList.toggle('few', !data.project);
+    for (const [key, label] of [...(data.project ? [['project', '项目记忆']] : []), ['personal', '偏好与习惯']]) {
+      const tab = action(label, () => { scope = key; paintScope(); }, scope === key ? 'on' : '');
+      tab.setAttribute('aria-pressed', String(scope === key));
+      tabs.append(tab);
     }
     personal.hidden = scope === 'project';
     slot.hidden = !personal.hidden;
@@ -385,7 +385,7 @@
       return;
     }
     scope = initial;
-    for (const node of root.querySelectorAll('.mem-project-slot, .mem-scope, .mem-grid')) node.replaceChildren();
+    for (const node of [scopeTabs, ...root.querySelectorAll('.mem-project-slot, .mem-grid')]) node.replaceChildren();
     clearTimeout(closing);
     closing = 0;
     root.classList.remove('closing');
@@ -422,7 +422,7 @@
   function mount(options) {
     ({ api, root, opener, onToggle, toast = toast, openPermits = null } = options);
     root.replaceChildren(make('div', 'mem-inner', make('header', 'mem-head', make('h2', '', 'Memory'), make('small', '', '保存在这台电脑上'),
-      Object.assign(make('span', 'mem-note'), { role: 'status' })), make('div', 'mem-tabs mem-scope'), make('div', 'mem-project-slot'), make('div', 'mem-grid')));
+      Object.assign(make('span', 'mem-note'), { role: 'status' })), scopeTabs = make('div', 'mem-tabs mem-scope'), make('div', 'mem-project-slot'), make('div', 'mem-grid')));
     opener.addEventListener('click', () => (isOpen() ? close() : open()));
   }
 

@@ -1,0 +1,119 @@
+/* 左栏 (side-bar.js, 2026-12-29)：一条图标窄条，旁边一栏列当前这一类。
+   用户 2026-12-28：「AI味太重了」「字体和色彩改一改，动效也要加上」，选了「甲 目录」和「先只换左侧栏」；12-29 选「甲加窄条」。
+   字：系统黑体，只用 400 和 500 两种粗细，轻重靠字号和墨色深浅。色：中性底、墨色字，只有等你的事用陶土色（和手机同一路）。不用宋体、酒红和金。
+   只管左栏：软件别处的颜色还在 tokens.css，这里把几个共用零件（圈、菜单、引用的 --muted 等）在左栏里换成中性的。 */
+.side-left { --side-w: 240px; --rail-w: 56px;
+  --side-bg: #f5f4f1; --rail-bg: #eceae5; --side-ink: #1f1e1c; --side-ink-2: #69655f; --side-ink-3: #77726b; --side-hair: rgba(31, 30, 28, .13); --side-on: rgba(31, 30, 28, .085); --side-hov: rgba(31, 30, 28, .045); --side-clay: #a94c2a;
+  --side-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --panel: var(--side-bg); --text: var(--side-ink); --ink-soft: var(--side-ink-2); --muted: var(--side-ink-3); --line: var(--side-hair); --soft: var(--side-on); --gold: var(--side-ink-2); --accent: var(--side-clay);
+  position: relative; z-index: 9; flex: none; display: flex; min-height: 0; background: var(--side-bg); color: var(--side-ink); font: 400 var(--fs-s)/1.45 var(--side-font); }
+@media (prefers-color-scheme: dark) {
+  .side-left { --side-bg: #141413; --rail-bg: #0c0c0b; --side-ink: #f3f2f0; --side-ink-2: #a5a19b; --side-ink-3: #918d86; --side-hair: rgba(255, 255, 255, .13); --side-on: rgba(255, 255, 255, .115); --side-hov: rgba(255, 255, 255, .06); --side-clay: #e08a66; }
+}
+.side-left button { font-family: inherit; }
+
+/* ———— 选中的浅底：一块，滑过去 ———— */
+.side-ground { position: absolute; z-index: 0; border-radius: var(--r-m); background: var(--side-on); opacity: 0; pointer-events: none;
+  transition: top var(--motion-slow) var(--ease-out), left var(--motion-slow) var(--ease-out), width var(--motion-slow) var(--ease-out), height var(--motion-slow) var(--ease-out), opacity var(--motion-fast) var(--ease); }
+.side-ground.on { opacity: 1; }
+.side-ground.jump { transition: opacity var(--motion-fast) var(--ease); }
+
+/* ———— 窄条 ———— */
+.side-rail { position: relative; z-index: 1; flex: none; width: var(--rail-w); box-sizing: border-box; padding: 8px 6px; display: flex; flex-direction: column; align-items: center; gap: 2px; background: var(--rail-bg);
+  border-right: 1px solid var(--side-hair); }
+.rail-btn, .side-rail .tw-pill { position: relative; z-index: 1; flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--r-m); background: none; color: var(--side-ink-2); cursor: pointer; }
+.rail-btn:hover, .side-rail .tw-pill:hover { background: var(--side-hov); color: var(--side-ink); }
+.rail-btn.here { color: var(--side-ink); }
+.rail-btn:focus-visible, .rail-chip:focus-visible, .rail-more:focus-visible, .side-panel button:focus-visible, .side-rail .tw-pill:focus-visible { outline: 2px solid var(--side-ink-2); outline-offset: -2px; box-shadow: none; }
+.rail-btn .nav-icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.side-rail :is(.tw-pill-name, .tw-pill-key) { display: none; }
+.side-rail .tw-pill-icon svg { transition: rotate var(--motion-slow) var(--ease-out); }
+.side-rail .tw-pill:hover .tw-pill-icon svg { rotate: 90deg; }
+
+.rail-live { position: relative; flex: 1 1 0; min-height: 0; width: 100%; box-sizing: border-box; padding-top: 9px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.rail-live::before { content: ''; position: absolute; top: 4px; left: 12px; right: 12px; height: 1px; background: var(--side-hair); opacity: 0; transition: opacity var(--motion-base) var(--ease); }
+.rail-live.has::before { opacity: 1; }
+.rail-chip, .rail-more { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--r-m); background: none; color: var(--side-ink); cursor: pointer; }
+.rail-chip:hover, .rail-more:hover { background: var(--side-hov); }
+.rail-chip.here { background: var(--side-on); }
+.rail-chip b { position: relative; display: grid; place-items: center; width: 32px; height: 32px; font-size: var(--fs-s); font-weight: 500; line-height: 1; }
+/* 等你：陶土色的方块；在做：一圈在转。形状也不一样，不只靠颜色分 */
+.rail-chip[data-kind="ask"] b { border-radius: var(--r-m); background: color-mix(in srgb, var(--side-clay) 15%, transparent); color: var(--side-clay); }
+.rail-chip[data-kind="work"] b::before, .rail-chip[data-kind="work"] b::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid var(--side-hair); }
+.rail-chip[data-kind="work"] b::after { border: 2px solid transparent; border-top-color: var(--side-ink); }
+.rail-more { height: 32px; color: var(--side-ink-2); font-size: var(--fs-xs); }
+
+/* ———— 右边那一栏 ———— */
+.side-panel { position: relative; flex: none; width: var(--side-w); overflow: hidden; background: var(--side-bg); border-right: 1px solid var(--side-hair); box-sizing: border-box;
+  transition: width var(--motion-slow) var(--ease), opacity var(--motion-base) var(--ease), display var(--motion-slow) allow-discrete; }
+@starting-style { .side-panel { width: 0; opacity: 0; } }
+.side-panel[hidden] { width: 0; opacity: 0; transition-duration: var(--motion-base), var(--motion-exit), var(--motion-base); }
+.side-in { width: var(--side-w); height: 100%; box-sizing: border-box; display: flex; flex-direction: column; min-height: 0; }
+/* 中等窗口（右边开着东西）和窄窗口：窄条留着，这一栏盖在页面上，不挤聊天 */
+.side-left.floating .side-panel { position: absolute; z-index: 0; top: 0; bottom: 0; left: var(--rail-w); box-shadow: 18px 0 44px -12px rgba(0, 0, 0, .28); }
+.side-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 11px 12px 5px 22px; }
+.side-title { flex: 1; font-size: var(--fs-m); font-weight: 500; line-height: 31px; }
+.side-word { padding: 6px 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--side-ink-2); font-size: var(--fs-s); cursor: pointer; }
+.side-word:hover { background: var(--side-hov); color: var(--side-ink); }
+.side-word[hidden] { display: none; }
+.side-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.side-pane[hidden] { display: none; }
+.side-pane[data-pane="other"] { padding: 6px 12px 12px; overflow-y: auto; }
+
+.projects-scroll { position: relative; flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; padding: 4px 12px 12px; }
+.projects-list { display: block; position: relative; z-index: 1; list-style: none; margin: 0; padding: 0; }
+.projects-empty { margin: 0; padding: 8px 10px; color: var(--side-ink-2); font-size: var(--fs-s); line-height: 1.7; }
+.projects-empty[hidden] { display: none; }
+.project-row { list-style: none; min-width: 0; }
+.project-open { display: block; width: 100%; box-sizing: border-box; padding: 8px 10px; border: 0; border-radius: var(--r-m); background: none; color: inherit; font-size: var(--fs-s); text-align: left; cursor: pointer; }
+.project-row:not(.on) > .project-open:hover { background: var(--side-hov); }
+.project-open:disabled { opacity: .5; cursor: default; }
+.project-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.project-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.project-state { flex: none; margin-left: auto; }
+.project-count { flex: none; margin-left: auto; color: var(--side-clay); font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
+.project-state + .project-count { margin-left: 0; }
+.project-line { display: block; overflow: hidden; color: var(--side-ink-2); font-size: var(--fs-s); }
+.project-line > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-ask .project-line { color: var(--side-clay); }
+.k-ask .project-name { font-size: var(--fs-l); line-height: 1.35; }
+.k-work .project-name { font-size: var(--fs-m); }
+/* 其余的只留名字，一个挨一个 */
+.project-row.k-rest { display: inline-block; max-width: 100%; vertical-align: top; }
+.k-rest > .project-open { width: auto; max-width: 100%; padding: 5px 22px 5px 10px; }
+.k-rest .project-name { font-weight: 400; color: var(--side-ink-2); }
+.k-rest.on .project-name, .k-rest > .project-open:hover .project-name { color: var(--side-ink); }
+.project-row:not(.k-rest):has(+ .k-rest) { margin-bottom: 12px; }
+.project-row .doing-ring .dr-arc { border-color: var(--side-ink) transparent transparent; }
+.side-tell { position: relative; z-index: 1; margin: 0; padding: 8px 10px 0; min-height: 28px; color: var(--side-ink-3); font-size: var(--fs-xs); opacity: 0; transition: opacity var(--motion-fast) var(--ease); }
+.side-tell.in { opacity: 1; }
+
+/* 做到哪：停上去、键盘走到、菜单开着时才展开 */
+.project-how { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--motion-base) var(--ease-out), opacity var(--motion-fast) var(--ease); }
+.project-how > span { display: block; overflow: hidden; min-height: 0; }
+.project-row:is(:hover, :has(:focus-visible), .menu-open) .project-how { grid-template-rows: 1fr; opacity: 1; transition-delay: .12s; }
+.project-parts { display: flex; gap: 4px; padding-top: 9px; }
+.project-part { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--side-ink-3); font-size: var(--fs-2xs); line-height: 1.3; }
+.project-part i { display: block; height: 3px; margin-bottom: 5px; border-radius: 2px; background: linear-gradient(var(--side-ink-2), var(--side-ink-2)) 0 0 / calc(var(--part) * 100%) 100% no-repeat var(--side-hair); }
+.project-part.at { color: var(--side-ink); }
+.k-ask .project-part.at i { background-image: linear-gradient(var(--side-clay), var(--side-clay)); }
+.project-sum { display: block; padding: 3px 0 2px; color: var(--side-ink-2); font-size: var(--fs-xs); }
+
+/* 借来的目录：作品的分类、Memory 的两页、设置的各部分，在这里都是一样的几行字 */
+.side-pane[data-pane="other"] > :is(.wk-tabs, .mem-tabs, .cr-nav) { position: relative; display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 1px; width: auto; margin: 0; padding: 0; }
+.side-pane[data-pane="other"] button { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-m); background: none; color: var(--side-ink-2); font-size: var(--fs-s); font-weight: 400; text-align: left; translate: none; cursor: pointer; }
+.side-pane[data-pane="other"] button:hover { background: var(--side-hov); color: var(--side-ink); }
+.side-pane[data-pane="other"] button:is(.on, [aria-current]) { background: var(--side-on); color: var(--side-ink); font-weight: 500; }
+.side-pane[data-pane="other"] .cr-nav::before, .side-pane[data-pane="other"] .cr-nav .nav-icon { display: none; }
+/* 在页面上只有一种可选时不用摆出来；在这一栏里它是这一类的名单，一种也列 */
+:is(.wk-head .wk-tabs, .mem-inner > .mem-scope).few { display: none; }
+
+/* 「已移除」折在最下面 (project-shelf.js) */
+.project-group { list-style: none; margin-top: 12px; }
+.project-group-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--side-ink-3); font-size: var(--fs-xs); text-align: left; cursor: pointer; }
+.project-group-head:hover { color: var(--side-ink); }
+.project-group-chev { display: inline-block; transform: rotate(90deg); transition: transform var(--motion-base) var(--ease); opacity: .7; }
+.project-group-head[aria-expanded="false"] .project-group-chev { transform: none; }
+
+@media (prefers-reduced-motion: no-preference) { .rail-chip[data-kind="work"] b::after { animation: dr-round calc(var(--motion-tide) * .42) linear infinite; } }
+@media (forced-colors: active) { .side-ground.on, .rail-chip.here, .side-pane[data-pane="other"] button:is(.on, [aria-current]) { outline: 2px solid Highlight; outline-offset: -2px; } .rail-chip[data-kind="ask"] b { border: 1px solid CanvasText; } }

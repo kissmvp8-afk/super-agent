@@ -141,14 +141,15 @@ const DESKTOP = path.resolve(__dirname, '..');
     await keyboard.press('Escape');
     await page.locator('#palette').waitFor({ state: 'hidden' });
 
-    // the panel away: the capsule stands in the top bar, and the ring still opens whole
+    // the panel away: the capsule stays on the rail, and the ring still opens whole
     await page.locator('#left-toggle').click();
-    await page.locator('.bar #tool-wheel').waitFor();
+    await page.locator('#side-panel').waitFor({ state: 'hidden' });
+    await page.locator('.side-rail #tool-wheel').waitFor();
     await pill.focus(); await keyboard.press('Enter');
     await still();
     const ring = await page.locator('.tw-base').first().boundingBox();
     assert.ok(ring.x >= 0 && ring.y >= 0, 'nothing of the ring is outside the window');
-    await snap('4-bar');
+    await snap('4-rail');
     await keyboard.press('Escape');
     await shut();
 

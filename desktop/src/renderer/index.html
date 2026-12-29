@@ -66,6 +66,7 @@
   <link rel="stylesheet" href="project-shelf.css">
   <link rel="stylesheet" href="chat-paper.css">
   <link rel="stylesheet" href="tool-wheel.css">
+  <link rel="stylesheet" href="side-bar.css">
 </head>
 <body>
   <!-- (2026-12-11, 简洁不简陋) one set of line icons instead of typed glyphs (☰ « » ＋ ↑ ↓ ×): drawn once here, used as
@@ -97,7 +98,7 @@
     <symbol id="i-w-globe" viewBox="0 0 24 24"><path d="M5.5 3.5h13A2.5 2.5 0 0 1 21 6v12a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18V6a2.5 2.5 0 0 1 2.5-2.5zM6.2 5.9a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM9.4 5.9a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM5 10v7.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V10z" fill-rule="evenodd"/></symbol>
   </svg>
   <header class="bar">
-    <button id="left-toggle" class="icon-btn" aria-controls="side-left" title="展开或收起左栏" aria-label="展开或收起左栏"><svg class="ico" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
+    <button id="left-toggle" class="icon-btn" aria-controls="side-panel" title="展开或收起左栏" aria-label="展开或收起左栏"><svg class="ico" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
     <div class="brand">Super Agent</div>
     <div id="page-title" class="page-title" aria-live="polite">首页</div>
     <div class="spacer"></div>
@@ -147,31 +148,37 @@
   </div>
 
   <div class="shell">
-  <aside id="side-left" class="side side-left" aria-label="首页和项目">
-    <div class="side-head">
-      <button id="nav-home" class="nav-item on" type="button" aria-current="page"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-6 8 6v8H4z"/></svg>首页</button>
-      <button id="left-close" hidden class="icon-btn" title="收起左栏" aria-label="收起左栏"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-left"/></svg></button>
-    </div>
-    <div class="side-label">
-      <span>项目</span>
-      <button id="projects-choose" class="icon-btn" type="button" title="添加一个已有的文件夹" aria-label="添加一个已有的文件夹"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
-    </div>
-    <div class="projects-tools" hidden>
-      <input id="projects-search" class="projects-search" type="search" placeholder="搜索项目…" aria-label="搜索项目">
-    </div>
-    <ol id="projects-list" class="projects-list"></ol>
-    <p id="projects-empty" class="muted projects-empty" hidden>还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。</p>
-    <span id="projects-error" class="error" role="alert"></span>
-    <div class="side-foot">
-      <!-- (2026-12-28) 圆环菜单：按住拖到一格松手，或点开再选；左栏收起时它站到顶栏里 (tool-wheel.js) -->
-      <button id="tool-wheel" class="tw-pill" type="button" aria-haspopup="menu" aria-expanded="false" title="按住拖到一格，松手就到：搜索、额度、手机、服务器、团队……；继续往外拖有更细的">
-        <span class="tw-pill-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-w-wheel"/></svg></span><span class="tw-pill-name">快捷圆环</span><kbd class="tw-pill-key" aria-hidden="true">⌘J</kbd></button>
+  <!-- (2026-12-29) 窄条 + 一栏 (side-bar.js)：窄条管去哪儿，旁边一栏列当前这一类；收起左栏时窄条留着 -->
+  <aside id="side-left" class="side-left" aria-label="首页和项目">
+    <nav class="side-rail" aria-label="去哪儿">
+      <button id="nav-home" class="rail-btn on here" type="button" aria-current="page" title="首页" aria-label="首页"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-6 8 6v8H4z"/></svg></button>
       <!-- (2026-12-22) 作品: what the projects delivered, opened and used where it stands (works-page.js) -->
-      <button id="nav-works" class="nav-item" type="button" aria-controls="works-page" title="各项目做完的东西，点开就能用"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 11h9M13 4v16M13 14h7"/></svg>作品</button>
+      <button id="nav-works" class="rail-btn" type="button" aria-controls="works-page" title="作品：各项目做完的东西，点开就能用" aria-label="作品"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 11h9M13 4v16M13 14h7"/></svg></button>
       <!-- (2026-12-22) Memory: everything kept about what the user likes, on one page (memory-page.js) -->
-      <button id="nav-memory" class="nav-item" type="button" aria-controls="memory-page" title="查看项目记忆、偏好与习惯"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M12 5v14M12 12h6M8 11v8M4 19h16"/></svg>Memory</button>
-      <button id="settings-button" class="nav-item" type="button" title="派活和花钱、笔记和论文、专业模式（⌘,）"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>设置</button>
-    </div>
+      <button id="nav-memory" class="rail-btn" type="button" aria-controls="memory-page" title="Memory：项目记忆、偏好与习惯" aria-label="Memory"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M12 5v14M12 12h6M8 11v8M4 19h16"/></svg></button>
+      <!-- 列表不在眼前时，等你的和在做的项目站在这里 -->
+      <div class="rail-live" role="group" aria-label="等你的和在做的项目"></div>
+      <!-- (2026-12-28) 圆环菜单：按住拖到一格松手，或点开再选 (tool-wheel.js) -->
+      <button id="tool-wheel" class="tw-pill" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="快捷圆环" title="快捷圆环（⌘J）：按住拖到一格，松手就到：搜索、额度、手机、服务器、团队……；继续往外拖有更细的">
+        <span class="tw-pill-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-w-wheel"/></svg></span><span class="tw-pill-name">快捷圆环</span><kbd class="tw-pill-key" aria-hidden="true">⌘J</kbd></button>
+      <button id="settings-button" class="rail-btn" type="button" title="设置：派活和花钱、笔记和论文、专业模式（⌘,）" aria-label="设置"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg></button>
+    </nav>
+    <div id="side-panel" class="side-panel"><div class="side-in">
+      <div class="side-head">
+        <span class="side-title">项目</span>
+        <button id="projects-choose" class="side-word" type="button" title="添加一个已有的文件夹" aria-label="添加一个已有的文件夹">添加</button>
+        <button id="left-close" hidden class="icon-btn" title="收起左栏" aria-label="收起左栏"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-left"/></svg></button>
+      </div>
+      <div class="side-pane" data-pane="home">
+        <div class="projects-scroll">
+          <ol id="projects-list" class="projects-list"></ol>
+          <p id="projects-empty" class="projects-empty" hidden>还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。</p>
+          <span id="projects-error" class="error" role="alert"></span>
+        </div>
+      </div>
+      <!-- 作品、Memory、设置各自的目录借到这里；左栏收起时还回那一页 -->
+      <div class="side-pane" data-pane="other" hidden></div>
+    </div></div>
   </aside>
   <main>
     <!-- the first page (2026-11-26): a conversation with the project assistant. A passing idea is talked through until it is the
@@ -792,6 +799,7 @@
   <script src="helpers-drawer.js"></script>
   <script src="outline-work-view.js"></script>
   <script src="project-hub-view.js"></script>
+  <script src="side-bar.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

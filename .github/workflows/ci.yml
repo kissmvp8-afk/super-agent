@@ -86,6 +86,9 @@ jobs:
       - name: The works page (Linux; open, use, save as a file, a public link through a stand-in gh)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/works-e2e.js
+      - name: The left bar, a rail and one panel (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/side-bar-e2e.js
       - name: The wheel of tools, by mouse and by keyboard (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/tool-wheel-e2e.js

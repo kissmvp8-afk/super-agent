@@ -27,14 +27,14 @@
     box-shadow var(--motion-base) var(--ease), filter var(--motion-fast) var(--ease), transform var(--motion-base) var(--ease),
     scale var(--motion-base) var(--ease-spring), translate var(--motion-base) var(--ease), background-size var(--motion-base) var(--ease);
 }
-button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, .card, .branch, .project-item, .decision-link, .message, .composer, .role-chip, .step-chip, .team-draft, .opinion-list .adopt, .opinion-list .suggestion, .assistant-link, .assistant-hint, .assistant-send, .assistant-form, .nav-item, .project-open, .home-nudge, .hub-tab, .repo-pill, .repo-row, .dial-option, input, select, textarea {
+button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, .card, .branch, .project-item, .decision-link, .message, .composer, .role-chip, .step-chip, .team-draft, .opinion-list .adopt, .opinion-list .suggestion, .assistant-link, .assistant-hint, .assistant-send, .assistant-form, .project-open, .home-nudge, .hub-tab, .repo-pill, .repo-row, .dial-option, input, select, textarea {
   transition: var(--t-feedback), opacity var(--motion-base) var(--ease);
 }
 /* a press sinks at once and springs back when let go */
 :is(button, .chip, .ring, .choice, .role-chip, .step-chip):not(:disabled):active {
   scale: .97; transition-duration: var(--motion-press); transition-timing-function: var(--ease-out); }
 /* wide row buttons sink subtly so full-width list items feel crisp instead of squishy */
-:is(.nav-item, .project-open, .repo-row, .assistant-link, .rs-round-head):not(:disabled):active {
+:is(.project-open, .repo-row, .assistant-link, .rs-round-head):not(:disabled):active {
   scale: .988; transition-duration: var(--motion-press); transition-timing-function: var(--ease-out); }
 /* keyboard focus arrives smoothly instead of snapping harshly */
 :is(button, a, input, select, textarea, [tabindex]):focus-visible {
@@ -55,33 +55,8 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 .home[hidden], .chat[hidden], .outline[hidden], .research-page[hidden] { position: absolute; inset: 0; margin: 0 auto; opacity: 0; translate: 0 -6px;
   transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); transition-delay: 0s; }
 
-/* the side panels open from their edge: the width grows, the content keeps its width and is uncovered */
-.side { transition: width var(--motion-slow) var(--ease), padding var(--motion-slow) var(--ease), opacity var(--motion-base) var(--ease),
-  display var(--motion-slow) allow-discrete; }
-@starting-style { .side { width: 0; padding-inline: 0; opacity: 0; } }
-.side[hidden] { width: 0; padding-inline: 0; opacity: 0;
-  transition-duration: var(--motion-base), var(--motion-base), var(--motion-exit), var(--motion-base); }
-
-/* a middling window with something on the right of the chat: the projects panel is a spine of numerals and dots, and opens over the
-   page (never pushing it) under the pointer or the keyboard */
-.side-left.slim { --spine: 58px; position: relative; z-index: 8; }
-.side-left.slim:not([hidden]):is(.tucked, :not(:hover, :has(:focus-visible))) { width: var(--spine); }
-.side-left.slim :is(.project-name, .project-state, .project-count, .project-route, .project-sub, .project-group-head, .side-label, #left-close) {
-  transition: opacity var(--motion-base) var(--ease); }
-.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) :is(.project-name, .project-state, .project-count, .project-route, .project-sub, .project-group-head, .side-label, #left-close) { opacity: 0; }
-.side-left.slim .nav-item { transition: var(--t-feedback), color var(--motion-base) var(--ease); }
-.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) .nav-item { color: transparent; }
-.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) .project-row.on .project-open { box-shadow: none; }
-.side-left.slim:is(:hover, :has(:focus-visible)):not([hidden], .tucked) { margin-right: calc(var(--spine) - var(--side-w)); background: var(--panel); box-shadow: var(--shadow-3); }
-.side-left.slim:not([hidden]) { transition: width var(--motion-slow) var(--ease) var(--motion-fast), margin-right var(--motion-slow) var(--ease) var(--motion-fast),
-  background-color var(--motion-base) var(--ease) var(--motion-fast), box-shadow var(--motion-base) var(--ease) var(--motion-fast); }
-
-/* a narrow window: panels slide over the page from their edge instead of squeezing it (app.js adds .over) */
-@media (max-width: 999px) {
-  .shell { position: relative; }
-  .side-left.over { position: absolute; top: 0; bottom: 0; left: 0; z-index: 7; background: var(--panel); box-shadow: var(--shadow-3); }
-
-}
+/* a narrow window: panels lie over the page instead of squeezing it (side-bar.css .floating) */
+@media (max-width: 999px) { .shell { position: relative; } }
 
 /* the code view: a veil, and a pane that rises from where you clicked (roughly: the lower middle) */
 .code-view { transition: opacity var(--motion-base) var(--ease-out), display var(--motion-slow) allow-discrete; }
@@ -231,11 +206,6 @@ details[open]::details-content { height: auto; opacity: 1; }
 /* the send arrow wakes up once there is something to send */
 @keyframes send-ready { from { scale: .78; opacity: .6; } }
 :is(.assistant-send, #send):not(:disabled) { animation: send-ready var(--motion-base) var(--ease-spring); }
-/* the clay bar beside the page you are on grows out of its middle when you arrive */
-@keyframes bar-in { from { scale: 1 .2; opacity: 0; } }
-.nav-item.on::before, .project-row.on .project-open::before { animation: bar-in var(--motion-base) var(--ease-out) both; }
-/* a new project in the left panel slides in from the edge (a redraw of the list is not an arrival: settle.js) */
-.project-row { animation: arrive-right var(--motion-base) var(--ease-out) both; }
 /* the quick switcher's first rows fall into place under the search box (a new search does not replay them: settle.js) */
 .palette:not([hidden]) .palette-panel > * { animation: arrive-soft var(--motion-base) var(--ease-out) both; animation-delay: calc(var(--stagger) * 2); }
 .palette:not([hidden]) .palette-panel > :first-child { animation: none; }

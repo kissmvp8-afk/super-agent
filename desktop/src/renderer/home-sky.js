@@ -317,7 +317,7 @@ window.HomeSky = (() => {
     window.addEventListener('focus', rest);
     // and for the moment something large opens, closes or changes places: one lit window that moves makes the whole city be painted
     // again in every frame, just when the page's own motion needs them (2026-12-23: 22 of 60 frames a second, 60 when it holds)
-    const LARGE = '.home, .chat, .outline, .research-page, .side, #settings, #attention-pop, #isle-ask, .mem, .wk';
+    const LARGE = '.home, .chat, .outline, .research-page, .side-panel, #settings, #attention-pop, #isle-ask, .mem, .wk';
     let holding = 0;
     const hold = () => {
       root.classList.add('holding');

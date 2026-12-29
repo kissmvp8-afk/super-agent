@@ -49,13 +49,16 @@
 
   // ---- the shelves ----------------------------------------------------------------------------------------------------------------
   const nicheOf = id => $('.wk-niche[data-id="' + id + '"]');
+  // these buttons stand in the left bar while it is open, on the page when it is folded (side-bar.js): the same element, so it is kept
+  let kinds = null;
   function tabs() {
     const have = Face.KINDS.filter(([k]) => !k || items.some(w => w.kind === k));
-    $('.wk-tabs').replaceChildren(...(have.length < 3 ? [] : have.map(([k, words]) => {
-      const b = button(k === kind ? 'on' : '', words, () => { if (k !== kind) { kind = k; tabs(); shelve(true); } });
+    kinds.classList.toggle('few', have.length < 3);   // one kind of thing: nothing to choose on the page
+    kinds.replaceChildren(...have.map(([k, words]) => {
+      const b = button(k === kind ? 'on' : '', words, () => { shut(); if (k !== kind) { kind = k; tabs(); shelve(true); } });
       b.setAttribute('aria-pressed', String(k === kind));
       return b;
-    })));
+    }));
   }
   function niche({ cols, rows, item }) {
     const n = item ? button('wk-niche', '', () => openWork(item.id)) : make('div', 'wk-niche empty');
@@ -349,7 +352,7 @@
     op.addEventListener('pointerdown', event => { if (sharing() && !event.target.closest('.wk-share, .wk-tools .main')) foldShare(); });
     const none = make('div', 'wk-none', make('div', 'wk-shelf', ...SHELVES[5].map(([cols, rows]) => niche({ cols, rows, item: null }))), make('p', '', '做完、放进项目的东西会摆到这里'));
     none.hidden = true;
-    root.replaceChildren(make('div', 'wk-shelf-page', make('header', 'wk-head', make('h2', '', '作品'), make('div', 'wk-tabs')), make('div', 'wk-shelves'), none), op);
+    root.replaceChildren(make('div', 'wk-shelf-page', make('header', 'wk-head', make('h2', '', '作品'), kinds = make('div', 'wk-tabs')), make('div', 'wk-shelves'), none), op);
     opener.addEventListener('click', () => (isOpen() ? close() : open()));
     api.onWorkState(st => {
       if (st.share) { const w = opened?.id === st.id ? opened : null; if (w) { w.sharing = st.share; paintShare(st.share); } return; }

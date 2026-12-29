@@ -72,7 +72,7 @@
       no.focus({ preventScroll: true });
     }
     m.append(item('go', '从列表移除', '文件和 GitHub 仓库都留着', () => go(false)));
-    // inside the panel, so that a panel which opens under the pointer (motion.css .slim) stays open while the pointer is in the menu
+    // inside the left bar: it takes its colours from there (side-bar.css)
     const side = button.closest('.side-left') || document.body;
     side.append(m);
     let r = button.getBoundingClientRect();

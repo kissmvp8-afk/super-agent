@@ -93,7 +93,8 @@ test('the middle says what is true now, and the actions are the real things', ()
 test('nothing on the ring is already one press away in the left panel or the top bar', () => {
   const html = read('index.html'), text = part => part.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<!--[\s\S]*?-->/g, '');
   const bar = text(html.slice(html.indexOf('<header class="bar">'), html.indexOf('</header>'))), side = text(html.slice(html.indexOf('<aside id="side-left"'), html.indexOf('</aside>')));
-  const names = [...(bar + side).matchAll(/<button (?![^>]*id="tool-wheel")[^>]*>([^<]*)</g)].map(m => m[1].trim()).filter(Boolean);
+  // the rail's buttons are icons: their name is the aria-label
+  const names = [...(bar + side).matchAll(/<button (?![^>]*id="tool-wheel")([^>]*)>([^<]*)</g)].map(m => m[2].trim() || m[1].match(/aria-label="([^"]*)"/)?.[1]).filter(Boolean);
   assert.ok(['首页', '作品', 'Memory', '设置', '排行榜'].every(x => names.includes(x)), names.join());
   const seats = Tools.items(facts({ project: { folder: '/a', name: '记账', done: 0, total: 1 } }), go);
   for (const x of seats) for (const label of [x.label, ...x.acts.map(a => a.label)]) assert.ok(!names.includes(label) && label !== '项目', label);

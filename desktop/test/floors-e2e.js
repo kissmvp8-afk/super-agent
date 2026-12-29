@@ -174,6 +174,12 @@ async function main() {
     const page = await app.firstWindow();
     page.on('pageerror', e => errors.push(e.message));
     if (process.env.SUPER_AGENT_E2E_DARK) await page.emulateMedia({ colorScheme: 'dark' });
+    // the list lies over the page, only when asked for, while something stands beside the chat
+    const openProject = async name => {
+      await page.waitForTimeout(800);   // the page just gone to has taken its place, and the list has made room for it
+      if (await page.locator('#left-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#left-toggle').click();
+      await page.locator('#projects-list').getByText(name, { exact: true }).click();
+    };
     await page.setViewportSize({ width: 1120, height: 820 });
     const pickFloor = async template => {
       const face = page.locator('#mention-chips .mention-chip.t-' + template).first();
@@ -291,17 +297,18 @@ async function main() {
     await page.locator('#home').waitFor({ state: 'hidden' });
     await page.waitForFunction(() => document.querySelector('#page-title').textContent.includes('tita-刹车') && document.querySelector('#input').value.includes('开发层'));
     await page.waitForTimeout(600);
-    // the pointer still rests on 首页, where it was clicked: the folded projects panel gives the page back all the same, and opens on the next visit
-    const spine = () => page.evaluate(() => { const s = document.querySelector('#side-left'); return [s.classList.contains('slim'), s.offsetWidth]; });
-    const [slim, folded] = await spine();
-    if (slim) {
-      assert.ok(folded < 70, 'folded back after a choice: ' + folded);
-      await page.mouse.move(700, 300);
-      await page.mouse.move(30, 300);
-      await page.waitForFunction(() => document.querySelector('#side-left').offsetWidth > 150, null, { timeout: 3000 });
-      await page.mouse.move(700, 300);
-      await page.waitForFunction(() => document.querySelector('#side-left').offsetWidth < 70, null, { timeout: 3000 });
-      console.log('spine: ok');
+    // beside a page that needs the room, the projects panel only lies over it when asked for, and is gone once something is chosen; the rail stays
+    const bar = () => page.evaluate(() => [document.querySelector('#side-left').classList.contains('floating'), document.querySelector('#side-panel').hidden, document.querySelector('.shell > main').offsetWidth]);
+    const [floating, away, room] = await bar();
+    if (floating) {
+      assert.equal(away, true, 'folded back after a choice');
+      assert.equal(await page.locator('#nav-home').isVisible(), true);
+      await page.locator('#left-toggle').click();
+      await page.locator('.project-row.on').waitFor();
+      assert.deepEqual(await bar(), [true, false, room], 'the page keeps its width');
+      await page.mouse.click(700, 300);
+      await page.locator('#side-panel').waitFor({ state: 'hidden' });
+      console.log('panel over the page: ok');
     }
 
     // 3. On the research floor, the goal in one sentence: the roadmap is drafted at once (no training runs before you confirm).
@@ -459,7 +466,7 @@ async function main() {
     const supplements = await page.evaluate(async () => (await window.superAgent.listRequests()).filter(r => r.text === '补充制动数据的采样条件'));
     assert.equal(supplements.length, 1, 'a report to the manager became one real downstairs request');
     await doc.getByRole('button',{name:'返回项目'}).click();
-    await page.locator('#projects-list').getByText('tita-论文',{exact:true}).click();
+    await openProject('tita-论文');
     await say('研究课题：让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
     assert.equal(await page.locator('.fl-add input').first().inputValue(), '让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
     await page.getByRole('button',{name:'查看三层安排'}).click();
@@ -554,7 +561,7 @@ async function main() {
       });
       await page.evaluate(() => window.superAgent.chooseProject());
       await page.reload();
-      await page.locator('#projects-list').getByText('专业开发',{exact:true}).click();
+      await openProject('专业开发');
       const goal = '做一个为数据库表保存条目的接口';
       await page.locator('#input').fill(goal);
       await page.locator('#send').click();
@@ -611,7 +618,7 @@ async function main() {
     fs.writeFileSync(path.join(takeoverProject,'thresholds.json'),JSON.stringify({thresholds:[{key:'distance',label:'距离',op:'<=',target:0.5,unit:'m'}]}));
     await app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},takeoverProject);
     await page.evaluate(()=>window.superAgent.chooseProject());await page.reload();
-    await page.locator('#projects-list').getByText('接手训练',{exact:true}).click();
+    await openProject('接手训练');
     await say('接手已有进度');
     const confirm=page.getByRole('button',{name:'对，就是这样'});
     await confirm.waitFor();await page.waitForTimeout(800);
