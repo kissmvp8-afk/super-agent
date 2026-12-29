@@ -49,4 +49,6 @@ node --test desktop/test/work.test.js desktop/test/takeover.test.js desktop/test
 
 **检查按难度**　`main.js` 的 `simpleOutline`：大纲只有一两个简单模块、没有开专业模式、用户没有指定点评的 AI 时不开会审，写完仍由另一家检查。[planning-review.js](../../../desktop/src/planning-review.js) 的 `convene`：点评全部同意就不再请规划 AI 回复。
 
+**开发插件**（2026-12-28，松绑改造方案第 3 步，设置 → 其他 → 开发插件，默认关）　[lead-tools.js](../../../desktop/src/lead-tools.js) 的 `LeadTools.forStep`：写模块的 AI 多几样可用可不用的工具。`check_run` 用交接时的体检先自测（`Workspace.laneTouched` 看还没交的改动，不记版本、不拍截图、不算一轮）；`ask_user` 带选项问用户，每步最多 2 次，托管时不问、按推荐做，不能放行红线；`library_search`、`library_read` 查愚公和自己的模块库；`guide_read` 读 [lead-guide](../../../desktop/src/lead-guide/) 里的一章。经 [server-tools.js](../../../desktop/src/server-tools.js) 的 `run` 交给 Claude、ChatGPT、DeepSeek、智谱，提问没答时先放下、答了叫回同一步；别家和检查、额外岗位没有。加一章说明只要放一个 .md。见 [lead-tools.test.js](../../../desktop/test/lead-tools.test.js)。
+
 **界面做完自己看截图**　[worker.js](../../../desktop/src/worker.js) 的 `lookAtOwn`：第一轮写完有网页界面、体检通过，而且写的是能看图的 AI，就把软件拍的电脑和手机截图给它看，改一次再送检。没改、出错或改坏了都用第一版。测试 [loosen-ai.test.js](../../../desktop/test/loosen-ai.test.js)。

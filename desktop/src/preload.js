@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onTroubles: cb => ipcRenderer.on('trouble:changed', (_event, message) => cb(message)),
   onTroubleNews: cb => ipcRenderer.on('trouble:news', (_event, message) => cb(message)),
   onShareNews: cb => ipcRenderer.on('share:news', (_event, news) => cb(news)),
+  devTools: on => ipcRenderer.invoke('dev-tools', typeof on === 'boolean' ? on : null),   // 开发插件: read, or switched
   shareAuto: on => ipcRenderer.invoke('share:auto', on),   // 以后默认分享: read, or switched
   onShareAuto: cb => ipcRenderer.on('share:auto-changed', (_event, on) => cb(on)),
   publicShares: () => ipcRenderer.invoke('shares:list'),

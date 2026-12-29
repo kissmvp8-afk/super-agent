@@ -464,6 +464,9 @@
     $('pushward-change').addEventListener('click', () => { pw.keyRow.hidden = false; pw.key.focus(); });
     $('pushward-remove').addEventListener('click', () => pwRun(() => api.pushwardRemoveKey(), 'Key 删掉了，推送也关了。'));
   }
+  const devTools = $('dev-tools-on');
+  api.devTools?.().then(on => { devTools.checked = on === true; }).catch(() => {});
+  devTools?.addEventListener('change', async () => { const on = devTools.checked; try { devTools.checked = await api.devTools(on); } catch (error) { devTools.checked = !on; showToast(plainError(error)); } });
   const shareAuto = $('share-auto-on');
   api.shareAuto?.().then(on => { shareAuto.checked = on === true; }).catch(() => {});
   api.onShareAuto?.(on => { shareAuto.checked = on === true; });

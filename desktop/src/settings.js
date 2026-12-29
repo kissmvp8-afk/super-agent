@@ -241,6 +241,10 @@ class Settings {
     this._save({ ...this.value, dispatchMode: mode });
   }
 
+  // 开发插件 (lead-tools.js): tools for the AIs that write code; off until the user turns it on
+  get devTools() { return this.value.devTools === true; }
+  setDevTools(on) { this._save({ ...this.value, devTools: on === true }); }
+
   // 难度分的两个门槛 (difficulty.js): changed only when the user agrees to a suggestion; asked: when one was last turned down
   get difficultyLimits() { return difficulty.clean(this.value.difficultyLimits); }
   setDifficultyLimits(value) { this._save({ ...this.value, difficultyLimits: difficulty.clean(value) }); }
@@ -379,6 +383,7 @@ function load(file) {
     ...(raw.archivedSwept === true ? { archivedSwept: true } : {}),
     ...(raw.deskIsle === false ? { deskIsle: false } : {}),
     ...(raw.pushward === true ? { pushward: true } : {}),
+    ...(raw.devTools === true ? { devTools: true } : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
     ...(raw.personalRouting === true ? { personalRouting: true } : {}),
     ...(raw.researchPinned === true ? { researchPinned: true } : {}),

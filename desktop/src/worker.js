@@ -58,6 +58,7 @@ class Worker {
     this.gateFingerprints = new Map();   // "request:module" -> { fp, count } for Auto-fix loop dedupe (#21)
     // The writers' own AI sessions (ai-sessions.js, set by main.js), so the same AI goes on in its session round after round; null: never.
     this.sessions = null;
+    this.leadTools = null;   // 开发插件 (lead-tools.js, set by main.js): what a writer may use as it sees fit; null: nothing
   }
 
   // 界面做完自己看一眼 (2026-12-23, the user; after google-gemini/demolab): the AI that just wrote a page for the first time is shown the
@@ -646,6 +647,12 @@ class Worker {
           await ws.laneCommit(step.module, '模块 ' + (step.module + 1) + '：' + step.name + '（等服务器跑完）');
           this.serverHolds.hold(options, before);
         };
+        // 开发插件 (lead-tools.js): tools the writer may use as it sees fit; null while the switch is off
+        const lead = step.role ? null : this.leadTools?.forStep({ name: step.name, check: typeof this.preflight !== 'function' ? null : async () => {
+          const { commit, files } = await ws.laneTouched(step.module, before);
+          return { files, gate: await this.preflight({ request, module: step.module, trials: [], cwd: options.cwd, files, commit, folder, draft: true }).catch(() => null) };
+        } });
+        if (lead) options.lead = lead;
         ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);   // read-only reference, never recorded
         if (step.live) {   // the notice board and inbox, kept up to date while it works (refreshBoards)
           ws.placeBoard(options.cwd, step.live);

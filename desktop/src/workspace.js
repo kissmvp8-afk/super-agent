@@ -270,6 +270,15 @@ class Workspace {
     return commit;
   }
 
+  // What a step has changed so far, recorded or not (check_run in lead-tools.js). The lane's own version stays where it is.
+  async laneTouched(module, since) {
+    const head = await this.laneHead(module);
+    await this.laneGit(module, ['add', '-A']);
+    const tree = (await this.laneGit(module, ['write-tree'])).trim();
+    const commit = (await this.git(['commit-tree', tree, '-p', head, '-m', '自测'])).trim();
+    return { commit, files: (await this.changesBetween(since, commit)).files.map(f => f.path) };
+  }
+
   // Throw away what a stopped step left in the lane: back to its last recorded version (ignored files such as installed dependencies stay).
   async laneReset(module) {
     const head = await this.laneHead(module);

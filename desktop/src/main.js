@@ -474,7 +474,7 @@ async function syncCliLogins({ onlyProvider = null, allowOffline = false } = {})
 // What the page reads to draw itself: answered from what the app has stored, so it need not wait for the login shell (aiKnown). Every
 // other call may start a program and does wait.
 const READS = new Set(['app:state', 'ask:ready', 'requests:list', 'projects:list', 'project:switch', 'project:hub',
-  'floors:list', 'floors:backstage', 'room:page', 'status:get', 'ideas:card', 'isle:desk', 'isle:desk-on', 'share:auto', 'app-update:status', 'ai:doing-now']);
+  'floors:list', 'floors:backstage', 'room:page', 'status:get', 'ideas:card', 'isle:desk', 'isle:desk-on', 'share:auto', 'dev-tools', 'app-update:status', 'ai:doing-now']);
 const handle = require('./ipc/registry').createRegistry({
   install: (channel, action) => ipcMain.handle(channel, action),
   trusted: fromOurPage,
@@ -1067,6 +1067,10 @@ function registerActions() {
   serverTools = new ServerTools({
     file: path.join(app.getPath('userData'), 'servers.json'), dir: path.join(app.getPath('userData'), 'server-bridge'),
     machines: building.machineRunner, store: building.machineStore, ask: askServer, budget, secretOf, projectId,
+    pick: async q => {   // 写代码的 AI 带选项问一句 (lead-tools.js)；关掉卡片就是「你来定」
+      const { response } = await askDialog.showMessageBox(window, { type: 'question', message: q.message, detail: q.detail, buttons: [...q.buttons, '你来定'], defaultId: q.recommended, cancelId: q.buttons.length, noLink: true });
+      return response < q.buttons.length ? response : null;
+    },
     operator: () => {   // 「尽量用 ds 在服务器上执行命令，因为他比较便宜」
       if (!agents().some(a => a.id === 'deepseek') || coolingDown('deepseek')) return null;
       const job = { provider: 'deepseek', model: providers.modelFor('deepseek', 'normal') };
@@ -1075,6 +1079,7 @@ function registerActions() {
     notify: (folder, title, body) => calmNotify(folder, 'wait_person', title, body),
     onChange: job => { send('servers:changed', {}); if (job) send('floors:changed', { folder: job.folder, request: job.request }); },
   });
+  handle('dev-tools', async on => { if (typeof on === 'boolean') settings.setDevTools(on); return settings.devTools; });   // 开发插件 (lead-tools.js)
   require('./server-actions').register({ handle, tools: serverTools, store: building.machineStore, machines: building.machineRunner, setup: serverSetup, removeMachine: building.removeMachine,
     confirm: (message, detail) => askServer({ red: true, message, detail, yes: '移除', no: '先不移除' }) });
 
@@ -4000,9 +4005,9 @@ app.whenReady().then(async () => {
       const keepPlannedModel = !picked.spreadFrom && step.provider && picked.provider === providers.canonical(step.provider) && step.model;
       return keepPlannedModel ? { ...picked, model: step.model } : picked;
     },
-    preflight: ({ request, module, cwd, files, commit, folder, trials }) => preflight.run({
+    preflight: ({ request, module, cwd, files, commit, folder, trials, draft }) => preflight.run({
       cwd, files, python, gatesFrom: folder, trials,
-      webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit, trials }),
+      webCheck: draft ? null : (folder, touched) => artifacts.capture(request, module, folder, touched, { commit, trials }),
     }),
     stageRefs: (request, cwd, prompt, module) => attachments.stageInto(request, cwd) + require('./preview-points').stage(artifacts, request, module, cwd, prompt),
     // Local files the project lists in .worktreeinclude are copied into the AI's work copy. Keys and passwords never are.
@@ -4109,6 +4114,8 @@ app.whenReady().then(async () => {
     },
   });
   worker.sessions = new AiSessions(path.join(app.getPath('userData'), 'ai-sessions.json'));   // the same AI goes on in its own session
+  worker.leadTools = new (require('./lead-tools').LeadTools)({ on: () => settings.devTools, handsOff: () => settings.handsOff !== 'watch',
+    shelf: () => libraryTexts.shelf(), text: (kind, entry) => libraryTexts.read(kind, entry) });
   registerActions();
   patrol = new Patrol(path.join(app.getPath('userData'), 'patrol.json'), {
     read: async () => {
