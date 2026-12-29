@@ -19,8 +19,10 @@
 const path = require('node:path');
 const { splitReport } = require('./floor-mail');
 const { SingleFlight } = require('./single-flight');
-const { PlannerError, writeTimeNote } = require('./planner');
+const { writeTimeNote } = require('./planner');
 const { Workspace } = require('./workspace');
+const { classifyReview } = require('./risk-classifier');
+const { blindReviewer, isRateOrQuotaError } = require('./provider-relay');
 const { verifyReview } = require('./professional-report');
 const { scanExports } = require('./exports');
 const { usable } = require('./answer-repair');
@@ -35,6 +37,16 @@ const LEVEL_DIFFICULTY = Object.freeze({ light: '轻', normal: '常规', hard: '
 // The AI programs that can open a picture file themselves; DeepSeek and 智谱 run here as text models.
 const SEES_PICTURES = new Set(['claude', 'codex', 'antigravity', 'kimi']);
 
+// A format repair belongs to the exact reviewer that returned the unreadable report.
+function checkReviewer(job, result, repair = false) {
+  if (!job) return;
+  const model = repair || result.actualModel !== undefined ? result.actualModel : result.model;
+  const changedProvider = (repair || result.actualProvider !== undefined) && result.actualProvider !== job.provider;
+  const changedModel = (repair || model !== undefined) && model !== job.model;
+  if (changedProvider || ((repair || job.mode === 'degraded') && (result.modelFallback || changedModel)))
+    throw new Error('实际盲审人或型号发生变化，检查结果已作废');
+}
+
 class Worker {
   // call(method, params): the backend (params carry the request's project folder); run: planner.run; workRoot: where work copies live;
   // secretOf(id); reuse(ids): the checked packages of reused modules (library.js); onEvent(kind, payload); askAgain(request, folder): the
@@ -42,12 +54,12 @@ class Worker {
   // now (a Set or array of ids); helpers(): [{provider, model}] the AIs that may take over a module the checks keep failing (出错先自救).
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
     held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, workEffort = null, named = null, pickJob = null, extraRunningProviders = null,
-    preflight = null, stageRefs = null, syncIncludes = null,
+    preflight = null, reviewContext = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null, lessonsFor = null,
     maxParallelFor = null, swarmFor = null, floorManager = null, finalCheck = false, selfLook = false, onModuleVerified = null, onOutOfScope = null, onNewModule = null, onRepair = () => {}, onOutside = () => {}, serverHolds = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel, workEffort, named, pickJob, extraRunningProviders,
-      preflight, stageRefs, syncIncludes, placeReviewPreview,
+      preflight, reviewContext, stageRefs, syncIncludes, placeReviewPreview,
       gotchasFor, briefFor, layeredContextFor, lessonsFor, maxParallelFor, swarmFor, floorManager, finalCheck, selfLook, onModuleVerified, onOutOfScope, onNewModule, onRepair, onOutside, serverHolds, workspaceOptions, retryDelayMs,
     });
     this.outsideRuns = new Map();   // request -> the project's changes being taken into its resting work copy
@@ -411,7 +423,7 @@ class Worker {
     const { request, folder } = active;
     let snapshot = null, answer = null, message = null, gate = null, provider = step.provider, model = step.model ?? null;
     const options = {
-      folder, purpose: path.basename(folder) + ' · 成品检查', mode: 'review', model, secret: this.secretOf(step.provider),
+      folder, purpose: path.basename(folder) + ' · 成品检查', mode: 'review', library: false, model, secret: this.secretOf(step.provider),
       signal: active.controller.signal, approvalSignal: active.approvals.signal, request, stage: 'final',   // /model 看成品, the outline's fourth drum (request-tuning.js)
       onProgress: text => this.onEvent('progress', { request, module: null, kind: 'final', text: String(text).slice(-4000) }),
     };
@@ -429,7 +441,7 @@ class Worker {
       }
       if (gate?.preview?.captured && typeof this.placeReviewPreview === 'function') this.placeReviewPreview(request, 'final', snapshot);
       if (active.controller.signal.aborted || active.stopping) return;
-      let prompt = step.prompt;
+      let prompt = step.prompt + '\n\n真实改动（git diff）：\n' + await ws.diffText(ws.base().commit, commit);
       if (gate && !gate.ok) prompt += '\n\n软件刚在整个成品上跑了自动检查，没有通过。请找出是哪个模块造成的，写进 problems：\n' + String(gate.summary || gate.problems.join('\n')).slice(0, 4000);
       else if (gate?.summary) prompt += '\n\n软件刚在整个成品上跑过自动检查，都通过了，不用重复跑：\n' + String(gate.summary).slice(0, 4000);
       options.cwd = snapshot;
@@ -459,7 +471,10 @@ class Worker {
     try {
       const { text } = await usable(said, async t => { const problem = await wrong(t); if (problem) throw new Error(problem); }, async words => {
         const { resume, ...rest } = options;
-        return (await this.run(provider, words + '\n\n漏判的验收标准请在当前文件夹里真的核对后再补上；核对不了就写 fail，并说明为什么。', { ...rest, flowRepair: true }))?.tail || '';
+        const fixed = await this.run(provider, words + '\n\n漏判的验收标准请在当前文件夹里真的核对后再补上；核对不了就写 fail，并说明为什么。',
+          { ...rest, flowRepair: true });
+        checkReviewer(options.blindReview, fixed, true);
+        return fixed?.tail || '';
       }, { signal: options.signal, task: prompt, onRepair: fixed => this.onRepair(request, 'check', fixed) });
       return text;
     } catch (error) {
@@ -477,14 +492,15 @@ class Worker {
     let runProvider = step.provider;
     let effectiveLevel = step.level ?? 'normal';
     let actualModel = step.model ?? null;
-    let actualEffort = null;
+    let actualEffort = null, reviewMode = null;
     const report = async (outcome, extra = {}) => {
       const mail = manager && extra.output ? splitReport(extra.output) : null;
       if (mail && manager.buildReport) mail.clean = manager.buildReport(folder, request, step, mail.clean);
       const actual = {
         ...(runProvider && runProvider !== step.provider ? { provider: runProvider } : {}),
-        ...(actualModel ? { model: actualModel } : {}),
+        ...(actualModel ? { model: actualModel } : { model_default: true }),
         ...(actualEffort ? { effort: actualEffort } : {}),
+        ...(reviewMode ? { review_mode: reviewMode } : {}),
       };
       const done = await this.call('work.finish', { folder, request, step: step.step, outcome, executed, ...(this.onNewModule ? { extend: true } : {}), ...actual, ...extra, ...(mail ? { output: mail.clean } : {}) });
       if (mail?.messages.length && ['ok', 'changes'].includes(done?.outcome)) {
@@ -497,13 +513,21 @@ class Worker {
       const canPick = typeof this.pickJob === 'function' && (step.action === 'write' || step.action === 'review') && !fixedDispatch;
       const named = !step.role && typeof this.named === 'function' ? this.named({ request, module: step.module, action: step.action }) : null;
       const actualWriter = step.last_writer || active.moduleWriters?.get(step.module) || step.writer || step.author || step.write_provider;
-      const baseExclude = [...new Set((step.action === 'review'
-        ? [actualWriter]
+      const reviewing = step.action === 'review';
+      const diff = reviewing && ws.reviewDiff ? await ws.reviewDiff(step.commit) : null;
+      const context = () => this.reviewContext?.(folder, named?.provider || step.provider, actualWriter) || {
+        available: [step.provider, actualWriter, ...(this.helpers() || []).map(h => h.provider)].filter(Boolean),
+      };
+      const policy = reviewing ? context() : null;
+      const risk = reviewing && classifyReview({ ...diff, externalAction: policy.externalAction,
+        preflight: step.preflight, alwaysTwo: policy.alwaysTwo || policy.strict || step.professional });
+      const baseExclude = [...new Set((reviewing
+        ? (risk.requireIndependent ? step.writers?.map(w => w.provider) || [actualWriter] : [])
         : [step.review_provider, step.reviewer].filter(p => p && p !== step.provider && p !== named?.provider)
       ).filter(Boolean))];
 
       const options = {
-        folder, library: true,   // looks in the module and lesson library first (library-shelf.js forRun)
+        folder, library: !reviewing,
         purpose: path.basename(folder) + ' · ' + step.name + (step.action === 'write' ? ' · 编写' : ' · 检查'),
         mode: step.action, model: step.model, secret: this.secretOf(runProvider), signal: active.controller.signal, approvalSignal: active.approvals.signal,
         request, stage: step.action === 'write' ? 'code' : 'check',   // /model /effort on this request (main.js tunedRun)
@@ -557,22 +581,24 @@ class Worker {
         reason = '你指定的';
       }
 
-      if (step.action === 'review' && !fixedDispatch && baseExclude.includes(runProvider)) {
-        const heldSet = new Set(this.held() || []);
-        const helperList = (this.helpers() || []).filter(h => h && h.provider && !baseExclude.includes(h.provider));
-        const fallback = helperList.find(h => !heldSet.has(h.provider))
-          || helperList[0]
-          || (step.write_provider && !baseExclude.includes(step.write_provider) ? { provider: step.write_provider, model: null } : null);
-        if (fallback) {
-          runProvider = fallback.provider;
-          options.model = fallback.model ?? null;
-          options.secret = this.secretOf(runProvider);
+      // All paths (including named, fixed and relayed jobs) pass the same final gate.
+      const selectReviewer = (pool, failed = []) => {
+        const writer = { provider: actualWriter, model: step.last_writer_model ?? active.writerModels?.get(step.module) };
+        const job = blindReviewer({ ...pool, writer, writers: step.writers, preferred: { provider: runProvider, model: options.model },
+          requireIndependent: risk.requireIndependent, failed });
+        if (job.provider !== runProvider || job.model !== options.model) {
           spread = true;
-          reason = '避免同源复核，改由独立 AI 检查';
-        } else if (canPick || (step.write_provider && step.review_provider && step.write_provider !== step.review_provider)) {
-          throw new Error('需要另一家独立 AI 复核，已拦截与编写方相同的 ' + runProvider);
+          delete options.effort;
+          reason = job.mode === 'degraded' ? '同厂商降级盲审' : '由独立 AI 盲审';
         }
-      }
+        reviewMode = job.mode;
+        runProvider = job.provider;
+        options.blindReview = job;
+        options.model = job.model;
+        options.secret = this.secretOf(job.provider);
+        options.excludeProviders = [...failed, ...(job.mode === 'independent' ? baseExclude : [])];
+      };
+      if (reviewing) selectReviewer(policy);
 
       // how hard it thinks (workEffort(provider, model, action, level): providers.workEffort; null sends nothing)
       const baseEffort = (prov, model, lvl = effectiveLevel) =>
@@ -630,7 +656,7 @@ class Worker {
       };
       syncLiveStep();
 
-      let prompt = step.prompt + (manager ? manager.context(folder, request, step.name, step.professional === true) : '');
+      let prompt = step.prompt + (!reviewing && manager ? manager.context(folder, request, step.name, step.professional === true) : '');
       if (step.action === 'write') prompt += writeTimeNote();
       let before = null;
       // 一条需求只做一件事：发现的别的事不动手，写进「范围外」，由总管合成勾选卡片（request-scope.js）
@@ -692,13 +718,14 @@ class Worker {
         if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, snapshot);
         if (typeof this.placeReviewPreview === 'function') this.placeReviewPreview(request, step.module, snapshot);
         options.cwd = snapshot;
+        if (diff) prompt += '\n\n相对交付基线的真实改动（git diff）：\n```diff\n' + diff.text + '\n```';
         if (step.since && step.since !== step.commit) {   // a recheck: show only what changed since the version checked last time
           const diff = await ws.diffText(step.since, step.commit).catch(() => '');
           if (diff.trim()) prompt += '\n\n上一版到这一版的改动（git diff）：\n```diff\n' + diff + '\n```';
         }
       }
-      // 规划时挑的公共经验 (library-shelf.js): its writer and its checkers read them in full; a session going on has them already
-      if (Array.isArray(step.lessons) && step.lessons.length && typeof this.lessonsFor === 'function') {
+      // Lessons belong to the writer, never the blind reviewer.
+      if (!reviewing && Array.isArray(step.lessons) && step.lessons.length && typeof this.lessonsFor === 'function') {
         const add = await Promise.resolve(this.lessonsFor(step.lessons)).catch(() => '');
         if (typeof add === 'string' && add) prompt += add;
       }
@@ -730,14 +757,22 @@ class Worker {
             return await runOrStartAfresh();
           } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
-            if (attempt >= maxRetries || (error instanceof PlannerError && error.aborted) || active.controller.signal.aborted || !TRANSIENT_ERROR.test(msg)) throw error;
+            if (error?.aborted || active.controller.signal.aborted) throw error;
+            if (reviewing && isRateOrQuotaError(error)) {
+              rateLimited.add(runProvider);
+              selectReviewer(context(), [...rateLimited]);
+              options.effort = baseEffort(runProvider, options.model);
+              syncLiveStep();
+              continue;
+            }
+            if (attempt >= maxRetries || !TRANSIENT_ERROR.test(msg)) throw error;
             if (step.action === 'write') await restage();
             if (options.resume) {   // the session went on past what was thrown away: start afresh rather than go on with it
               this.sessions.forget(request, step.module);
               delete options.resume;
             }
             let rerouted = false;
-            if (canPick && RATE_LIMIT_ERROR.test(msg)) {
+            if (!reviewing && canPick && RATE_LIMIT_ERROR.test(msg)) {
               rateLimited.add(runProvider);
               const altExclude = [...new Set([...baseExclude, ...rateLimited])];
               const alt = this.pickJob({ step: { ...step, provider: runProvider, model: options.model, level: effectiveLevel }, active, exclude: altExclude });
@@ -767,7 +802,18 @@ class Worker {
         }
       };
       const result = await runWithTransientRetry();
-      if (result && Object.hasOwn(result, 'model') && result.model) actualModel = result.model;
+      if (result?.modelFallback || result?.actualModel === null) actualModel = null;
+      else if (result?.actualModel || result?.model) actualModel = result.actualModel || result.model;
+      if (reviewing) {
+        checkReviewer(options.blindReview, result);
+        // Pin the actual model (including a resolved catalog name) for any subsequent format-only call.
+        options.model = actualModel;
+        options.blindReview = { ...options.blindReview, model: actualModel };
+      } else {
+        runProvider = result?.actualProvider || runProvider;
+        (active.moduleWriters ??= new Map()).set(step.module, runProvider);
+        (active.writerModels ??= new Map()).set(step.module, actualModel);
+      }
       if (step.action === 'write' && typeof this.onOutOfScope === 'function') {
         const found = scope.parseOutOfScope(result.tail);
         if (found.items.length) {
@@ -815,7 +861,8 @@ class Worker {
               gateExtra = { gate_problems: problems };
             } else {
               this.gateFingerprints.delete(fpKey);
-              if (gate.summary) gateExtra = { gate_evidence: gate.summary };
+              if (gate.summary) gateExtra.gate_evidence = gate.summary;
+              if (gate.ok === true) gateExtra.tests_passed = gate.testsPassed === true;
             }
           }
         }
@@ -831,9 +878,13 @@ class Worker {
         }
       }
     } catch (error) {
+      if (error?.reviewBlocked) {
+        await this.stop(request, 'stopped', folder);
+        this.onEvent('error', { request, message: error.message });
+      }
       if (step.action === 'write') this.sessions?.forget(request, step.module);   // its changes are thrown away: the session no longer matches
       if (step.action === 'write') await ws.laneReset(step.module).catch(() => {});
-      if (error?.aborted) await report('stopped').catch(() => {});
+      if (error?.aborted || error?.reviewBlocked) await report('stopped').catch(() => {});
       else await report('failed', { message: error instanceof Error ? error.message : String(error) }).catch(() => {});
     } finally {
       lease.release?.();

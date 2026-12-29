@@ -351,11 +351,16 @@ function create(services) {
     await services.aiKnown;
     id = providers.canonical(id);
     // /model /effort on this request (request-tuning.js): only the stage it was asked for, only where it can be honoured
-    ({ id, options } = tunedRun(id, options));
+    if (!options.blindReview) ({ id, options } = tunedRun(id, options));
     // a step tried again after it failed (mender.js): what to put right goes along, and another AI does it when it is time for one
     const mend = services.mender?.guide(id, options);
-    if (mend?.note) prompt += mend.note;
-    if (mend?.provider) ({ id, options } = { id: mend.provider, options: { ...options, model: mend.model, effort: undefined, resume: undefined, secret: secretOf(mend.provider) } });
+    if (options.blindReview) {
+      // The worker owns blind dispatch. Only a fixed format hint for this check can be added here.
+      if (mend?.reviewFormat) prompt += '\n\n【请照下面的诊断修正后再交】\n本次检查报告未通过格式校验。请按要求的标记和字段逐项给出结论与证据，不能改变判断。';
+    } else {
+      if (mend?.note) prompt += mend.note;
+      if (mend?.provider) ({ id, options } = { id: mend.provider, options: { ...options, model: mend.model, effort: undefined, resume: undefined, secret: secretOf(mend.provider) } });
+    }
     tellStandIn(id, options);
     services.haltNotes?.began(id, options);
     try {
@@ -373,6 +378,11 @@ function create(services) {
   }
   // An AI that was signed out and another going on with the same request: said once, until it answers again (2026-12-23).
   const signedOut = new Map();
+  // A confirmed sign-in restores this provider even when another one received the retry.
+  function loginRestored(provider) {
+    const id = providers.canonical(provider);
+    if (signedOut.delete(id)) recentFailures.delete(id);
+  }
   function tellStandIn(id, options) {
     const request = options.request || options.activity?.request || null;
     for (const [gone, a] of signedOut) {
@@ -382,7 +392,7 @@ function create(services) {
     }
   }
   async function runAIServed(id, prompt, options) {
-    if (!services.serverTools) return runAIOnce(id, prompt, options);
+    if (options.blindReview || !services.serverTools) return runAIOnce(id, prompt, options);
     // work that needs a server goes to an AI that can be given the server tools; a module's AI was already picked that way (pickJob)
     if (options.stage !== 'code' && (options.mode === 'write' || options.stage === 'draft') && !serverBridge.canUse(id) && services.serverTools.wants(options.purpose)) {
       const other = serverAble(options.excludeProviders, options.level || 'hard');
@@ -470,6 +480,9 @@ function create(services) {
       options = { ...options, http: port ? replicaConfig(http, port) : http, model: http.model,
         secret: port ? 'local-replica' : services.secrets.get(keySlot(http)), fetcher };
     } else if (options.model) options = { ...options, model: await realModel(id, options.model) };
+    if (options.blindReview && (options.flowRepair || options.blindReview.mode === 'degraded') &&
+        (id !== options.blindReview.provider || (options.model ?? null) !== options.blindReview.model))
+      throw new Error('指定的盲审厂商或型号不可用，不能自动替换');
     options = { ...options, effortRecord: planner.effortOf(id, options.model ?? null, options.effort ?? null) };
     if (activity) { activity.model = options.model ?? null; activity.effort = options.effortRecord?.sent ?? null; }   // the office seats say which model works there
     const told = { ...options, onModelFallback: info => { if (activity) activity.model = null; tellModelFallback(info); options.onModelFallback?.(info); } };
@@ -692,7 +705,7 @@ function create(services) {
   }
 
   return { nearlyOut, dispatchShadow, agents, planningRole, teamGaps, quickAnswer, critic, runAI, secretOf, workPool,
-    connectedAgents, coolingDown, workload, activeOfficeSteps, writerTiers, workEffortFor, withRoleCopies,
+    connectedAgents, coolingDown, loginRestored, workload, activeOfficeSteps, writerTiers, workEffortFor, withRoleCopies,
     agentsShown, offeredRoles, libraryShelfNow, checkDispatch, dispatchWords, coordinatorJobFor, replyWithRelay,
     lightMode, roleProvider, reusePackages, requestRuns, standInWords, serverless, quickFloorJob, whoWords,
     publicLesson };

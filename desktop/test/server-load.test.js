@@ -401,6 +401,7 @@ for (const [name, script, skip] of [
   ['the macOS way', 'echo "PROC_MARK 1"\n' + SHORT_FN + '\n' + BSD_PROCS, !hasLsof && 'no lsof here'],
 ]) test(`real process scan (${name}) reads the stage from a real child's log file and never reads a pipe`, { skip }, async () => {
   const { spawn, execFile } = require('node:child_process');
+  const { once } = require('node:events');
   const { promisify } = require('node:util');
   const execFileP = promisify(execFile);
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sl-real-stage-')));
@@ -417,10 +418,16 @@ for (const [name, script, skip] of [
   ].join('\n'));
   fs.writeFileSync(scriptB, 'let x = 0; setInterval(() => { for (let i = 0; i < 3e6; i++) x += Math.sqrt(i); console.log("tick"); }, 25);');
   const fd = fs.openSync(logFile, 'w');
-  const a = spawn(process.execPath, [scriptA, '--task', 'tita_brake_speed'], { cwd: projDir, stdio: ['ignore', fd, 'ignore'] });
-  const b = spawn(process.execPath, [scriptB], { cwd: tmp, stdio: ['ignore', 'pipe', 'ignore'] });
-  b.stdout.on('data', () => {});
+  const children = [];
+  function start(args, options) {
+    const child = spawn(process.execPath, args, options);
+    children.push({ child, closed: once(child, 'close') });
+    return child;
+  }
   try {
+    start([scriptA, '--task', 'tita_brake_speed'], { cwd: projDir, stdio: ['ignore', fd, 'ignore'] });
+    const b = start([scriptB], { cwd: tmp, stdio: ['ignore', 'pipe', 'ignore'] });
+    b.stdout.resume();
     // ps 的 CPU 占用要跑一会儿才升上来（macOS 更慢），等到它认出来为止
     let p, r, tita;
     for (const until = Date.now() + 15000; !tita?.stage && Date.now() < until;) {
@@ -437,9 +444,9 @@ for (const [name, script, skip] of [
     assert.equal(tita.stage, '训练刹车速度');
     assert.ok(tita.tip.includes(logFile), 'tooltip references the real log file');
   } finally {
-    try { a.kill('SIGKILL'); } catch {}
-    try { b.kill('SIGKILL'); } catch {}
-    try { fs.closeSync(fd); } catch {}
+    for (const { child } of children) child.kill('SIGKILL');
+    await Promise.all(children.map(({ closed }) => closed));
+    fs.closeSync(fd);
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

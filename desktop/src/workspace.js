@@ -538,6 +538,19 @@ class Workspace {
     return this.changesBetween(this.base().commit, await this.head());
   }
 
+  // Measure the entire candidate, including earlier rounds. Never infer size from the clipped prompt diff.
+  async reviewDiff(commit) {
+    const base = this.base().commit;
+    const { files } = await this.changesBetween(base, commit);
+    let changedLines = null;
+    if (files.length === 1 && files[0].status === 'M') {
+      const stat = await this.git(['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--numstat', '-z', base, commit]);
+      const counts = /^(\d+)\t(\d+)\t/.exec(stat);
+      if (counts) changedLines = Number(counts[1]) + Number(counts[2]);
+    }
+    return { files, changedLines, text: await this.diffText(base, commit) };
+  }
+
   // The contents of one file in one recorded version (a Buffer).
   async blob(commit, rel) {
     if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(commit)) || !safeRelative(rel)) throw new WorkspaceError('文件不对');

@@ -131,7 +131,7 @@ test('worker.js gives them to the writer of a module, not to its checker or an e
     snapshot: async () => null, laneTouched: async (module, since) => { assert.deepEqual([module, since], [0, START]); return { commit: NOW, files: ['a.js'] }; }, changesBetween: async () => ({ files: [{ path: 'a.js' }] }) };
   const active = { request: 'r1', folder: '/project', controller: new AbortController(), approvals: new AbortController(), steps: new Map([[1, {}]]) };
   const step = { action: 'write', step: 1, module: 0, name: '导出', round: 1, provider: 'claude', model: null, prompt: '写' };
-  for (const over of [{}, { role: '补测试' }, { action: 'review' }]) await worker.perform(ws, active, { ...step, ...over });
+  for (const over of [{}, { role: '补测试' }, { action: 'review', provider: 'codex' }]) await worker.perform(ws, active, { ...step, ...over });
   assert.deepEqual(seen, [true, false, false]);
   assert.deepEqual(gates.map(g => [g.draft === true, g.files]), [[true, ['a.js']], [false, ['a.js']], [false, ['a.js']]]);   // its own try, then the usual gates
 });

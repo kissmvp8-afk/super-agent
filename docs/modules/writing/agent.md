@@ -59,7 +59,7 @@ node --test desktop/test/paper-submission-rebuttal.test.js desktop/test/paper-fi
 
 **蜂群审稿**　[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `reviewPaper` 选出候选并组织审稿席位，[review-swarm.js](../../../desktop/src/review-swarm.js) 的 `collect / edit` 管每家 AI 的队列、不同 AI 并行、一次跨供应商补审和责任编辑汇总。审稿中从 `paperReviews` 读取，结束后随 `paper.mockReview.swarm` 保存。解析失败不算交回。验证见 [paper-mock-review.test.js](../../../desktop/test/paper-mock-review.test.js) 与 [collaboration.test.js](../../../desktop/test/collaboration.test.js)。
 
-**证据追溯图**　[claim-links.js](../../../desktop/src/claim-links.js) 的 `claimLinks` 按已有正文核查分句映射引用、核对摘录和事实编号。没有编号的句子不反推证据，不把材料全文发往白板。
+**证据追溯图与反查**　[claim-links.js](../../../desktop/src/claim-links.js) 的 `claimLinks` 按已有正文核查分句映射引用、核对摘录和事实编号；还没核查、或核查后又改过的章节，用 [paper-proof.js](../../../desktop/src/paper-proof.js) 的 `sentences` 同一套切句按编号列出，标 `PENDING`。没有编号的句子不反推证据，不把材料全文发往白板。`evidenceIndex(paper, claims)` 从 `S`、`F`、`M` 反查引用它的原句：`direct` 是句数（一句里重复引用算一次），同名章节按 `section` 序号分开，同一篇文献的两个网址并成一条（`source-link.js` 的 `sourceKey`），`hits[].where` 是出处自己写明的页、表、图号或原始记录的列，没写就空着，不猜；只在消融表里出现的放 `tables`。答不了的单列在 `unknown`：没登记的编号、没标编号的句子、没核查完和没写的章节。整个过程只读，不调模型、不写文件，也不改变 `paper-proof` 的章节指纹和重审范围。PDF 转文字时没有保留分页，所以原文没写页码的文献查不到页。测试 [paper-proof.test.js](../../../desktop/test/paper-proof.test.js)（`反查：` 开头）、[board-history.test.js](../../../desktop/test/board-history.test.js)。
 
 **按难度写**（2026-12-23，用户选定）　周报、简报这类轻的稿子由便宜模型写，其余初稿和论文的难章由强模型直接写（`FloorOrders.direct`），普通章节仍走执行单。
 
