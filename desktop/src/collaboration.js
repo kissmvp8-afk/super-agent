@@ -8,7 +8,7 @@ const { jobFor } = require('./floor-office');
 const { clause, headline } = require('./text-cut');
 const { scrubText, privateFile } = require('./redaction');
 const { hidePaths } = require('./stop-reasons');
-const { claimLinks } = require('./claim-links');
+const { claimLinks, evidenceIndex } = require('./claim-links');
 const { wordOf: toolWord } = require('./tool-words');
 
 const HOME_PATH_RE = /~\/[^\s"'`<>()（）]+/g;
@@ -1010,6 +1010,7 @@ function collaboration(f, raw, view, cells, key, now, context = {}) {
     : s?.ask?.kind === 'transfer' ? '等待补单交付，再继续实验'
     : d?.waitingForTicket ? '等待其他楼层回单' : '';
   const claims = claimLinks(d?.paper);
+  const evidence = d?.paper ? evidenceIndex(d.paper, claims) : null;
   const waitingSlot = Boolean(s?.waitingSlot && s.status !== 'stopped');
 
   const tickets = Array.isArray(context.tickets) ? context.tickets : (Array.isArray(f.tickets) ? f.tickets : []);
@@ -1023,7 +1024,7 @@ function collaboration(f, raw, view, cells, key, now, context = {}) {
   // The card's name is this floor's goal alone, cut where a sentence or clause ends (17th run: it ran on into the project card's words).
   const title = clause(headline(raw.text), 60);
   return {
-    title, claims, plan, calls, work, waiting, review, search, gather, order, debate, waitingSlot,
+    title, claims, evidence, plan, calls, work, waiting, review, search, gather, order, debate, waitingSlot,
     checks: checks(s, d), ratings: results(s, cells),
     workingCount, lanes, stream,
   };

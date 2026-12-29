@@ -665,8 +665,25 @@
     p.append(html('p', 'sw-note', '轨道长度按实际耗时绘制，圆点是工具调用。「已交回」表示模型已返回，内容仍需核查。'));
   }
 
+  // The state of what is shown, top right of a figure.
+  function stamp(g, tone, words) {
+    const pw = Math.max(64, [...words].reduce((n, ch) => n + (ch.charCodeAt(0) < 128 || ch === '·' ? 7 : 13), 22));
+    const badge = svg(g, 'g', { class: 'sw-' + tone, 'pointer-events': 'none' });
+    svg(badge, 'rect', { x: 708 - pw, y: 14, width: pw, height: 22, rx: 11,
+      style: 'fill: color-mix(in srgb, var(--tone) 14%, transparent); stroke: color-mix(in srgb, var(--tone) 38%, transparent); stroke-width: 1;' });
+    svg(badge, 'circle', { cx: 708 - pw + 11, cy: 25, r: 3, style: 'fill: var(--tone);' });
+    svg(badge, 'text', { x: 708 - pw + 19, y: 28.5, class: 'sw-tick',
+      style: 'fill: var(--ink); font-weight: 600;' }, words);
+  }
+  // 证据追溯, both ways: from a sentence to what it rests on, and from a source or a measurement to every sentence that cites it.
   function claims(p, item, state, redraw, open, floors) {
-    const all = item.data.claims || [];
+    const all = item.data.claims || [], index = item.data.evidence;
+    if (index?.entries.length || index?.unknown.missing.length) {
+      const bar = html('div', 'sw-bar');
+      bar.append(segmented([['sentence', '从原句查依据'], ['evidence', '从依据查原句']], state.from || 'sentence', id => { state.from = id; redraw(true); }, state.pills, 'from'));
+      p.append(bar);
+      if (state.from === 'evidence') return cited(p, all, index, state, redraw, open, floors);
+    }
     if (!all.length) return info(p, '本任务没有正文核查记录', '选择已核查的论文章节所在任务，即可从原句追溯到引用和实测记录。');
     const idx = Math.min(state.claim || 0, all.length - 1), c = all[idx];
     const field = html('label', 'sw-select');
@@ -688,13 +705,7 @@
     const center = (h + 36) / 2;
     const statusTone = c.decision === 'BLOCK' ? 'red' : c.verified ? 'green' : 'gold';
     const decision = ({ BLOCK: '核查未通过', REVIEW: '需人工复核', ALLOW: c.verified ? '有核查记录' : '待确认版本' })[c.decision] || '待核查';
-    const pw = Math.max(64, decision.length * 13 + 22);
-    const badge = svg(g, 'g', { class: 'sw-' + statusTone, 'pointer-events': 'none' });
-    svg(badge, 'rect', { x: 708 - pw, y: 14, width: pw, height: 22, rx: 11,
-      style: 'fill: color-mix(in srgb, var(--tone) 14%, transparent); stroke: color-mix(in srgb, var(--tone) 38%, transparent); stroke-width: 1;' });
-    svg(badge, 'circle', { cx: 708 - pw + 11, cy: 25, r: 3, style: 'fill: var(--tone);' });
-    svg(badge, 'text', { x: 708 - pw + 19, y: 28.5, class: 'sw-tick',
-      style: 'fill: var(--ink); font-weight: 600;' }, decision);
+    stamp(g, statusTone, decision);
     const y = i => center + (i - (links.length - 1) / 2) * gap;
     const box = html('div', 'sw-info');
     const chains = [];
@@ -719,6 +730,8 @@
       setInfo(box, v.id + ' · ' + v.type, [v.title, v.excerpt, v.version].filter(Boolean).join(' ｜ '), animate);
       if (v.request && floors.some(f => f.template === 'research' && f.rooms.some(r => r.id === v.request)))
         box.append(button('打开实验', () => open(v.request), null, 'sw-button sw-link'));
+      if (index?.entries.some(e => e.direct > 1 && e.ids.includes(v.id)))
+        box.append(button('还有哪些原句用到它', () => { state.from = 'evidence'; state.evidence = v.id; state.hit = 0; redraw(true); }, null, 'sw-button sw-link'));
     };
     links.forEach((v, i) => {
       const ref = v.id.startsWith('S'), tone = v.missing ? 'red' : ref ? 'blue' : 'green';
@@ -740,6 +753,91 @@
     quote.append(html('b', '', decision), html('span', '', c.text + (c.reason ? ' · ' + c.reason : '')));
     p.append(quote, box);
     focus(selected, false);
+  }
+
+  const chapterOf = c => '第 ' + c.section + ' 章 · ' + c.chapter;
+  function cited(p, all, index, state, redraw, open, floors) {
+    const { entries, unknown } = index;
+    const toSentence = i => { state.from = 'sentence'; state.claim = i; state.link = 0; redraw(true); };
+    const at = entries.findIndex(e => e.ids.includes(state.evidence));
+    const e = entries[at] || entries.find(x => x.direct) || entries[0];
+    if (e) {
+      const field = html('label', 'sw-select');
+      const picker = html('select', 'sw-picker');
+      picker.setAttribute('aria-label', '选择要反查的文献或实测');
+      for (const [kind, label] of [['source', '文献'], ['fact', '实测'], ['record', '实测记录']]) {
+        const rows = entries.filter(x => x.kind === kind);
+        if (!rows.length) continue;
+        const group = html('optgroup');
+        group.label = label;
+        for (const x of rows) {
+          const o = html('option', '', x.ids.join('、') + ' · ' + short(x.title, 34) + '（' + (x.direct ? x.direct + ' 句' : x.tables.length ? '只在表里' : '没用到') + '）');
+          o.value = x.id;
+          group.append(o);
+        }
+        picker.append(group);
+      }
+      picker.value = e.id;
+      picker.onchange = () => { state.evidence = picker.value; state.hit = 0; redraw(true); };
+      field.append(picker, glyph('next', 14));
+      p.append(field);
+      // The sentences, then the result tables that print this number.
+      const rows = [...e.hits.map(h => ({ claim: h.claim, c: all[h.claim], where: h.where })), ...e.tables.map(place => ({ place, where: [place] }))];
+      const gap = 66, h = Math.max(190, 60 + Math.max(1, rows.length) * gap), center = (h + 36) / 2, y = i => center + (i - (rows.length - 1) / 2) * gap;
+      const g = picture(p, h, '从一条依据到引用它的每一句');
+      ['选定的依据', '受影响的原句', '出处'].forEach((t, i) => txt(g, [20, 262, 512][i], 30, t, 'sw-caption'));
+      [229, 480].forEach(x => { rule(g, x, 42, x, h - 18, 'sw-rule is-faint').style.opacity = '.45'; });
+      stamp(g, e.direct ? 'gold' : 'gray', e.direct ? e.direct + ' 句 · ' + e.chapters + '/' + index.total + ' 章' : '没有用到');
+      const tone = e.kind === 'source' ? 'blue' : 'green';
+      const quote = html('blockquote', 'sw-quote sw-' + tone);
+      quote.style.borderLeft = '3px solid var(--tone)';
+      const box = html('div', 'sw-info');
+      const focus = (k, animate) => {
+        state.hit = k;
+        choose(g, '.sw-node[role=button]', n => Number(n.dataset.key) === k);
+        const r = rows[k];
+        quote.hidden = !r;
+        quote.replaceChildren(...(r ? [html('b', '', r.c ? chapterOf(r.c) : '结果表'), html('span', '', r.c ? r.c.text : r.place)] : []));
+        setInfo(box, e.ids.join('、') + ' · ' + e.type, [e.title, e.bare && '只有网址，没有题名', r?.where.join('、')].filter(Boolean).join(' ｜ '), animate);
+        for (const b of box.querySelectorAll('.sw-button')) b.remove();
+        if (r?.c) box.append(button('看这一句的全部依据', () => toSentence(r.claim), null, 'sw-button sw-link'));
+        if (e.request && floors.some(f => f.template === 'research' && f.rooms.some(room => room.id === e.request)))
+          box.append(button('打开实验', () => open(e.request), null, 'sw-button sw-link'));
+      };
+      const chosen = Math.min(state.hit || 0, Math.max(0, rows.length - 1));
+      rows.forEach((r, i) => {
+        const spot = r.where.join('、') || (e.kind === 'source' ? '没写页码、表号或图号' : e.version || '未记录版本');
+        const found = r.where.length || (e.kind !== 'source' && e.version);
+        const wireTone = tone === 'blue' ? 'blue-still' : tone;
+        wire(g, 200, center, 258, y(i), wireTone, false, i);
+        wire(g, 452, y(i), 508, y(i), wireTone, !found, i + 1);
+        node(g, 258, y(i), 194, r.c ? chapterOf(r.c) : '结果表', r.c ? r.c.text.replace(/〔[SF]\d+〕/g, '') : r.place, 'doc', r.c?.decision === 'BLOCK' ? 'red' : 'gold', () => focus(i, true), i === chosen, { i: i + 1, key: i });
+        node(g, 508, y(i), 200, e.kind === 'source' ? '页、表、图' : r.where.length ? '原始记录' : '版本或记录编号', spot, e.kind === 'source' ? 'claims' : 'code', found ? tone : 'gray', () => focus(i, true), i === chosen, { i: i + 2, key: i });
+      });
+      node(g, 12, center, 188, e.ids.join('、') + ' · ' + e.type, e.title, e.kind === 'source' ? 'doc' : 'lab', tone, null, false, { i: 0 });
+      p.append(quote, box);
+      focus(chosen, false);
+    }
+    // What this figure cannot answer for is said, not left out.
+    const chapters = list => '第 ' + list.map(c => c.section).join('、') + ' 章';
+    const lines = [
+      ...unknown.missing.map(m => [m.id + ' 没有登记，' + m.claims.length + ' 句在引用', m.claims[0]]),
+      ...unknown.unregistered.map(i => [chapterOf(all[i]) + '：「' + short(all[i].text, 40) + '」没标依据编号', i]),
+      ...(unknown.unchecked.length ? [[chapters(unknown.unchecked) + '的最新正文还没核查完，只按编号列出']] : []),
+      ...(unknown.unwritten.length ? [[chapters(unknown.unwritten) + '还没有正文']] : []),
+    ];
+    if (!lines.length) return;
+    const rest = html('details', 'co-thread');
+    rest.open = Boolean(state.unknown);
+    rest.ontoggle = () => { state.unknown = rest.open; };
+    rest.append(html('summary', '', '说不准的 ' + lines.length + ' 处'));
+    for (const [words, claim] of lines) {
+      const line = html('div', 'sw-info');
+      line.append(html('span', '', words));
+      if (claim != null) line.append(button('看原句', () => toSentence(claim), null, 'sw-button sw-link'));
+      rest.append(line);
+    }
+    p.append(rest);
   }
 
   const tasks = { research: '路线图', coder: '实验代码', analysis: '结果分析' };
