@@ -105,49 +105,51 @@ flowchart TD
 - **存储与跨楼层引用**：暂不重写 Python/桌面原有账本，先在旁追加 4 类可重建索引（决定与用例、执行与证据、成果与依赖、执行许可与回执 `operationId`）；白板与手机读同一服务。
 - **会话与能力**：短期复用 `ai-sessions.js`；按接入端真实能力声明开放功能（不伪造权限模式；ACP 不支持对话回滚时退化为带摘要新开）；中长期换核评估 [`herdr`](https://github.com/herdrdev/herdr) / [`herdr-core`](https://github.com/herdrdev/herdr-core)（Rust 常驻终端运行时，Apache-2.0 协议，支持 macOS / Linux / Windows PowerShell）。
 - **版本化原语面（封顶 14 个，分批上线）**：底层复用 `server-bridge.js` Loopback HTTP + 作用域 Token，UI/MCP 共享同套 Service；第一批仅 **4 个最小原语**（自测 `verify.preflight`、问用户 `human.ask`、本地检索查库 `project.read_context`、版本绑定交付 `delivery.propose`）；后续按闸门扩展。
-- **Studio Packs 与三层记忆**：成熟后沉淀为 Goose Recipes 式 Pack（`pack.json` + `SKILL.md` ≤ 200 行领域 SOP + `references/` + 可选 `evals/`）；科研引入 Trace 一等公民；静态资料优先前缀缓存、超窗再切检索；项目记忆用 `MEMORY.md`（≤ 200 行 / 25 KB）+ 带双时间 frontmatter（`valid_from/until/superseded_by/source`）的主题文件。
+- **Studio Packs 与三层记忆**：成熟后沉淀为 Goose Recipes 式 Pack（`pack.json` + `SKILL.md` ≤ 200 行领域 SOP + `references/` + 可选 `evals/`）；科研引入 Trace 一等公民；静态资料优先前缀缓存、超窗再切检索；项目记忆已由 `desktop/src/project-memory.js` 实现 `MEMORY.md`（≤ 200 行 / 25 KB）与 ≤ 24 主题文件，后续仅按需补双时间 frontmatter（`valid_from/until/superseded_by/source`）。
 
 ---
 
 ## 五、分阶段施工路线（14 个常规小 PR + 3 个独立条件触发阶段 `M1/M2/M3`，不计入常规排期）
 
+> **强制复用原则**：经全仓源码盘点，多数底座能力在仓库或开放 PR（`#488` / `#489`）中已存在。每一步 PR 必须直接扩展下表与 [附录复用清单](evolution-dod.md) 指定的现有模块，**严禁重复造轮子**。
+
 ### 阶段 0：立基线、堵漏洞、对齐跨仓、兑现导出、清噪音（6 个常规 PR，零重写）
 > **单人推进节奏建议**：这 6 个 PR 逻辑上互不阻塞，但为避免同时改 `main.js` 产生合并冲突与评审疲劳，推荐按 **3 批错峰合并**：`0A` → `0B` → `0C + 0D` → `0E + 0F`。
 
-| 编号 | 交付内容 | 前置 | 核心验收与撤回（完整 DoD 见附录） |
+| 编号 | 交付内容与最小增量（必复用已有模块） | 前置 | 核心验收与撤回（完整 DoD 见附录） |
 | --- | --- | --- | --- |
-| **0A** | **流程对照记数**（对齐并合入 `#488`）：区分等待用户、模型执行、排队、格式修复、校验与重试，并行记录 token 与等价费用，不重算并发墙钟 | 无 | 关掉开关不改路由；不破坏 `sa-experience-1` 上报；产出旧流程基线 |
-| **0B** | **审批与版本严格绑定（`targetDigest`）**：发卡固定 `proposalId + targetDigest + 复核证据 + 有效期`，`Workspace.apply` 核对并从固定提交写回，双端确认单次幂等 | 无 | 覆盖版本变化、重复确认、过期、重启 4 组测试；后续复用至合并/付费训练/论文导出 |
-| **0C** | **真盲审小 PR + 确定性风险分级**：`review_prompt` 剥离/后置作者自述；落实系统代码 5 条件确定性风险分级与单家降级盲审标注 | 无 | 保留全局强锁「始终两家盲审」开关，可单开关回退 |
-| **0D** | **密钥隐私卡 + 诚实停止 + 提示注入防线 + `Yu-Gong` 模板同步入 CI**：密钥不进聊天；`unverifiable`/`stop_unknown`/取消不重开；三档信任分级与全量 `untrusted_data`（含 `Yu-Gong` `modules/roles/lessons`）；以 `Yu-Gong` 主分支反向对齐 `module-library/` 并将 `module-library/test` 接入 CI | 无 | 密钥零残留、恶意模块/角色/网页注入拦截、`module-library` 测试入 CI 全绿 |
-| **0E** | **归档搁置服务器原型**：将 `super_agent/` 下未打包的 HOLD 原型移至独立归档分支/目录，**严格保留**桌面在用的 `planning_hold.py` / `command_inbox.py` / `asset_quarantine.py` / `stable_lock.py` | 无 | 桌面端与保留 Python 测试全绿 |
-| **0F** | **本地数据一键导出**：将项目决定、证据快照、作品与记忆一键打包为离线可读 Markdown + JSON 归档（脱敏分享模式复用 `redaction.js`） | 无 | 导出完整性校验测试，不依赖任何云服务 |
+| **0A** | **流程对照记数**：**先合并 6 项 CI 全绿的 PR `#488`**（已含 `flow-stats.js` / `flow_stats.py` / `work_stops`），再补极小增量——复用 `usage.js`（已有 `activeTime` 防重算并发墙钟）与 `costs.js` 按单需求聚合导出对照报告（缺单价标 `unknown`） | 无 | 关掉开关不改路由；不破坏 `sa-experience-1` 上报；产出旧流程基线 |
+| **0B** | **审批与版本严格绑定（`targetDigest`）**：直接扩展 `workspace.js`（已有 `changesBetween`、`blob`、原目录冲突保护）、`chat-ask.js`、`github.js`（合并 `sha`）与 `paper-export.js`（已有 `revision` 校验）；发卡固定 `proposalId + targetDigest`，`Workspace.apply` 核对并从固定提交写回，双端并发单次幂等 | 无 | 覆盖版本变化、重复确认、过期、重启 4 组测试；统一 `targetDigest` 供合并/付费训练/论文导出复用 |
+| **0C** | **真盲审 + 确定性风险分级**：**直接扩展已有 `risk-classifier.js`**（增单文件 + ≤40 行判定，不另写分类器）；`local_work.py` 的 `review_prompt` 剥离/后置作者自述；复用 `fair-share.js` / `provider-relay.js` 补单家降级独立盲审并标注 | 无 | 保留全局强锁「始终两家盲审」开关，可单开关回退 |
+| **0D** | **密钥隐私卡 + 诚实停止 + 防注入 + `Yu-Gong` 模板入 CI**：复用已有 `secrets.js`（`safeStorage`）、`stop-work.js` / `quit-work.js` / `held-work.js`、`paper-integrity.js`（已有 `scanPromptInjection`）与 `github-feedback.js`（已有 `PrFeedback`）；只补密钥独立录入卡、全量 `untrusted_data`（含浏览器/`github-feedback.js`/`Yu-Gong` `modules/roles/lessons`）与三档信任/项目 `sha256` 冻结、`unverifiable` 失联测试、反向对齐 `module-library/` 并接入 CI | 无 | 密钥零残留、恶意模块/角色/网页/PR 评论注入拦截、`module-library` 测试入 CI 全绿 |
+| **0E** | **归档搁置服务器原型**：将 `super_agent/` 下未打包的 HOLD 原型（~73 文件）移至独立归档分支/目录，**严格保留**桌面在用的 `planning_hold.py` / `command_inbox.py` / `asset_quarantine.py` / `stable_lock.py` | 无 | 桌面端与保留 Python 测试全绿 |
+| **0F** | **本地数据一键导出**：**直接拼装已有 `project-records.js`（6 大类安全只读读取器）+ `research-design-export.js`（`checkedPair` / `redaction.js`）+ `zip.js`**，输出离线可读 Markdown + JSON 归档 | 无 | 导出完整性校验测试，不依赖任何云服务 |
 
 ### 阶段 1：最小开发试点 + 并行实例澄清 + 证据反查（5 个常规 PR）
 
-| 编号 | 交付内容 | 前置 | 核心验收与撤回（完整 DoD 见附录） |
+| 编号 | 交付内容与最小增量（必复用已有模块） | 前置 | 核心验收与撤回（完整 DoD 见附录） |
 | --- | --- | --- | --- |
-| **1A** | **开发层主会话试点（默认关开关）+ 按模型强弱分档松绑 + 本地确定性查库**：放宽快车道至中等需求，不出大纲；单 AI 在工作副本内用 **4 个最小原语**（复用 `#489` + `server-bridge.js`）；`project.read_context` 基于 `library-shelf.js` 精简 `.jsonl` 做本地确定性检索（top-k ≤8 KB）、`library-texts.js` 读模块/经验、`library.js` `getRole` 预览角色并保留「采用」；强模型精简档 / 弱模型脚手架档；老单老办 | `0A`、`0B`、`0C`（`0B`/`0C` 先入主线同时作用于新旧双路） | 跑完第六节 **6 条初筛 → 10–12 条扩样对照**；报告**分档占比**与**精简档无降级一次通过率（目标 ≥85%）**及**查库召回率** |
-| **1B** | **① 实例澄清需求 → 验收用例**：在 `decision-cards.js` 增「例子/结果/适用条件」，选择后生成可回放用例，无法表达退回自由文字 | **无（可与阶段 0 及 `1D` 并行）** | 桌面、手机与测试语义一致；冲突保留原决定并显示差异 |
-| **1C** | **② 对抗式验收与最短反例**：独立生成反例、干净副本回放缩减步骤、归档回归测试，并用已知 bug 样例校准检出率/误报率 | 可先用手工用例，与 `1B` 并行 | 误报可撤销；关掉反例生成仍保留独立复核 |
-| **1D** | **③ 白板双向证据反查（只读，不调模型）**：选任意文献 `S` 或实测 `F/M`，反查受影响章节与原句（含页/表/图来源与未知项标注） | **无（可与阶段 0 并行）** | 解决 `cb85511` 上 `{ direct: 1, changed: 6 }` 盲区；与人工标注一致 |
-| **1E** | **③ 精确增量更新 + 三级论断支持核验 + 封存终评**：对 100% 显式引用且自动核验通过章节试用局部跳过，叠加异构判官（三态输出）+ 人工抽检与导出前封存终评 | `1D`（先与全量并跑） | 出现未登记数字/反转/漏检立即退回全量；导出前全文终检永不跳过 |
+| **1A** | **开发层主会话试点（默认关）+ 按模型强弱分档 + 本地确定性查库**：**直接基于 PR `#489`**（`lead-tools.js` + `server-bridge.js` + 6 章 `lead-guide/*.md`，已含 5 工具与省心托管）增量演进，不另造工具桥——放宽快车道至中等需求并接 `0B` 交付；升级 `library_search` 为基于 `library-shelf.js` 精简 `.jsonl` 的本地混合检索（top-k ≤8 KB）、`library-texts.js` 读模块/经验、`library.js` `getRole` 预览角色保留「采用」；复用 `ai-sessions.js` 与 `difficulty.js` 接强弱分档；老单老办 | `0A`、`0B`、`0C`（`0B`/`0C` 先入主线同时作用于新旧双路） | 跑完第六节 **6 条初筛 → 10–12 条扩样对照**；报告**分档占比**、**精简档无降级一次通过率（目标 ≥85%）**及**查库召回率** |
+| **1B** | **① 实例澄清需求 → 验收用例**：直接扩展 `decision-cards.js` / `decision-log.js` 增「例子/结果/适用条件」，选择后生成可回放用例，无法表达退回自由文字 | **无（可与阶段 0 及 `1D` 并行）** | 桌面、手机与测试语义一致；冲突保留原决定并显示差异 |
+| **1C** | **② 对抗式验收与最短反例**：基于 `browser-trials.js` / `preflight.js` / `worker.js` 补独立反例生成、干净副本回放缩减步骤、归档回归与已知 bug 校准集 | 可先用手工用例，与 `1B` 并行 | 误报可撤销；关掉反例生成仍保留独立复核 |
+| **1D** | **③ 白板双向证据反查（只读，不调模型）**：基于 `claim-links.js` / `source-ledger.js` / `paper-proof.js` 建反向索引，选任意 `S`/`F`/`M` 反查受影响章节与原句（含页/表/图来源与未知项标注） | **无（可与阶段 0 并行）** | 解决 `cb85511` 上 `{ direct: 1, changed: 6 }` 盲区；与人工标注一致 |
+| **1E** | **③ 精确增量更新 + 三级论断支持核验 + 封存终评**：复用 `paper-proof.js`、`paper-integrity.js`（已有 `detectStrengthDrift`）与 `paper-review-panel.js` / `paper-mock-review.js`（已有异构多席位盲审团），细化章节指纹、补保守三态判官+人工抽检与导出前封存终评 | `1D`（先与全量并跑） | 出现未登记数字/反转/漏检立即退回全量；导出前全文终检永不跳过 |
 
 ### 阶段 2 & 3：高阶实验性分支（3 个常规 PR，各自带明确放弃线）
 
-| 编号 | 交付内容 | 前置 | 验收标准 | 明确放弃 / 停止线 |
+| 编号 | 交付内容与复用锚点 | 前置 | 验收标准 | 明确放弃 / 停止线 |
 | --- | --- | --- | --- | --- |
-| **2A** | **④ 动态分配算力**：先历史完整样本离线模拟，再在批准预算内推荐下一次验证 | `0A`、`0B` | 同预算对照不降终评质量；无法估价时不自动加开任务 | 离线回放若终评不降前提下无法省 **≥15%** 验证成本，或慢热候选漏检率升 **>5%** → 放弃自动分配，留人工选档 |
-| **2B** | **⑤ 留出集对照改进 Skill + 手动 Eval 框架**：借鉴 Inspect（确定性 scorer 优先、LLM judge 殿后）手动跑回归，按项目生效与回滚；教训默认落私有库，达标后经 `share-offers.js` 单卡批量回流 `Yu-Gong` | `0A`、`1C` | 候选禁改评测/授权/执行器；退化一键回滚 | 连续 **3 批**候选在冻结留出集无显著净收益，或任一候选引入漏检/越权回归 → 停止自动提议，改回人工维护 |
-| **3A** | **⑥ 平行世界（项目分叉与选择性合回）**：基于历史决定派生分支，示增量成本，三方比较仅合回选定成果并重验 | `0B`、`1B`、`1D` | 重启保持隔离、引用不串用、外部副作用不重放、重复合回幂等 | 试用 **2 个月**真实使用率极低，或三方合回解冲突人工成本高于直接开分支/重跑 → 放弃跨层联合分叉，退回纯 Git Worktree |
+| **2A** | **④ 动态分配算力**：基于已有 `research-comparison.js`（短程筛选 `pilotBudget`）、`research-fork.js`、`budget.js`、`quota-plan.js` 补信息价值推荐与慢热探索，先离线模拟再批准试用 | `0A`、`0B` | 同预算对照不降终评质量；无法估价时不自动加开任务 | 离线回放若终评不降前提下无法省 **≥15%** 验证成本，或慢热候选漏检率升 **>5%** → 放弃自动分配，留人工选档 |
+| **2B** | **⑤ 留出集对照改进 Skill + 手动 Eval 框架**：基于已有 `experience.js`（零 Token 提炼+去重）、`track-record.js`、`share-offers.js`（单卡最多 4 件批量投稿）补冻结留出集对照与一键回滚 | `0A`、`1C` | 候选禁改评测/授权/执行器；退化一键回滚 | 连续 **3 批**候选在冻结留出集无显著净收益，或任一候选引入漏检/越权回归 → 停止自动提议，改回人工维护 |
+| **3A** | **⑥ 平行世界（项目分叉与选择性合回）**：基于已有 `workspace.js`（`forkFrom`/`takeFrom`）、`research-fork.js`、`design-archive.js`、`arena.js`、`floor-lines.js` 补跨层分叉元数据与三方选择性合回 | `0B`、`1B`、`1D` | 重启保持隔离、引用不串用、外部副作用不重放、重复合回幂等 | 试用 **2 个月**真实使用率极低，或三方合回解冲突人工成本高于直接开分支/重跑 → 放弃跨层联合分叉，退回纯 Git Worktree |
 
 ### 远期条件触发阶段（3 个独立闸门，不计入上述 14 个常规 PR）
 
 | 闸门 | 覆盖范围 | 唯一触发条件 |
 | --- | --- | --- |
 | **M1（换核与活会话接管）** | Node 24 + `node:sqlite` 黑盒绞杀接管旧账本 + 评估 [`herdr`](https://github.com/herdrdev/herdr) + 同线程原地跨模型上下文交接 | `1A` 通过 10–12 条「跑赢」标准，**且**至少 3 次独立复现阻塞证实源于 Python 账本或双进程边界、局部修不掉 |
-| **M2（多工具与跨终端扩展）** | Middleware 护栏链 + `sa.tool_search`（≤ 8 KB Schema）+ 薄 CLI `sa` + `pr_feedback`（含提示注入隔离） | 工具预加载出现显著 token 税，或明确需要接入非 MCP 终端（Kimi / Grok / Antigravity）与 PR 自动反馈闭环 |
-| **M3（高阶多 Agent 拓扑与轻量 Workflow）** | 按需多 Agent Pattern（异构编队 / 用户点名竞速融合）+ 对齐 `awakeable` 语义的轻量 Workflow + 后台 Dreaming | 单会话在难题/跨天场景触顶，**且** Eval 证明多 Agent 模式在同预算下净胜调优单会话 |
+| **M2（多工具与跨终端扩展）** | Middleware 护栏链 + `sa.tool_search`（≤ 8 KB Schema）+ 薄 CLI `sa`（注：`pr_feedback` 已由 `github-feedback.js` 实现，不再于此新建） | 工具预加载出现显著 token 税，或明确需要接入非 MCP 终端（Kimi / Grok / Antigravity） |
+| **M3（高阶多 Agent 拓扑与轻量 Workflow）** | 按需多 Agent Pattern（异构编队 / 基于 `arena.js` 的用户点名竞速融合）+ 对齐 `awakeable` 语义的轻量 Workflow + 后台 Dreaming | 单会话在难题/跨天场景触顶，**且** Eval 证明多 Agent 模式在同预算下净胜调优单会话 |
 
 ---
 
