@@ -332,7 +332,7 @@ test('paper-work auto-rewrites REVIEW drafts under easy/full autonomy and skips 
     request: 'w1',
     paper: { format: 'markdown', sections: [{ title: '摘要', attempt: 0 }], index: 0, chapters: ['摘要'] },
   };
-  await paperWork.advance(engine, s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(engine, s, new AbortController().signal);
   assert.equal(draftCalls, 2);
   assert.equal(s.status, 'done');
   assert.equal(s.paper.sections[0].proof.decision, 'ALLOW');

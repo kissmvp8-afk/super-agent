@@ -167,6 +167,7 @@ if (process.argv[2] === '--initial-desktop') {
     section.proofIdentity = gate.identity;
     assert.equal(proof.assess({ ...section, body: '{{F999999}}' }, data).decision, 'BLOCK');
     assert.match(paper.filesFor(doc).get('paper.md'), /结构化消融[\s\S]*Holm p/);
+    await require('./paper-export-fixture').approve(doc);
     const zip = await repro.exportReproZip(root, doc, [{ request, state, snapshot: engine.reproSnapshot(request) }]);
     const dir = fs.mkdtempSync(path.join(root, 'offline-'));
     execFileSync('python3', ['-m', 'zipfile', '-e', zip.file, dir]);

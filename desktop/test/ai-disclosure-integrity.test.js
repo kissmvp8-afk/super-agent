@@ -162,6 +162,7 @@ test('原图用实际归档字节计算摘要，PDF 编译后仍保留，JSON �
   assert.deepEqual(meta.rawObservationDigests, [{ file: 'figures/custom-1.jpg', sourceSha256: hash(bytes) }]);
   assert.deepEqual(files.get('figures/custom-1.jpg'), bytes);
   assert.deepEqual(files.get('figures/custom-2.png'), bytes);
+  await require('./paper-export-fixture').approve(s);
   s.paper.bundle = await paper.build(root, s, fakeTex);
   const disk = JSON.parse(fs.readFileSync(path.join(root, s.request, s.paper.bundle.revision, 'evidence-manifest.json')));
   assert.deepEqual(disk.rawObservationDigests, meta.rawObservationDigests);
@@ -193,6 +194,7 @@ test('概念图按实际规则披露，匿名 ZIP 与清单隔离台账并对声
   s.paper.authorNames = ['Dr Sample'];
   s.paper.institutions = ['Sample Lab'];
   s.paper.includeManifest = true;
+  await require('./paper-export-fixture').approve(s);
   s.paper.bundle = await paper.build(root, s, noTex);
   const dir = path.join(root, s.request, s.paper.bundle.revision);
   fs.writeFileSync(path.join(dir, 'ai-disclosure-ledger.json'), 'internal-only');
@@ -205,6 +207,7 @@ test('概念图按实际规则披露，匿名 ZIP 与清单隔离台账并对声
   const tex = path.join(dir, 'main.tex');
   fs.appendFileSync(tex, '\u202e');
   assert.throws(() => paper.exportZip(root, s), /PROMPT_INJECTION/);
+  await require('./paper-export-fixture').approve(s);
   s.paper.bundle = await paper.build(root, s, noTex);
   assert.doesNotThrow(() => paper.exportZip(root, s));
 });

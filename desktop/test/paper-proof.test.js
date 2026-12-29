@@ -250,7 +250,7 @@ test('a sentence the software cannot verify waits for the person once; their sig
   const c = s.paper.sections[0];
   assert.equal(c.proof.decision, 'REVIEW');
   c.signoff = proof.signoff(c, c.proof, s.goal);
-  await work.advance(engine, s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(engine, s, new AbortController().signal);
   assert.equal(calls, 2);
   assert.equal(s.status, 'done');
   assert.match(require('node:fs').readFileSync(require('node:path').join(engine.paperRoot, 'r', s.paper.bundle.revision, 'paper.md'), 'utf8'), /制动研究的背景/);

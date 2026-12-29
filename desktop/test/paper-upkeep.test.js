@@ -59,7 +59,7 @@ test('页数从日志里读：取最后一个记号；缺模板时不算数', ()
 
 test('超页：自动退回最长的一章精简，重排后不再超就交付', async (t) => {
   const { engine, s, calls } = writer(t, { draft: (i, prompt) => (/这一稿必须做到/.test(prompt) ? line.repeat(28) : line.repeat(i ? 20 : 45)) });
-  await work.advance(engine, s, signal);
+  await require('./paper-export-fixture').deliver(engine, s, signal);
   assert.equal(s.status, 'done');
   assert.equal(s.paper.trimmed.from, 11);
   assert.ok(s.paper.trimmed.to <= 9);
@@ -72,7 +72,7 @@ test('超页：自动退回最长的一章精简，重排后不再超就交付',
 
 test('精简三稿都没过：用回原来的正文照常交付，只提醒超页', async (t) => {
   const { engine, s } = writer(t, { draft: (i, prompt) => (/这一稿必须做到/.test(prompt) ? '待退回。' : line.repeat(i ? 20 : 45)) });
-  await work.advance(engine, s, signal);
+  await require('./paper-export-fixture').deliver(engine, s, signal);
   assert.equal(s.status, 'done');
   assert.equal(s.paper.sections[0].body, line.repeat(45));
   assert.equal(s.paper.trimmed.to, 11);
@@ -89,7 +89,7 @@ test('缺出处：按题名找到原文，退回那一章补引用；找不到�
     sources: { [label]: text, any: text, first: 'BrakeSet and StopNet are described in this source.' },
     draft: (i, prompt) => (i ? 'BrakeSet and StopNet are described in this source [[S1]].' : /引用 \[\[S2\]\]/.test(prompt) ? 'We introduce BrakeSet, a public dataset of braking runs [[S2]].' : 'BrakeSet and StopNet are described in this source [[S1]].'),
   });
-  await work.advance(engine, s, signal);
+  await require('./paper-export-fixture').deliver(engine, s, signal);
   assert.equal(s.status, 'done', s.error);
   assert.deepEqual(asked, ['BrakeSet: A Dataset of Braking Runs', 'StopNet for Everyone']);
   assert.deepEqual(s.paper.cites.added.map((x) => x.name), ['BrakeSet']);
@@ -188,6 +188,7 @@ test('XeLaTeX 真排：正文页数不算参考文献和附录，图落在后面
   const c = (title, body) => ({ title, body, author: 'one', reviewer: 'two', review: 'ok', reviewPass: true, sourceChecks: Array(200).fill({ id: 'S1', supported: true, evidence: source }) });
   const s = { request: 'p', folder: root, goal: 'Braking', paper: { title: 'Braking study', format: 'cvpr', layout: { fit: true, classes: true, pages: true },
     evidence: { sources: ['Braking https://arxiv.org/abs/2101.00001'], facts: {}, texts: { S1: source }, experiments: [], factInfo: {} }, sections: [c('Methods', text), c('Appendix', text)] } };
+  await require('./paper-export-fixture').approve(s);
   const bundle = await paper.build(root, s, promisify(execFile));
   assert.ok(bundle.pdf, bundle.reason + JSON.stringify(bundle.problems));
   assert.ok(Number.isInteger(bundle.bodyPages));

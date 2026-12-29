@@ -194,6 +194,7 @@ function updateChecklistItem(s, id, itemId, input = {}) {
   return rows[itemId];
 }
 function evaluateChecklist(s, id, ctx = s?.paper?.reportingEvidence || {}) {
+  if (id === 'claims') return claimReport(s.paper.finalEval);
   const d = definition(id),
     stored = s?.paper?.reporting?.[id] || {};
   const items = d.items.map((item) => {
@@ -269,6 +270,7 @@ function exportChecklist(s, id) {
   });
 }
 module.exports = {
+  claimSample,
   listChecklists,
   definition,
   projectEvidence,
@@ -277,3 +279,27 @@ module.exports = {
   renderChecklistMarkdown,
   exportChecklist,
 };
+
+// One fixed, reproducible sample per frozen manuscript. Include every yellow and key claim.
+function claimSample(rows) {
+  const { digest } = require('./research-protocol');
+  const passed = rows.filter(r => r.verdict === 'supported' && !r.yellow && !r.key);
+  const ranked = passed.map(row => ({ row, rank: digest([row.id,row.text]) })).sort((a,b) => a.rank.localeCompare(b.rank));
+  const chosen = new Set(ranked.slice(0, Math.ceil(passed.length / 10)).map(x => x.row));
+  return rows.filter(r => r.key || r.yellow || r.verdict !== 'supported' || chosen.has(r));
+}
+function claimReport(audit) {
+  const items = claimSample(audit.rows).map(r => ({
+    id: r.id, title: r.text, requirement: r.verdict, machineStatus: r.verdict,
+    evidence: r.where || [], human: r.human || { status: 'pending' },
+    complete: r.human?.status === 'done' && r.human.sectionRef === r.id && Number.isFinite(r.human.at) && r.human.at > 0,
+  }));
+  const done = items.filter(i => i.complete).length;
+  const rate = (truth, predicted) => {
+    const checked = items.filter(i => i.human.status === truth);
+    return checked.length ? checked.filter(predicted).length / checked.length : null;
+  };
+  return { id: 'claims', version: audit.identity, name: '论断支持抽检', items, done, total: items.length,
+    complete: done === items.length, falseNegativeRate: rate('done', i => i.machineStatus !== 'supported'),
+    falsePositiveRate: rate('rejected', i => i.machineStatus === 'supported') };
+}

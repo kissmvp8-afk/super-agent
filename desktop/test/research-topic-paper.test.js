@@ -194,6 +194,7 @@ test('real source text is required for every citation; only reviewed measured ro
   const missing = async () => {
     throw Object.assign(new Error(), { code: 'ENOENT' });
   };
+  await require('./paper-export-fixture').approve(state);
   const first = await paper.build(root, state, missing);
   assert.equal(first.pdf, false);
   assert.match(first.reason, /MacTeX/);

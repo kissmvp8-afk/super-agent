@@ -262,7 +262,9 @@ class Documents extends FloorRuns {
         break;
       case 'revise-section': paperWork.reviseSection(s, input.index, input.note); break;
       case 'correct-evidence': paperWork.correctEvidence(s, input); break;
-      case 'confirm-evidence': paperWork.confirmEvidence(s, input); break;
+      case 'confirm-evidence':
+        if (paperWork.confirmEvidence(s, input)) return this.save(s);
+        break;
       default: throw new Error('操作不对');
     }
     s.status = 'running';

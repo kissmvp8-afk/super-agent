@@ -151,7 +151,7 @@ test('论文真能用上：写到一半问学习率，拿到编号，正文引�
       return { output: id ? '<<<CHAPTER_JSON\n' + JSON.stringify({ body: BODY + '消融实验的学习率为 {{' + id + '}}。' }) + '\nCHAPTER_JSON>>>' : block(true) };
     }, (_f, source, evidence) => { if (evidence) paper.addAsked(evidence, b.asks.mine('P', source).filter(a => a.status === 'done')); }) };
   const s = { goal: '制动研究', folder: 'P', request: 'p', paper: { format: 'markdown', sections: [{ title: '方法', attempt: 0 }], index: 0, chapters: ['方法'] } };
-  await paperWork.advance(engine, s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(engine, s, new AbortController().signal);
   assert.equal(drafts.length, 2);
   assert.match(s.paper.sections[0].body, /\{\{F2\}\}/);
   assert.equal(s.paper.evidence.values.F2, '0.0005');

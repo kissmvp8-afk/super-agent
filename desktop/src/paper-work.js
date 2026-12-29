@@ -82,6 +82,7 @@ function correctEvidence(s, input) {
 }
 
 function confirmEvidence(s, input) {
+  if (input.sample) return confirmSample(s, input);
   const c = proof.waitingSection(s);
   if (!c) throw Object.assign(new Error('这一章已经处理过或暂时没有待核对的句子'), { status: 409 });
   if (Object.hasOwn(input, 'identity') && (typeof input.identity !== 'string' || input.identity !== c.proof.identity)) {
@@ -171,6 +172,7 @@ function updateDisclosure(engine, s, action, input = {}) {
 }
 
 async function buildBundle(engine, s, retryPdf = false, signal = null) {
+  await sealFinal(engine, s, signal);
   refreshDisclosure(engine, s);
   const refs = {};
   for (const { id, text } of paper.citedSources(s.paper.sections, s.paper.evidence)) {
@@ -824,23 +826,25 @@ async function advance(engine, s, signal) {
       return;
     }
   }
+  const previous = p.evidence;
   p.evidence = await evidenceFor(engine, s, signal);
   // comparisons already measured when the first chapter is written are part of this draft: they are not news to rewrite it for later
   if (!p.followed && !p.sections.some((c) => c.body || c.previousBody) && p.evidence.ablations?.length)
     p.followed = { ablation: Object.fromEntries(p.evidence.ablations.map((a) => [a.request, a.key])) };
   paper.checkManuscript(s);
   let sourceList = sourcesText(p);
-  for(let i=0;i<p.index;i++) {
-    const old=p.sections[i];
-    if(!old.proofIdentity)continue;
-    const gate=proof.assess(old,p.evidence,{heading:paper.proofHeading(s)});
-    if(gate.identity!==old.proofIdentity || !proof.accepted(old,gate,paper.proofHeading(s))) {
-      p.index=i;
-      old.proof=gate;
-      delete old.proofIdentity;
-      engine.save(s);
-      if(!proof.accepted(old,gate,paper.proofHeading(s)))throw new Error(proof.feedback(gate));
-      break;
+  const { digest } = require('./research-protocol');
+  if (previous && digest(previous) !== digest(p.evidence)) {
+    const { gates, review, reason, fingerprints } = require('./claim-links').reviewPlan(p, previous, paper.proofHeading(s));
+    p.incremental = { review, reason, checked: gates.length, fingerprints };
+    for (const [i,c] of p.sections.entries()) {
+      if (!c.body || !c.reviewer) continue;
+      if (review.includes(i)) {
+        delete c.reviewer;
+        delete c.proofIdentity;
+        delete c.signoff;
+        delete c.proof;
+      } else Object.assign(c, { proof: gates[i], proofIdentity: gates[i].identity });
     }
   }
   engine.save(s);
@@ -889,4 +893,80 @@ async function advance(engine, s, signal) {
   s.status = 'done'; s.doneAt = Date.now();
   engine.save(s);
 }
-module.exports = { reopen, updateDisclosure, refreshDisclosure, configure, reviseSection, reformat, correctEvidence, confirmEvidence, planRebuttal, updateRebuttalItem, rebuttalLetter, evidenceFor, buildBundle, restore, advance };
+module.exports = { sealFinal, reopen, updateDisclosure, refreshDisclosure, configure, reviseSection, reformat, correctEvidence, confirmEvidence, planRebuttal, updateRebuttalItem, rebuttalLetter, evidenceFor, buildBundle, restore, advance };
+
+async function sealFinal(engine, s, signal) {
+  const mock = require('./paper-mock-review');
+  const checklist = require('./checklist-engine');
+  const p = s.paper, input = paper.finalInput(s);
+  if (p.finalEval?.identity === input.identity && p.finalEval.seal) return paper.assertFinal(s);
+  if (p.finalEval?.identity !== input.identity) {
+    const base = mock.baseOf({ paper: { sections: p.sections.map(({ title,body }) => ({ title,body })) } }, {});
+    for (const row of input.rows) {
+      signal?.throwIfAborted();
+      const authors = paper.chapterAuthors(p.sections[row.index]);
+      const result = row.excerpts.length ? await mock.judgeClaim({ text: row.text, excerpts: row.excerpts }, authors, engine, signal)
+        : { verdict: 'uncertain', votes: [] };
+      Object.assign(row, result);
+    }
+    signal?.throwIfAborted();
+    const changed = mock.changedChapters(s, base);
+    if (changed.length || paper.finalInput(s).identity !== input.identity)
+      throw Error('核验期间正文或材料已变化，请重新核验' + changed.map(c => '「' + c.title + '」').join(''));
+    if (p.incremental?.reason === 'indexed' && input.rows.some(r =>
+        !p.incremental.review.includes(r.index) && r.verdict !== 'supported')) {
+      invalidateSkipped(p);
+      engine.save(s);
+      if (!await writeChapters(engine, s, signal, sourcesText(p))) throw Error('等待全量复核完成');
+      return sealFinal(engine, s, signal);
+    }
+    if (p.finalEval?.stats) {
+      const { identity, stats, rows } = p.finalEval;
+      (p.claimAudits ??= []).push({ identity, stats, checked: rows.filter(r => r.human).map(({ id, verdict, human }) => ({ id, verdict, human })) });
+    }
+    p.finalEval = input;
+  }
+  const audit = p.finalEval;
+  if (audit.rows.some(r => !Array.isArray(r.votes) || r.verdict !== mock.mergeSeats(r.votes, [], true)))
+    throw Error('盲审票与判定不一致，请重新核验');
+  const pending = checklist.claimSample(audit.rows).find(r => r.human?.status !== 'done');
+  if (pending) {
+    audit.pending = pending.id;
+    p.index = pending.index;
+    throw Error(pending.human ? '人工核对未通过，请修订本章' : '请逐项核对论断与原始依据，再封存终评');
+  }
+  delete audit.pending;
+  audit.at = Date.now();
+  audit.seal = require('./research-protocol').digest([audit.identity, audit.rows, audit.at]);
+  paper.assertFinal(s);
+}
+function invalidateSkipped(p) {
+  p.incremental.reason = 'miss';
+  p.incremental.review = p.sections.map((_, i) => i);
+  for (const c of p.sections) {
+    delete c.reviewer;
+    delete c.proofIdentity;
+    delete c.signoff;
+    delete c.proof;
+  }
+  p.index = 0;
+}
+function confirmSample(s, input) {
+  const audit = s.paper.finalEval;
+  const row = audit && require('./checklist-engine').claimSample(audit.rows).find(r => r.human?.status !== 'done');
+  if (s.status !== 'waiting' || !row || row.human || audit.pending !== row.id || row.id !== input.sample || row.index !== s.paper.index ||
+      audit.identity !== input.identity || audit.identity !== paper.finalInput(s).identity || typeof input.supported !== 'boolean')
+    throw Error('抽检记录已变更，请重新核对');
+  row.human = { status: input.supported ? 'done' : 'rejected', sectionRef: row.id, at: Date.now() };
+  if (!input.supported && s.paper.incremental?.reason === 'indexed' && !s.paper.incremental.review.includes(row.index))
+    invalidateSkipped(s.paper);
+  const report = require('./checklist-engine').evaluateChecklist(s, 'claims');
+  const { done, total, falseNegativeRate, falsePositiveRate } = report;
+  audit.stats = { done, total, falseNegativeRate, falsePositiveRate };
+  if (input.supported && !report.complete) {
+    audit.pending = report.items.find(item => !item.complete).id;
+    s.paper.index = audit.rows.find(r => r.id === audit.pending).index;
+    return true;
+  }
+  delete audit.pending;
+}

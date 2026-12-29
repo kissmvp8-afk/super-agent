@@ -80,7 +80,9 @@ function syntheticState(folder) {
 function document(state, anonymous = false) {
   const floors = { room: () => [{ template: 'research', floor: 'test-floor', name: '合成方向' }], floor: () => ({ requests: [state.request] }) };
   const evidence = paper.evidence(floors, state.folder, 'writing', { get: () => state });
-  return { request: 'synthetic-paper-18', folder: state.folder, paper: { bundle: { revision: 'r7', anonymousVersion: 2 },
+  return { request: 'synthetic-paper-18', goal: '合成研究', folder: state.folder, paper: {
+    format: 'markdown', sections: [{ title: '实验', body: '{{F1}}', author: 'a', reviewer: 'b', review: '核对过', sourceChecks: [] }],
+    bundle: { revision: 'r7', anonymousVersion: 2 },
     anonymous, authorNames: authors, institutions, evidence } };
 }
 async function bundle(t, { anonymous = false, legacy = false } = {}) {
@@ -93,6 +95,7 @@ async function bundle(t, { anonymous = false, legacy = false } = {}) {
       + 'diff --git a/train.py b/train.py\nindex abc1234..def5678 100644\n--- a/train.py\n+++ b/train.py\n@@ -1 +1 @@\n-x=1\n+x=2 # '
       + [authors[0], institutions[0], state.request, commits[2], state.folder, path.basename(state.folder)].join(' ') + '\n' });
   }
+  await require('./paper-export-fixture').approve(s);
   const zip = await repro.exportReproZip(root, s, [{ request, state, snapshot }]);
   const dir = fs.mkdtempSync(path.join(root, 'extract-'));
   const files = unzip(fs.readFileSync(zip.file), dir);
@@ -302,6 +305,7 @@ test('老项目无快照时降级，命令及论文指标仍可离线核对', as
 test('论文留存数字独立于研究冻结值，落盘前已有分歧也能精确定位', async t => {
   const { root, s, state, snapshot } = await bundle(t);
   s.paper.evidence.experiments[0].rounds[1].metrics.accuracy = 0.75;
+  await require('./paper-export-fixture').approve(s);
   const zip = await repro.exportReproZip(root, s, [{ state, snapshot }]);
   const dir = path.join(root, 'stale-paper');
   unzip(fs.readFileSync(zip.file), dir);
@@ -338,6 +342,7 @@ test('三种固定协议逐次复算原始观测，计入失败、缺测、未�
   s.paper.authorNames = [...s.paper.authorNames, 'FixtureAuthor', 'FixtureDataset'];
   s.paper.evidence = paper.evidence({ room: () => [{ template: 'research', name: '协议实验', floor: 'research' }],
     floor: () => ({ requests: rooms.map(r => r.request) }) }, folder, 'writing', { get: req => rooms.find(r => r.request === req).state });
+  await require('./paper-export-fixture').approve(s);
   const zip = await repro.exportReproZip(root, s, rooms);
   const dir = path.join(root, 'verify');
   const entries = unzip(fs.readFileSync(zip.file), dir);
@@ -392,6 +397,7 @@ test('超过 2 MiB 时只保留完整文件补丁，Git 副本丢失仍能结算
   await engine._finish(state, '合成交付');
   assert.equal(engine.get(state.request).status, 'done');
   assert.equal(engine.reproSnapshot(state.request).codePatch.status, 'no-workspace');
+  await require('./paper-export-fixture').approve(s);
   const zip = await repro.exportReproZip(root, s, [{ state, snapshot: engine.reproSnapshot(state.request) }]);
   const dir = path.join(root, 'verify');
   unzip(fs.readFileSync(zip.file), dir);
@@ -428,12 +434,16 @@ test('桌面 IPC 只收集本写作层下方的研究房间，旧匿名稿先重
   assert.deepEqual(opened, []);
   doc.paper.bundle.anonymousVersion = 2;
   app.documents.save(doc);
+  await assert.rejects(act('export-repro-zip'), /封存终评/);
+  await require('./paper-export-fixture').approve(doc);
+  app.documents.save(doc);
   assert.equal((await act('export-repro-zip')).exportedReproZip, 'repro-anonymous-r7.zip');
   const extracted = path.join(root, 'verify'), entries = unzip(fs.readFileSync(opened[0]), extracted);
   assert.equal(JSON.parse(entries.get('repro-manifest.json')).rooms.length, 2);
   verify(extracted);
-  assert.equal((await act('export-zip')).exportedZip, 'overleaf-r7.zip');
-  assert.deepEqual([...unzip(fs.readFileSync(opened[1]), path.join(root, 'overleaf')).keys()], ['main.tex']);
+  assert.match((await act('export-zip')).exportedZip, /^overleaf-/);
+  const files = unzip(fs.readFileSync(opened[1]), path.join(root, 'overleaf'));
+  assert.ok(files.has('paper.md') && !files.has('research-process.json'));
 });
 
 test('05 offline verifier recomputes a mixed serial and parallel mean from actual seeds', async t => {
@@ -445,6 +455,7 @@ test('05 offline verifier recomputes a mixed serial and parallel mean from actua
   const s = document(state);
   const snapshot = await repro.captureResearchRepro({ state });
   assert.deepEqual(snapshot.commands.seeds, [1, 17, 18]);
+  await require('./paper-export-fixture').approve(s);
   const zip = await repro.exportReproZip(root, s, [{ request, state, snapshot }]);
   const dir = fs.mkdtempSync(path.join(root, 'verify-'));
   unzip(fs.readFileSync(zip.file), dir);

@@ -1,5 +1,5 @@
 'use strict';
-const { sentences } = require('./paper-proof');
+const { sentences, spots, around } = require('./paper-proof');
 const { bare } = require('./source-ledger');
 const { sourceKey } = require('./source-link');
 
@@ -7,23 +7,6 @@ const MARK = /\[\[(S\d+)\]\]|\{\{(F\d+)\}\}/g;
 const marks = text => [...String(text || '').matchAll(MARK)].map(m => m[1] || m[2]);
 const written = chapter => [chapter.body, chapter.title, ...(chapter.captions || [])].filter(Boolean).flatMap(sentences);
 const recordOf = (info, value) => info?.record || String(value || '').match(/实测记录 (M-[\w-]+)/)?.[1] || '';
-
-// Page, table and figure numbers as the source states them. A number nobody wrote down is not guessed.
-const SPOTS = [
-  [/第\s*(\d+(?:\s*[-–—~～至到]\s*\d+)?)\s*页|(?:\b(?:pages?|pp?\.)\s*|#page=)(\d+(?:\s*[-–—]\s*\d+)?)(?!\.?\d)/gi, n => '第 ' + n + ' 页'],
-  [/(?<![代发列])表\s*(\d+[a-z]?)(?!\.?\d)|\btable\s*(\d+[a-z]?)(?!\.?\d)/gi, n => '表 ' + n],
-  [/图\s*(\d+[a-z]?)(?!\.?\d)|\bfig(?:ure|\.)?\s*(\d+[a-z]?)(?!\.?\d)/gi, n => '图 ' + n],
-];
-const spots = text => [...new Set(SPOTS.flatMap(([re, say]) => [...String(text || '').matchAll(re)].map(m => say((m[1] || m[2]).replace(/\s+/g, '')))))];
-// The source's own sentence around a checked quote: 「(Table 2)」 often stands just outside the words that were quoted.
-const END = /[。！？]|(?<!\b(?:[Tt]able|[Ff]ig(?:ure)?)\.?\s*\d{1,3}[a-z]?)[.!?](?=\s+[A-Z\u4e00-\u9fff])/g;
-function around(source, quote) {
-  const at = quote ? String(source || '').indexOf(quote) : -1;
-  if (at < 0) return quote;
-  const from = Math.max(0, at - 400), near = source.slice(from, at + quote.length + 400), start = at - from;
-  const ends = [...near.matchAll(END)].map(m => m.index + 1);
-  return near.slice(ends.findLast(e => e <= start) || 0, ends.find(e => e >= start + quote.length) || near.length);
-}
 
 // What to read in a chapter. A finished check that still covers every reference in the text is used as it is. Otherwise (not checked
 // yet, or changed since) its sentences with a reference are listed as waiting for the check, so that none of them goes missing.
@@ -136,4 +119,74 @@ function evidenceIndex(paper, claims = claimLinks(paper)) {
     unwritten: sections.flatMap((c, i) => (c.body || c.proof ? [] : [chapter(i)])),
   } };
 }
-module.exports = { claimLinks, evidenceIndex };
+
+// Compare the reverse index with a fresh full pass before reusing any independent review.
+function reviewPlan(paper, previous, heading) {
+  const { assess, universal } = require('./paper-proof');
+  const { digest } = require('./research-protocol');
+  const { sections, evidence } = paper;
+  const gates = sections.map(c => assess(c, evidence, { heading }));
+  const current = { ...paper, sections: sections.map((c,i) => ({ ...c, proof: gates[i] })) };
+  const claims = claimLinks(current), index = evidenceIndex(current, claims);
+  const all = sections.map((_, i) => i);
+  const { facts, factInfo } = evidence;
+  const row = (d, id) => [d.facts?.[id], d.values?.[id], d.prose?.[id], d.factInfo?.[id]];
+  const ids = Object.keys(facts || {});
+  const changed = ids.filter(id => digest(row(previous,id)) !== digest(row(evidence,id)));
+  const dependencies = sections.map(() => new Set());
+  for (const e of index.entries) {
+    if (e.kind !== 'fact') continue;
+    for (const hit of e.hits) dependencies[claims[hit.claim].section - 1].add(e.id);
+  }
+  const fingerprint = (i, data) => digest([...dependencies[i]].map(id => [id, ...row(data,id)]));
+  const fingerprints = all.map(i => fingerprint(i,evidence));
+  const affected = all.filter(i => fingerprints[i] !== fingerprint(i,previous));
+  const full = reason => ({ gates, review: all, reason, fingerprints });
+  if (paper.incremental?.reason === 'miss') return full('miss');
+  const global = structuredClone(evidence), rest = structuredClone(previous);
+  // A measured number is duplicated in the raw round. Mask only that precise cell.
+  for (const id of changed) {
+    const info = factInfo?.[id];
+    if (info?.type !== 'measurement' || info.alternative) continue;
+    let before;
+    for (const data of [rest, global]) {
+      const experiment = data.experiments?.find(e => e.request === info.request);
+      const round = experiment?.rounds?.find(r => r.n === info.round);
+      const value = round?.metrics?.[info.key];
+      if (!Number.isFinite(value) || !data.values?.[id]) return full('unknown');
+      for (const threshold of experiment.thresholds || []) {
+        if (data === global && threshold.key === info.key && Number.isFinite(threshold.target) &&
+            Math.sign(value - threshold.target) !== Math.sign(before - threshold.target)) return full('reversal');
+      }
+      before = value;
+      delete round.metrics[info.key];
+    }
+  }
+  for (const key of ['facts','values','prose','factInfo']) {
+    if ([...Object.keys(rest[key] || {}), ...Object.keys(global[key] || {})].some(id => !ids.includes(id))) return full('unknown');
+    delete rest[key];
+    delete global[key];
+  }
+  if (digest(global) !== digest(rest) || digest(ids) !== digest(Object.keys(previous.facts || {})) ||
+      Object.values(index.unknown).some(list => list.length)) return full('unknown');
+  const risk = /所有|全部|全称|均已|均可|均为|始终|必然|从未|优于|高于|超过|不及|不如|未通过|反而|逆转|相悖|反例|相反|反转|未达标|失败|不再|下降|降低|劣于|低于|推翻|矛盾|否定|counterexample|failed|worse|decreas|contradict|\bnot\b/i;
+  for (const id of changed) {
+    const entry = index.entries.find(e => e.id === id);
+    if (!entry?.direct || entry.tables.length || digest(previous.factInfo?.[id] ?? null) !== digest(factInfo?.[id] ?? null) ||
+        risk.test(JSON.stringify([row(previous,id), row(evidence,id)]))) return full('counterexample');
+  }
+  for (const [i,c] of sections.entries()) {
+    const lines = [c.body,...(c.captions || [])].flatMap(sentences);
+    if (paper.finalEval?.rows.some(r => r.index === i && (r.verdict !== 'supported' || r.yellow)) ||
+        !c.body || !c.proofIdentity || c.proofIdentity !== c.proof?.identity || c.proof.decision !== 'ALLOW' ||
+        !lines.length || lines.some(x => !marks(x).length || /\d/.test(x.replace(MARK,''))) ||
+        gates[i].results.some(r => !marks(r.text).length) ||
+        written(c).some(x => universal.test(x) || risk.test(x)) || claims.some(x => x.section === i+1 && x.links.some(l => l.missing)))
+      return full('unknown');
+    if (assess(c, previous, { heading }).identity !== c.proofIdentity) return full('unknown');
+    if (gates[i].decision !== 'ALLOW' || digest(gates[i].results) !== digest(c.proof.results))
+      return full(affected.includes(i) ? 'changed' : 'miss');
+  }
+  return { gates, review: affected, fingerprints, reason: 'indexed' };
+}
+module.exports = { claimLinks, evidenceIndex, reviewPlan };

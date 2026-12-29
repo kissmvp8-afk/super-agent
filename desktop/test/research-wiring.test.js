@@ -98,6 +98,8 @@ test('paper-work & Documents wire numeric consistency audit, rebuttal plan/updat
         bundle: { revision: 'init', files: ['paper.md'], pdf: false },
       },
     };
+    s.paper.evidence = await require('../src/paper-work').evidenceFor(docs,s);
+    await require('./paper-export-fixture').approve(s);
     docs.save(s);
 
     // rebuildPaper with includeManifest: true runs auditNumericConsistency and writes evidence-manifest.json

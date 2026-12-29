@@ -47,7 +47,7 @@ function setup({ chapters, swarm = 3, limit = null, draft = null }) {
 
 test('chapters are drafted side by side; the abstract and conclusion wait for the rest and see their text', async () => {
   const t = setup({ chapters: ['摘要', '引言', '方法', '实验', '结论'] });
-  await paperWork.advance(t.engine, t.s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(t.engine, t.s, new AbortController().signal);
   assert.equal(t.s.status, 'done');
   assert.equal(t.s.paper.index, 5);
   assert.equal(t.s.paper.active, undefined);
@@ -64,14 +64,14 @@ test('chapters are drafted side by side; the abstract and conclusion wait for th
 
 test('without /swarm the chapters go one at a time; /swarm N sets how many, the project cap still holds', async () => {
   const none = setup({ chapters: ['引言', '方法', '实验'], swarm: null });
-  await paperWork.advance(none.engine, none.s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(none.engine, none.s, new AbortController().signal);
   assert.equal(none.s.status, 'done');
   assert.equal(none.most(), 1);
   const capped = setup({ chapters: ['引言', '方法', '实验'], swarm: 3, limit: 1 });
-  await paperWork.advance(capped.engine, capped.s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(capped.engine, capped.s, new AbortController().signal);
   assert.equal(capped.most(), 1);
   const four = setup({ chapters: ['引言', '方法', '实验', '讨论'], swarm: 4 });
-  await paperWork.advance(four.engine, four.s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(four.engine, four.s, new AbortController().signal);
   assert.equal(four.most(), 4);
 });
 
@@ -84,7 +84,7 @@ test('a chapter that cannot pass stops the run on that chapter; the others are k
   // after the fix the next run only redoes 方法
   const fixed = setup({ chapters: ['x'] });
   t.engine.runAI = fixed.engine.runAI;
-  await paperWork.advance(t.engine, t.s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(t.engine, t.s, new AbortController().signal);
   assert.equal(t.s.status, 'done');
   assert.deepEqual([...new Set(fixed.log.map((e) => e.i))], [1]);
 });
@@ -161,7 +161,7 @@ test('mid-run /swarm off shrinks concurrency dynamically before pulling next que
     goal: '制动研究', folder: dir, request: 'w1',
     paper: { format: 'markdown', sections: chapters.map((title) => ({ title, attempt: 0 })), index: 0, chapters },
   };
-  await paperWork.advance(engine, s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(engine, s, new AbortController().signal);
   assert.equal(s.status, 'done');
   assert.equal(peakBeforeOff, 3, 'started 3 chapters concurrently');
   assert.equal(offSettled, true, 'remaining queued chapters ran after /swarm off');
@@ -225,7 +225,7 @@ test('Documents accepts pickChapterJob; chapterRound passes level/effort, record
     }
     return origRun(pid, prompt, opts);
   };
-  await paperWork.advance(t.engine, t.s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(t.engine, t.s, new AbortController().signal);
   assert.equal(t.s.status, 'done');
   const methodDraftOpt = runOpts.find((o) => o.step === '1-draft');
   assert.equal(methodDraftOpt.pid, 'claude');
@@ -260,7 +260,7 @@ test('Documents accepts pickChapterJob; chapterRound passes level/effort, record
     if (reviewCount === 1) return reply({ pass: false, note: '请补充论证', sourceChecks: REVIEW.sourceChecks, expertChecks: [] });
     return reply(REVIEW);
   };
-  await paperWork.advance(retry.engine, retry.s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(retry.engine, retry.s, new AbortController().signal);
   assert.equal(retry.s.status, 'done');
   const drafts = retryOpts.filter((o) => o.kind === 'draft');
   assert.equal(drafts.length, 2);
@@ -307,7 +307,7 @@ test('with real FloorOrders, chapters draft concurrently without being downgrade
     if (kind === 'draft') draftInFlight--;
     return kind === 'review' ? reply(REVIEW) : reply({ body: BODY });
   };
-  await paperWork.advance(t.engine, t.s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(t.engine, t.s, new AbortController().signal);
   assert.equal(t.s.status, 'done');
   assert.equal(draftPeak, 2, 'real FloorOrders allows concurrent per-chapter drafting');
   assert.equal(seenDrafts.some((d) => d.pid === 'deepseek' || d.level === 'light'), false, 'never downgraded to runner/light');
@@ -335,7 +335,7 @@ test('review scopes originals to body, captions and argument, and checks repeats
     const first = REVIEW.sourceChecks[0];
     return reply({ ...REVIEW, sourceChecks: prompts.length === 2 ? [first] : [first, first, { id: 'S2', supported: true, evidence: caption }] });
   };
-  await paperWork.advance(engine, s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(engine, s, new AbortController().signal);
   assert.equal(prompts.length, 3);
   assert.ok(prompts[0].includes(unused));
   for (const prompt of prompts.slice(1)) {
@@ -358,7 +358,7 @@ test('repeated missing checks pause with the draft intact, then a valid review r
     return reply(prompt.includes('上一轮复核漏交') ? { pass: true, note: '通过' }
       : { ...REVIEW, sourceChecks: [{ id: 'S1', supported: true, evidence: ' ' }] });
   };
-  const advance = () => paperWork.advance(engine, s, new AbortController().signal);
+  const advance = () => require('./paper-export-fixture').deliver(engine, s, new AbortController().signal);
   await assert.rejects(advance(), /两次复核均漏交/);
   const c = s.paper.sections[0];
   assert.deepEqual(c.aiCalls.map(call => call.step), ['draft', 'review', 'review']);
@@ -413,7 +413,7 @@ test('live budget pressure serializes dispatch without altering chapter quality 
   const job = setup({ chapters: ['引言', '实验', '讨论'], swarm: 3 });
   t.after(() => fs.rmSync(job.s.folder, { recursive: true, force: true }));
   job.engine.swarmFor = guardedSwarm(job.engine.swarmFor, () => ({ available: ['deepseek', 'claude'], budgetRatio: 0.93 }));
-  await paperWork.advance(job.engine, job.s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(job.engine, job.s, new AbortController().signal);
   assert.equal(job.most(), 1);
   assert.equal(job.engine.swarmFor('w1'), 3);
   assert.ok(job.s.paper.sections.every(c => c.author !== c.reviewer && c.proofIdentity));
@@ -438,7 +438,7 @@ test('a parallel writer sees only accepted sibling snapshots, with long referenc
     if (step === '3-draft') observations.summary = prompt;
     return reply({ body: step === '1-draft' ? BODY.repeat(45) : BODY });
   };
-  await paperWork.advance(engine, s, new AbortController().signal);
+  await require('./paper-export-fixture').deliver(engine, s, new AbortController().signal);
   assert.equal(s.status, 'done');
   assert.doesNotMatch(observations.draft, /【方法】|【引言】/);
   const first = fs.mkdtempSync(path.join(s.folder, 'first-'));

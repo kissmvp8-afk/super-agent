@@ -915,6 +915,10 @@ function filesFor(s) {
   const clean=value=>require('./research-design-export').cleanText(value,scrubOptions);
   if(s.paper.highlights)files.set('highlights.md',clean(s.paper.highlights.items.map(t=>'- '+t).join('\n'))+'\n');
   if(s.paper.authorship?.length)files.set('credit-statement.md',clean(compliance.formatCreditStatement(s.paper.authorship,{anonymous:s.paper.anonymous}))+'\n');
+  if (s.paper.finalEval?.seal && !s.paper.anonymous) {
+    for (const [name, body] of checklistEngine.exportChecklist(s, 'claims'))
+      if (CLASSES[style] !== null || name.endsWith('.md')) files.set(name,body);
+  }
   const summaries=[];
   for(const id of Object.keys(s.paper.reporting||{})){
     const exported=checklistEngine.exportChecklist(s,id);
@@ -944,6 +948,7 @@ function revisionFor(files, anonymous) {
 }
 async function build(root, s, compile = run, retryPdf = false) {
   if (!/^[\w-]{1,80}$/.test(s.request)) throw new Error('论文编号不对');
+  assertFinal(s);
   const files = filesFor(s), revision = revisionFor(files, s.paper.anonymous);
   const dir = path.join(root, s.request), target = path.join(dir, revision);
   fs.mkdirSync(dir, { recursive: true });
@@ -1069,13 +1074,13 @@ function sync(root, vault, s) {
 }
 function validateBundle(s, { requireCurrentRevision = true } = {}) {
   const p = s.paper;
-  if (!Array.isArray(p.sections) || !p.evidence) {
+  if (!Array.isArray(p.sections) || !p.sections.length || !p.evidence) {
     const route = checkManuscript(s);
     integrity.auditFigures(p.evidence?.customFigures || p.customFigures || [], disclosure.venues.get(route.venueId));
-    if (p.bundle?.integrityVersion || route.placements.length) throw Error('缺少已核验的论文正文，请重新生成');
-    return null;
+    throw Error('缺少已核验的论文正文与封存终评，请重新生成');
   }
   const expected = filesFor(s);
+  assertFinal(s);
   if (requireCurrentRevision && p.bundle && revisionFor(expected, p.anonymous) !== p.bundle.revision)
     throw Error('稿件、图像或 AI 披露已变更，请重新生成论文后再导出');
   return expected;
@@ -1119,7 +1124,7 @@ function exportZip(root, s) {
   if (!bundle?.revision || !Array.isArray(bundle.files) || !bundle.files.length) throw Error('请等论文成品生成后再打包');
   if (!/^[\w-]{1,80}$/.test(bundle.revision)) throw Error('论文版本编号不对');
   const expected = validateBundle(s, { requireCurrentRevision: false });
-  const revision = expected ? revisionFor(expected, s.paper.anonymous) : bundle.revision;
+  const revision = revisionFor(expected, s.paper.anonymous);
   const dir = path.join(root, s.request, bundle.revision);
   const internal = s.paper.anonymous ? new Set(['research-process.json', 'research-process.md', 'argument-map.md', 'ai-disclosure-ledger.json']) : new Set();
   const fresh = revision !== bundle.revision || Boolean(expected && bundle.pdf && !bundle.pdfSha256);
@@ -1227,4 +1232,52 @@ function preflightManuscript(s, files = null) {
   return { ok: warnings.length === 0, format, wordCount, estimatedPages, ...(bodyPages ? { bodyPages } : {}), pageLimit, warnings, checklist,cars,highlights,authorship,reporting };
 }
 
-module.exports = { addAsked, tex, figurePlan, figureAudit, panelCaption, factValue, factShown, factAppendix, ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, chapterAuthors, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };
+module.exports = { reviewIdentity, finalInput, assertFinal, addAsked, tex, figurePlan, figureAudit, panelCaption, factValue, factShown, factAppendix, ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, chapterAuthors, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };
+
+function reviewIdentity(s) {
+  const p = s?.paper || {};
+  return protocol.digest([p.bundle?.revision || null, (p.sections || []).map(c => [c.title, c.body || null, c.captions || []])]).slice(0,16);
+}
+// Regenerate the entire claim set from current text and raw evidence, even on a cached export.
+function finalInput(s) {
+  checkManuscript(s);
+  const p = s.paper, data = p.evidence, heading = proofHeading(s), rows = [];
+  if (!p.sections?.length || !data) throw Error('缺少全文与封存终评，请重新生成');
+  const identities = p.sections.map((c, index) => {
+    const gate = proof.assess({ ...c, captions: [...(c.captions || []), ...(p.captions || [])] }, data, { heading });
+    if (!proof.accepted(c, gate, heading)) throw Error(proof.feedback(gate));
+    let offset = 0;
+    for (const r of gate.results) {
+      const excerpts = [], where = [];
+      let unlocated = false;
+      const text = r.text.replace(/\[\[(S\d+)\]\]|\{\{(F\d+)\}\}/g, (_, source, fact) => {
+        if (fact) {
+          excerpts.push(data.facts[fact]);
+          where.push(data.factInfo?.[fact]?.record || fact);
+          return factShown(data, fact, c.factStyle);
+        }
+        const quote = c.sourceChecks[offset++].evidence.trim();
+        excerpts.push(quote);
+        const locations = proof.spots(data.sources[Number(source.slice(1))-1] + ' ' + proof.around(data.texts[source],quote));
+        if (!locations.length) unlocated = true;
+        where.push(...locations);
+        return '';
+      });
+      const key = c.keyConclusion === true || /摘要|结论|总结|abstract|conclusion|summary/i.test(c.title) ||
+        /关键|主要发现|证明|表明|显著|conclude|significant/i.test(text) || r.text === heading;
+      rows.push({ id: (index+1) + '-' + (rows.length+1), index, text, excerpts, where, key,
+        yellow: r.decision !== 'ALLOW' || unlocated || !where.length });
+    }
+    return [gate.identity, chapterAuthors(c), c.reviewer, c.factStyle];
+  });
+  const identity = protocol.digest([reviewIdentity({ paper: { sections: p.sections } }), identities, rows, data]);
+  return { identity, rows };
+}
+function assertFinal(s) {
+  const { identity, rows } = finalInput(s);
+  const audit = s.paper.finalEval;
+  if (!audit || audit.pending || audit.identity !== identity || !audit.at || audit.seal !== protocol.digest([identity, audit.rows, audit.at]) ||
+      protocol.digest(rows) !== protocol.digest(audit.rows.map(({ votes, verdict, human, ...row }) => row)) ||
+      !require('./checklist-engine').evaluateChecklist(s, 'claims').complete)
+    throw Error('请完成当前全文核验、人工抽检与封存终评，重新生成后再导出');
+}

@@ -46,13 +46,19 @@
 
 [离线回归](../../../desktop/test/paper-submission-rebuttal.test.js)覆盖模拟学术库、原始评论与两个版本的章节、旧稿兼容、真实楼层的本地脱敏导出。
 
+**证据更新与封存终评（1E）**　[paper-work.advance](../../../desktop/src/paper-work.js) 在刷新证据后调用 [claim-links.reviewPlan](../../../desktop/src/claim-links.js)。按 `evidenceIndex` 的章节命中计算实测依赖指纹，同时逐章重跑 [paper-proof.assess](../../../desktop/src/paper-proof.js)。`paper.incremental` 记录指纹、全检章数、要重审的下标和原因。只对全部明确登记、自动通过且依赖未变的章复用独立复核。新增反例、跨阈值、全称或反转、未登记数字、文献或其他未知变更走全量。`miss` 表示跳过章出现分歧，此稿后续停用增量复用。
+
+[paper.finalInput / assertFinal](../../../desktop/src/paper.js) 全文检查原表、单位、区间、逐字出处与页表图。缺少定位的引文进入人工核对。[paper-mock-review.judgeClaim](../../../desktop/src/paper-mock-review.js) 通过现有审稿团和助手路由逐条盲审，只传单条论断和对应摘录。排除起草者，两家一致支持才自动通过，缺席、格式错误或模型重复按存疑处理。每条至多两次额外调用。摘要、结论、关键判断、标黄项全查，其余通过项按十分之一向上取整。[checklist-engine.claimSample / evaluateChecklist / exportChecklist](../../../desktop/src/checklist-engine.js) 用 `claims` 生成清单，按人工结论分母计算误报与漏报率，分母为零时保留 `null`。
+
+`paper-work.sealFinal` 将票、人工确认、时间与正文证据摘要封存在 `paper.finalEval`。抽检等待时沿用 `confirm-evidence`，拒绝后要修订，旧版记录摘要保留在 `paper.claimAudits`。普通稿附抽检清单，匿名稿只在本地保留。构建、读取成品、同步和打包均重新检查全文及封存，缺正文或封存的旧稿须重新核验。定向测试 [claim-verify.test.js](../../../desktop/test/claim-verify.test.js)。
+
 **排查「审核过了，导出时被挡」**　先比对章节的 `sourceChecks`、`proofIdentity` 和当前证据。`filesFor` 依次调用 `checkBody`、`checkReview` 和 `proof.assess`，可据此找到出问题的句子或已失效的审核。若只有 PDF 缺失，从 `paper.build` 的编译结果查 XeLaTeX 与模板。章节状态存应用数据目录的 `documents/<需求 ID>.json`，本地工程是 `papers/<需求 ID>/<revision>/`，按版本同步时保护笔记库里的手写内容。
 
 从仓库根目录运行论文回归：
 
 ```sh
 node --test desktop/test/paper-docx.test.js desktop/test/bibtex-overleaf.test.js desktop/test/paper.test.js desktop/test/architecture.test.js
-node --test desktop/test/paper-submission-rebuttal.test.js desktop/test/paper-figures-checklists.test.js desktop/test/ai-disclosure-integrity.test.js desktop/test/paper-proof.test.js desktop/test/submission-paper.test.js desktop/test/research-topic-paper.test.js desktop/test/paper-repro.test.js
+node --test desktop/test/claim-verify.test.js desktop/test/paper-submission-rebuttal.test.js desktop/test/paper-figures-checklists.test.js desktop/test/ai-disclosure-integrity.test.js desktop/test/paper-proof.test.js desktop/test/submission-paper.test.js desktop/test/research-topic-paper.test.js desktop/test/paper-repro.test.js
 ```
 
 总管在文稿起草、核稿、待核实证据和图表时显示当前步骤。`documentAction` 提供披露、报告清单及导出操作的起止状态，由 [document-operations.js](../../../desktop/src/document-operations.js) 给中文名，在过程卡末尾多一行，操作结束或失败即撤下。[文稿动作](../../../desktop/src/floor-actions.js) · [过程卡](../../../desktop/src/run-lanes.js)
