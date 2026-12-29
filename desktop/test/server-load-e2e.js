@@ -110,8 +110,10 @@ exit 0
     const gpuCard = page.locator(`.sl-card[data-id="${gpu.id}"]`);
     await page.waitForFunction(id => {
       const c = document.querySelector(`.sl-card[data-id="${id}"]`);
-      return c && c.querySelectorAll('.sl-slot').length === 2 && c.querySelector('.sl-slot-label')?.textContent === '38%'
-        && c.querySelector('.sl-metric[data-metric="gpu"] strong')?.textContent === '40%';
+      // 每个数都在各自滑向真实读数，等它们都到了再比
+      const says = q => c?.querySelector(q)?.textContent;
+      return c && [...c.querySelectorAll('.sl-slot-label')].map(x => x.textContent).join() === '38%,42%'
+        && says('.sl-metric[data-metric="gpu"] strong') === '40%' && says('.sl-metric[data-metric="cpu"] strong') === '45%';
     }, gpu.id);
     assert.equal(await gpuCard.locator('.sl-slot-label').allTextContents().then(a => JSON.stringify(a)), '["38%","42%"]');
     assert.equal(await gpuCard.locator('.sl-slot-code').allTextContents().then(a => JSON.stringify(a)), '["G0","G1"]');
