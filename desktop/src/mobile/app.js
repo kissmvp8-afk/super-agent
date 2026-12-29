@@ -339,7 +339,7 @@
     } catch (error) {
       if (!(error instanceof Away)) toast(error.message);
     }
-    drawAsks();
+    drawAsks({ told: true });
     drawDecideLine();
     drawIsle();
     drawNotify();
@@ -1233,8 +1233,9 @@
 
   // ---- 对话框里的权限请求 (chat-ask.js): what the computer waits for your yes on, as a card above the box ------------------
   // The same card as on the computer. Red lines (deleting, rolling back, risky changes) are answered here too (2026-12-26 用户「红线手机上也要能点」).
+  let askOwn = null;   // 都不对 was pressed: the person's own words so far
   let askShownAt = 0, askOpen = false, askBusy = false, askTicks = new Set(), askAlways = false;
-  function drawAsks() {
+  function drawAsks({ told = false } = {}) {   // told: news from the computer, not a tap here
     const asks = Array.isArray(state?.asks) ? state.asks : [];
     let dock = $('ask-dock');
     if (!dock) {
@@ -1246,7 +1247,8 @@
     const it = asks[0];
     dock.hidden = !it;
     if (!it) { dock.replaceChildren(); return; }
-    if (dock.dataset.id !== it.id) { askShownAt = Date.now(); askOpen = false; askBusy = false; askAlways = false; askTicks = new Set((it.share?.items || []).flatMap((x, i) => (x.held ? [] : [i]))); }
+    if (dock.dataset.id !== it.id) { askShownAt = Date.now(); askOpen = Boolean(it.example); askOwn = null; askBusy = false; askAlways = false; askTicks = new Set((it.share?.items || []).flatMap((x, i) => (x.held ? [] : [i]))); }
+    if (told && askOwn !== null && dock.dataset.id === it.id && dock.contains(document.activeElement)) return;   // they are writing: the line under their fingers stays
     dock.dataset.id = it.id;
     dock.dataset.level = it.level;
     const red = it.level === 'red';
@@ -1267,13 +1269,27 @@
     if (state.allowStart) {
       const row = el('div', 'ask-actions');
       const order = [it.cancelId, ...it.buttons.map((_, i) => i).filter(i => i !== it.cancelId)];
-      for (const i of order) {
-        const b = button('ask-btn' + (i === order[1] || order.length === 1 ? ' is-main' : i === it.cancelId ? ' is-quiet' : ''), it.share && i === order[1] ? window.ShareCard.go(it.buttons[i], it.share, askTicks) : it.buttons[i], async () => {
-          if (askBusy || Date.now() - askShownAt < 600) return;   // a tap already on its way when the card came up is not an answer to it
-          askBusy = true; drawAsks();
-          try { await api('ask-answer', { id: it.id, index: i, ...(it.share ? { picked: [...askTicks], always: askAlways } : {}) }, { keep: false }); state.asks = asks.filter(q => q.id !== it.id); }
-          catch (error) { toast(error.message); }
-          askBusy = false; drawAsks();
+      const answer = async (i, more = {}) => {
+        if (askBusy || Date.now() - askShownAt < 600) return;   // a tap already on its way when the card came up is not an answer to it
+        askBusy = true; drawAsks();
+        try { await api('ask-answer', { id: it.id, index: i, ...more }, { keep: false }); state.asks = asks.filter(q => q.id !== it.id); }
+        catch (error) { toast(error.message); }
+        askBusy = false; drawAsks();
+      };
+      if (askOwn !== null) {   // 都不对: the buttons give way to the person's own words, as on the computer
+        const say = el('textarea', 'dcard-reason'), go = button('ask-btn is-main', '按我写的做', () => answer(it.free, { said: askOwn }));
+        say.rows = 2; say.maxLength = 500; say.placeholder = '用一句话说说应该怎样'; say.value = askOwn; say.setAttribute('aria-label', say.placeholder);
+        go.disabled = askBusy || !askOwn.trim();
+        say.addEventListener('input', () => { askOwn = say.value; go.disabled = !askOwn.trim(); });
+        const back = button('ask-btn is-quiet', '返回', () => { askOwn = null; drawAsks(); });
+        back.disabled = say.disabled = askBusy;
+        card.append(el('div', 'ask-actions'));
+        card.lastChild.append(say);
+        row.append(back, go);
+      } else for (const i of order) {
+        const b = button('ask-btn' + (i === order[1] || order.length === 1 ? ' is-main' : i === it.cancelId ? ' is-quiet' : ''), it.share && i === order[1] ? window.ShareCard.go(it.buttons[i], it.share, askTicks) : it.buttons[i], () => {
+          if (i !== it.free) return answer(i, it.share ? { picked: [...askTicks], always: askAlways } : {});
+          askOwn = ''; drawAsks(); $('ask-dock').querySelector('textarea')?.focus();
         });
         b.disabled = askBusy || Boolean(it.share && i === order[1] && !askTicks.size);
         // three or more answers: 不做 stands small in the corner of the card, so the others fit on one line (2026-12-22 用户：「这个太大了，克制一点」)
@@ -1524,7 +1540,7 @@
     show('app');
     setTab(PANES[tab] ? tab : 'chat', { quiet: true });
     drawChat();
-    drawAsks();
+    drawAsks({ told: true });
     drawDecideLine();
     drawNotify();
     grow();

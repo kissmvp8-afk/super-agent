@@ -663,7 +663,10 @@
         const own = d.chosen < 0 && d.own, kind = own ? 'own' : d.chosen === d.rec ? 'rec' : 'off';
         const i = el('i', 'wb-pick ' + kind);
         i.style.setProperty('--k', String(row.childElementCount));
-        i.title = (d.q ? d.q + '：' : '') + (own ? d.own + '（你的主意）' : (d.options[d.chosen] || '') + (kind === 'rec' ? '（照推荐）' : '（推荐的是' + (d.options[d.rec] || '—') + '）'));
+        i.title = (d.q ? d.q + '：' : '') + (own ? d.own + '（你的主意）' : (d.options[d.chosen] || '') + (kind === 'rec' ? '（照推荐）' : '（推荐的是' + (d.options[d.rec] || '—') + '）'))
+          // 实例澄清: the example it was about, what was settled, and where it differs from an earlier decision that was kept
+          + (d.example ? ['', '例子：' + d.example.given, d.example.result && '结果：' + d.example.result, '适用条件：' + d.example.when, d.said && '你说：' + d.said, d.rule && '定下：' + d.rule,
+            d.against?.length && !d.rule && '原来的决定没有改'].filter((x, n) => x || !n).join('\n') : '');
         row.append(i);
       }
       if (all.length > 10) row.append(el('span', 'wb-picks-more', '+' + (all.length - 10)));

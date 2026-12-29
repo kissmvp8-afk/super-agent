@@ -14,6 +14,7 @@
   let open = false;     // the detail unfolded
   let busy = false;
   let error = '';
+  let own = null;       // 都不对 was pressed: the person's own words so far (null: it was not)
   let raf = 0;
 
   const dock = document.createElement('section');
@@ -48,7 +49,7 @@
       return;
     }
     const fresh = it.id !== shownId;
-    if (fresh) { open = false; error = ''; busy = false; }
+    if (fresh) { open = Boolean(it.example); error = ''; busy = false; own = null; }   // an example is read whole: 例子、结果、适用条件
     shownId = it.id;
     dock.hidden = false;
     dock.classList.remove('is-leaving');
@@ -81,18 +82,33 @@
     // the way out sits on the left and quiet; the first other choice is the main one
     const order = [it.cancelId, ...it.buttons.map((_, i) => i).filter(i => i !== it.cancelId)];
     const main = order[1] ?? -1;
-    for (const i of order) {
+    if (own !== null) row.append(...ownWords(it));
+    else for (const i of order) {
       const b = el('button', 'ask-btn' + (order.length === 1 || i === main ? ' is-main' : i === it.cancelId ? ' is-quiet' : ''), it.buttons[i]);
       b.type = 'button';
       b.dataset.index = String(i);
       b.disabled = busy;
-      b.addEventListener('click', () => choose(it, i, b));
+      b.addEventListener('click', () => { if (i !== it.free) return choose(it, i, b); own = ''; render(); dock.querySelector('input')?.focus(); });
       row.append(b);
     }
     card.append(row);
     if (error) card.append(el('div', 'ask-error', error));
     dock.replaceChildren(card);
     startPlacing();
+  }
+
+  // 都不对: the buttons give way to one line for the person's own words, in the same row
+  function ownWords(it) {
+    const back = el('button', 'ask-btn is-quiet', '返回'), say = el('input', 'city-decide-input'), go = el('button', 'ask-btn is-main', '按我写的做');
+    back.type = go.type = 'button';
+    say.placeholder = '用一句话说说应该怎样'; say.maxLength = 500; say.value = own; say.setAttribute('aria-label', say.placeholder);
+    back.disabled = say.disabled = busy;
+    go.disabled = busy || !own.trim();
+    back.addEventListener('click', () => { own = null; error = ''; render(); });
+    say.addEventListener('input', () => { own = say.value; go.disabled = !own.trim(); });
+    say.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && !go.disabled) { e.preventDefault(); choose(it, it.free, go); } });
+    go.addEventListener('click', () => choose(it, it.free, go));
+    return [back, say, go];
   }
 
   async function choose(it, index, button) {
@@ -102,7 +118,7 @@
     for (const b of dock.querySelectorAll('.ask-btn')) b.disabled = true;
     button.classList.add('is-picked');
     try {
-      await api.askAnswer(it.id, index);
+      await (index === it.free ? api.askAnswer(it.id, index, null, false, own) : api.askAnswer(it.id, index));
       dock.querySelector('.ask-card')?.classList.add('is-done');
     } catch (e) {
       busy = false;
@@ -150,6 +166,7 @@
     items = all.filter(i => !i.share);   // sharing grows out of the island (share-isle.js)
     window.ShareIsle?.take(all.filter(i => i.share));
     if (shownId && !items.some(i => i.id === shownId)) busy = false;
+    if (own !== null && items[0]?.id === shownId && dock.contains(document.activeElement)) return;   // they are writing: the line under their fingers stays
     render();
   }
 
