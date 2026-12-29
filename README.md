@@ -10,6 +10,8 @@ Super Agent 是一个**桌面端 AI 多智能体工作台**（Electron + 本地 
 
 安装与打包（Windows / macOS）见 [docs/desktop-installer.md](docs/desktop-installer.md)，开发约定见 [CLAUDE.md](CLAUDE.md) 与 [desktop/README.md](desktop/README.md)。
 
+[总体规划提案（#490）](docs/studio-roadmap.md) 介绍开发、研究、写作和设计如何共享决定与证据。[试点计划](docs/studio-pilots.md)列出实施顺序和验收办法。
+
 ## 代码地图
 
 从你要改变的用户行为选一行。每个链接都打开该模块的 `agent.md`，里面按功能单元列出源码、可搜索的函数或动作名，以及验证该行为的测试。
