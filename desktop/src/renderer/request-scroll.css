@@ -3,6 +3,8 @@
    =================================================================================================================== */
 .scroll-thumb-slot { margin-top: 26px; }
 .scroll-thumb-slot[hidden] { display: none; }
+.scroll-flow { margin: 10px 2px 0; color: var(--muted); font-size: var(--fs-xs); }   /* 流程统计：被限制拦下几次、问了你几次 */
+.scroll-flow[hidden] { display: none; }
 .scroll-thumb { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-s); background: none; box-shadow: none; cursor: pointer;
   transition: translate var(--motion-base) var(--ease-out), scale var(--motion-press) var(--ease-out); }
 .scroll-thumb canvas { display: block; width: 100%; height: auto; filter: drop-shadow(0 6px 12px rgba(28, 34, 48, .1)); transition: filter var(--motion-base) var(--ease-out); }

@@ -510,17 +510,19 @@
   // 过程回放 (request-scroll.js): the small scroll under the finished work, read again only when the ledger moved
   let storySeen = '';
   async function renderScroll(w) {
-    const box = $('done-scroll'), ready = Boolean((w.applied || w.finished) && !w.live), id = services.current.id;
-    if (!ready) { show(box, false); storySeen = ''; return; }
+    const box = $('done-scroll'), flow = $('done-flow'), ready = Boolean((w.applied || w.finished) && !w.live), id = services.current.id;
+    if (!ready) { show(box, false); show(flow, false); storySeen = ''; return; }
     const sig = [id, w.finished, w.applied, (w.tweaks || []).length, w.modules.map(m => m.steps?.[0]?.step ?? m.round).join()].join('|');
     if (sig === storySeen) return;
     storySeen = sig;
     try {
-      const story = await api.readStory(id);
+      const [story, stats] = await Promise.all([api.readStory(id), api.readFlow(id).catch(() => null)]);
       if (storySeen !== sig || services.current?.id !== id) return;
       show(box, Boolean(story));
+      flow.textContent = stats?.words || '';
+      show(flow, Boolean(stats?.words));
       if (story) await window.RequestScroll.thumb(box, { story, title: requestTitle(services.current.text), onOpen: from => openScroll(id, requestTitle(services.requestsById.get(id)?.text || services.current?.text), { story, from }) });
-    } catch { storySeen = ''; show(box, false); }   // the finished work stays usable without its picture
+    } catch { storySeen = ''; show(box, false); show(flow, false); }   // the finished work stays usable without its picture
   }
   async function openScroll(id, title, { story = null, from = null, play = false } = {}) {
     try {

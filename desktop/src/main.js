@@ -650,9 +650,10 @@ function cardPushSoon() {
 // 对话框里的权限请求 (chat-ask.js): every question that needs the person's yes is a card above the chat box, answered only after
 // a real click or key there (input-event below); before the page has mounted the card it is the native dialog, as before.
 const decisionLog = require('./decision-log').create({ file: path.join(app.getPath('userData'), 'decisions.json') });   // 决定账本·项目这一级
+const flowStats = require('./flow-stats').create({ file: path.join(app.getPath('userData'), 'flow-stats.json') });   // 流程统计：格式改了几次、卡片问了几次，只记数
 const chatAsk = require('./chat-ask').create({ dialog, getWindow: () => window, send: (c, p) => send(c, p), onChange: items => { feishuBridge?.sync(items); tellPhone('asks', null); deskIsle?.refresh(); },
   onDesk: () => Boolean(deskIsle?.showing()),   // the capsule on the desktop asks it there
-  onAnswer: (view, index, via) => { const p = projectInfo(); if (p && decisionLog.add(p.folder, view, index, via)) send('floors:changed', { folder: p.folder }); } });
+  onAnswer: (view, index, via) => { const p = projectInfo(); if (p) flowStats.card(p.folder, view); if (p && decisionLog.add(p.folder, view, index, via)) send('floors:changed', { folder: p.folder }); } });
 const askDialog = chatAsk.dialog;
 function startFeishu() {
   feishuBridge?.stop();
@@ -1185,7 +1186,7 @@ function registerActions() {
     get quotaStarts() { return quotaStarts; }, openerOf, get artifacts() { return artifacts; }, Workspace,
     get arenaStore() { return arenaStore; }, PERMIT_KINDS, get phoneActions() { return phoneActions; }, stopPressed,
     get heldWork() { return heldWork; }, decisionCards, ready, get spinOffIfOutside() { return spinOffIfOutside; },
-    dialog, NOTES_FOLDER_WORDS, notesStart, importVerifiedLessons, notesTitles, syncNotes
+    dialog, NOTES_FOLDER_WORDS, notesStart, importVerifiedLessons, notesTitles, syncNotes, flowStats
   });
   const { phoneActions, folderForIdea, attentionSeen } = require('./ipc/phone-ipc').register({
     mergeWith, cardAct: input => cardActions.act(input, { phone: true }),
@@ -1718,7 +1719,7 @@ function registerActions() {
 
   // 过程回放：一条需求从大纲到交付的长卷，读账本、存长图和视频 (story-actions.js)
   require('./story-actions').register({ handle, dialog: require('electron').dialog, getWindow: () => window, call: callIn,
-    folder: () => projectInfo()?.folder || null, documents: () => app.getPath('documents') });
+    folder: () => projectInfo()?.folder || null, documents: () => app.getPath('documents'), stats: flowStats });
 
   // ---- 只读代码、沙盒先试玩、离屏自动截图与双 AI 赛马比选 (preview-actions.js) ---------------------------------------------------
   require('./preview-actions').register({
@@ -4042,6 +4043,7 @@ app.whenReady().then(async () => {
         { maxCard: requestScope.MAX_CARD, cardText: requestScope.cardText });
       if (card) send('coordinator:changed', { folder });
     },
+    onRepair: (request, stage, fixed) => flowStats.repaired(request, stage, fixed),
     onNewModule: missingModule,   // 大纲漏了的模块：自己补上，说一声；明显多花或改变目标时先问（outline-gaps.js）
     onModuleVerified: async ({ request, folder, module: idx }) => {
       if (!folder) return;

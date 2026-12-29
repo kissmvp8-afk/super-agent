@@ -84,6 +84,7 @@
           "local_backend.py",
           "local_channel.py",
           "local_planner.py",
+          "flow_stats.py",
           "local_score.py",
           "local_work.py",
           "model_reply.py",

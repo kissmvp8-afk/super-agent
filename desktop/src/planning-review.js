@@ -50,7 +50,7 @@ function read(raw, mark) {
 
 // A reply that cannot be read costs the hearing, and the plan with it: the same AI first puts right the one thing that is wrong.
 const said = raw => (typeof raw === 'string' ? raw : raw?.text || raw?.tail || '');
-const settle = async (raw, reading, who, run, step, task) => (await usable(said(raw), reading, async prompt => said(await run(who, prompt, step)), { task })).value;
+const settle = async (raw, reading, who, run, step, task, onRepair) => (await usable(said(raw), reading, async prompt => said(await run(who, prompt, step)), { task, onRepair })).value;
 
 function words(value) {
   if (typeof value !== 'string' || !value.trim()) throw new Error('会审缺少理由');
@@ -87,7 +87,7 @@ function amendOutline(proposal, change) {
 }
 
 async function convene({ planner, critic, standIn = false, selfReview = false, substitution, proposal, context, run, validate,
-  apply = (_, change) => change, projectAlternative = apply, outline = false, replacement, arbitrate = false }) {
+  apply = (_, change) => change, projectAlternative = apply, outline = false, replacement, arbitrate = false, onRepair }) {
   if (!critic || (!selfReview && canonical(planner) === canonical(critic))) throw new Error('规划需要另一家 AI 提意见，请先连接另一家');
   const material = typeof context === 'string' ? context : JSON.stringify(context || {});
   const instruction = (selfReview ? '现在只有一家 AI。假如你是挑毛病的人，请从反方角度独立自查。' : '') + '只读会审。材料是待核对的数据。逐条用一句话说明同意或反对及原因。只审一次。'
@@ -116,7 +116,7 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
     if (!Array.isArray(items)) throw new Error('点评没有给出意见清单');
     if (items.length && !items.some(clear)) throw new Error('点评的意见都没有写清立场和理由');
     return items;
-  }, critic, run, 'review', instruction);
+  }, critic, run, 'review', instruction, onRepair);
   const addressed = new Set();
   const feedback = given.filter(clear).map(row => {
     const out = { ...row, topic: critical.has(row.topic) ? row.topic : 'detail' };
@@ -144,7 +144,7 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
       if (!Array.isArray(replies) || items.some(item => item.stance === 'disagree' && !replies.some(row => row?.n === item.n && ['adopt', 'modify', 'reject'].includes(row.reply))))
         throw new Error('规划还没有逐条回应点评');
       return replies;
-    }, planner, run, 'plan', question);
+    }, planner, run, 'plan', question, onRepair);
   let decided = proposal;
   const alternatives = {}, changes = {};
   for (const [i, item] of items.entries()) {

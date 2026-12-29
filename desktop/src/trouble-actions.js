@@ -155,7 +155,7 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
     const write = !mender.last(rec)?.key.endsWith(':check');
     const to = plan.avoid.length && write ? other(...plan.avoid, rec.checker) || other(...plan.avoid) : null;
     mender.prepare(rec, { ...plan, avoid: [] }, { step: 'module:' + module });
-    await call(folder, 'work.retry', { request, module, note: null, ...(to ? { handoff: { provider: to.id, model: null } } : {}) });
+    await call(folder, 'work.retry', { request, module, note: null, by: 'ai', ...(to ? { handoff: { provider: to.id, model: null } } : {}) });
     await goOn(request, folder);
   }
 

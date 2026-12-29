@@ -1,9 +1,10 @@
 'use strict';
 // 过程回放的两个口子（2026-12-22）：story:read hands the page one request's story from the work ledger (who, when, how it went; no texts), and
 // story:save writes the picture or film the page drew (renderer/request-scroll.js) where the person says. The page only sends bytes of a
-// known kind; the place always comes from the system's own save dialog.
+// known kind; the place always comes from the system's own save dialog. flow:read is 流程统计 (flow-stats.js), one line under that picture.
 const fs = require('node:fs');
 const path = require('node:path');
+const flowStats = require('./flow-stats');
 
 const KINDS = {
   png: { name: '图片', title: '存长图', ok: b => b.readUInt32BE(0) === 0x89504e47 },
@@ -13,10 +14,16 @@ const KINDS = {
 const MAX = 400 * 1024 * 1024;
 const fileName = title => (String(title || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').slice(0, 40) || '需求') + ' 过程回放';
 
-function register({ handle, dialog, getWindow, call, folder, documents }) {
+function register({ handle, dialog, getWindow, call, folder, documents, stats = null }) {
   handle('story:read', async request => {
     if (typeof request !== 'string' || !request) throw new Error('refused');
     return folder() ? call(folder(), 'work.story', { request }) : null;
+  });
+  handle('flow:read', async request => {
+    if (typeof request !== 'string' || !request) throw new Error('refused');
+    const at = folder();
+    const found = at && stats ? stats.of(at, request, await call(at, 'work.flow_stats', { request })) : null;
+    return found ? { ...found, words: flowStats.words(found) } : null;
   });
   handle('story:save', async (kind, data, title) => {
     const known = Object.hasOwn(KINDS, kind) ? KINDS[kind] : null;
