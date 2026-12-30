@@ -57,14 +57,14 @@ async function run(browser, scheme) {
   await shot(page, '1-one', TOP);
   await go.click();
   await page.locator('#isle-held .isle-go.busy').waitFor();
-  await page.locator('.isle-flash-text', { hasText: '接着做了：热岛成因综述' }).waitFor();
+  await page.locator('#isle .isle-flash-text', { hasText: '接着做了：热岛成因综述' }).waitFor();
   await page.locator('#isle-held').waitFor({ state: 'hidden' });
   assert.deepEqual(await calls(), [['r2', '/demo/b']]);
 
   // could not go on: said, and the button is still there to press
   await tell({ held: ['r1'], answer: { did: false, asks: 0, text: '「选哪个向量数据库」没能接上：磁盘满了。' } });
   await go.click();
-  await page.locator('.isle-flash-text', { hasText: '磁盘满了' }).waitFor();
+  await page.locator('#isle .isle-flash-text', { hasText: '磁盘满了' }).waitFor();
   assert.equal(await page.locator('#isle-held').evaluate(n => n.hidden), false);
   await calls();
   await page.waitForFunction(() => !document.getElementById('isle').classList.contains('flaring'), null, { timeout: 15000 });
@@ -94,9 +94,9 @@ async function run(browser, scheme) {
   // something broke: its button is in the sentence, in 待你处理, and a failed try opens the card with the reason
   await page.waitForFunction(() => !document.getElementById('isle').classList.contains('flaring'), null, { timeout: 15000 });
   await tell({ held: [], items: [broke.item], cards: [broke.card], broken: true });
-  await page.locator('.isle-undo', { hasText: '再试一次' }).waitFor();
+  await page.locator('#isle .isle-undo', { hasText: '再试一次' }).waitFor();
   await shot(page, '4-broke', TOP);
-  await page.locator('.isle-undo').click();
+  await page.locator('#isle .isle-undo').click();
   await page.locator('#isle-ask .isle-card-error', { hasText: '还是连不上' }).waitFor();
   await shot(page, '5-reason', TOP);
   await page.locator('#isle-ask .isle-later').click();
@@ -116,7 +116,7 @@ async function run(browser, scheme) {
   // stopped halfway: the same, through 「继续」
   await page.locator('#isle-ask').waitFor({ state: 'hidden' });
   await tell({ items: [halfway.item], cards: [halfway.card] });
-  await page.locator('.isle-undo', { hasText: '继续这一步' }).click();
+  await page.locator('#isle .isle-undo', { hasText: '继续这一步' }).click();
   await page.waitForFunction(() => !w.items.length);
   assert.deepEqual(await calls(), [['r2', '/demo/b']]);
 
@@ -139,11 +139,11 @@ async function run(browser, scheme) {
   if (shots) await desk.addStyleTag({ content: `html{background:${scheme === 'dark' ? '#2a2c30' : '#cdd6d8'}!important}` });
   const base = { items: [], waits: 0, seen: true, card: null, asks: [], rest: '托管 · 我盯着' }, item = (id, name) => ({ id, name, project: '城市热岛调研' });
   await desk.evaluate(v => tell(v), { ...base, held: { items: [item('r2', '热岛成因综述')], card: null } });
-  await desk.locator('.isle-held .isle-go').waitFor();
+  await desk.locator('#isle .isle-held .isle-go').waitFor();
   assert.equal(await desk.locator('#isle-rest').isVisible(), false);
   await shot(desk, '7-desk', { x: 0, y: 0, width: 560, height: 60 });
-  await desk.locator('.isle-held .isle-go').click();
-  await desk.locator('.isle-flash-text', { hasText: '接着做了' }).waitFor();
+  await desk.locator('#isle .isle-held .isle-go').click();
+  await desk.locator('#isle .isle-flash-text', { hasText: '接着做了' }).waitFor();
   assert.deepEqual(await desk.evaluate(() => acts.splice(0)), [['go-on', 'r2']]);
   await desk.evaluate(v => tell(v), { ...base, held: { items: [], card: null } });
   await desk.waitForFunction(() => !document.getElementById('isle').classList.contains('flaring'), null, { timeout: 15000 });
