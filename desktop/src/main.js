@@ -261,6 +261,7 @@ let launches = null;            // 做完能直接用: the projects opened from 
 let previewLaunches = null;     // 沙盒先试玩: isolated preview launcher before applying to project folder
 let artifacts = null;           // 自动截图与页面报错体检制品 (preview.js)
 let counterexampleArchive = null;   // 1C 稳定反例回归库（userData，不进项目文件夹）
+let skillStore = null;              // 2B 按项目生效的 Skill 版本与冻结留出集
 let works = null;               // 作品页：各项目交付的东西 (works.js)
 let designs = null;             // 私有设计稿存档与版本墙 (design-actions.js)
 let attachments = null;         // 用户贴入的参考图与截图反馈 (attachments.js)
@@ -1064,7 +1065,8 @@ function registerActions() {
     floorDone: (folder, floor, request, text, checked) => {
       if (floor && floor.template !== 'build') aligner?.changed(folder, { request, checked, what: '交了结论', title: floor.name, detail: text });
     },
-    projectMemoryFor: (folder, query) => projectStore.memoryContext(folder, query, { chars: 1000, recent: 0 }),
+    projectMemoryFor: (folder, query) => projectStore.memoryContext(folder, query, { chars: 1000, recent: 0 })
+      + (skillStore ? skillStore.promptFor(folder, query) : ''),
     briefFor: (folder, f) => [projectStore.get(folder).brief?.goal, ...(f?.requests || []).map(id => {
       const r = building?.research.get(id); return r?.ask?.words || r?.rounds?.at(-1)?.conclusion?.text;
     })].filter(Boolean).join('\n'),
@@ -2097,7 +2099,7 @@ function registerActions() {
     },
     projectMemory: preview => {
       const project = projectInfo();
-      if (!preview) return project ? { ...projectStore.memoryView(project.folder), gotchas: memory.listGotchas(project.folder).map(g => ({ text: g.text, at: g.at })) } : null;
+      if (!preview) return project ? { ...projectStore.memoryView(project.folder), gotchas: memory.listGotchas(project.folder).map(g => ({ text: g.text, at: g.at })), skill: skillStore ? skillStore.view(project.folder) : null } : null;
       if (!project || projectStore.memoryRevision(project.folder) !== preview.revision)
         throw new Error('项目或记忆已变动，请刷新后重试。');
       return projectStore.recallMemory(project.folder, preview.query);
@@ -2128,6 +2130,16 @@ function registerActions() {
     const p = projectInfo();
     if (!p || typeof text !== 'string' || !lessonsOf(p.folder).includes(text)) throw new Error('没有找到这条经验，请刷新后再试');
     return shareOffers.now({ kind: 'lesson', key: text, name: text, folder: p.folder });
+  });
+  require('./skill-eval-actions').register({
+    handle, store: skillStore, folderOf: () => projectInfo()?.folder,
+    confirmPaid: async () => (await askDialog.showMessageBox(window, {
+      type: 'question', buttons: ['开始对照', '先不跑'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '这次对照会调用计费模型。确认后才跑原版、候选和去提示三组。',
+    })).response === 0,
+    shareOffers, ask: checkPublic,
+    shelfServices: () => ({ localLibrary, catalog, team: roleStore ? roleStore.list() : [] }),
+    archiveOf: () => counterexampleArchive,
   });
   handle('memory:forget-gotcha', async text => {
     if (typeof text !== 'string') throw new Error('refused');
@@ -3984,6 +3996,7 @@ app.whenReady().then(async () => {
     electron: { BrowserWindow, session },
   });
   counterexampleArchive = new (require('./counterexample').Archive)(path.join(app.getPath('userData'), 'counterexamples'));
+  skillStore = new (require('./skill-eval').SkillStore)(path.join(app.getPath('userData'), 'skill-eval'));
   attachments = new attachmentsMod.AttachmentStore(path.join(app.getPath('userData'), 'attachments'));
   arenaStore = new arena.ArenaStore(path.join(app.getPath('userData'), 'arenas'));
   // SUPER_AGENT_OFFLINE=1 (tests): the public library is never downloaded; only what is already cached is used.
@@ -4146,7 +4159,7 @@ app.whenReady().then(async () => {
         lessonsFor: f => guildLessons(f), team: teamScope,
         localLibrary,
       });
-      return base + guild;
+      return base + guild + (skillStore ? skillStore.promptFor(folder, task) : '');
     },
     serverHolds: { held: o => serverTools?.held(serverTools.scopeOf(o)) || null, hold: (o, commit) => { const s = serverTools?.scopeOf(o); if (s && (commit || serverTools.held(s))) serverTools.hold(s, commit); } },
     selfLook: true,   // 界面做完自己看一眼截图再改 (2026-12-23, the user)
