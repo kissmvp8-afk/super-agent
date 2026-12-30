@@ -26,6 +26,20 @@ const path = require('node:path');
 
 class MachineError extends Error {}
 
+// kill(pid, 0) succeeds until the parent reaps a Linux zombie. The command in
+// /proc/<pid>/stat can itself contain spaces and parentheses.
+function localProcessState(pid, platform) {
+  try { process.kill(pid, 0); }
+  catch (error) { return error.code === 'ESRCH' ? 'GONE' : error.code === 'EPERM' ? 'ALIVE' : 'UNKNOWN'; }
+  if (platform === 'linux') {
+    try {
+      const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+      if (stat.slice(stat.lastIndexOf(')') + 1).startsWith(' Z ')) return 'GONE';
+    } catch { /* an unreadable procfs does not prove exit */ }
+  }
+  return 'ALIVE';
+}
+
 // A Windows machine is spoken to in PowerShell through one opaque argument (nothing for cmd to trip over). What the script says comes back as
 // UTF-8 whatever the machine's own code page is, errors included; `$raw = bytes` in the script is handed over untouched.
 function powershell(script) {
@@ -662,8 +676,21 @@ class Machines {
     }
     await this.send(machine, files, { signal });
     signal?.throwIfAborted();
+    // From this point an interrupted SSH call may already have started the job.
+    // Cancelling the upload above, in contrast, cannot have launched anything.
+    const launch = async (line, retry = false) => {
+      const go = () => this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, line)], { signal });
+      let result;
+      try { result = retry ? await heard(go) : await go(); }
+      catch (error) {
+        if (signal?.aborted) throw Object.assign(new MachineError('启动回执丢失，请核对训练机'), { unreachable: true, aborted: true });
+        throw error;
+      }
+      if (result.code === 255) throw Object.assign(new MachineError('启动回执丢失，请核对训练机'), { unreachable: true });
+      return result;
+    };
     if (machine.platform === 'slurm') {
-      const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, 'sbatch --parsable ' + dir + '/submit.slurm')], { signal });
+      const r = await launch('sbatch --parsable ' + dir + '/submit.slurm');
       const slurmId = String(r.tail || '').trim().split(';')[0].trim();
       if (r.code !== 0 || !/^\d+$/.test(slurmId)) throw new MachineError('Slurm 队列提交失败：' + sshWords(r.tail));
       return { token, folder: machine.folder, dir, slurmId };
@@ -673,10 +700,8 @@ class Machines {
       ? 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .super-agent-run\\' + token + '\\begin.ps1'
       // the braces keep `cd … &&` out of the background part: a shell left holding the connection would make this wait until the job ends
       : '{ (if command -v setsid >/dev/null 2>&1; then exec setsid nohup sh ' + script + '; else exec nohup sh ' + script + '; fi) >/dev/null 2>&1 </dev/null & }';
-    const go = () => this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, begin)], { signal });
-    const r = machine.os === 'windows' ? await heard(go) : await go();   // a second begin.ps1 finds the job running and leaves it be
+    const r = await launch(begin, machine.os === 'windows');   // a second begin.ps1 finds the job running and leaves it be
     if (/^NOT_STARTED/m.test(r.tail)) throw new MachineError('这台 Windows 没让后台任务开跑：请在那台电脑上登录这个账号（锁屏可以），或换成管理员账号再试。' + (r.tail.match(/^NOT_STARTED (.*)$/m)?.[1] || '').trim().slice(0, 200));
-    if (r.code === 255) throw Object.assign(new MachineError('启动回执丢失，请核对训练机'), { unreachable: true });
     if (r.code !== 0) throw new MachineError('没能在训练机上开跑：' + sshWords(r.tail) + (r.tail.trim() ? '' : '（退出码 ' + r.code + '）'));
     return { token, folder: machine.folder, dir };
   }
@@ -697,9 +722,7 @@ class Machines {
       if (fs.existsSync(path.join(d,'oom'))) lines.push('OOM '+fs.readFileSync(path.join(d,'oom'),'utf8').trim());
       if (fs.existsSync(path.join(d, 'lease-error'))) lines.push('LEASE_ERROR');
       if (fs.existsSync(path.join(d, 'elapsed'))) lines.push('ELAPSED ' + fs.readFileSync(path.join(d, 'elapsed'), 'utf8').trim());
-      if (Number.isInteger(job.pid) && job.pid > 1) {
-        try { process.kill(job.pid, 0); lines.push('ALIVE'); } catch (e) { if (e.code === 'EPERM') lines.push('ALIVE'); else if (e.code === 'ESRCH') lines.push('GONE'); }
-      }
+      if (Number.isInteger(job.pid) && job.pid > 1) lines.push(localProcessState(job.pid, this.platform));
       for (const n of ['eval', 'train']) {
         const f = path.join(d, n + '.log');
         if (!fs.existsSync(f)) continue;
@@ -741,13 +764,21 @@ class Machines {
 
   // Stop a job's processes (the user pressed 停, or a paid run went past its cap).
   async cancel(machine, job) {
-    // Sending a signal (even with a successful ssh exit) is not confirmation of termination.
     try {
       if (machine.kind === 'local') await this.endLocal(machine, job);
       else await this._cancel(machine, job);
-      const status = await this._status(machine, job);
-      if (status.done || status.gone) return 'cancelled';
-    } catch { /* the caller retains the token, slot and budget until there is proof */ }
+    } catch { return 'stop_unknown'; }
+    // Send only once. Recheck the same token while the process exits, with one
+    // shared deadline so slow SSH probes cannot each consume a full timeout.
+    const signal = AbortSignal.timeout(2000);
+    for (const delay of [0, 50, 100, 200, 350]) {
+      if (delay) await new Promise(done => setTimeout(done, delay));
+      if (signal.aborted) break;
+      try {
+        const status = await this._status(machine, job, { signal });
+        if (!status.unverifiable && status.status !== 'unverifiable' && (status.done || status.gone)) return 'cancelled';
+      } catch { /* transient loss of contact is not proof of exit */ }
+    }
     return 'stop_unknown';
   }
 

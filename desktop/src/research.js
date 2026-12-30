@@ -1545,8 +1545,28 @@ class Research extends FloorRuns {
     }));
   }
 
+  async _startJob(state, holder, machine, options) {
+    const { token, workCopy, signal } = options;
+    // Persist the token before dispatch. A reservation alone is not a running job.
+    holder.job = { token, folder: machine.folder || workCopy, dir: '.super-agent-run/' + token, launching: true };
+    this.save(state);
+    try {
+      const job = await this.machines.start(machine, options);
+      if (machine.kind === 'local' ? !job?.pid : !job?.dir) signal.throwIfAborted();
+      holder.job = job;
+    } catch (error) {
+      if (error.unreachable) holder.status = 'unverifiable'; // SSH may have dispatched it
+      else if (signal.aborted) { holder.job = null; holder.status = 'cancelled'; }
+      this.save(state);
+      throw error;
+    }
+  }
+
   async _cancelJob(state, holder, machine) {
-    const status = await this.machines.cancel(machine, holder.job).catch(() => 'stop_unknown');
+    const job = holder.job;
+    const uncertain = holder.status === 'unverifiable' || holder.status === 'stop_unknown';
+    const status = job?.pid || job?.dir ? await this.machines.cancel(machine, job).catch(() => 'stop_unknown')
+      : uncertain ? 'stop_unknown' : 'cancelled';
     if (status !== 'cancelled') {
       holder.status = 'stop_unknown';
       holder.words = '无法确认训练是否停止，可能仍在计费。请核对训练机。';
@@ -2604,15 +2624,10 @@ class Research extends FloorRuns {
         if(!machine.sourceFolder && (!machine.assigned || machine.assigned.gpu==null)) await this.machines.send(machine,files,{workCopy:ws.files,signal});
         state.lastSent=r.change.commit;
         this.machines.store?.ledger.begin(machine,state.request);
-        // Save the actual slot and token before launching. A restart may poll the same
-        // process, but must never launch a second paid job to find out whether it started.
-        r.run.job={token,folder:machine.folder || ws.files,dir:'.super-agent-run/'+token,launching:true};
         runToken = token;
-        this.save(state);
-        try {r.run.job = await this.machines.start(machine, { token, commands, workCopy: ws.files, signal, seed: Number.isInteger(r.nextSeed) ? r.nextSeed : null, datasets: state.roadmap.datasets || [] });}
+        try { await this._startJob(state, r.run, machine, { token, commands, workCopy: ws.files, signal, seed: Number.isInteger(r.nextSeed) ? r.nextSeed : null, datasets: state.roadmap.datasets || [] }); }
         catch (error) {
-          if (signal.aborted) await this._cancelJob(state, r.run, machine);
-          else if (error.unreachable) { r.run.status = 'unverifiable'; this.save(state); }
+          if (signal.aborted && r.run.job) await this._cancelJob(state, r.run, machine);
           throw error;
         }
         // what a later reader (保安) needs to retrace the round: the version, the files sent, the commands, where the data is
@@ -3043,13 +3058,11 @@ class Research extends FloorRuns {
           try {
             const iso = await this.machines.isolate(target, ws, r.change.commit, token, signal, true);
             it.token = token; it.config = { ...iso }; it.startedAt = this.now();
-            it.job = { token, folder: iso.folder, dir: '.super-agent-run/' + token, launching: true };
-            this.save(state);
-            it.job = await this.machines.start(iso, { token, commands, workCopy: ws.files, signal, seed: it.seed, datasets: state.roadmap.datasets || [] });
+            await this._startJob(state, it, iso, { token, commands, workCopy: ws.files, signal, seed: it.seed, datasets: state.roadmap.datasets || [] });
             this.machines.store?.ledger.begin(machine, it === items[0] ? state.request : extraKey(it.seed));
           } catch (e) {
             if (signal.aborted) throw e;
-            if (it.job && e.unreachable) { it.status = 'unverifiable'; this.save(state); throw e; }
+            if (it.job && e.unreachable) throw e;
             fail(it, 'start', e.message || e);
           }
           this.save(state);

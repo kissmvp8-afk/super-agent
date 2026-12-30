@@ -58,6 +58,8 @@
 
 新入口的定向回归见 [research-design-gates.test.js](../../../desktop/test/research-design-gates.test.js) 与 [survey-providers.test.js](../../../desktop/test/survey-providers.test.js)。
 
+**取消与槽位释放**　[Research._startJob](../../../desktop/src/research.js) 在单次和多种子训练派发前保存任务编号。启动前中止会释放预留槽位，远端已派发但回执丢失时保留原任务核实。[Machines.cancel](../../../desktop/src/machine.js) 只发一次停止请求，短时重查退出证据。Linux 的僵尸进程已退出。无法核实时保留槽位并报告 `stop_unknown`。
+
 从仓库根目录运行对应回归：
 
 ```sh
@@ -65,6 +67,7 @@ node --test desktop/test/ml-benchmark-protocol.test.js desktop/test/research-cyc
 node --test desktop/test/research-ablation-stats.test.js desktop/test/research-protocol-e2e.test.js
 node --test desktop/test/research.test.js desktop/test/research-cycles.test.js desktop/test/research-offices.test.js desktop/test/research-literature.test.js
 node --test desktop/test/scientific-engine.test.js desktop/test/training-storage.test.js desktop/test/research-preflight.test.js
+node --test desktop/test/research-fork.test.js desktop/test/stop-work.test.js desktop/test/research.test.js
 ```
 
 聊天里的过程卡读取实际运行的 Mock Review、待确认路线图的伦理声明、当前实验轮次与消融变体。需要个人批准花费或补齐正式伦理批件时，可从总管直接进入研究层。[楼层步骤](../../../desktop/src/floor-steps.js) · [过程卡](../../../desktop/src/run-lanes.js)
