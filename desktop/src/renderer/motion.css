@@ -119,21 +119,21 @@ dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-base); tr
 
 /* the parts of a page that come and go (the elements the app shows and hides): a card fades in place; a line, a form or a fold
    unfolds to its height and folds away again. Things the app builds afresh arrive by section 3 instead. */
-:is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+:is(#team-card, #empty, #floors-slot, #request-list, #side-recents, #recents-more, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log) {
   transition: var(--t-feedback), opacity var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
-@starting-style { :is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+@starting-style { :is(#team-card, #empty, #floors-slot, #request-list, #side-recents, #recents-more, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log) { opacity: 0; translate: 0 6px; } }
-:is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+:is(#team-card, #empty, #floors-slot, #request-list, #side-recents, #recents-more, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log)[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
-:is(#connect-hint, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { overflow: clip; overflow-clip-margin: 6px;
+:is(#connect-hint, #composer-refs, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { overflow: clip; overflow-clip-margin: 6px;
   transition: var(--t-feedback), height var(--motion-base) var(--ease), padding-block var(--motion-base) var(--ease), margin-block var(--motion-base) var(--ease),
     opacity var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
-@starting-style { :is(#connect-hint, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { height: 0; padding-block: 0; margin-block: 0; opacity: 0; } }
-:is(#connect-hint, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input)[hidden] { height: 0; padding-block: 0; margin-block: 0; opacity: 0; transition-timing-function: var(--ease-in); }
+@starting-style { :is(#connect-hint, #composer-refs, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { height: 0; padding-block: 0; margin-block: 0; opacity: 0; } }
+:is(#connect-hint, #composer-refs, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input)[hidden] { height: 0; padding-block: 0; margin-block: 0; opacity: 0; transition-timing-function: var(--ease-in); }
 
 /* folds (「更多细节」 and the like) open to their height and close the same way */
 details::details-content { height: 0; overflow: clip; opacity: 0;
@@ -205,6 +205,10 @@ details[open]::details-content { height: auto; opacity: 1; }
 @keyframes swap-soft { from { opacity: .15; } }
 .changed { animation: swap var(--motion-base) var(--ease-out); }
 :is(span, a, b, strong, em).changed { animation-name: swap-soft; }   /* text in a line cannot move on its own; it only fades */
+
+/* one of a few side by side is picked: the patch behind it slides over (pick.js) */
+:is(.sload-targets, .mem-tabs, .rf-tabs, .wk-tabs, .wk-seg, .ap-tabs) { position: relative; isolation: isolate; }
+.pick-patch { position: absolute; z-index: -1; box-sizing: border-box; transform-origin: 0 0; pointer-events: none; }
 
 /* ---- 4. values move instead of jumping (a redraw keeps the old value first: settle.js) ------------------------------- */
 .ring-fill { transition: stroke-dashoffset var(--motion-slow) var(--ease), stroke var(--motion-base) var(--ease); }

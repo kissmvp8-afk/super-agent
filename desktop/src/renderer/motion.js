@@ -124,20 +124,21 @@
   // Things that end up somewhere else after a change glide there. nodes: elements, or a function that gives them (asked before and after, when a
   // redraw makes new ones; keyOf then says which is which). What is on its way already goes on from where it is.
   const gliding = new WeakMap();
-  function flow(nodes, change, { keyOf = n => n, as = 'move', axis = 'xy', by = 'start' } = {}) {
+  function flow(nodes, change, { keyOf = n => n, as = 'move', axis = 'xy', by = 'start', within = null } = {}) {
     const list = () => [...(typeof nodes === 'function' ? nodes() : nodes)].filter(n => n?.isConnected);
     if (calm()) { change(); return []; }
-    const before = new Map();
+    const before = new Map(), stood = within?.getBoundingClientRect();   // within: a box that moves by itself meanwhile; only what happens inside it counts
     for (const n of list()) { const r = n.getBoundingClientRect(); if (r.width || r.height) before.set(keyOf(n), { r, speed: gliding.get(n)?.now().speed || null }); }
     change();
     const moved = [], after = list();
     for (const n of after) gliding.get(n)?.stop();
     const at = after.map(n => [n, before.get(keyOf(n)), n.getBoundingClientRect()]);   // measured together, then moved
+    const box = within?.getBoundingClientRect(), dx = box ? box.left - stood.left : 0, dy = box ? box.top - stood.top : 0;
     const off = new Map();   // one inside another that moves too goes only its own way
     for (const [n, was, r] of at) {
       if (!was || !(r.width || r.height)) continue;
       const foot = by === 'foot';   // something that also changes size: seen from the middle of its foot, not from its top left corner
-      const whole = { x: !axis.includes('x') ? 0 : foot ? (was.r.left + was.r.right - r.left - r.right) / 2 : was.r.left - r.left, y: !axis.includes('y') ? 0 : foot ? was.r.bottom - r.bottom : was.r.top - r.top };
+      const whole = { x: !axis.includes('x') ? 0 : foot ? (was.r.left + was.r.right - r.left - r.right) / 2 : was.r.left - r.left + dx, y: !axis.includes('y') ? 0 : foot ? was.r.bottom - r.bottom : was.r.top - r.top + dy };
       off.set(n, whole);
       let up = n.parentElement;
       while (up && !off.has(up)) up = up.parentElement;
@@ -181,6 +182,32 @@
     run.finished.then(() => copy.remove(), () => copy.remove());
     return copy;
   }
+  // A list drawn anew (a row pinned, forgotten, added, another filter): a row that is still there glides to its new place, a new one fades in, one
+  // that is gone fades where it stood. rows: a selector inside box; keyOf: which row is which across the redraw; also: what stands below and moves along.
+  function list(box, rows, change, { keyOf = n => n.dataset.id || n.dataset.key || n.textContent, also = () => [], within = null } = {}) {
+    const get = () => [...box.querySelectorAll(rows)].filter(n => !n.closest('.is-leaving'));
+    if (calm() || !box?.isConnected || !box.offsetWidth) { change(); return; }
+    const old = new Map(get().map(n => [keyOf(n), [n, n.getBoundingClientRect()]]));
+    flow(() => [...get(), ...also()], change, { keyOf: n => (n.matches(rows) ? keyOf(n) : n), axis: 'y', within });
+    if (!old.size) return;
+    const kept = new Set(), late = [];
+    for (const n of get()) { const k = keyOf(n); if (old.has(k)) kept.add(k); else late.push(n); }
+    late.slice(0, 12).forEach((n, i) => animate(n, [{ opacity: 0 }, { opacity: 1 }], { duration: 'base', easing: 'out', delay: ms('press') + ms('stagger') * Math.min(i, 6), fill: 'backwards' }));   // once the others have begun to make room
+    if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
+    const at = box.getBoundingClientRect();
+    for (const [k, [n, r]] of old) {
+      if (kept.has(k) || !r.height || r.bottom < 0 || r.top > innerHeight || n.isConnected) continue;
+      const copy = n.cloneNode(true);
+      for (const c of [copy, ...copy.querySelectorAll('[id]')]) c.removeAttribute('id');
+      copy.inert = true;
+      copy.setAttribute('aria-hidden', 'true');
+      copy.classList.add('is-leaving');
+      Object.assign(copy.style, { position: 'absolute', left: r.left - at.left - box.clientLeft + box.scrollLeft + 'px', top: r.top - at.top - box.clientTop + box.scrollTop + 'px', width: r.width + 'px', height: r.height + 'px', margin: 0, boxSizing: 'border-box', pointerEvents: 'none' });
+      box.append(copy);
+      const run = animate(copy, [{ opacity: 1 }, { opacity: 0 }], { duration: 'press', easing: 'out', fill: 'forwards' });
+      run.finished.then(() => copy.remove(), () => copy.remove());
+    }
+  }
   // Taken out of the page once its own way out (motion.css) has been walked: a dialog that has closed, a menu that is put away.
   function gone(node) {
     if (!node) return;
@@ -192,7 +219,7 @@
   if (typeof matchMedia === 'function') {
     try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => cache.clear()); } catch { /* old engine */ }
   }
-  const api = { ms, ease, calm, animate, toMs, spring, flow, size, leave, gone, swing, SPRINGS };
+  const api = { ms, ease, calm, animate, toMs, spring, flow, size, leave, list, gone, swing, SPRINGS };
   if (typeof window !== 'undefined') window.Motion = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

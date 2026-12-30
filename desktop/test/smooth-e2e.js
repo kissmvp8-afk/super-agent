@@ -83,6 +83,38 @@ console.log('<<<COORD_JSON\\n' + JSON.stringify({ action: 'answer', reply: '好�
     await expect(page.locator('#crumb-project')).toContainText('乙项目');
     assert.equal(await page.evaluate(() => document.getAnimations().filter(a => /^hs-/.test(a.animationName || '')).length), 0);
 
+    // ---- 5. blocks one under another (steady.js): one grows, the ones after it start from where they were; one is taken out, it fades where it stood ----
+    const column = await page.evaluate(async () => {
+      const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r)));   // after the picture
+      const box = document.createElement('div'), blocks = ['a', 'b', 'c'].map(id => { const n = document.createElement('div'); n.dataset.id = id; n.style.height = '60px'; return n; });
+      box.className = 'rn-sheet';
+      box.style.cssText = 'position: fixed; left: 200px; top: 100px; width: 200px; z-index: 99';
+      box.append(...blocks);
+      document.body.append(box);
+      await frame(); await frame(); await frame();
+      const top = n => Math.round(n.getBoundingClientRect().top), [a, b, c] = blocks, out = { was: top(c), kinds: [] };
+      a.style.height = '160px';
+      await frame();
+      out.grown = top(c); out.laid = c.offsetTop + 100 - out.was;
+      await new Promise(r => setTimeout(r, 1200));
+      out.rests = top(c);
+      b.remove();
+      await frame(); await frame();
+      out.copy = box.querySelectorAll('.is-leaving').length; out.closing = top(c);
+      await new Promise(r => setTimeout(r, 1200));
+      out.after = top(c); out.left = box.children.length;
+      box.remove();
+      return out;
+    });
+    const near = (x, y, what) => assert.ok(Math.abs(x - y) <= 1, what + ' ' + JSON.stringify(column));
+    near(column.laid, 100, 'the page is laid out at once');
+    assert.ok(column.grown < column.was + 60, 'but what is seen starts near where it was: ' + JSON.stringify(column));
+    near(column.rests, column.was + 100, 'it comes to rest');
+    assert.equal(column.copy, 1, JSON.stringify(column));
+    assert.ok(column.closing > column.was + 50, JSON.stringify(column));
+    near(column.after, column.was + 40, 'closed up');
+    assert.equal(column.left, 2, 'the copy is gone');
+
     assert.deepEqual(errors, []);
     console.log('smooth e2e: all passed');
   } finally {

@@ -663,7 +663,7 @@
         roomLast = room.length ? room[room.length - 1].key + ':' + (room[room.length - 1].ticket?.status || '') : '';
         stream.append(...pend);
       }
-      if (tabChanged) stream.classList.add('tab-in');
+      if (tabChanged || (lastHubKey && !lastHubKey.startsWith(projectHub.folder + ':'))) stream.classList.add('tab-in');   // another tab, another project
       nodes.push(stream);
       window.AnswerView.swap(ui.projectHub, nodes);
       if (services.roomSide) renderRoomSide();

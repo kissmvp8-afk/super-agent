@@ -15,7 +15,7 @@
   function button(text, cls, onClick) { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', onClick); return b; }
 
   function mount(host, { api, nameOf = id => id, trouble = null, onBack = () => {}, peersOf = () => [], onPeer = () => {} }) {
-    let request = null, item = null, v = null, error = '', openRounds = new Set(), turnSeals = null, expandedCharts = new Set(), shownCharts = null, logOpen = false, draft = null, addingMachine = false, busy = false;
+    let request = null, item = null, v = null, error = '', openRounds = new Set(), turnSeals = null, expandedCharts = new Set(), shownCharts = null, logOpen = false, draft = null, addingMachine = false, busy = false, askedLast = null;
     const root = el('div', 'rs');
     // 折页（2026-12-22）: the roadmap, one leaf per round, and 成绩 (numbers, curves, method). What is going on stands above the book.
     const top = el('div', 'rs-top'), folds = el('div', 'rs-book');
@@ -841,6 +841,13 @@
         );
         line.push(bar);
       }
+      // agreed: the one wide leaf becomes a book of several, so the old page fades over the new one (Motion.leave) instead of being cut to it
+      const asked = v.ask?.kind === 'roadmap' && Boolean(v.roadmap);
+      if (askedLast === request && !asked && book.open) {
+        const at = book.page('plan')?.scrollTop, copy = window.Motion?.leave(folds, { duration: 'base' });
+        if (copy) copy.querySelector('.is-open > .leaf-page').scrollTop = at;
+      }
+      askedLast = asked ? request : null;
       top.replaceChildren(...line);
 
       const rounds = v.rounds, r = rounds[rounds.length - 1], own = rounds.slice(-OWN), older = rounds.slice(0, -OWN);

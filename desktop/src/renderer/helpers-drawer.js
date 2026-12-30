@@ -369,6 +369,10 @@
   });
   // How much of it is left, as a ring with the figure in it (the tightest window, the same reading as the rings by the input box).
   // An AI whose quota cannot be read, or that is not connected yet, keeps an empty ring. Tapping it unfolds the card.
+  // the rings around the one that opens (over the full width) or shuts go to their new places
+  function unfold(facts) {
+    if (facts) window.Motion.flow(() => facts.closest('.helper-list').children, () => { facts.open = !facts.open; });
+  }
   function helperDial(p) {
     const q = p.ready ? liveQuota.get(p.id) : null, ok = q && q.status === 'ok' && q.windows.length;
     const tight = ok ? tightest(q.windows) : null, left = ok ? 100 - tight.usedPercent : null;
@@ -382,7 +386,7 @@
     dial.append(pic);
     if (ok) { const n = el('span', 'hd-num', String(left)); n.append(el('small', '', tight.label.split(' · ').pop() + ' 剩 %')); dial.append(n); }
     dial.append(helperFace(p));
-    dial.addEventListener('click', () => { const d = dial.closest('.helper').querySelector('.helper-facts'); if (d) d.open = !d.open; });
+    dial.addEventListener('click', () => unfold(dial.closest('.helper').querySelector('.helper-facts')));
     return dial;
   }
   function renderProviderCosts(list) {
@@ -494,6 +498,7 @@
       if (facts.length) {
         const more = el('details', 'more helper-facts');
         more.open = factsOpen.has(p.id);
+        more.addEventListener('click', e => { if (e.target.closest('summary')?.parentNode === more) { e.preventDefault(); unfold(more); } });
         more.addEventListener('toggle', () => { if (more.open) factsOpen.add(p.id); else factsOpen.delete(p.id); });
         more.append(el('summary', null, '详情'), ...facts.map(f => el('div', 'fact', f)));
         who.append(more);

@@ -25,6 +25,7 @@
 .wk-shelf { flex: none; height: max(100%, 540px); display: grid; grid-template-columns: repeat(12, 1fr); grid-template-rows: 1.02fr .9fr 1.04fr; gap: 5px; padding: 5px; border: 1.5px solid var(--rail); border-radius: 3px; }
 .wk-niche { position: relative; display: block; min-width: 0; min-height: 0; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--rail); border-radius: 2px; color: var(--text); text-align: left;
   background: radial-gradient(90% 60% at 50% 0, var(--lamp), transparent 75%), var(--niche); transition: background-color var(--motion-base) var(--ease-out); }
+.wk-niche.is-moving { overflow: visible; z-index: 1; }
 .wk-niche:is(:hover, :focus-visible):not(.empty) { background-color: color-mix(in srgb, var(--gold) 9%, var(--niche)); }
 .wk-stand { position: absolute; inset: 12px 0 46px; container-type: size; display: grid; place-items: center; }
 .wk-niche .wf { transition: translate var(--motion-slow) var(--ease-spring), scale var(--motion-slow) var(--ease-spring); }
@@ -61,8 +62,7 @@
 .wk-seg button:hover { color: var(--text); }
 .wk-seg .on { background: var(--panel); color: var(--text); box-shadow: var(--shadow-1); }
 .wk-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 4px 28px; }
-.wk-screen { position: relative; width: 100%; max-width: 1320px; height: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shadow-2);
-  transition: max-width var(--motion-float) var(--ease-out), max-height var(--motion-float) var(--ease-out); max-height: 1200px; }
+.wk-screen { position: relative; width: 100%; max-width: 1320px; height: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shadow-2); max-height: 1200px; }
 .wk-screen.is-phone { max-width: 392px; max-height: 844px; }
 .wk-screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; opacity: 0; transition: opacity var(--motion-slow) var(--ease-out); }
 @media (prefers-color-scheme: dark) { .wk-screen iframe { background: #000; } }

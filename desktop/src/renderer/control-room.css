@@ -85,6 +85,7 @@
 .helper .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .helper .actions button { white-space: nowrap; }
 .helper-facts { border: 0; padding: 0; }
+.helper-facts::details-content { transition: none; }   /* the whole card opens; the others make way (helpers-drawer.js) */
 .helper > .pill { order: 0; }
 .helper-facts > summary { color: var(--muted); font-size: var(--fs-xs) !important; margin: 0 auto; }
 .helper-facts .fact { font-size: var(--fs-xs); color: var(--muted); line-height: 1.65; margin-top: 4px; }

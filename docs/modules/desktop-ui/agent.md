@@ -115,10 +115,17 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 | 大块换位置（左栏收放、聚焦与三框、右侧栏） | [app.js](../../../desktop/src/renderer/app.js) 的 `inScene(change)`：版面一步到位，看得见的框从原处滑过去（`Motion.flow`），只动 transform。中途改主意从眼下的位置和速度接着走 |
 | 几个数一起走（灵动岛的宽高圆角、白板开合） | `Motion.spring(kind, draw)`，`open` 有一点点过头，`move`、`close` 没有 |
 | 一张卡变高变矮 / 一行要拿走 | `Motion.size(card, change)` / `Motion.leave(node)` |
+| 一列列表重画（置顶、筛选、忘掉一条） | `Motion.list(box, 行的选择器, change)`：留下的滑到新位置，新来的淡入，走掉的在原处淡出 |
+| 上下摞着的一栏（设置各节、研究页、任务页大纲、并行过程卡……） | 不用自己写。[steady.js](../../../desktop/src/renderer/steady.js) 看着登记在 `COLUMNS` 里的容器：哪块变高、变矮、来了、走了，后面的都滑过去。新页面的竖排容器加进这张表就行；横排的加进 `ROWS`。聊天室换气泡仍归 talk-in.js，steady 只管一张卡片原地开合 |
+| 分段按钮、标签的底色 | [pick.js](../../../desktop/src/renderer/pick.js) 让底色从上一个滑到这一个 |
 | 灵动岛 | 墨色只有 `.isle-skin` 一块，[isle.js](../../../desktop/src/renderer/isle.js) 的 `reshape` 让它跟着胶囊或打开的那张卡走，里面的字只管淡入淡出。改胶囊里的内容包在 `Isle.morph(root, change)` 里，改打开的卡用 `Isle.settle` |
 | 盖住主区的整页 | Memory、作品、负载、设置共用 motion.css 的一条：底先到，内容从低 12px 处落定 |
 | 重画不算出现 | `Settle` 会跳过原地重画的入场。刚打开的浮层先填内容时叫一声 `Settle.anew(box)`，里面的才算新来的 |
 | 循环 | 只给这会儿真在做的事。等你处理的提示呼吸三次就停 |
+
+淡出中的旧东西是一份副本：`.is-leaving`（灵动岛是 `.is-ghost`），`inert`、`aria-hidden`、没有 id，一百来毫秒后自己拿掉。测试按类名数个数时写 `:not(.is-leaving)`，或从 id 往下找。
+
+负载页里面（server-load.js、server-load-canvas.js）：指标条、点阵和卡片的颜色都是慢慢调过去的，换档、断线、拿走一台都不闪空；情绪的循环走一到三遍就停，只有真忙的卡槽一直亮。
 
 测试 [motion-spring.test.js](../../../desktop/test/motion-spring.test.js)、[motion-tokens.test.js](../../../desktop/test/motion-tokens.test.js)，切换过程在 [three-pane-e2e.js](../../../desktop/test/three-pane-e2e.js)。
 

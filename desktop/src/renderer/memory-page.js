@@ -79,7 +79,7 @@
         const next = await api.memoryForget(item);
         await leave(row);
         data = next;
-        paint();
+        window.Motion.flow(() => root.querySelectorAll('.mem-part, .mem-rows > li, .mem-tags > li'), paint, { keyOf: n => (n.matches('.mem-part') ? n.className : n.parentElement.className + n.textContent) });
       } catch {
         b.disabled = false;
         note('没能忘掉，请再试一次');
@@ -89,7 +89,7 @@
   }
   // the row fades to mist, then the rest closes up
   async function leave(row) {
-    const go = window.Motion.animate(row, [{ opacity: 1, filter: 'blur(0)', translate: '0 0' }, { opacity: 0, filter: 'blur(6px)', translate: '14px 0' }], { duration: 'exit', easing: 'in', fill: 'forwards' });
+    const go = window.Motion.animate(row, [{ opacity: 1, filter: 'blur(0)' }, { opacity: 0, filter: 'blur(6px)' }], { duration: 'exit', easing: 'in', fill: 'forwards' });
     if (go) await go.finished.catch(() => {});
   }
   const note = words => { root.querySelector('.mem-note').textContent = words; };
@@ -167,6 +167,9 @@
     });
     async function show() {
       const { bytes, worlds } = await call('list');
+      window.Motion.size(box, () => draw(bytes, worlds));
+    }
+    function draw(bytes, worlds) {
       content.replaceChildren(make('small', '', bytes === null ? '这次决定没有代码快照，无法从这里分叉。'
         : '本地副本约 ' + Math.ceil(bytes / 1024) + ' KB，不启动付费任务。'));
       if (bytes !== null) content.append(button('从此处分叉', async () => { await call('fork'); await show(); }));
@@ -229,6 +232,11 @@
     return section('你拍过的板', '最近 ' + data.decisions.length + ' 次', 'mem-calls', row, foot, now ? parallel(now) : null);
   }
 
+  // the buttons of a row turn into the question, in place
+  function turn(box, ...kids) {
+    box.replaceChildren(...kids);
+    window.Motion.animate(box, [{ opacity: 0 }, { opacity: 1 }], { duration: 'fast', easing: 'out' });
+  }
   const action = (title, run, cls = '') => {
     const b = make('button', cls, title);
     b.type = 'button';
@@ -257,12 +265,16 @@
         if (!panel.isConnected) return;
         data.project = project = next;
         if (kind !== 'forget') { filter = 'all'; search.value = ''; }
-        render();
-        status.textContent = { add: '已记下', forget: '已从项目记忆中删除，原聊天仍保留。', edit: '已更新', restore: '已移回当前记忆', pin: '已置顶', unpin: '已取消置顶' }[kind];
+        const words = { add: '已记下', forget: '已从项目记忆中删除，原聊天仍保留。', edit: '已更新', restore: '已移回当前记忆', pin: '已置顶', unpin: '已取消置顶' }[kind];
+        moved(() => { render(); status.textContent = words; });
       } catch (error) { fail(error); } finally { busy = false; }
     }
 
-    function edit(row) {
+    // the rows below make room for what comes, and close up after what goes
+    const moved = change => window.Motion.list(list, '.mem-entry[data-id], .mem-editor', change, { keyOf: n => n.dataset.id || 'editor', also: () => [pits] });
+
+    function edit(row) { moved(() => editing(row)); list.querySelector('textarea')?.focus({ preventScroll: true }); }
+    function editing(row) {
       render();
       const input = Object.assign(make('textarea'), { rows: 2, value: row?.text || '', placeholder: '写下本项目以后要遵守的一条约定' });
       input.setAttribute('aria-label', '记忆内容');
@@ -271,20 +283,19 @@
       input.addEventListener('input', check);
       check();
       const editor = make('li', 'mem-editor', input, make('div', 'mem-ops', make('small', '', row?.archived ? '保存后移回当前记忆' : '仅本项目可用'),
-        action('取消', () => render()), submit));
+        action('取消', () => moved(render)), submit));
       if (row) list.querySelector('[data-id="' + row.id + '"]').replaceWith(editor);
       else list.prepend(editor);
-      input.focus();
     }
 
     const tryTask = action('预览匹配', async () => {
-      if (preview) { render(); return; }
+      if (preview) { moved(render); return; }
       const ticket = ++generation;
       try {
         const result = await api.memoryPage({ query: search.value, revision: project.revision });
         if (ticket !== generation || !panel.isConnected) return;
         preview = result;
-        render(true);
+        moved(() => render(true));
       } catch (error) { if (ticket === generation) fail(error); }
     });
     tryTask.title = '按当前任务预览开发助手会读到的项目记忆，不调用模型';
@@ -311,13 +322,12 @@
           try { const r = await api.shareLesson(g.text); if (r.held) toast('先没有分享：' + r.held); } catch (error) { fail(error); }
           share.disabled = false;
         });
-        const drop = action('忘掉', () => ops.replaceChildren(make('small', '', '以后规划和开发不再参考这条。'), action('取消', () => drawPits(q)), action('确认忘掉', async () => {
+        const drop = action('忘掉', () => turn(ops, make('small', '', '以后规划和开发不再参考这条。'), action('取消', () => drawPits(q)), action('确认忘掉', async () => {
           try {
             await api.forgetGotcha(g.text);
             project.gotchas = project.gotchas.filter(x => x.text !== g.text);
             data.project = project;
-            drawPits(q);
-            status.textContent = '已忘掉这条避坑。';
+            window.Motion.list(pits, '.mem-pit', () => { drawPits(q); status.textContent = '已忘掉这条避坑。'; });
           } catch (error) { fail(error); }
         }, 'mem-danger')));
         drop.setAttribute('aria-label', '忘掉「' + g.text + '」');
@@ -358,7 +368,7 @@
           } catch (error) { fail(error); }
         }) : null) : null;
       pits.replaceChildren(make('h3', '', '本项目避坑', make('small', '', '做错又改对后记下的，规划和开发自动参考')), make('ul', 'mem-list', ...rows,
-        left ? make('li', '', action('再看 ' + left + ' 条', () => { allPits = true; drawPits(q); })) : null), skillBox);
+        left ? make('li', '', action('再看 ' + left + ' 条', () => { allPits = true; window.Motion.list(pits, '.mem-pit', () => drawPits(q)); })) : null), skillBox);
     }
 
     function render(showPreview = false) {
@@ -375,7 +385,7 @@
       const category = row => row.pinned ? 'pin' : row.archived ? 'archive' : 'current';
       const filters = make('div', 'mem-filters');
       for (const [key, label, count] of [['all', '全部', rows.length], ['pin', '置顶', pins], ['current', '常规', current], ['archive', '归档', archive]]) {
-        const btn = action(label, () => { filter = key; limit = 6; render(); }, 'is-' + key);
+        const btn = action(label, () => { filter = key; limit = 6; moved(render); }, 'is-' + key);
         btn.setAttribute('aria-pressed', String(!preview && filter === key));
         btn.append(make('span', '', String(count)));
         filters.append(btn);
@@ -400,8 +410,8 @@
           meta.append(make('small', '', (sources[row.source] || '已有记录') + (row.at ? ' · ' + new Date(row.at).toLocaleDateString('zh-CN') : '')));
           if (row.archived) meta.append(action('恢复', () => save('restore', row)));
           meta.append(action(row.pinned ? '取消置顶' : '置顶', () => save(row.pinned ? 'unpin' : 'pin', row)), action('修改', () => edit(row)),
-            action('忘掉', () => meta.replaceChildren(make('small', '', '仅删除项目记忆，保留原聊天。'),
-              action('取消', () => render()), action('确认忘掉', () => save('forget', row), 'mem-danger'))));
+            action('忘掉', () => turn(meta, make('small', '', '仅删除项目记忆，保留原聊天。'),
+              action('取消', () => moved(render)), action('确认忘掉', () => save('forget', row), 'mem-danger'))));
         }
         const body = make('p', '', row.text);
         const at = q && !preview ? row.text.toLowerCase().indexOf(q) : -1;
@@ -409,7 +419,7 @@
         line.append(body, meta);
         list.append(line);
       }
-      if (!preview && found.length > limit) list.append(make('li', '', action('再看 ' + Math.min(found.length - limit, 12) + ' 条', () => { limit += 12; render(); })));
+      if (!preview && found.length > limit) list.append(make('li', '', action('再看 ' + Math.min(found.length - limit, 12) + ' 条', () => { limit += 12; moved(render); })));
     }
     render();
     return panel;
@@ -424,7 +434,7 @@
     tabs.replaceChildren();
     if (data.project) {
       for (const [key, label] of [['project', '项目记忆'], ['personal', '偏好与习惯']]) {
-        const tab = action(label, () => { scope = key; paintScope(); }, scope === key ? 'on' : '');
+        const tab = action(label, () => { if (scope === key) return; scope = key; paintScope(); arrive(key === 'project' ? root.querySelector('.mem-project-slot') : root.querySelector('.mem-grid')); }, scope === key ? 'on' : '');
         tab.setAttribute('aria-pressed', String(scope === key));
         tabs.append(tab);
       }
