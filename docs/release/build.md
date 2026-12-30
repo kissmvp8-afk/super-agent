@@ -19,14 +19,14 @@ be recorded again.
 | `deps` | the package index only | `requirements/ci.txt` installs with `--require-hashes --no-deps` into a new venv on Python 3.12, and `pip check` finds no broken requirement. Every direct and indirect dependency is pinned with hashes; the lock is generated from `requirements/ci.in`. |
 | `build` | no | three new files, never overwriting: `super-agent-<commit12>.tar.gz`, `.files.sha256` (per file, `sha256sum -c` form) and `.release.json` (archive and tar sha256, commit, tree, file count, build command, CI run link) |
 | `verify` | no | inside the archive, `RELEASE.json` (commit, tree, every file's sha256 and size) and `FILES.sha256` agree with the contents. Nothing is missing, extra or changed, nothing sensitive is in it, and the archive matches its sidecar. |
-| `smoke` | no (refused) | in a temporary directory, with every non-local socket refused and a temporary HOME: Python 3.12; all `super_agent` modules import; `--help` of the entry points and tools; a missing control directory is classified `invalid` (exit 1); a Hermes `deliver-once` with `--enable-delivery` against it is held and creates no file (the smoke test never writes a control document); `import_graph --check` passes on the shipped tree |
+| `smoke` | no (refused) | in a temporary directory, with every non-local socket refused and a temporary HOME: Python 3.12; remaining `super_agent` modules import; `--help` of the live entry points and tools; a missing control directory is classified `invalid` (exit 1); `import_graph --check` passes on the shipped tree |
 
 ## What is in the archive
 
 The committed files of the commit, read from git objects (never the working tree), under `README.md`, `super_agent/`, `runtimes/`,
 `tools/`, `deploy/`, `docs/`, `knowledge/`, `config/`, `patches/`, `integrations/`, `requirements/` and `ci/`. Left out:
 * `tests/`, `archive/`, `.github/` and every `test_*.py`;
-* the three test harness tools that import `tests/` (`run_ci_tests.py`, `run_preflight_regressions.py`, `verify_protected_runtime.py`).
+* the test harness tool that imports `tests/` (`run_ci_tests.py`). Shelved server-prototype tools live under `archive/` and are not shipped.
 
 The build **refuses** (rather than drops) any selected path that looks like data, state or a secret:
 * SQLite databases and their `-wal` / `-shm` / `-journal` files, and `hub.db`;

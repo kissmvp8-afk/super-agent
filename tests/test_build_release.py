@@ -127,11 +127,13 @@ class ThisRepositoryTests(Base):
         paths = {item['path'] for item in release['files']}
         self.assertFalse({p for p in paths if p.startswith(('tests/', 'archive/', '.github/')) or Path(p).name.startswith('test_')})
         self.assertNotIn('tools/run_ci_tests.py', paths)
-        self.assertIn('super_agent/hermes_service.py', paths)
+        self.assertIn('super_agent/local_backend.py', paths)
+        self.assertIn('super_agent/planning_hold.py', paths)
+        self.assertNotIn('super_agent/hermes_service.py', paths)
         if sys.version_info[:2] != build_release.PYTHON:
             self.skipTest('the smoke test runs on Python %d.%d' % build_release.PYTHON)
         passed = build_release.smoke(archive)
-        self.assertIn('Hermes hand-off is held', passed)
+        self.assertIn('local_backend --help', passed)
         self.assertIn('a missing control is invalid', passed)
         self.assertIn('network refused', passed)
         self.assertIn('import graph --check', passed)

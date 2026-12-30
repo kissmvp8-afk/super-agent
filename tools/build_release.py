@@ -39,7 +39,7 @@ SHIPPED = ('README.md', 'super_agent/', 'runtimes/', 'tools/', 'deploy/', 'docs/
            'integrations/', 'requirements/', 'ci/')
 # Test harnesses that import tests/, which is not shipped. Named without the .py suffix on purpose: these files are left out of the
 # archive and never run, and tools/import_graph.py reads a '.py' path constant as a program this file starts.
-EXCLUDED_TOOL_STEMS = {'tools/run_ci_tests', 'tools/run_preflight_regressions', 'tools/verify_protected_runtime'}
+EXCLUDED_TOOL_STEMS = {'tools/run_ci_tests'}
 SENSITIVE = re.compile(r'''(?ix)(
       \.(sqlite3?|db|db3)$ | -(wal|shm|journal)$ | \.(lock|log|pem|key|p12|pfx|crt|env)$ | (^|/)\.env($|\.)
     | (^|/)control\.json$ | (^|/)hermes-app-secret | (^|/)hermes-runtime-config\.json$ | (^|/)owner-pairing\.json$
@@ -208,10 +208,9 @@ def _refuse(sock, address):
 socket.socket.connect = _refuse
 socket.create_connection = lambda *a, **k: (_ for _ in ()).throw(OSError('release smoke test: no network'))
 '''
-ENTRY_HELP = ('super_agent.hermes_service', 'super_agent.planning_hold', 'super_agent.athena_planning_entry',
-              'super_agent.delivery_diagnostics')
-TOOL_HELP = ('tools/backup_restore.py', 'tools/check_services.py', 'tools/log_query.py', 'tools/migrate_resource_catalog.py',
-             'tools/intake_resource_batch.py', 'tools/import_graph.py', 'tools/release_provenance.py', 'tools/build_release.py')
+ENTRY_HELP = ('super_agent.planning_hold', 'super_agent.local_backend')
+TOOL_HELP = ('tools/backup_restore.py', 'tools/check_services.py', 'tools/import_graph.py', 'tools/release_provenance.py',
+             'tools/build_release.py')
 
 
 def smoke(archive_path, python=sys.executable):
@@ -255,13 +254,9 @@ def smoke(archive_path, python=sys.executable):
         control = root / 'control'   # never created: shipped code writes no control document; an absent one must fail closed
         run(['-m', 'super_agent.planning_hold', '--control-dir', str(control)], expect=1, name='a missing control is invalid',
             contains='control_state=invalid')
-        runtime = root / 'hermes'
-        runtime.mkdir(mode=0o700)
-        run(['-m', 'super_agent.hermes_service', 'deliver-once', '--runtime-dir', str(runtime), '--enable-listener',
-             '--enable-delivery', '--control-dir', str(control), '--command-id', 'synthetic-command'], expect=1,
-            name='Hermes hand-off is held', contains='Hand-off held')
-        if any(runtime.iterdir()):
-            raise ReleaseError('the held hand-off created files')
+        data = root / 'backend-data'
+        data.mkdir(mode=0o700)
+        run(['-m', 'super_agent.local_backend', '--data-dir', str(data), '--help'], name='local_backend --help')
         run([str(tree / 'tools/import_graph.py'), '--check'], name='import graph --check')
     return passed
 

@@ -28,7 +28,8 @@ class ResourceReviewUnitTests(unittest.TestCase):
     def test_python_path_has_the_release_root_and_the_queue_modules(self):
         release = self.unit['Service']['WorkingDirectory']
         self.assertEqual(self.environment()['PYTHONPATH'].split(':'), [release, release + '/runtimes/resource_review'])
-        self.assertTrue((DEPLOY.parent / 'runtimes/resource_review/resource_review_supervisor.py').is_file())
+        archived = DEPLOY.parent / 'archive/server-prototypes/runtimes/resource_review/resource_review_supervisor.py'
+        self.assertTrue(archived.is_file())
         self.assertIn('runtimes/resource_review/resource_review_supervisor.py', self.unit['Service']['ExecStart'])
 
     def test_home_matches_the_user_and_the_requirement_is_explained(self):

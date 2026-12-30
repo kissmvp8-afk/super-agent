@@ -2,7 +2,7 @@
 
 [返回仓库代码地图](../../../README.md#代码地图) · [桌面界面](../desktop-ui/agent.md) · [手机产品说明](../../mobile.md)
 
-手机浏览器、PWA 和 Android 壳都打开由用户电脑提供的同一份 [index.html](../../../desktop/src/mobile/index.html)。[app.js](../../../desktop/src/mobile/app.js) 的 `api` 调用电脑上的 `/api/<动作>`。[phone.js](../../../desktop/src/phone.js) 的 `PhoneLink._serve` 处理 HTTP，`_act` 按动作检查参数，随后调用 [main.js](../../../desktop/src/main.js) 注入的 `phoneActions`。查手机功能先搜动作名。历史飞书问答适配器 [phone_approvals.py](../../../super_agent/phone_approvals.py) 的 `PhoneApprovals` 用于服务器任务审批，是另一条入口。
+手机浏览器、PWA 和 Android 壳都打开由用户电脑提供的同一份 [index.html](../../../desktop/src/mobile/index.html)。[app.js](../../../desktop/src/mobile/app.js) 的 `api` 调用电脑上的 `/api/<动作>`。[phone.js](../../../desktop/src/phone.js) 的 `PhoneLink._serve` 处理 HTTP，`_act` 按动作检查参数，随后调用 [main.js](../../../desktop/src/main.js) 注入的 `phoneActions`。查手机功能先搜动作名。历史飞书问答适配器 [phone_approvals.py](../../../archive/server-prototypes/super_agent/phone_approvals.py) 的 `PhoneApprovals` 用于服务器任务审批，是另一条入口。
 
 | 想找的功能单元 | 页面或原生入口 | 权威数据或下一跳 |
 | --- | --- | --- |

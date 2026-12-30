@@ -46,7 +46,7 @@ Super Agent 是一个**桌面端 AI 多智能体工作台**（Electron + 本地 
 | [测试、安装与版本更新](docs/modules/release/agent.md) | 选测试入口、打包、检查已安装应用、应用内检查版本和下载 |
 | [部署与运维工具](docs/modules/operations/agent.md) | 服务端健康检查、清点部署内容、查日志、备份和恢复 |
 
-### 早期服务器原型（HOLD）
+### 早期服务器原型（HOLD，已归档）
 
 | 要找的功能 | 这个模块负责什么 |
 | --- | --- |
@@ -54,11 +54,11 @@ Super Agent 是一个**桌面端 AI 多智能体工作台**（Electron + 本地 
 | [资源收集、审核与入库](docs/modules/server-resources/agent.md) | 搜集候选、去重、审查队列与发布资源索引 |
 | [任务账本、制品与附件](docs/modules/server-workflow/agent.md) | 离线开发流程、交付件、Heracles 附件隔离、事件路由和派发 |
 
-桌面端通过标准输入输出调用的 Python 账本在「开发、验收与交付」。服务器原型也使用 `super_agent/` 下的代码，有独立的运行入口和测试。下文保留该原型的实现记录。
+桌面端通过标准输入输出调用的 Python 账本在「开发、验收与交付」。未打包的服务器原型已用 `git mv` 移到 [archive/server-prototypes](archive/server-prototypes/README.md)，历史可用 `git log --follow` 追溯。桌面打包清单仍原位保留 `planning_hold.py`、`command_inbox.py`、`asset_quarantine.py`、`stable_lock.py` 以及其余 `extraResources` 文件。
 
-## 早期服务器原型（搁置）
+## 早期服务器原型（搁置，已归档）
 
-本仓库是开发者自己使用的 Agent 开发与交付工作台的早期可运行骨架，不是交给客户使用的平台，也不是生产版。当前 Python 标准库实现不依赖外部网络或模型。
+未打包的服务器原型代码、旧测试和旧工具见 [archive/server-prototypes](archive/server-prototypes/README.md)。下面保留归档前的实现记录，便于对照来历；现役桌面路径不再从这些入口启动。
 
 ### 已实现
 
@@ -86,15 +86,11 @@ Super Agent 是一个**桌面端 AI 多智能体工作台**（Electron + 本地 
 静态内置且未导出 SQLite VFS 的 Python 会明确拒绝演练；可用系统 Python 建立独立虚拟环境。
 这项能力检查只用于演练，生产普通数据库连接保持原接口。详见 [隔离演练说明](docs/server-reconciliation-20261110.md#六隔离演练)。
 
-    python3 -m unittest discover -s tests -v
-    python3 -m super_agent --help
-    python3 -c "import tempfile; from super_agent.demo import run_demo; d=tempfile.mkdtemp(); print(run_demo(d))"
+    python3 tools/run_ci_tests.py
+    python3 -m super_agent.local_backend --help
+    python3 -m super_agent.planning_hold --help
 
-CLI 示例（模拟哈希，不代表实际 Git 提交或真实审核）：
-
-    python3 -m super_agent --db /tmp/super-agent-demo.sqlite3 create demo '示例任务'
-    python3 -m super_agent --db /tmp/super-agent-demo.sqlite3 submit demo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    python3 -m super_agent --db /tmp/super-agent-demo.sqlite3 status demo
+归档前的服务器 CLI（`python3 -m super_agent`）和 demo 入口已随原型移到 `archive/server-prototypes/`。
 
 避免在仓库内存储数据库、客户资料、密钥和审核私有报告。报告可能含敏感信息，SQLite 文件和制品目录需自行保护。作用域控制仅是库级检查，不提供登录认证、进程隔离或多租户安全保证。
 
