@@ -3,7 +3,7 @@
 // to the new instead of going out here and lighting up there. Each group keeps its own look: a still copy of the new one's own patch travels,
 // and the new one shows its own again once that has landed. A group drawn anew counts as the same group, by its place in the page.
 (function () {
-  const GROUPS = '.sload-targets, .mem-tabs, .rf-tabs';
+  const GROUPS = '.sload-targets, .mem-tabs, .rf-tabs, .wk-tabs, .wk-seg';
   const ON = '[aria-pressed="true"], [aria-selected="true"]';
   const last = new Map();   // group → where its picked one lies in it, and which one that is
   const PATCH = ['backgroundColor', 'backgroundImage', 'borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius', 'boxShadow',

@@ -207,7 +207,7 @@ details[open]::details-content { height: auto; opacity: 1; }
 :is(span, a, b, strong, em).changed { animation-name: swap-soft; }   /* text in a line cannot move on its own; it only fades */
 
 /* one of a few side by side is picked: the patch behind it slides over (pick.js) */
-:is(.sload-targets, .mem-tabs, .rf-tabs) { position: relative; isolation: isolate; }
+:is(.sload-targets, .mem-tabs, .rf-tabs, .wk-tabs, .wk-seg) { position: relative; isolation: isolate; }
 .pick-patch { position: absolute; z-index: -1; box-sizing: border-box; transform-origin: 0 0; pointer-events: none; }
 
 /* ---- 4. values move instead of jumping (a redraw keeps the old value first: settle.js) ------------------------------- */
