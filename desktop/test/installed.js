@@ -28,7 +28,7 @@ async function main() {
     SUPER_AGENT_USER_DATA: path.join(work, 'user-data'), SUPER_AGENT_OFFLINE: '1' } });
   try {
     const page = await app.firstWindow();
-    await page.locator('#home #assistant-input').waitFor();
+    await page.locator('#home #welcome-new-project').waitFor();
     // The packaged terminal needs the browser bundles and their stylesheet.
     assert.equal(await page.evaluate(() => {
       const terminal = new window.Terminal(), fit = new window.FitAddon.FitAddon();
@@ -74,6 +74,7 @@ async function main() {
     const choose = page.locator('#projects-choose');
     if (!await choose.isVisible()) await page.locator('#left-toggle').click();
     await choose.click();
+    await page.locator('#project-new-dialog[open] #proj-dialog-open').click();
     await page.locator('#home').waitFor({state:'hidden'});
     await page.locator('#input').fill('做一个记账小工具');
     await page.locator('#send').click();

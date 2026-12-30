@@ -63,11 +63,10 @@ test('their own words and the backstage never start a line, and conversations do
   assert.equal(b.plan('q', said(1, 2, 5), { ...away, now: T }).index, -1);
 });
 
-test('the home page, the project room and the phone all use it, and the phone is served the file', () => {
+test('the project room and the phone all use it, and the phone is served the file', () => {
   const read = f => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
   for (const page of ['renderer/index.html', 'mobile/index.html']) assert.match(read(page), /new-line\.js/);
   assert.match(read('phone.js'), /'\.\.\/renderer\/new-line\.js'/);
-  for (const file of ['renderer/app.js', 'renderer/project-hub-view.js'])
-    assert.equal(read(file).match(/NewLine\.make\(/g).length, 1, file);
+  assert.equal(read('renderer/project-hub-view.js').match(/NewLine\.make\(/g).length, 1, 'renderer/project-hub-view.js');
   assert.equal(read('mobile/app.js').match(/NewLine\.make\(/g).length, 1);
 });

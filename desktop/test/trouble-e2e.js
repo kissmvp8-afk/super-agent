@@ -133,12 +133,11 @@ async function main() {
     await page.reload();
     await page.waitForTimeout(1500);
     if (process.env.SUPER_AGENT_E2E_DARK === '1') await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
-    await page.waitForSelector('.dk-art-trouble .tf', { timeout: 20000 });
-    await shot('home');
-    await page.locator('.dk-face').first().click();
-    await page.waitForTimeout(900);
-    await shot('home-card');
-    await page.keyboard.press('Escape');
+    // the last project opens by itself: the figure and its one button are on the card in the chat
+    const card = page.locator('.hub-stream .room-card .trouble');
+    await card.locator('.tf').waitFor({ timeout: 20000 });
+    assert.ok(await card.locator('button').first().isVisible());
+    await shot('room-card');
     await assert.rejects(page.evaluate(id => window.superAgent.troubleFix(id, 0), item.id), /要在电脑上做/);
 
     // 3. signed in: it goes on by itself, to the end

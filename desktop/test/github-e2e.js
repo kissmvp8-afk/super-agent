@@ -129,13 +129,12 @@ async function main() {
     assert.match(ghState.prs[0].body, /由 Super Agent 自动开的合并请求/);
     assert.match(ghState.prs[0].body, /店铺首页/);
 
-    // the page: the request's status says so, with 「合并」
-    // (the card dealt on the first page says what waits; playing it goes straight there)
+    // the page: reloading enters the project directly; 待你处理 lists the merge-ready PR and clicking opens it
     await page.reload();
-    const waits = page.locator('#home .dk-face', { hasText: '改动在 GitHub 上等你合并' });
-    await waits.locator('.dk-play', { hasText: '合并' }).waitFor();
-    await waits.click({ position: { x: 40, y: 40 } });
-    await page.locator('.dk-pick', { hasText: '先看改动' }).click();
+    await page.locator('#attention-button').waitFor();
+    await page.locator('#attention-button').click();
+    await page.locator('#attention-list .attention-item', { hasText: 'GitHub 上的改动等你合并' }).click();
+    await page.locator('#isle-ask .isle-opt', { hasText: '先看改动' }).click();
     const status = page.locator('#work-status');
     await status.locator('.goal', { hasText: '已在 GitHub 上开好合并请求 #1' }).waitFor();
     await status.getByText(/审查意见 · 复核首页标题/).waitFor();
@@ -174,35 +173,27 @@ async function main() {
     await page.getByText('返回对话').click();
     await page.locator('#repo-strip .repo-pill', { hasText: 'mvp/slow-cup' }).waitFor();
 
-    // 2. The first page's seed card: one question, ticked, with the suggested name.
-    await page.evaluate(seed => localStorage.setItem('assistant.talk', JSON.stringify([
-      { role: 'me', id: 'm1', text: '我想做个记账的小东西' },
-      { role: 'ai', id: 'a1', text: '我把它理成一个雏形，你看看方向对不对：', idea: true, by: 'Claude', seed, links: [], choices: [] }])), SEED);
+    // 2. Founding a project with a private GitHub repository via backend IPC (shared with phone), then viewing it in desktop chat.
+    const madeRepo = await page.evaluate(seed => window.superAgent.foundProject(seed, 'pocket-ledger'), SEED);
     await page.reload();
-    if (!(await page.locator('#nav-home').isVisible())) await page.locator('#left-toggle').click();
-    await page.locator('#nav-home').click();
-    const card = page.locator('#assistant-thread .seed-card');
-    await card.locator('.seed-repo-name').waitFor();
-    assert.equal(await card.locator('.seed-repo-name').inputValue(), 'pocket-ledger');
-    assert.equal(await card.locator('input[type="checkbox"]').isChecked(), true);
-    await shot('gh-3-seed.png');
-    await card.getByRole('button', { name: '建成项目' }).click();
-    await page.locator('#project-hub .project-intake').waitFor();
-    assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0);
-    const founded = (await page.evaluate(() => window.superAgent.state())).project.folder;
+    await page.locator('#crumb-project', { hasText: '记账小程序' }).waitFor();
+    assert.equal((await page.evaluate(() => window.superAgent.listRequests())).length, 0);
+    const founded = madeRepo.folder;
     assert.match(execFileSync('git', ['--git-dir=' + path.join(ghDir, 'repos', 'pocket-ledger.git'), 'show', 'main:README.md'], { encoding: 'utf8' }), /记账小程序/);
     assert.ok(fs.existsSync(path.join(founded, '.git')));
     assert.ok(JSON.parse(fs.readFileSync(path.join(ghDir, 'state.json'), 'utf8')).calls.some(c => c.includes('name=pocket-ledger') && c.includes('private=true')));
     await page.locator('#repo-strip .repo-pill', { hasText: 'mvp/pocket-ledger' }).waitFor();
     await shot('gh-4-project.png');
 
-    // 3. Taking over a repository already on GitHub.
-    await page.locator('#nav-home').click();
-    await page.locator('#assistant-clear').click();
-    await page.locator('#repo-take').click();
-    await page.locator('#repo-picker .repo-row', { hasText: 'mvp/slow-cup' }).waitFor();
+    // 3. Taking over a repository already on GitHub via the UI-2 project-new dialog.
+    if (!(await page.locator('#projects-choose').isVisible())) await page.locator('#left-toggle').click();
+    await page.locator('#projects-choose').click();
+    await page.locator('#project-new-dialog[open]').waitFor();
+    await page.locator('#proj-dialog-repo').click();
+    await page.locator('#proj-dialog-repo-picker .repo-row', { hasText: 'mvp/slow-cup' }).waitFor();
     await shot('gh-5-take.png');
-    await page.locator('#repo-picker .repo-row', { hasText: 'mvp/pocket-ledger' }).click();
+    await page.locator('#proj-dialog-repo-picker .repo-row', { hasText: 'mvp/pocket-ledger' }).click();
+    await page.locator('#project-new-dialog[open]').waitFor({ state: 'hidden' });
     await page.locator('#repo-strip .repo-pill', { hasText: 'mvp/pocket-ledger' }).waitFor();
     const taken = (await page.evaluate(() => window.superAgent.state())).project.folder;
     assert.match(taken, /[\\/]Super Agent 项目[\\/]pocket-ledger$/);

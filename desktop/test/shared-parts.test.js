@@ -62,6 +62,13 @@ test('the entries that moved are where they are said to be', () => {
   assert.doesNotMatch(teamBody.slice(0, teamMoreStart), /id="(team-import|custom-role-new|custom-role-starters)"/, 'secondary team actions are not top-level beside 专家公寓');
   assert.doesNotMatch(read('renderer/memory-page.js'), /function allows\(/, 'Memory removes duplicate 点头 section');
   assert.doesNotMatch(read('renderer/app.js'), /starterChips/);
+  // UI-2: desktop removes district home/skyline, adds top-bar breadcrumb dropdowns, native project-new dialog & desktop-only focus-chat.css
+  assert.match(html, /focus-chat\.css/, 'desktop loads focus-chat.css');
+  assert.doesNotMatch(html, /home-sky\.(css|js)|id="assistant-input"|id="home-ideas"|id="assistant-clear"/, 'desktop removes home-sky and district chat');
+  for (const id of ['crumb-project-menu', 'crumb-task-menu', 'project-new-dialog', 'proj-create-form', 'welcome-new-project', 'welcome-open-folder', 'repo-take']) {
+    assert.match(html, new RegExp('id="' + id + '"'), id + ' present in desktop index.html');
+  }
+  assert.match(read('mobile/index.html'), /data-tab="chat"/, 'mobile district chat preserved untouched');
   for (const name of ['mobile/index.html', 'mobile/app.js', 'phone.js']) assert.doesNotMatch(read(name), /「用手机连接」/, name);
 });
 

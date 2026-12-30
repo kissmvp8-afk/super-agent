@@ -40,16 +40,9 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     const page = await app.firstWindow(); page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(20000);
     await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
     await page.waitForFunction(async () => (await window.superAgent?.state())?.providers.some(p => p.id === 'claude' && p.ready));
-    // #nav-home and the input are in index.html itself, so they show before app.js has run: without its handlers a send is lost
     await page.waitForLoadState('load');
-    await page.locator('#nav-home').click();
-    // The box itself is in index.html, there before app.js has run; the drop hint is added by app.js right before it listens for
-    // the send, so only then does a message go anywhere (CI twice sent before that, and no bubble appeared).
-    const homeReady = async () => {
-      await page.locator('#assistant-input').waitFor();
-      await page.locator('#home .chat-drop-hint').waitFor({ state: 'attached' });
-    };
-    await homeReady();
+    await page.locator('#crumb-project', { hasText: '对话测试' }).waitFor();
+    await page.locator('#chat .chat-drop-hint').waitFor({ state: 'attached' });
     const install = () => page.evaluate(() => {
       window.motionCalls = [];
       const animate = Element.prototype.animate;
@@ -57,25 +50,25 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
         if (timing.id === 'talk-in') window.motionCalls.push({ id: this.dataset.id, duration: timing.duration, delay: timing.delay || 0 });
         return animate.call(this, frames, timing);
       };
-      window.sendMotion = (text, project = false) => {
-        const input = document.querySelector(project ? '#input' : '#assistant-input');
+      window.sendMotion = text => {
+        const input = document.querySelector('#input');
         input.value = text; input.dispatchEvent(new Event('input'));
-        document.querySelector(project ? '#composer' : '#assistant-form').requestSubmit();
+        document.querySelector('#composer').requestSubmit();
       };
     });
     await install();
     fs.writeFileSync(hold, '1');
     const continuity = await page.evaluate(() => {
       sendMotion('第一条：发出后还可以接着说');
-      const n = document.querySelector('#assistant-thread .me');
+      const n = document.querySelector('.hub-stream .user.pending');
       const animations = n.getAnimations().filter(a => a.id === 'talk-in');
       for (const a of animations) { a.pause(); a.currentTime = 60; }
       const before = { opacity: +getComputedStyle(n).opacity, width: n.getBoundingClientRect().width, top: n.getBoundingClientRect().top };
-      sendMotion('第二条：排队时也要流畅'); // drawTalk replaces the first bubble while it is still entering
-      const after = document.querySelector('#assistant-thread [data-id="' + CSS.escape(n.dataset.id) + '"]');
+      sendMotion('第二条：排队时也要流畅'); // renderProjectHub redraws while the first bubble is still entering
+      const after = document.querySelector('.hub-stream [data-id="' + CSS.escape(n.dataset.id) + '"]');
       const result = { before, after: { opacity: +getComputedStyle(after).opacity, width: after.getBoundingClientRect().width, top: after.getBoundingClientRect().top },
         carried: animations.every(a => a.effect.target === after && a.currentTime === 60), id: n.dataset.id,
-        queued: document.querySelector('#assistant-thread .queued').dataset.id };
+        queued: document.querySelector('.hub-stream .user.queued').dataset.id };
       for (const a of animations) a.play();
       return result;
     });
@@ -84,69 +77,20 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     close(continuity.before.width, continuity.after.width, 'scale');
     close(continuity.before.top, continuity.after.top, 'position');
     assert.ok(continuity.carried, 'redraw keeps the very same animation and time');
-    await page.locator('#assistant-input').fill('动画过程中照常输入');
-    await expect(page.locator('#assistant-input')).toHaveValue('动画过程中照常输入');
+    await page.locator('#input').fill('动画过程中照常输入');
+    await expect(page.locator('#input')).toHaveValue('动画过程中照常输入');
+    await page.locator('#input').fill('');
     fs.unlinkSync(hold);
-    await expect(page.locator('#assistant-thread .thinking')).toHaveCount(0);
-    await expect(page.locator('#assistant-thread .queued')).toHaveCount(0);
-    assert.equal(await page.locator('#assistant-thread .me').count(), 2);
+    await expect(page.locator('.hub-stream .user.pending')).toHaveCount(0);
+    await expect(page.locator('.hub-stream .user.queued')).toHaveCount(0);
     assert.equal(await page.evaluate(id => motionCalls.filter(c => c.id === id).length, continuity.queued), 2, 'queued -> sending never replays its two entrance effects');
-    assert.ok(await page.evaluate(id => TalkBreak.timeOf(JSON.parse(localStorage.getItem('assistant.talk')).find(m => m.id === id)) > 1e12, continuity.id), 'new stable IDs retain explicit timestamps for conversation dividers');
-
-    // Opening history is still. A reply while reading it must not drag the reader to the bottom; their own send does.
-    await page.evaluate(() => localStorage.setItem('assistant.talk', JSON.stringify(Array.from({ length: 20 }, (_, i) => ({
-      id: 'history-' + i, role: i % 2 ? 'ai' : 'me', text: '旧对话 ' + i + '\n第二行\n第三行',
-    })))));
-    await page.reload(); await page.locator('#nav-home').click(); await homeReady(); await install();
-    assert.equal(await page.locator('#assistant-thread').evaluate(n => n.getAnimations({ subtree: true }).filter(a => a.id.startsWith('talk-')).length), 0);
-    fs.writeFileSync(hold, '1');
-    await page.evaluate(() => sendMotion('我先翻看上面的记录'));
-    await page.locator('#assistant-thread').evaluate(n => { n.scrollTop = 0; });
-    fs.unlinkSync(hold);
-    await expect(page.locator('#assistant-thread .thinking')).toHaveCount(0);
-    assert.equal(await page.locator('#assistant-thread').evaluate(n => n.scrollTop), 0, 'incoming reply preserves reading position');
-    fs.writeFileSync(hold, '1');
-    await page.evaluate(() => sendMotion('现在接着说'));
-    // A line that grows while the bubbles still slide (the list looks far taller then) is followed too: hold them mid-way to be sure.
-    await page.locator('#assistant-thread .thinking').waitFor();
-    const slid = await page.evaluate(async () => {
-      const list = document.querySelector('#assistant-thread'), line = list.querySelector('.thinking'), frame = () => new Promise(requestAnimationFrame);
-      const shift = line.previousElementSibling.previousElementSibling.animate([{ translate: '0 1900px' }, { translate: '0 0' }], { duration: 1000 });
-      shift.pause();
-      const inflated = list.scrollHeight - list.scrollTop - list.clientHeight;
-      const more = document.createElement('div'); more.style.height = '51px'; line.append(more);
-      await frame(); await frame(); await frame();
-      shift.cancel();
-      for (const a of list.getAnimations({ subtree: true })) if (a.id.startsWith('talk-')) a.finish();
-      const gap = list.scrollHeight - list.scrollTop - list.clientHeight;
-      more.remove();
-      return { inflated, gap };
-    });
-    assert.ok(slid.inflated > 140, 'the sliding bubble makes the list look taller: ' + slid.inflated);
-    assert.ok(slid.gap < 5, 'the line that grew meanwhile is in view: ' + slid.gap);
-    await expect.poll(() => page.locator('#assistant-thread').evaluate(n => n.scrollHeight - n.scrollTop - n.clientHeight)).toBeLessThan(5);
-    // the line of what is being done grows by itself a moment later: still at the end (macOS CI found it 51 px short, 2026-12-23)
-    await page.waitForFunction(() => document.querySelector('#assistant-thread .thinking')?.offsetHeight > 60);
-    await page.waitForTimeout(300);
-    assert.ok(await page.locator('#assistant-thread').evaluate(n => n.scrollHeight - n.scrollTop - n.clientHeight) < 5, 'the end of the talk stays in view while the thinking line grows');
-    fs.unlinkSync(hold);
-    await expect(page.locator('#assistant-thread .thinking')).toHaveCount(0);
 
     // Project messages must get a fresh outgoing animation each time, not reuse a constant "sending" id.
-    // The conversation is read after the project opens, and its first drawing is history (talk-in.js): a send before that has no
-    // entrance (macOS CI once sent that early). Its first drawing registers the scope, also when nothing was said yet.
-    await page.evaluate(() => {
-      const fresh = window.TalkIn.freshIds;
-      window.hubDrawn = false;
-      window.TalkIn.freshIds = (scope, ids) => { if (scope.startsWith('hub:')) window.hubDrawn = true; return fresh(scope, ids); };
-    });
-    await page.locator('.project-open').filter({ hasText: '对话测试' }).click();
-    await page.waitForFunction(() => window.hubDrawn);
     const projectIds = [];
     for (let i = 0; i < 2; i++) {
       fs.writeFileSync(hold, '1');
       const id = await page.evaluate(i => {
-        sendMotion('我们继续聊聊？第 ' + i + ' 次', true);
+        sendMotion('我们继续聊聊？第 ' + i + ' 次');
         const n = document.querySelector('.hub-stream .user.pending');
         if (!n?.getAnimations().some(a => a.id === 'talk-in')) throw Error('project outgoing animation missing');
         return n.dataset.id;
@@ -154,7 +98,6 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
       projectIds.push(id);
       fs.unlinkSync(hold);
       await expect(page.locator('.hub-stream .user.pending')).toHaveCount(0);
-      // the words are kept before the answer comes, so the stand-in bubble leaves early: the turn is over with the 总管's answer under them
       await expect(page.locator('.hub-stream > .hub-msg:last-child')).toHaveClass(/\bcoordinator\b(?!.*drafting)/);
     }
     assert.notEqual(...projectIds);
@@ -162,7 +105,7 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     // (2026-12-16) 停 by the input box: while the 总管 works and the box is empty, 停 takes the send seal's place; pressing it ends
     // the answer (its AI run is killed) and the words come back into the box (chat-paper.js, coordinator:stop)
     fs.writeFileSync(hold, '1');
-    await page.evaluate(() => sendMotion('我们再聊聊别的？', true));
+    await page.evaluate(() => sendMotion('我们再聊聊别的？'));
     await expect(page.locator('.hub-stream .user.queued')).toHaveCount(0);   // its own turn has begun: 停 is for this sentence
     await page.locator('#stop').waitFor();
     await expect(page.locator('#send'), 'the send seal makes room for 停').toBeHidden();   // it fades out first
@@ -177,8 +120,9 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
       const [id] = await window.superAgent.addFloors([{ template: 'research', name: '消息实验', goal: '讨论实验进展' }]);
       await window.superAgent.activateFloor(id);
     });
-    await page.reload(); await install();
-    await page.locator('.project-open').filter({ hasText: '对话测试' }).click();
+    await page.reload();
+    await page.locator('#crumb-project', { hasText: '对话测试' }).waitFor();
+    await install();
     await page.locator('#mention-chips .mention-chip.t-research').click();
     // (2026-12-11) one chat room: picking a floor puts its @ in the box, and the waiting words show in the room itself.
     await expect(page.locator('#input')).toHaveValue(/^@\S*消息实验 $/);

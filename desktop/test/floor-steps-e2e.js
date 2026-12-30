@@ -91,12 +91,9 @@ async function main() {
     if (dark) await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 1120, height: 860 });
     const shot = async name => { if (!shots) return; await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name + suffix + '.png') }); };
-    await page.locator('#home .hs-title').waitFor();
-    const item = page.locator('#projects-list').getByText('tita-论文', { exact: true });
-    if (await page.locator('#left-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#left-toggle').click();
-    await item.waitFor({ state: 'visible' });
+    await page.locator('#crumb-project', { hasText: 'tita-论文' }).waitFor();
+    await page.locator('#input').waitFor();
     assert.equal(await page.locator('#left-close').isVisible(), false);
-    await item.click();
     // (2026-12-02) 研究课题 is said to the project assistant; it opens the same form, filled in
     await page.locator('#input').fill('研究课题：让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
     await page.locator('#send').click();

@@ -8,7 +8,9 @@ const read = f => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 
 
 test('the page loads the new pieces, and the controls come before what dresses them', () => {
   const html = read('index.html');
-  for (const f of ['seal', 'fold-book', 'control-room', 'home-sky']) { assert.ok(html.includes(f + '.css')); assert.ok(html.includes(f + '.js')); }
+  for (const f of ['seal', 'fold-book', 'control-room']) { assert.ok(html.includes(f + '.css')); assert.ok(html.includes(f + '.js')); }
+  assert.ok(html.includes('focus-chat.css'));
+  assert.ok(!html.includes('home-sky.css') && !html.includes('home-sky.js'));
   assert.ok(html.indexOf('classic.css') < html.indexOf('controls.css') && html.indexOf('controls.css') < html.indexOf('control-room.css'));
 });
 test('every part named in the control room is on its page', () => {

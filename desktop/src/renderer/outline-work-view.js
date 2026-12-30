@@ -1121,10 +1121,39 @@
 
   // Development details: what the module consists of (as the writing AI reported it, each part with its file and lines; a click
   // opens the code), or, before it is written, what it is planned to consist of.
+  function diffStatsOf(m) {
+    let added = 0, removed = 0;
+    const raw = m.professional?.diff || '';
+    if (raw) {
+      for (const line of String(raw).split('\n')) {
+        if (line.startsWith('+++') || line.startsWith('---')) continue;
+        if (line.startsWith('+')) added++;
+        else if (line.startsWith('-')) removed++;
+      }
+    } else if (Array.isArray(m.parts)) {
+      for (const p of m.parts) {
+        const s = Number(p.start) || 0, e = Number(p.end) || s;
+        if (e >= s && e > 0) added += (e - s + 1);
+      }
+    }
+    return { added, removed };
+  }
   function developmentDetails(m) {
     const box = el('div', 'dev');
     if (m.parts && m.parts.length) {
       box.append(el('div', 'tag', m.done ? '功能组成（点开看代码）' : '功能组成（最近写好的版本，点开看代码）'));
+      const card = el('div', 'diff-summary-card');
+      const files = new Set(m.parts.map(p => p.file).filter(Boolean));
+      const fileCount = files.size || m.parts.length;
+      const stats = diffStatsOf(m);
+      const head = el('div', 'diff-card-head');
+      const title = el('span', 'diff-card-title');
+      if (window.Icon) title.append(window.Icon('file-diff'));
+      title.append(document.createTextNode(fileCount + ' 个文件改动'));
+      const counts = el('span', 'diff-card-counts');
+      if (stats.added) counts.append(el('span', 'diff-stat-add', '+' + stats.added));
+      if (stats.removed) counts.append(el('span', 'diff-stat-del', '-' + stats.removed));
+      head.append(title, counts);
       const list = el('ul', 'parts');
       for (const p of m.parts) {
         const li = el('li');
@@ -1134,7 +1163,8 @@
         li.append(open);
         list.append(li);
       }
-      box.append(list);
+      card.append(head, list);
+      box.append(card);
     } else if (m.planned && m.planned.length && !(m.exports && m.exports.length)) {
       box.append(el('div', 'tag', '计划的组成（还没写）'));
       const list = el('ul', 'parts planned');
