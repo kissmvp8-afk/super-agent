@@ -1,4 +1,5 @@
 'use strict';
+const confirmSample = require('./fixtures/confirm-sample');
 const { checkedOptions } = require('./survey-fixture');
 // End-to-end walk through a building with a research floor, in the real app window (Linux: run under xvfb-run). Fake `claude` and
 // `codex` programs stand in for the vendors' CLIs; the "training machine" is this computer, the training a short shell command and
@@ -57,6 +58,7 @@ const MEANS = { '重点关注刹车距离退步': { action:'answer', reply:'好�
 function fakeCli(bin, name, log) {
   const body = name === 'claude' ? `
 case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
+  case "$input" in *"仅根据给出的原文判定单条论断"*) echo '{"verdict":"supported"}'; exit 0 ;; esac
   ${panelFixture(true)}
   ${fakeCoordinator.shell(MEANS)}
   case "$input" in *IDEA_JSON*) ${say(['<<<IDEA_JSON','IDEA_JSON>>>'],idea)}; exit 0 ;; esac
@@ -93,6 +95,7 @@ case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
   esac
   exit 0 ;; esac` : `
 if [ "$1" = "exec" ]; then input=$(cat); echo "codex $*" >> '${log}'
+  case "$input" in *"仅根据给出的原文判定单条论断"*) echo '{"verdict":"supported"}'; exit 0 ;; esac
   ${panelFixture(true)}
   ${fakeCoordinator.shell(MEANS)}
   case "$input" in *IDEA_JSON*) ${say(['<<<IDEA_JSON','IDEA_JSON>>>'],idea)}; exit 0 ;; esac
@@ -472,6 +475,7 @@ async function main() {
       let value;
       do {
         value=await page.evaluate(read,id);
+        if (await confirmSample(page, id, value)) continue;
         if(value && predicate(value)) return value;
         await page.waitForTimeout(150);
       } while(Date.now()<until);

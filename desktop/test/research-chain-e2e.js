@@ -1,4 +1,5 @@
 'use strict';
+const confirmSample = require('./fixtures/confirm-sample');
 // Six research stages and one revision in the real Electron window. Only the model
 // executables and public paper-library HTTP boundary are fixtures. No product
 // state is fabricated: ledgers, approvals, experiment processes, evidence checks,
@@ -108,6 +109,7 @@ async function main() {
       });
       if (observations.length > 12) observations.shift();
       if (value && predicate(value)) return value;
+      if (await confirmSample(page, id, value)) continue;
       if (value?.status === 'waiting' && value?.error) throw Error(phase + '：' + value.error);
       await new Promise((resolve) => setTimeout(resolve, 75));
     } while (performance.now() < deadline);
