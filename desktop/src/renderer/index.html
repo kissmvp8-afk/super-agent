@@ -15,7 +15,6 @@
   <link rel="stylesheet" href="motion.css">
   <link rel="stylesheet" href="building.css">
   <link rel="stylesheet" href="city-dialog.css">
-  <link rel="stylesheet" href="home-sky.css">
   <link rel="stylesheet" href="floors.css">
   <link rel="stylesheet" href="floor-steps.css">
   <link rel="stylesheet" href="talk-break.css">
@@ -67,6 +66,7 @@
   <link rel="stylesheet" href="project-shelf.css">
   <link rel="stylesheet" href="chat-paper.css">
   <link rel="stylesheet" href="side-rail.css">
+  <link rel="stylesheet" href="focus-chat.css">
 </head>
 <body>
   <!-- (2026-12-11, 简洁不简陋) one set of line icons instead of typed glyphs (☰ « » ＋ ↑ ↓ ×): drawn once here, used as
@@ -99,16 +99,21 @@
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
     <symbol id="i-rank" viewBox="0 0 24 24"><path d="M5 19.5v-8M12 19.5v-14M19 19.5v-5.5"/></symbol>
+    <symbol id="i-file-diff" viewBox="0 0 24 24"><path d="M6.5 3.5h7.5l4.5 4.5v12.5a1.5 1.5 0 0 1-1.5 1.5h-10.5a1.5 1.5 0 0 1-1.5-1.5V5a1.5 1.5 0 0 1 1.5-1.5zM14 3.5V8h4.5M9.5 13h5M12 10.5v5M9.5 18h5"/></symbol>
+    <symbol id="i-github" viewBox="0 0 24 24"><path d="M9 19c-4.5 1.4-4.5-2.3-6.5-2.8m13 5.3v-3.5a3.1 3.1 0 0 0-.9-2.4c3-.3 6.2-1.5 6.2-6.6a5.1 5.1 0 0 0-1.4-3.6 4.8 4.8 0 0 0-.1-3.5s-1.1-.4-3.7 1.4a12.7 12.7 0 0 0-6.7 0C6.3 1.5 5.2 1.9 5.2 1.9a4.8 4.8 0 0 0-.1 3.5A5.1 5.1 0 0 0 3.7 9c0 5.1 3.2 6.3 6.2 6.6a3.1 3.1 0 0 0-.9 2.4v3.5"/></symbol>
   </svg>
   <header class="bar">
     <button id="left-toggle" class="icon-btn" aria-controls="side-left" title="展开或收起列表栏（⌘B）" aria-label="展开或收起列表栏"><svg class="ico" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
     <div class="brand">Super Agent</div>
-    <div id="page-title" class="page-title" aria-live="polite">工作台</div>
+    <nav class="crumb-nav" aria-label="当前位置">
+      <div id="page-title" class="page-title" aria-live="polite">工作台</div>
+      <div id="crumb-project-menu" class="crumb-menu" role="menu" aria-label="切换项目" hidden></div>
+      <div id="crumb-task-menu" class="crumb-menu" role="menu" aria-label="切换任务" hidden></div>
+    </nav>
     <div class="spacer"></div>
     <!-- 服务器负载：顶栏一步到「负载」页，实时看本机与各服务器的 CPU、显卡槽位与负载曲线 (server-load.js) -->
     <button id="load-open" class="chip lb-open" type="button" aria-controls="load-page" aria-expanded="false" title="实时看本机和各服务器的 CPU、显卡、内存与工作负载">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19v-5M9.5 19V6M15 19v-8M20.5 19V9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>负载</button>
-    <button id="assistant-clear" class="chip" type="button" hidden>新的对话</button>
   </header>
   <!-- (2026-12-13) 灵动岛: what is working, what waits for you and how much you hand over, in one capsule at the top centre.
        Outside the bar (2026-12-22), so that what it says is seen over an open drawer too. isle.js / isle.css -->
@@ -162,7 +167,7 @@
       <div class="side-pane-head">
         <h2 id="side-pane-title" class="side-pane-title">工作台</h2>
         <div class="side-pane-actions">
-          <button id="side-new-task" class="icon-btn" type="button" title="新对话 / 新建项目" aria-label="新对话或新建项目"><svg class="ico" aria-hidden="true"><use href="#i-compose"/></svg></button>
+          <button id="side-new-task" class="icon-btn" type="button" title="新建任务或新建项目" aria-label="新建任务或新建项目"><svg class="ico" aria-hidden="true"><use href="#i-compose"/></svg></button>
           <button id="left-close" hidden class="icon-btn" type="button" title="收起左栏" aria-label="收起左栏"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-left"/></svg></button>
         </div>
       </div>
@@ -173,13 +178,13 @@
       <hr class="side-sep">
       <div class="side-label">
         <span>项目</span>
-        <button id="projects-choose" class="icon-btn" type="button" title="添加一个已有的文件夹" aria-label="添加一个已有的文件夹"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
+        <button id="projects-choose" class="icon-btn" type="button" title="新建或打开项目" aria-label="新建或打开项目"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
       </div>
       <div class="projects-tools" hidden>
         <input id="projects-search" class="projects-search" type="search" placeholder="搜索项目…" aria-label="搜索项目">
       </div>
       <ol id="projects-list" class="projects-list"></ol>
-      <p id="projects-empty" class="muted projects-empty" hidden>还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。</p>
+      <p id="projects-empty" class="muted projects-empty" hidden>还没有项目。点上方「+」新建或打开文件夹。</p>
       <span id="projects-error" class="error" role="alert"></span>
       <section id="side-recents" class="side-recents" aria-label="最近任务" hidden>
         <hr class="side-sep">
@@ -190,32 +195,19 @@
     </div>
   </aside>
   <main>
-    <!-- the first page (2026-11-26): a conversation with the project assistant. A passing idea is talked through until it is the
-         seed of a project; the person decides whether it becomes one. It also says how any project stands. -->
-    <section id="home" class="home sky-home" aria-label="首页">
-      <!-- 2026-12-11: the city is the home page (home-sky.js): a skyline of every project and the day's deck of decisions; the head line,
-           灵感箱 and the nudge move into its sky -->
-      <div id="home-hero" class="home-hero">
-        <button id="home-ideas" class="assistant-hint idea-pill" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/></svg><span>灵感箱</span><em></em></button>
+    <!-- UI-2: 桌面端无项目时显示极简「开始工作」引导面板；有项目时启动直进上次活跃项目 -->
+    <section id="home" class="home welcome-guide" aria-label="开始工作" hidden>
+      <div class="welcome-inner">
+        <h1 class="welcome-title">开始工作</h1>
+        <p class="welcome-sub">新建项目、打开本地文件夹，或直接接手 GitHub 仓库。</p>
         <button id="home-nudge" class="home-nudge" type="button" hidden></button>
-      </div>
-      <ol id="assistant-thread" class="assistant-thread" aria-live="polite"></ol>
-      <div class="home-bottom">
         <button type="button" id="direct-start" hidden><strong>已有 API Key？</strong> 免安装，直接接入 AI <span aria-hidden="true">→</span></button>
-        <div id="repo-picker" class="repo-picker" hidden></div>
-        <form id="assistant-form" class="assistant-form">
-          <div id="assistant-refs" class="ref-strip" hidden aria-label="附带的文件和图片"></div>
-          <input id="assistant-file-picker" type="file" multiple hidden>
-          <button id="assistant-file-add" type="button" class="link chat-file-add" aria-label="添加图片、录屏或文件" title="添加图片、录屏或文件"><svg class="ico" aria-hidden="true"><use href="#i-paperclip"/></svg></button>
-          <textarea id="assistant-input" rows="1" aria-keyshortcuts="Enter" maxlength="4000" placeholder="说个灵感，或者问问项目进度…"></textarea>
-          <button id="assistant-send" class="assistant-send" type="submit" aria-label="问小区总管" disabled><svg class="ico" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
-        </form>
-        <div id="assistant-hints" class="assistant-hints">
-          <button type="button" class="assistant-hint" data-say="我有个点子：">我有个点子</button>
-          <button type="button" class="assistant-hint">各个项目怎么样了？</button>
-          <button type="button" class="assistant-hint">有什么要我看的？</button>
+        <div class="welcome-actions">
+          <button id="welcome-new-project" class="primary" type="button">新建项目</button>
+          <button id="welcome-open-folder" class="secondary" type="button">打开本地文件夹</button>
+          <button id="repo-take" class="secondary repo-take" type="button">接手 GitHub 仓库</button>
         </div>
-        <button id="repo-take" class="repo-take" type="button">接手 GitHub 上已有的仓库</button>
+        <div id="repo-picker" class="repo-picker" hidden></div>
       </div>
     </section>
 
@@ -710,6 +702,32 @@
       <div class="actions"><button type="button" class="secondary">取消</button><button type="submit" class="primary">保存并启用</button></div>
     </form>
   </dialog>
+  <dialog id="project-new-dialog" class="proj-dialog" closedby="any" aria-labelledby="proj-dialog-title">
+    <header class="proj-dialog-head">
+      <h1 id="proj-dialog-title">新建或打开项目</h1>
+      <button id="proj-dialog-close" class="icon-btn" type="button" title="关闭" aria-label="关闭"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </header>
+    <form id="proj-create-form" class="proj-create-form" autocomplete="off">
+      <label class="proj-field">
+        <span>项目名称</span>
+        <input id="proj-create-name" type="text" maxlength="60" placeholder="例如：个人记账工具" autofocus required>
+      </label>
+      <label class="proj-field">
+        <span>一句话想法（选填）</span>
+        <input id="proj-create-core" type="text" maxlength="200" placeholder="例如：记录每天花销并按月份看总数">
+      </label>
+      <p id="proj-dialog-error" class="error" role="alert"></p>
+      <div class="proj-dialog-foot">
+        <button id="proj-create-submit" class="primary" type="submit">创建并进入</button>
+      </div>
+    </form>
+    <div class="proj-dialog-sep"><span>或从已有位置打开</span></div>
+    <div class="proj-dialog-alts">
+      <button id="proj-dialog-open" class="proj-dialog-alt" type="button"><svg class="ico" aria-hidden="true"><use href="#i-folder"/></svg><span>打开本地文件夹</span></button>
+      <button id="proj-dialog-repo" class="proj-dialog-alt" type="button"><svg class="ico" aria-hidden="true"><use href="#i-github"/></svg><span>接手 GitHub 仓库</span></button>
+    </div>
+    <div id="proj-dialog-repo-picker" class="repo-picker" hidden></div>
+  </dialog>
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="motion.js"></script>
@@ -758,7 +776,6 @@
   <script src="answer-blocks.js"></script>
   <script src="answer-view.js"></script>
   <script src="decision-row.js"></script>
-  <script src="home-sky.js"></script>
   <script src="idea-box.js"></script>
   <script src="project-card.js"></script>
   <script src="planning-progress.js"></script>

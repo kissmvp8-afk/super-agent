@@ -60,7 +60,10 @@ async function run(browser, scheme) {
   await page.waitForFunction(() => performance.now() > 5200);   // what already waited when the app opened is not news
 
   const ask1 = page.locator('#isle-ask'), pick = text => ask1.locator('.isle-opt', { hasText: text });
-  const open = async () => { await page.locator('#attention-button').click(); await page.locator('#attention-list .attention-item').first().click(); };
+  const open = async () => {
+    await page.waitForFunction(() => !document.getElementById('isle-ask').hidden || (!document.getElementById('attention-button').hidden && !document.getElementById('isle').classList.contains('has-ask')));
+    if (await ask1.isHidden()) { await page.locator('#attention-button').click(); await page.locator('#attention-list .attention-item').first().click(); }
+  };
   // an outline: its modules one tap away, starting is one tap, and what went wrong is said on the card
   await tell(outline);
   await open();

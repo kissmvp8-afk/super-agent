@@ -194,9 +194,9 @@ async function main() {
       await page.waitForFunction(() => !/\S/.test(document.querySelector('#input').value.replace(/^@\S+\s*/, '')) && !document.querySelector('#composer-doing:not([hidden])'));
     };
 
-    // 1. The project page: a building with one floor (everything as before), 「加高一层」 on the roof.
-    await page.locator('#home .hs-title').waitFor();
-    // Both clients read the live ledgers. Clearing one ticket removes only its building's flag.
+    // 1. The project page opens directly on launch (UI-2: no desktop skyline home).
+    await page.locator('#crumb-project', { hasText: 'tita-刹车' }).waitFor();
+    // Both clients read the live ledgers. Clearing one ticket updates the count in both desktop and phone.
     await page.evaluate(() => window.superAgent.setBudget(0));
     const top=page.locator('#attention-button');
     await page.getByRole('button',{name:'待你处理 4',exact:true}).waitFor();
@@ -229,22 +229,15 @@ async function main() {
       await top.click(); return phone.district.items;
     }
     assert.equal((await sameEntries()).length,4);
-    // 2026-12-17: the old 3D district is gone from the desktop home; the skyline's bells say the same (one per building that waits)
-    const bells=()=>page.locator('#home .hs-bell b').allTextContents();
-    assert.deepEqual(await bells(),['1','1','1']);
-    await shot('三栋楼的铃铛.png');
     await top.click();
-    // the 待你处理 sheet answers it in place, the way the district's bulletin did
+    // the 待你处理 sheet answers it in place
     await page.locator('#attention-list li',{has:page.locator('[data-entry]',{hasText:'乙楼'})}).first().getByRole('button',{name:'暂不重开'}).click();
     await page.getByRole('button',{name:'待你处理 3',exact:true}).waitFor();
     assert.equal((await sameEntries()).length,3);
-    await page.locator('#nav-home').click();
-    await page.waitForFunction(()=>document.querySelectorAll('#home .hs-bell').length===2);
     await page.evaluate(()=>window.superAgent.setBudget(null));
-    const item = page.locator('#projects-list').getByText('tita-刹车');
-    await page.waitForTimeout(800);
-    if (!(await item.isVisible())) { await page.locator('#left-toggle').click(); await page.waitForTimeout(800); }
-    await item.click();
+    await page.locator('#crumb-project').click();
+    await page.locator('#crumb-project-menu [role="menuitem"]', { hasText: 'tita-刹车' }).click();
+    await page.locator('#crumb-project', { hasText: 'tita-刹车' }).waitFor();
     // (2026-12-17) who is in the room is the row of @ chips over the box, the 总管 first; no floor @'ed, so the 总管's chip is lit
     await page.locator('#mention-chips .mention-chip.t-coord.on').waitFor({ state: 'attached' });
     // (2026-12-23 用户：现场和白板重复，只留白板) nothing stands beside the chat any more
@@ -284,28 +277,11 @@ async function main() {
     // An unplugged project folder stays in the list, dimmed, without an error under it.
     const listed = await page.evaluate(() => window.superAgent.listProjects());
     assert.equal(listed.find(p => p.name === '离线项目').error, null);
-    await page.locator('#nav-home').click();
-    // (2026-12-17) the old 3D district is gone from the desktop home: a floor of the skyline's building goes straight into that floor
-    const devFloor = (await page.evaluate(() => window.superAgent.listFloors())).floors.find(f => f.template === 'build').id;
-    const band = page.locator('#home .hs-b', { has: page.locator('.hs-plate', { hasText: 'tita-刹车' }) }).locator('[data-floor="' + devFloor + '"]').first();
-    await band.waitFor();
-    await shot('小区.png');
-    await band.dispatchEvent('click');   // the buildings stand close together: a click by position could land on a neighbour
-    await page.locator('#home').waitFor({ state: 'hidden' });
+    // Picking the build floor chip addresses 开发层 directly in the project chat
+    await page.locator('#mention-chips .mention-chip.t-build').click();
     await page.waitForFunction(() => document.querySelector('#page-title').textContent.includes('tita-刹车') && document.querySelector('#input').value.includes('开发层'));
-    await page.waitForTimeout(600);
-    // the pointer still rests on 首页, where it was clicked: the folded projects panel gives the page back all the same, and opens on the next visit
-    const spine = () => page.evaluate(() => { const s = document.querySelector('#side-left'); return [s.classList.contains('slim'), s.offsetWidth]; });
-    const [slim, folded] = await spine();
-    if (slim) {
-      assert.ok(folded < 70, 'folded back after a choice: ' + folded);
-      await page.mouse.move(700, 300);
-      await page.mouse.move(30, 300);
-      await page.waitForFunction(() => document.querySelector('#side-left').offsetWidth > 150, null, { timeout: 3000 });
-      await page.mouse.move(700, 300);
-      await page.waitForFunction(() => document.querySelector('#side-left').offsetWidth < 70, null, { timeout: 3000 });
-      console.log('spine: ok');
-    }
+    await page.locator('#mention-chips .mention-chip.t-build.on').click();
+    await page.waitForTimeout(400);
 
     // 3. On the research floor, the goal in one sentence: the roadmap is drafted at once (no training runs before you confirm).
     // The research roadmap stays in its original format when this floor overrides the project's professional mode.

@@ -8,7 +8,7 @@
   document.getElementById('rank-open')?.addEventListener('click', () => openRanking());
   const $ = id => document.getElementById(id);
   const ui = {
-    home: $('home'), homeHero: $('home-hero'), homeNudge: $('home-nudge'), chat: $('chat'), pageTitle: $('page-title'), navHome: $('nav-home'),
+    home: $('home'), homeNudge: $('home-nudge'), chat: $('chat'), pageTitle: $('page-title'), navHome: $('nav-home'),
     handsWrap: $('hands-wrap'),
     settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), helpers: $('helpers'),
     connectHint: $('connect-hint'), connectNow: $('connect-now'), note: $('status-note'), messages: $('messages'), empty: $('empty'),
@@ -85,9 +85,8 @@
   let boardPick = null;        // the module open under the whiteboard (one at a time), or null
   let showAllOpinions = false;   // the other AIs' suggestions: the first few, or all
   const shares = new Map();  // module index -> the desensitized preview being reviewed, or the result of sharing
-  // Where the person is (2026-11-26): the first page (a conversation with the project assistant) or a project. The app opens on
-  // the first page; going into a project, or to one of its requests, leaves it.
-  let atHome = true;
+  // Where the person is (UI-2): desktop launches straight into the last active project; empty welcome guide shows only when no project exists.
+  let atHome = false;
   // "帮我解决": retries the app arranged for later (a used-up quota), by what they retry: key -> {timer, at}.
 
   // Workbench comfort & smoothness state: cached projects, filter/search, draft preservation, streaming log buffers, toast, theme.
@@ -114,22 +113,7 @@
       } catch (error) { ui.error.textContent = plainError(error); throw error; }
       await refresh();
   }
-  // The home page is the city (home-sky.js): the skyline of every project and the deck of what waits for you, one card each with
-  // the recommended answer (pending-cards.js homeCards, in projects:list). drawSky feeds it.
-  const homeSky = window.HomeSky ? window.HomeSky.mount(ui.homeHero, {
-    onVisit(p, f) { const room = (f?.roomCount ?? f?.rooms?.length) === 1 ? f.rooms[0] : null; goTo(p.folder || p.id, room?.id, f?.id); },
-    onDecide: decideHome,
-    onLater: c => { if (district.items.some(x => x.id === c.id)) markSeen([c.id]); },
-  }) : null;
-  var skyMissed = null;   // what the skyline was not told while another page was in front
-  if (homeSky) homeSky.tools.append($('home-ideas'), ui.homeNudge);
-  // away from the first page the skyline is not redrawn (it cost every page change a few frames); goHome draws what it missed
-  function drawSky(list, snap) {
-    if (!homeSky) return;
-    const args = { projects: list, cards: snap?.cards || [] };
-    if (atHome || !state.project) { skyMissed = null; homeSky.update(args); } else skyMissed = args;
-  }
-  // A card answered on the home deck: the same three ways as the cards in the 总管's conversation (chooseNeed).
+  // A card answered on the island/attention/board: the same three ways as the cards in the 总管's conversation (chooseNeed).
   const folderOfCard = it => projectsCache.find(p => p.cityId === it.project)?.folder || null;
   // 「继续」 (stop-work.js resume), in whichever project each of them is. What must be agreed to first asks above its own chat: go there.
   async function goOnWith(list) {
@@ -279,9 +263,6 @@
     renderAutopilot();
     renderHabits();
     renderTeamCard();
-    const home = atHome || !state.project;
-    ui.pageTitle.textContent = home ? '首页' : state.project.name;
-    ui.pageTitle.title = home ? '' : state.project.folder;
     markPages();
     show(ui.connectHint, Boolean(state.project) && !state.providers.some(p => p.chosen && p.ready));
     renderAttention();
@@ -393,12 +374,9 @@
     catch (error) { openIsleAsk(isleCard(id) || c, { error: plainError(error) }); }
   }
   function isleNews(it) {
-    // The hand holds at most seven cards. A newly dealt card starts at zero opacity.
-    const dealt = atHome && document.querySelector('.home:not(.talking) .hs-deck [data-card="' + CSS.escape(it.id) + '"]');
-    if (dealt && dealt.checkVisibility()) return;
     if (it.kind === 'choice' && !atHome && document.hasFocus() && it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId) return;   // the question itself just appeared in the conversation in front
     const c = isleCard(it.id), inView = atHome || it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId;
-    if (c && !c.trouble && !inView && document.hasFocus() && !isleAsk && !window.ShareIsle?.isOpen() && ui.attentionPop.hidden) { openIsleAsk(c, { brief: true }); return; }
+    if (c && !c.trouble && !quickOf(c) && !inView && document.hasFocus() && !isleAsk && !window.ShareIsle?.isOpen() && ui.attentionPop.hidden) { openIsleAsk(c, { brief: true }); return; }
     window.Isle.flash($('isle'), [it.projectName, it.label].filter(Boolean).join(' · '),
       () => { if (isleCard(it.id)) openIsleAsk(isleCard(it.id)); else { markSeen([it.id]); openAttention(it); } },
       c && (quickOf(c) ? { label: quickOf(c).label, run: () => goQuick(it.id) } : { label: '现在选', run: () => { if (isleCard(it.id)) openIsleAsk(isleCard(it.id)); } }));
@@ -500,11 +478,12 @@
 
   let isleFresh = null;   // how many unseen things waited last time: one more flares the capsule
 
-  let projectFiles = null, homeFiles = null;
+  let projectFiles = null;
   function renderMain() {
     projectFiles?.render();
     renderTeamCard();
-    const home = atHome || !state.project;
+    const home = !state.project;
+    atHome = home;
     glide(ui.home, home);
     glide(ui.chat, !home && !current);
     glide(ui.outline, !home && Boolean(current) && !researchOpen && !documentOpen);
@@ -512,11 +491,7 @@
     glide($('research-page'), !home && Boolean(current) && researchOpen);
     show(ui.handsWrap, !home);
     renderIsle();
-    ui.navHome.classList.toggle('on', home);
-    if (home) ui.navHome.setAttribute('aria-current', 'page'); else ui.navHome.removeAttribute('aria-current');
-    ui.pageTitle.textContent = home ? '工作台' : state.project.name;
     markPages();
-    show(helperUi.clear, home && talk.length > 0);
     renderNudge();
     syncStage();
     renderSides();
@@ -743,7 +718,6 @@
     const fresh = waiting && await waiting;
     district = fresh ? { ...district, ...fresh } : { ...district, items: district.items.filter(it => !(it.notice && it.seen)) };
     renderAttention();
-    drawSky(projectsCache, district);
   }
 
   const isleOpeners = [ui.working, $('isle-live'), $('isle-more'), $('rail-bell')];
@@ -845,399 +819,22 @@
     try { await api.openFinished(folder, request, which); } catch (error) { errorBox.textContent = plainError(error); }
   }
 
-  // ---- the first page: the project assistant (the same answers as the phone's first page: phone.js askAssistant) ------------------
-  // A passing idea is talked through (the idea assistant asks one or two things at a time) until it is a seed: who it is for, the
-  // one thing at its heart, what waits, how big. 「建成项目」 makes it a project (a new folder under 文稿/Super Agent 项目, the seed
-  // as its first request) and goes there; how it is built is planned in the project. "各个项目怎么样了？" is answered at once from
-  // every project, each with a line that goes straight there; a word that names a project goes to that project's coordinator.
-  // The last exchanges stay on this computer; 「新的对话」 starts again.
-  const helperUi = { thread: $('assistant-thread'), form: $('assistant-form'), input: $('assistant-input'), send: $('assistant-send'),
-    clear: $('assistant-clear'), hints: $('assistant-hints') };
-  let talk = (() => { try { return JSON.parse(localStorage.getItem('assistant.talk') || '[]'); } catch { return []; } })();
-  let thinking = false;
-  let founding = false;
-  // While the 小区总管 works: what it is doing now (doing-line.js), told by the computer as it goes (doing.js).
-  let homeDoing = null, homeDoingLi = null, doingGrows = null;
-  function homeDoingTurn() {
-    if (!homeDoingLi || !homeDoingLi.contains(homeDoing.el)) {
-      homeDoingLi = el('li', 'assistant-turn ai thinking');
-      homeDoingLi.dataset.id = 'thinking';   // its own bubble: it unfolds like a reply (talk-in.js)
-      homeDoingLi.append(homeDoing.el);
-      // it gains lines while it works, with nothing else redrawn: someone at the end of the talk stays at the end
-      doingGrows?.disconnect();
-      doingGrows = new ResizeObserver(followHome);
-      doingGrows.observe(homeDoingLi);
-    }
-    return homeDoingLi;
-  }
-  // 小区总管一开始处理（电脑发来第一条「正在…」），你刚发的那句就从一个灰勾变成两个蓝勾（read-ticks.js）
-  function markHomeSeen() {
-    for (const m of talk) if (m.role === 'me' && m.seen === false && m.id === homeAsking) {
-      m.seen = true;
-      keepTalk();
-      window.ReadTicks?.mark(helperUi.thread.querySelector('li[data-id="' + CSS.escape(m.id) + '"] .read-tick'), true);
-    }
-  }
-  let homeAsking = null;
-  api.onAssistantDoing?.(now => {
-    homeDoing?.set(now); markHomeSeen();
-    // what it is saying grows above the line, pictures and all (answer-view.js), and becomes the answer itself when it is done
-    if (!homeDoing || typeof now?.draft !== 'string' || !now.draft) return;
-    const li = homeDoingTurn(), V = window.AnswerView;
-    if (!V.get('home:drafting')) { const from = li.querySelector('.doing-from'); from.after(V.open('home:drafting', { grew: followHome }).el); }
-    V.get('home:drafting').write(now.draft);
-  });
-  // Where the talk ends, from where its bubbles belong: while they slide into place (talk-in.js) scrollHeight is far larger, and
-  // someone at the end looked scrolled up, so a line that grew just then was left below the edge (macOS CI, 51 px, twice).
-  function homeEnd() {
-    const list = helperUi.thread, last = list.lastElementChild;
-    if (!last) return 0;
-    return Math.max(0, last.offsetTop + last.offsetHeight + (parseFloat(getComputedStyle(list).paddingBottom) || 0) - list.clientHeight);
-  }
-  const atHomeEnd = () => homeEnd() - helperUi.thread.scrollTop < 140;
-  // 「新消息」线 (new-line.js): above the first thing said since the person last looked; the page opens at it
-  const homeLine = window.NewLine.make({ scroller: helperUi.thread, showing: () => (atHome || !state.project) && helperUi.thread.offsetParent !== null, end: homeEnd });
-  homeLine.open('home');
-  function followHome() { if (atHomeEnd()) helperUi.thread.scrollTop = homeLine.rest(); }
-  const homeMet = new Set(talk.map(m => m.id));   // answers here before: drawn at once; one that just came whole is written out
-  function homeAnswer(m) {
-    const V = window.AnswerView, key = 'home:' + m.id, source = m.body || m.text;
-    const project = m.from && m.forwarded ? projectsCache.find(x => x.cityId === m.forwarded.project)?.folder || null : null;
-    const ctx = V.talk(m, { grew: followHome,
-      said: () => talk.slice(talk.indexOf(m) + 1).filter(x => x.role === 'me').map(x => x.text).concat(homeQueue ? homeQueue.waiting().map(e => e.item.text) : []),
-      say: text => homeQueue.push({ text, folder: project, files: null, at: Date.now(), said: true }),
-      draft: text => { helperUi.input.value = text; helperUi.input.dispatchEvent(new Event('input')); helperUi.input.focus(); } });
-    if (V.get('home:drafting') && !homeMet.has(m.id) && m === talk.at(-1)) V.rename('home:drafting', key);
-    const fresh = !homeMet.has(m.id) && !V.get(key);
-    homeMet.add(m.id);
-    if (fresh) V.open(key, ctx).write(source, true); else V.show(key, source, ctx);
-    return V.slot(key);
-  }
-  const keepTalk = () => { talk = talk.slice(-30); try { localStorage.setItem('assistant.talk', JSON.stringify(talk)); } catch { /* not kept */ } };
-  let resumedIdea = null, projectIdea = null;
-  function openIdeas(scope, selected = null) {
-    window.IdeaBox({scope,selected,call:(action,scope,ref,options)=>api.ideaCard(action,scope,ref && {id:ref.id,version:ref.version},options),
-      planted:async result=>{ await goTo(result.folder,result.request); },
-      resume:c=>{
-        if (scope) { projectIdea = c; ui.input.placeholder = c.reply; ui.input.focus(); }
-        else {
-          resumedIdea = c;
-          talk.push({role:'ai',id:'resume-' + Date.now(),text:c.reply,idea:true,card:c,seed:c.seed});
-          keepTalk(); drawTalk(); helperUi.input.focus();
-        }
-      }});
-  }
-  // 灵感箱从这颗胶囊的位置平滑铺开：位置、大小、圆角一段连续过渡（和手机同一种）
-  function unfold(source, open) {
-    const from = source.getBoundingClientRect();
-    open();
-    const all = document.querySelectorAll('dialog[open]'), d = all[all.length - 1];
-    if (!d || reducedMotion() || !d.animate || !from.width) return;
-    for (const a of d.getAnimations()) a.cancel();
-    d.style.opacity = '0';
-    requestAnimationFrame(() => requestAnimationFrame(() => {   // 先排好版画一帧，再开始动，第一帧不卡
-      d.style.opacity = '';
-      const to = d.getBoundingClientRect(), r = from.height / 2;
-      d.animate([
-        { clipPath: 'inset(' + (from.top - to.top) + 'px ' + (to.right - from.right) + 'px ' + (to.bottom - from.bottom) + 'px ' + (from.left - to.left) + 'px round ' + r + 'px)' },
-        { clipPath: 'inset(0px 0px 0px 0px round 22px)' },
-      ], { duration: Motion.ms('slow', 1.1), easing: Motion.ease('out') });
-      [...d.children].forEach((c, i) => c.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
-        { duration: Motion.ms('base'), delay: Motion.ms('fast') + Math.min(i, 4) * Motion.ms('stagger'), easing: Motion.ease('out'), fill: 'backwards' }));
-      try { d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: Motion.ms('slow'), easing: Motion.ease('out'), pseudoElement: '::backdrop' }); } catch { /* no backdrop animation */ }
-    }));
-  }
-  $('home-ideas').onclick = ()=>unfold($('home-ideas'), ()=>openIdeas(null));
-  // 灵感箱上写着有几个想法在聊
-  let ideasAsked = 0;
-  async function ideaCount() {
-    if (Date.now() - ideasAsked < 4000) return;
-    ideasAsked = Date.now();
-    try {
-      const n = (await api.ideaCard('list', null)).filter(c => c.status === 'open' || c.status === 'planting').length;
-      $('home-ideas').querySelector('em').textContent = n ? n + ' 个在聊' : '';
-    } catch { /* later */ }
-  }
-  function seedCard(m) {
-    const card = el('div', 'seed-card' + (m.founded ? ' founded' : ''));
-    const head = el('div', 'seed-head');
-    head.append(el('span', 'seed-name', m.seed.name), el('span', 'seed-tag', m.founded ? '已建成项目' : '灵感'));
-    const rows = el('dl', 'seed-rows');
-    // Older cached seeds may contain detailed fields; only the project coordinator displays a full project card.
-    if (m.seed.core) rows.append(el('dt', null, '想做什么'), el('dd', null, m.seed.core));
-    card.append(head, rows);
-    const act = el('div', 'seed-actions');
-    if (m.founded) {
-      act.append(button('打开项目', 'secondary small', () => goTo(m.founded.folder, m.founded.request)));
-    } else {
-      const repo = !m.card?.scope && !m.card?.action?.startsWith('加') ? repoRow(m) : null;
-      if (repo) card.append(repo);
-      if (m.topic) {
-        for (const [i,t] of m.topic.tasks.entries()) card.append(el('p','note',(i+1)+' 楼 · '+t.name+'　'+t.text));
-        card.append(window.FloorsView.paperOptions(m.topic));
-      }
-      const topic = button(m.topic?'返回普通项目':'研究课题','link',async()=>{
-        try {
-          m.topic=m.topic?null:{...await api.researchTopic('preview',{goal:m.seed.core}),chapters:'摘要、引言、相关工作、方法、实验、结论',format:'article'};
-          drawTalk();
-        } catch(err) { showToast(plainError(err)); }
-      });
-      topic.disabled=founding;
-      const make = button(founding ? '正在建…' : m.card ? m.card.action : m.topic?'确认建课题并开始调研':'建成项目', 'primary small', () => foundSeed(m));
-      make.disabled = founding;
-      act.append(make, ...(m.card ? [] : [topic]), button('再聊聊', 'secondary small', () => { helperUi.input.focus(); }),
-        el('span', 'seed-note', m.card && !m.card.action.startsWith('加') ? '建在文稿的「Super Agent 项目」文件夹' : '建好后，具体怎么做在项目里和你规划'));
-    }
-    card.append(act);
-    return card;
-  }
-  // 「在 GitHub 上建个私有仓库放代码？」: asked once on the seed card. Ticked (the user's last answer, yes at first) once signed in;
-  // the English name the assistant suggested can be changed. From then on the work goes to GitHub as pull requests by itself.
-  let ghView = null;
-  const loadGithub = async () => { try { ghView = await api.githubView(); } catch { ghView = null; } };
-  function repoRow(m) {
-    if (!ghView) return null;
-    const row = el('div', 'seed-repo');
-    if (!ghView.login) {
-      row.append(el('span', 'seed-repo-words', '代码也放到 GitHub 上？'),
-        link(ghView.installed ? '登录 GitHub' : '登录 GitHub（会先装好 GitHub 的小程序）', () => openGithub(true)));
-      return row;
-    }
-    if (!m.repo) m.repo = { on: m.card ? false : ghView.repoDefault !== false, name: m.seed.repo || '' };
-    const tick = document.createElement('input');
-    tick.type = 'checkbox';
-    tick.checked = m.repo.on;
-    tick.id = 'seed-repo-' + m.id;
-    const words = el('label', 'seed-repo-words', '在 GitHub 上建个私有仓库放代码');
-    words.htmlFor = tick.id;
-    const name = document.createElement('input');
-    name.className = 'seed-repo-name';
-    name.value = m.repo.name;
-    name.placeholder = 'my-project';
-    name.maxLength = 40;
-    name.spellcheck = false;
-    name.setAttribute('aria-label', '仓库名');
-    name.disabled = !m.repo.on;
-    tick.addEventListener('change', () => { m.repo.on = tick.checked; name.disabled = !tick.checked; keepTalk(); });
-    name.addEventListener('input', () => { m.repo.name = name.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'); keepTalk(); });
-    row.append(tick, words, el('span', 'seed-repo-owner', ghView.login + ' /'), name);
-    return row;
-  }
-  function drawTalk() {
-    const queued = homeQueue ? homeQueue.waiting() : [];
-    const before = window.TalkIn?.snap(helperUi.thread);
-    const scrollTop = helperUi.thread.scrollTop;
-    const mine = Boolean(helperUi.thread.childElementCount) && (talk.some(m => m.role === 'me' && !before?.has(m.id)) || queued.some(e => !before?.has(e.id)));
-    if (mine) homeLine.release();   // they said something: the page goes with their words
-    const follow = atHomeEnd() || mine;
-    const on = talk.length > 0 || thinking || queued.length > 0;
-    show(helperUi.clear, (atHome || !state.project) && talk.length > 0);
-    show(helperUi.hints, !on);
-    if ($('repo-take')) show($('repo-take'), !on);
-    if (ui.home.classList.contains('talking') !== on) { ui.home.classList.toggle('talking', on); homeSky?.place(); }
-    const opens = window.TalkBreak.walker();   // a thin wavy line with the time above each new conversation (talk-break.js)
-    const newFrom = homeLine.plan(talk.map(m => ({ at: window.TalkBreak.timeOf(m), mine: m.role === 'me' })));
-    window.AnswerView.swap(helperUi.thread, [...talk.flatMap((m, i) => {
-      const at = opens(m), li = talkTurn(m);
-      return i === newFrom ? [homeLine.node('li', at), li] : at ? [window.TalkBreak.node(at, 'li'), li] : [li];
-    }),
-      ...(thinking && homeDoing ? [homeDoingTurn()] : []), ...queued.map(queuedTurn)]);
-    // One scroll and one animation; an incoming reply leaves someone reading older messages in place.
-    if (follow || homeLine.pinned()) helperUi.thread.scrollTo({ top: homeLine.rest(), behavior: window.TalkIn || reducedMotion() ? 'instant' : 'smooth' });
-    else helperUi.thread.scrollTop = scrollTop;
-    homeLine.look();
-    window.TalkIn?.play(helperUi.thread, before, 'home');
-  }
-  function talkTurn(m) {   // one thing said on the home page
-      const li = el('li', 'assistant-turn ' + (m.role === 'me' ? 'me' : 'ai'));
-      li.dataset.id = m.id;
-      if (m.role === 'me') {
-        const words = el('div', 'assistant-words', m.text);
-        if (window.ReadTicks) words.append(window.ReadTicks.node(m.seen));
-        li.append(words);
-        if (m.files?.length) li.append(el('div', 'note', '附件：' + m.files.join('、')));
-        return li;
-      }
-      if (m.from) li.append(el('div', 'assistant-from', '「' + m.from + '」的总管'));
-      else if (m.by) li.append(el('div', 'assistant-from', '小区总管 · ' + m.by));
-      const worked = window.WorkSteps?.fold(m.work);   // 用了几步、多久，点开回看（work-steps.js）
-      if (worked) li.append(worked);
-      // 有图的时候先看图（2026-12-17 用户：「不要文字，我要图」）：只留第一句，其余收在「文字版」里
-      const lines = String(m.text || '').split(/\n+/).filter(Boolean), pictured = m.blocks?.length > 0 && window.ReportBlocks && lines.length > 1;
-      if (pictured) li.append(el('div', 'assistant-words', lines[0]));
-      else { const words = el('div', 'assistant-words'); words.append(homeAnswer(m)); li.append(words); }
-      if (pictured) {
-        const more = el('button', 'assistant-textver', '文字版');
-        more.type = 'button';
-        more.addEventListener('click', () => {
-          const rest = el('div', 'assistant-words assistant-textver-body', lines.slice(1).join('\n'));
-          more.replaceWith(rest);
-          if (!reducedMotion()) rest.animate([{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }], { duration: window.Motion.ms('base'), easing: window.Motion.ease('out') });
-        });
-        li.append(more);
-      }
-      // 转给了哪个项目总管（2026-12-18 用户：手机/首页说一句「程序改得不对」，认准了直接交给那个项目的总管）
-      if (m.forwarded?.name) {
-        const f = projectsCache.find(x => x.cityId === m.forwarded.project);
-        const tag = el('button', 'assistant-handed', '已交给「' + m.forwarded.name + '」的总管' + (m.forwarded.floorName ? ' · ' + m.forwarded.floorName : ''));
-        tag.type = 'button';
-        tag.disabled = !f;
-        if (f) tag.addEventListener('click', () => goTo(f.folder, null));
-        li.append(tag);
-      }
-      // 图文汇报（district-blocks.js 从项目记录数出来的图块，电脑首页和手机聊天共用 report-blocks.js）
-      const blocks = m.blocks?.length && window.ReportBlocks?.render(m.blocks, { onAi: openCosts, onOpen: ({ project, request, floor }) => {
-        const f = projectsCache.find(x => x.cityId === project);
-        if (f) goTo(f.folder, request || null, floor || null);
-      } });
-      if (blocks) li.append(blocks);
-      if (m.seed) li.append(seedCard(m));
-      if (m.card && !m.founded) li.append(button('查看灵感卡','link',()=>openIdeas(null,m.card)));
-      if (m.links && m.links.length && !blocks) {
-        const links = el('div', 'assistant-links');
-        for (const l of m.links) {
-          const b = el('button', 'assistant-link');
-          b.type = 'button';
-          b.append(el('span', 'assistant-link-name', l.floorName ? l.name + ' · ' + l.floorName : l.name), el('span', 'assistant-link-words', l.text ? l.text + ' · ' + l.words : l.words));
-          b.addEventListener('click', () => goTo(l.folder, l.request || null, l.floor));
-          links.append(b);
-        }
-        li.append(links);
-      }
-      if (m.choices && m.choices.length) {
-        const picks = el('div', 'assistant-picks');
-        for (const c of m.choices) {
-          const b = el('button', 'chip', c.name);
-          b.type = 'button';
-          b.addEventListener('click', async () => {
-            m.choices = []; keepTalk(); drawTalk();
-            askHelper(c.ask || m.asked, c.folder, m.attachmentKey || null);
-          });
-          picks.append(b);
-        }
-        li.append(picks);
-      }
-      return li;
-  }
-  // 插话（2026-12-05，用户）：小区总管还在想的时候接着说，话不丢：先排在思考行下面，答完上一句按顺序接着问（talk-queue.js）
-  // var, not const: drawTalk may run before this line on start-up, and then there is simply nothing queued yet
-  // files: what was dropped or picked with this sentence (chat-attachments.js) travels with it through the queue
-  var homeQueue = window.TalkQueue.make(({ text, folder, files, at, said }, id) => askHelperNow(text, folder, files, id, at, said), () => drawTalk());
-  function askHelper(text, folder = null, files = null) {
-    if (!text) return;
-    homeQueue.push({ text, folder, files, at: Date.now() });
-  }
+  // ---- 附件公用文案 & 项目灵感卡（项目总管聊天共用）----------------------------------------------------------------------------
   const FILES_ONLY_QUESTION = '请看看这些附件，里面是什么内容？';   // what is asked when only files are sent
   const filesNote = files => Array.isArray(files) && files.length ? '（附 ' + files.length + ' 个文件）' : '';
-  function queuedTurn(e) {   // said while the 总管 was still thinking: waits its turn, can be taken back
-    const li = el('li', 'assistant-turn me queued');
-    li.dataset.id = e.id;
-    const words = el('div', 'assistant-words', e.item.text + filesNote(e.item.files));
-    if (window.ReadTicks) words.append(window.ReadTicks.node(false));   // waiting: one grey tick (read-ticks.js)
-    li.append(words);
-    const row = el('div', 'talk-queued-note');
-    row.append(el('span', null, '等总管说完就接着处理'), link('撤回', () => {
-      const back = homeQueue.drop(e.id);
-      if (back && !helperUi.input.value.trim()) { helperUi.input.value = back.text; helperUi.input.dispatchEvent(new Event('input')); helperUi.input.focus(); }
-      if (back && Array.isArray(back.files)) homeFiles?.restore(back.files);
-    }));
-    li.append(row);
-    return li;
+  let projectIdea = null;
+  function openIdeas(scope, selected = null) {
+    if (!scope) return;
+    window.IdeaBox({ scope, selected, call: (action, s, ref, options) => api.ideaCard(action, s, ref && { id: ref.id, version: ref.version }, options),
+      planted: async result => { await goTo(result.folder, result.request); },
+      resume: c => { projectIdea = c; ui.input.placeholder = c.reply; ui.input.focus(); } });
   }
-  async function askHelperNow(text, folder = null, files = null, id = 'm' + crypto.randomUUID(), at = Date.now(), said = false) {
-    const history = talk.map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
-    homeAsking = null;
-    if (!folder || said) { homeAsking = id; talk.push({ role: 'me', id, at, text, seen: false, files: Array.isArray(files) ? files.map(f => f.name) : [] }); }
-    thinking = true;
-    window.AnswerView.drop('home:drafting');
-    homeDoing = window.DoingLine.make({ label: '小区总管', showDraft: false });
-    keepTalk();
-    drawTalk();
-    try {
-      const c = resumedIdea || talk.at(-2)?.card;
-      const res = await api.askAssistant(text, folder, history,c && {id:c.id,version:c.version}, files);
-      resumedIdea = null;
-      markHomeSeen();
-      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, body: res.body || null, guessed: res.guessed || [], ways: res.ways || null, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
-        card:res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text, attachmentKey: res.attachmentKey || null,
-        blocks: Array.isArray(res.blocks) ? res.blocks : [], forwarded: res.forwarded || null, work: homeDoing?.work?.() || null });
-      if ((res.links || []).some(l => l.request)) refresh();
-    } catch (error) {
-      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: plainError(error), links: [], choices: [] });
-      // not sent: the words (unless the person is already typing something else) and the files go back for another try
-      if (!folder && !helperUi.input.value.trim() && text !== FILES_ONLY_QUESTION) { helperUi.input.value = text; helperUi.input.dispatchEvent(new Event('input')); }
-      if (Array.isArray(files) && files.length) homeFiles?.restore(files);
-    }
-    thinking = false;
-    homeDoing?.stop();
-    homeDoing = null;
-    keepTalk();
-    drawTalk();
-  }
-  async function foundSeed(m) {
-    if (founding) return;
-    founding = true;
-    drawTalk();
-    try {
-      const wantRepo = ghView && ghView.login && m.repo && m.repo.on;
-      const made = m.card ? await api.ideaCard('confirm',null,{id:m.card.id,version:m.card.version},{repo:wantRepo ? m.repo.name : null}) : await api.foundProject(m.seed, wantRepo ? m.repo.name.replace(/^-+|-+$/g, '') : null, m.topic ? {format:m.topic.format,chapters:m.topic.chapters.split(/[、,，\n]/)} : null);
-      // every answer about this idea is settled at once: an earlier one would still offer to build it
-      for (const x of talk) if (x === m || (m.card && x.card?.id === m.card.id)) {
-        x.founded = { folder: made.folder, request: made.request };
-        x.text = window.AnswerParts.settled(x.text);
-        if (x.body) x.body = window.AnswerParts.settled(x.body);
-      }
-      const where = made.github ? '代码放在 GitHub 的 ' + made.github.owner + '/' + made.github.repo + '（私有）。以后每做好一件事，我会开一个合并请求，你看一眼点「合并」就行。'
-        : made.githubError || '';
-      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + made.name + '」。' + where + '原话和资料已交给项目总管，接下来由它整理具体项目卡。', links: [], choices: [] });
-      founding = false;
-      keepTalk();
-      drawTalk();
-      await goTo(made.folder, (m.topic || m.card?.research) ? null : made.request);
-      if(!made.request || m.topic || m.card?.research) return;
-      if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running && state.providers.some(p => p.chosen && p.ready)) {
-        await (state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
-      }
-    } catch (error) {
-      founding = false;
-      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: plainError(error), links: [], choices: [] });
-      keepTalk();
-      drawTalk();
-    }
-  }
-  const updateHomeSend = () => { helperUi.send.disabled = homeFiles?.reading() || (!helperUi.input.value.trim() && !homeFiles?.items().length); };
-  homeFiles = window.ChatAttachments.bind({ form: helperUi.form, dropZone: $('home'), strip: $('assistant-refs'), input: helperUi.input,
-    picker: $('assistant-file-picker'), add: $('assistant-file-add'), changed: updateHomeSend,
-    error: showToast, preview: openShot });
-  helperUi.input.addEventListener('input', () => { updateHomeSend(); autoGrow(helperUi.input, 200); });
-  enterSends(helperUi.input, () => helperUi.form.requestSubmit());
-  helperUi.form.addEventListener('submit', event => {
-    event.preventDefault();
-    if (homeFiles.reading()) return;
-    const value = helperUi.input.value, files = homeFiles.items();
-    if (!value.trim() && !files.length) return;
-    // 插话: the box is cleared at once; the sentence (with its files) waits its turn if the 总管 is still thinking
-    helperUi.input.value = '';
-    homeFiles.clear();
-    helperUi.input.dispatchEvent(new Event('input'));
-    askHelper(value.trim() || FILES_ONLY_QUESTION, null, files.length ? files : null);
-  });
-  helperUi.hints.addEventListener('click', event => {
-    const b = event.target.closest('.assistant-hint');
-    if (!b) return;
-    if (b.dataset.say) {   // 「我有个点子」 starts the sentence; the person finishes it
-      helperUi.input.value = b.dataset.say;
-      helperUi.input.dispatchEvent(new Event('input'));
-      helperUi.input.focus();
-      helperUi.input.setSelectionRange(b.dataset.say.length, b.dataset.say.length);
-    } else askHelper(b.textContent);
-  });
-  helperUi.clear.addEventListener('click', () => { homeFiles.clear(); resumedIdea = null; for (const m of talk) window.AnswerView.drop('home:' + m.id); talk = []; keepTalk(); drawTalk(); helperUi.input.focus(); });
-  loadGithub().then(drawTalk);   // the first drawing is after the views are mounted, below: a seed card is drawn with their buttons
 
-  // ---- 项目放在 GitHub 上 (github.js) -------------------------------------------------------------------------------------------
-  // On the project page, one quiet line: the repository it is in (click: GitHub's page), or 「放到 GitHub 上」 with the name to use.
-  // On the first page, 「接手 GitHub 上已有的仓库」 lists the user's repositories; one picked is downloaded and opened as a project.
+  // ---- GitHub 账号视图 & 项目仓库 -----------------------------------------------------------------------------------------------
+  let ghView = null;
+  const loadGithub = async () => { try { ghView = await api.githubView(); } catch { ghView = null; } };
+  loadGithub();
+
   const repoUi = { strip: $('repo-strip'), take: $('repo-take'), picker: $('repo-picker') };
   let ghProject = null;
   let githubLoginWatch = false;
@@ -1266,8 +863,8 @@
     show(box, true);
   }
   let repoList = null;
-  async function openRepoPicker() {
-    const box = repoUi.picker;
+  async function openRepoPicker(box = repoUi.picker, onPicked = null) {
+    if (!box) return;
     if (!box.hidden) { show(box, false); return; }
     await loadGithub();
     show(box, true);
@@ -1277,10 +874,10 @@
     }
     box.replaceChildren(el('div', 'note', '正在读你的仓库……'));
     try { repoList = await api.githubRepos(); } catch (error) { box.replaceChildren(el('div', 'error', plainError(error))); return; }
-    drawRepoPicker('');
+    drawRepoPicker('', box, onPicked);
   }
-  function drawRepoPicker(query) {
-    const box = repoUi.picker;
+  function drawRepoPicker(query, box = repoUi.picker, onPicked = null) {
+    if (!box) return;
     const find = document.createElement('input');
     find.type = 'search';
     find.className = 'repo-find';
@@ -1300,6 +897,7 @@
         try {
           const made = await api.githubTake(r.fullName);
           show(box, false);
+          onPicked?.();
           await goTo(made.folder);
         } catch (error) { box.replaceChildren(el('div', 'error', plainError(error))); }
       });
@@ -1307,29 +905,357 @@
       list.append(li);
     }
     if (!shown.length) list.append(el('li', 'note', repoList && repoList.length ? '没有找到' : '你的 GitHub 上还没有仓库'));
-    find.addEventListener('input', () => { drawRepoPicker(find.value); const f = box.querySelector('.repo-find'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); });
+    find.addEventListener('input', () => {
+      drawRepoPicker(find.value, box, onPicked);
+      const f = box.querySelector('.repo-find');
+      f?.focus();
+      f?.setSelectionRange(f.value.length, f.value.length);
+    });
     box.replaceChildren(find, list);
   }
-  if (repoUi.take) repoUi.take.addEventListener('click', () => openRepoPicker());
+  if (repoUi.take) repoUi.take.addEventListener('click', () => openRepoPicker(repoUi.picker));
   async function githubLoggedIn() {
     if (!githubLoginWatch) return;
     githubLoginWatch = false;
     await loadGithub();
-    drawTalk();
-    if (!repoUi.picker.hidden) { show(repoUi.picker, false); openRepoPicker(); }
+    if (repoUi.picker && !repoUi.picker.hidden) { show(repoUi.picker, false); openRepoPicker(repoUi.picker); }
+    const dlgPicker = $('proj-dialog-repo-picker');
+    if (dlgPicker && !dlgPicker.hidden) { show(dlgPicker, false); openRepoPicker(dlgPicker, () => closeProjectDialog()); }
     await loadRepoStrip();
     renderProjectHub();
     await mendAfter('github');
   }
 
-  // Under the question, one quiet line: an AI to connect first, else what waits for the person.
+  // ---- 顶栏两段极简面包屑下拉（项目名 ▾ / 当前任务名 ▾）------------------------------------------------------------------------
+  const crumbUi = { projectMenu: $('crumb-project-menu'), taskMenu: $('crumb-task-menu') };
+  let openCrumb = null;   // 'project' | 'task' | null
+  let crumbSig = '';
+  const crumbLabel = text => String(text || '').replace(/\s+/g, ' ').trim();
+  function projectTasks() {
+    const fromState = [...requestsById.values()];
+    if (fromState.length) return fromState;
+    const cached = projectsCache.find(p => p.folder === state.project?.folder);
+    return Array.isArray(cached?.items) ? cached.items : [];
+  }
+  function closeCrumbMenus(restoreFocus = false) {
+    if (!openCrumb) return;
+    const which = openCrumb;
+    openCrumb = null;
+    for (const key of ['project', 'task']) {
+      const menu = key === 'project' ? crumbUi.projectMenu : crumbUi.taskMenu;
+      const btn = $(key === 'project' ? 'crumb-project' : 'crumb-task');
+      if (menu) menu.hidden = true;
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+    if (restoreFocus) $(which === 'project' ? 'crumb-project' : 'crumb-task')?.focus({ preventScroll: true });
+  }
+  function positionCrumbMenu(trigger, menu) {
+    if (!trigger || !menu) return;
+    const rect = trigger.getBoundingClientRect();
+    const width = Math.min(320, window.innerWidth - 24);
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+    menu.style.left = left + 'px';
+    menu.style.top = (rect.bottom + 6) + 'px';
+  }
+  function focusCrumbItem(menu, index) {
+    const items = [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+    if (!items.length) return;
+    const next = ((index % items.length) + items.length) % items.length;
+    items[next].focus();
+  }
+  function bindCrumbMenuKeys(menu) {
+    if (!menu) return;
+    menu.addEventListener('keydown', event => {
+      if (menu.hidden) return;
+      const items = [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+      const idx = items.indexOf(document.activeElement);
+      if (event.key === 'ArrowDown') { event.preventDefault(); focusCrumbItem(menu, idx < 0 ? 0 : idx + 1); }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); focusCrumbItem(menu, idx < 0 ? items.length - 1 : idx - 1); }
+      else if (event.key === 'Home') { event.preventDefault(); focusCrumbItem(menu, 0); }
+      else if (event.key === 'End') { event.preventDefault(); focusCrumbItem(menu, items.length - 1); }
+      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeCrumbMenus(true); }
+      else if (event.key === 'Tab') { closeCrumbMenus(false); }
+    });
+  }
+  bindCrumbMenuKeys(crumbUi.projectMenu);
+  bindCrumbMenuKeys(crumbUi.taskMenu);
+
+  function fillProjectCrumbMenu() {
+    const menu = crumbUi.projectMenu;
+    if (!menu) return;
+    const nodes = [];
+    const list = projectsCache.length ? projectsCache
+      : (state.project ? [{ folder: state.project.folder, name: state.project.name, current: true, items: projectTasks() }] : []);
+    for (const p of list) {
+      const active = p.folder === state.project?.folder;
+      const st = projectStanding(p);
+      const count = st.waits || projectRoute(p).total || (p.items || []).length;
+      const item = el('button', 'crumb-item' + (active ? ' is-current' : ''));
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.tabIndex = -1;
+      item.dataset.folder = p.folder;
+      item.disabled = Boolean(p.brief?.folderMissing);
+      const dot = el('span', 'crumb-item-dot ' + st.kind);
+      dot.setAttribute('aria-hidden', 'true');
+      item.append(dot, el('span', 'crumb-item-name', p.name));
+      if (count > 0) item.append(el('span', 'crumb-item-count', String(count)));
+      if (active) item.append(window.Icon('check', 'crumb-item-check'));
+      item.addEventListener('click', () => {
+        closeCrumbMenus(false);
+        if (!active) goTo(p.folder);
+      });
+      nodes.push(item);
+    }
+    if (!nodes.length) nodes.push(el('div', 'crumb-menu-empty', '还没有项目'));
+    nodes.push(el('hr', 'crumb-menu-sep'));
+    const add = el('button', 'crumb-item crumb-menu-action');
+    add.type = 'button';
+    add.setAttribute('role', 'menuitem');
+    add.tabIndex = -1;
+    add.append(window.Icon('plus'), el('span', 'crumb-item-name', '新建或打开项目…'));
+    add.addEventListener('click', () => { closeCrumbMenus(false); openProjectDialog(); });
+    nodes.push(add);
+    menu.replaceChildren(...nodes);
+  }
+
+  function startNewTaskInProject() {
+    closeCrumbMenus(false);
+    closePages();
+    closeOver();
+    room.close();
+    if (!state.project) { openProjectDialog(); return; }
+    if (current || documentOpen || researchOpen) {
+      current = null;
+      outlineState = null;
+      documentOpen = false;
+      researchOpen = false;
+      renderMain();
+      renderHeader();
+    }
+    ui.input?.focus({ preventScroll: true });
+  }
+
+  function fillTaskCrumbMenu() {
+    const menu = crumbUi.taskMenu;
+    if (!menu) return;
+    const tasks = projectTasks().slice().reverse();
+    const nodes = [];
+    for (const t of tasks) {
+      const active = current?.id === t.id;
+      const item = el('button', 'crumb-item' + (active ? ' is-current' : ''));
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.tabIndex = -1;
+      item.dataset.request = t.id;
+      item.append(el('span', 'crumb-item-name', crumbLabel(t.text) || '未命名任务'));
+      if (active) item.append(window.Icon('check', 'crumb-item-check'));
+      item.addEventListener('click', () => {
+        closeCrumbMenus(false);
+        closePages();
+        openById(t.id);
+      });
+      nodes.push(item);
+    }
+    if (!nodes.length) nodes.push(el('div', 'crumb-menu-empty', '当前项目还没有任务'));
+    nodes.push(el('hr', 'crumb-menu-sep'));
+    const add = el('button', 'crumb-item crumb-menu-action');
+    add.type = 'button';
+    add.setAttribute('role', 'menuitem');
+    add.tabIndex = -1;
+    add.append(window.Icon('plus'), el('span', 'crumb-item-name', '新建任务'));
+    add.addEventListener('click', startNewTaskInProject);
+    nodes.push(add);
+    menu.replaceChildren(...nodes);
+  }
+
+  function openCrumbMenu(which, focusFirst = false) {
+    const trigger = $(which === 'project' ? 'crumb-project' : 'crumb-task');
+    const menu = which === 'project' ? crumbUi.projectMenu : crumbUi.taskMenu;
+    if (!trigger || !menu) return;
+    if (openCrumb === which) { closeCrumbMenus(false); return; }
+    closeCrumbMenus(false);
+    closeAttention();
+    if (which === 'project') fillProjectCrumbMenu(); else fillTaskCrumbMenu();
+    openCrumb = which;
+    trigger.setAttribute('aria-expanded', 'true');
+    menu.hidden = false;
+    positionCrumbMenu(trigger, menu);
+    if (focusFirst) {
+      const currentItem = menu.querySelector('.crumb-item.is-current:not(:disabled)');
+      if (currentItem) currentItem.focus(); else focusCrumbItem(menu, 0);
+    }
+  }
+
+  function makeCrumbButton({ id, label, title, controls, isTask = false, which }) {
+    const btn = el('button', 'crumb-btn' + (isTask ? ' is-task' : ''));
+    btn.id = id;
+    btn.type = 'button';
+    btn.title = title || label;
+    btn.setAttribute('aria-haspopup', 'menu');
+    btn.setAttribute('aria-expanded', String(openCrumb === which));
+    btn.setAttribute('aria-controls', controls);
+    btn.append(el('span', 'crumb-btn-label', label), window.Icon('chevron-down'));
+    btn.addEventListener('click', event => { event.stopPropagation(); openCrumbMenu(which, false); });
+    btn.addEventListener('keydown', event => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        openCrumbMenu(which, true);
+        if (event.key === 'ArrowUp') {
+          const menu = which === 'project' ? crumbUi.projectMenu : crumbUi.taskMenu;
+          focusCrumbItem(menu, -1);
+        }
+      } else if (event.key === 'Escape' && openCrumb === which) {
+        event.preventDefault();
+        closeCrumbMenus(true);
+      }
+    });
+    return btn;
+  }
+
+  function renderBreadcrumb(overName = '') {
+    if (overName) {
+      closeCrumbMenus(false);
+      const sig = 'over|' + overName;
+      if (crumbSig !== sig) {
+        crumbSig = sig;
+        ui.pageTitle.textContent = overName;
+        ui.pageTitle.title = '';
+      }
+      return;
+    }
+    if (!state.project || atHome) {
+      closeCrumbMenus(false);
+      const sig = 'empty|工作台';
+      if (crumbSig !== sig) {
+        crumbSig = sig;
+        ui.pageTitle.textContent = '工作台';
+        ui.pageTitle.title = '';
+      }
+      return;
+    }
+    const tasks = projectTasks();
+    const activeTask = (current && tasks.find(t => t.id === current.id)) || (tasks.length ? tasks[tasks.length - 1] : null);
+    const taskTitle = activeTask ? crumbLabel(activeTask.text) : '';
+    const sig = 'proj|' + state.project.folder + '|' + state.project.name + '|' + (activeTask?.id || '') + '|' + taskTitle + '|' + tasks.length;
+    if (crumbSig === sig) {
+      if (openCrumb === 'project') fillProjectCrumbMenu();
+      else if (openCrumb === 'task') fillTaskCrumbMenu();
+      return;
+    }
+    crumbSig = sig;
+    const nodes = [makeCrumbButton({
+      id: 'crumb-project', label: state.project.name, title: state.project.folder,
+      controls: 'crumb-project-menu', which: 'project',
+    })];
+    if (taskTitle) {
+      nodes.push(el('span', 'crumb-sep', '/'), makeCrumbButton({
+        id: 'crumb-task', label: taskTitle, title: taskTitle,
+        controls: 'crumb-task-menu', isTask: true, which: 'task',
+      }));
+    } else if (openCrumb === 'task') {
+      closeCrumbMenus(false);
+    }
+    ui.pageTitle.replaceChildren(...nodes);
+    ui.pageTitle.title = state.project.folder;
+  }
+
+  document.addEventListener('pointerdown', event => {
+    if (openCrumb && !event.target.closest?.('.crumb-nav')) closeCrumbMenus(false);
+  });
+  window.addEventListener('resize', () => {
+    if (!openCrumb) return;
+    const trigger = $(openCrumb === 'project' ? 'crumb-project' : 'crumb-task');
+    const menu = openCrumb === 'project' ? crumbUi.projectMenu : crumbUi.taskMenu;
+    positionCrumbMenu(trigger, menu);
+  });
+
+  // ---- 一步新建 / 打开项目原生 <dialog> & 无项目欢迎引导 ------------------------------------------------------------------------
+  const projDialogUi = {
+    dialog: $('project-new-dialog'),
+    close: $('proj-dialog-close'),
+    form: $('proj-create-form'),
+    name: $('proj-create-name'),
+    core: $('proj-create-core'),
+    error: $('proj-dialog-error'),
+    submit: $('proj-create-submit'),
+    open: $('proj-dialog-open'),
+    repo: $('proj-dialog-repo'),
+    repoPicker: $('proj-dialog-repo-picker'),
+  };
+  let foundingProject = false;
+  function closeProjectDialog() {
+    if (projDialogUi.dialog?.open) projDialogUi.dialog.close();
+  }
+  function openProjectDialog({ mode = 'create' } = {}) {
+    if (!projDialogUi.dialog) { chooseProject(); return; }
+    closeCrumbMenus(false);
+    closeAttention();
+    closeOver();
+    if (projDialogUi.error) projDialogUi.error.textContent = '';
+    if (projDialogUi.submit) { projDialogUi.submit.disabled = false; projDialogUi.submit.textContent = '创建并进入'; }
+    if (projDialogUi.repoPicker) show(projDialogUi.repoPicker, false);
+    if (!projDialogUi.dialog.open) {
+      if (projDialogUi.name) projDialogUi.name.value = '';
+      if (projDialogUi.core) projDialogUi.core.value = '';
+      projDialogUi.dialog.showModal();
+    }
+    if (mode === 'repo') {
+      openRepoPicker(projDialogUi.repoPicker, () => closeProjectDialog());
+    } else {
+      projDialogUi.name?.focus();
+    }
+  }
+  projDialogUi.close?.addEventListener('click', closeProjectDialog);
+  // Backdrop click light-dismiss fallback when closedby="any" is unsupported
+  projDialogUi.dialog?.addEventListener('click', event => {
+    if (event.target !== projDialogUi.dialog) return;
+    const rect = projDialogUi.dialog.getBoundingClientRect();
+    const inside = event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
+    if (!inside) closeProjectDialog();
+  });
+  projDialogUi.open?.addEventListener('click', async () => {
+    closeProjectDialog();
+    await chooseProject();
+  });
+  projDialogUi.repo?.addEventListener('click', () => openRepoPicker(projDialogUi.repoPicker, () => closeProjectDialog()));
+  projDialogUi.form?.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (foundingProject) return;
+    const name = (projDialogUi.name?.value || '').trim();
+    const core = (projDialogUi.core?.value || '').trim();
+    if (!name) {
+      if (projDialogUi.error) projDialogUi.error.textContent = '先填一个项目名称';
+      projDialogUi.name?.focus();
+      return;
+    }
+    foundingProject = true;
+    if (projDialogUi.error) projDialogUi.error.textContent = '';
+    if (projDialogUi.submit) { projDialogUi.submit.disabled = true; projDialogUi.submit.textContent = '正在创建…'; }
+    try {
+      const made = await api.foundProject({ name, core: core || name });
+      closeProjectDialog();
+      closePages();
+      await goTo(made.folder, null);
+      ui.input?.focus({ preventScroll: true });
+    } catch (error) {
+      if (projDialogUi.error) projDialogUi.error.textContent = plainError(error);
+    } finally {
+      foundingProject = false;
+      if (projDialogUi.submit) { projDialogUi.submit.disabled = false; projDialogUi.submit.textContent = '创建并进入'; }
+    }
+  });
+  $('welcome-new-project')?.addEventListener('click', () => openProjectDialog());
+  $('welcome-open-folder')?.addEventListener('click', () => chooseProject());
+
+  // Under the empty-state welcome heading: an AI to connect first, else what waits for the person.
   function renderNudge() {
+    if (!ui.homeNudge) return;
     const ready = state.providers.some(p => p.chosen && p.ready);
     let words = '', go = null;
     if (!ready && state.checkingAI) words = '正在看你连了哪些 AI…';
-    else if (!ready) { words = '先连上一个 AI，我才能陪你聊 · 去连接'; go = openHelpers; }
+    else if (!ready) { words = '先连上一个 AI，再开始干活 · 去连接'; go = openHelpers; }
     else {
-      // only what needs the person: who is at work is already the skyline's lit windows and the left panel (2026-12-17)
       const waits = collectAttention();
       if (waits.length) {
         const first = waits[0];
@@ -1342,32 +1268,30 @@
     show(ui.homeNudge, Boolean(words));
   }
 
-  // The first page, from the left panel.
+  // 左轨「工作台」：关闭作品/Memory/负载/设置浮页，回到当前项目主区（无项目时回到极简开始引导）。
   function goHome() {
-    keepProject();
-    atHome = true;
-    current = null;
+    closeCrumbMenus(false);
     closePages();
-    closeOver(); room.close();
+    closeOver();
+    room.close();
+    atHome = !state.project;
+    if (state.project && (current || documentOpen || researchOpen)) {
+      current = null;
+      outlineState = null;
+      documentOpen = false;
+      researchOpen = false;
+    }
     renderMain();
     renderHeader();
-    homeLine.open('home');
-    drawTalk();
     renderRepoStrip();
-    if (skyMissed) { const missed = skyMissed; skyMissed = null; homeSky.update(missed); }
     loadProjects({ after: pageTurn() });
-    helperUi.input.focus({ preventScroll: true });
+    if (state.project) ui.input?.focus({ preventScroll: true });
   }
   ui.navHome.addEventListener('click', goHome);
   $('rail-brand')?.addEventListener('click', goHome);
-  $('rail-search')?.addEventListener('click', () => { closeOver(); openPalette(); });
-  $('side-new-task')?.addEventListener('click', () => {
-    closeOver();
-    if (atHome && talk.length && helperUi.clear && !helperUi.clear.hidden) helperUi.clear.click();
-    else goHome();
-    helperUi.input?.focus({ preventScroll: true });
-  });
-  $('side-experts')?.addEventListener('click', () => { closeOver(); openExperts('all'); });
+  $('rail-search')?.addEventListener('click', () => { closeCrumbMenus(false); closeOver(); openPalette(); });
+  $('side-new-task')?.addEventListener('click', startNewTaskInProject);
+  $('side-experts')?.addEventListener('click', () => { closeCrumbMenus(false); closeOver(); openExperts('all'); });
 
   // Memory (memory-page.js): a page over the main area. While it is open the left panel and the title say so; going anywhere else closes it.
   // 作品 (works-page.js) is the other one like it; opening either closes the other.
@@ -1385,13 +1309,13 @@
       if (on) nav.setAttribute('aria-current', 'page'); else nav.removeAttribute('aria-current');
       if (!on) continue;
       activeName = name;
-      ui.navHome.classList.remove('on');
-      ui.navHome.removeAttribute('aria-current');
-      ui.pageTitle.textContent = name;
-      ui.pageTitle.title = '';
     }
+    const workspaceOn = !activeName;
+    ui.navHome.classList.toggle('on', workspaceOn);
+    if (workspaceOn) ui.navHome.setAttribute('aria-current', 'page'); else ui.navHome.removeAttribute('aria-current');
+    renderBreadcrumb(activeName);
     const paneTitle = $('side-pane-title');
-    if (paneTitle) paneTitle.textContent = activeName || (atHome ? '工作台' : state.project?.name || '工作台');
+    if (paneTitle) paneTitle.textContent = activeName || (state.project?.name || '工作台');
   }
   const turned = page => () => {
     if (page.isOpen()) { room.close(); for (const p of overPages) if (p.page !== page) p.page.close(); }
@@ -1461,6 +1385,7 @@
 
   // Go to a project (and, given one, to one of its requests).
   async function goTo(folder, request, floor = null) {
+    closeCrumbMenus(false);
     closePages();
     ui.projectsError.textContent = '';
     keepProject();
@@ -1577,8 +1502,6 @@
 
   function renderProjects(projects, force = false) {
     projectsCache = projects || [];
-    drawSky(projectsCache, district);
-    ideaCount();
     projectsLoaded = true;
     // The search box only appears once there are enough projects to need it; with a few, the panel stays plain.
     const many = projectsCache.length > SEARCH_FROM;
@@ -1588,6 +1511,7 @@
     }
     renderAttention();
     if (atHome || !state.project) renderNudge();
+    if (openCrumb === 'project') fillProjectCrumbMenu();
     const q = projectQuery.trim().toLowerCase();
     const sig = String(atHome) + '|' + q + '|' + JSON.stringify(projectsCache.map(p => [p.folder, p.name, p.current, p.error || '', (p.items || []).length, projectStanding(p), projectRoute(p)])) + '|' + JSON.stringify([removedShown, removedProjects.map(p => [p.folder, p.missing])]);
     if (!force && sig === projectsSig) { renderRecents(); return; }
@@ -1637,7 +1561,7 @@
     ui.projectsList.replaceChildren(...rows);
     renderRecents();
     if (projectsCache.length === 0) {
-      ui.projectsEmpty.textContent = '还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。';
+      ui.projectsEmpty.textContent = '还没有项目。点上方「+」新建或打开文件夹。';
       show(ui.projectsEmpty, true);
     } else if (listed === 0) {
       ui.projectsEmpty.textContent = '没有匹配的项目，换个关键词试试。';
@@ -1671,10 +1595,20 @@
       action: { label: '撤销', run: async event => { event.currentTarget.disabled = true; await putBack(what.folder); } } });
     const here = !atHome && state.project?.folder === what.folder;
     await window.ProjectShelf.leave(rowOf(what.folder));
-    if (here) goHome();
-    if (state.project?.folder === what.folder) await refresh();
+    if (here) {
+      current = null;
+      outlineState = null;
+      documentOpen = false;
+      researchOpen = false;
+    }
+    if (here || state.project?.folder === what.folder) await refresh();
     await loadProjects();
-    lastSeen.delete(what.folder);   // goHome kept a copy of the page it left
+    if (here && !state.project) {
+      const next = projectsCache.find(p => !p.brief?.folderMissing);
+      if (next) await goTo(next.folder);
+      else goHome();
+    }
+    lastSeen.delete(what.folder);
   });
 
   if (ui.projectsSearch) {
@@ -1692,6 +1626,7 @@
     });
   }
   let projectRead = 0;
+  let initialAutoOpened = false;
   async function loadProjects({ after = null } = {}) {
     const seq = ++projectRead;
     try {
@@ -1702,6 +1637,10 @@
       removedProjects = result.removed || [];
       if (projectHubView.projectHub?.messages?.some(x => x.needs)) renderProjectHub();   // a card answered elsewhere folds
       renderProjects(result.projects); ui.projectsError.textContent = ''; window.WorksPage.refresh(); teamView?.refresh();
+      if (!initialAutoOpened && !state.project && projectsCache.length) {
+        const first = projectsCache.find(p => !p.brief?.folderMissing);
+        if (first) { initialAutoOpened = true; goTo(first.folder); }
+      }
     }
     catch (error) { ui.projectsError.textContent = plainError(error); }
   }
@@ -2047,7 +1986,7 @@
     const a = morph(false);
     if (a) a.onfinish = done; else done();
   }
-  if (boardFab) window.BoardDock?.mount({ button: boardFab, beside: $('load-open'), boxes: [$('assistant-form'), $('composer')], watch: [$('home'), $('chat')] });
+  if (boardFab) window.BoardDock?.mount({ button: boardFab, beside: $('load-open'), boxes: [$('composer')], watch: [$('home'), $('chat')] });
   boardFab?.addEventListener('click', () => (boardFull && !boardFull.hidden ? closeBoard() : openBoard()));
   // drag the window by its bar (not by its buttons); it stays inside the window
   boardFull?.querySelector('.wb-bar')?.addEventListener('pointerdown', e => {
@@ -3210,6 +3149,7 @@
     if (reading < readingDrawn) return;
     readingDrawn = reading;
     state = next;
+    atHome = !state.project;
     let hubTaken = false;
     renderMain();
     refreshRings();
@@ -3404,6 +3344,7 @@
         if (adv) adv.open = true;
         $('safety-verification')?.scrollIntoView({ block: 'center' });
       }),
+      { cat: '操作', label: '新建或打开项目', hint: '', keywords: 'new open project folder github 新建 打开 项目 仓库', run: () => openProjectDialog() },
       { cat: '操作', label: leftShown() ? '收起列表栏' : '展开列表栏', hint: '⌘B', keywords: 'sidebar left projects 侧栏 项目栏', run: () => toggleLeft() },
       { cat: '操作', label: '打开专家公寓', hint: '', keywords: 'expert office apartment 专家 公寓 规范', run: () => openExperts('all') },
       { cat: '操作', label: '浏览器小窗', hint: '', keywords: 'browser preview window 浏览器 小窗 网页', run: () => { closeOver(); window.superAgent.openBrowser(); } },
@@ -3431,6 +3372,7 @@
     }
     if (event.key === 'Escape') {
       if (inTerminal) return;
+      if (openCrumb) { closeCrumbMenus(true); return; }
       if (ui.shotModal && !ui.shotModal.hidden) { ui.shotModal.hidden = true; return; }
       if (ui.palette && !ui.palette.hidden) { closePalette(); return; }
       if (isleAsk) { closeIsleAsk(); return; }
@@ -3856,7 +3798,7 @@
     else if (chosen && !atHome) current = null;
     await refresh();
   }
-  ui.projectsChoose.addEventListener('click', chooseProject);
+  ui.projectsChoose.addEventListener('click', () => openProjectDialog());
 
   const composerPlaceholder = ui.input.placeholder;
   let projectDoing = null;
@@ -4206,7 +4148,6 @@
   });
   const { openById, loadProjectHub, roomLine, renderProjectHub, nearChatBottom, syncChatEmpty, scrollChatScroll, takeHub,
     shortTitle, actingOn } = projectHubView;
-  drawTalk();
   refresh().catch(error => { ui.error.textContent = plainError(error); });
   setInterval(() => { refreshRings(); }, 5 * 60 * 1000);   // the app reads again once its 5-minute copy is old
 })();

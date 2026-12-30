@@ -28,7 +28,7 @@ async function main() {
     SUPER_AGENT_USER_DATA: path.join(work, 'user-data'), SUPER_AGENT_OFFLINE: '1' } });
   try {
     const page = await app.firstWindow();
-    await page.locator('#home #assistant-input').waitFor();
+    await page.locator('#home #welcome-new-project').waitFor();
     // The packaged terminal needs the browser bundles and their stylesheet.
     assert.equal(await page.evaluate(() => {
       const terminal = new window.Terminal(), fit = new window.FitAddon.FitAddon();

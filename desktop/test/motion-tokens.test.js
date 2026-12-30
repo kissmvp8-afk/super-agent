@@ -84,7 +84,7 @@ test('both pages load motion.js before the scripts that use it, and the phone ma
     const html = read(page);
     const at = html.indexOf('<script src="motion.js">');
     assert.ok(at > 0, page);
-    const users = page.startsWith('mobile') ? ['report-blocks.js', 'tree.js', 'app.js'] : ['building.js', 'home-sky.js', 'app.js'];   // 手机只剩白板和聊天（2026-12-18）
+    const users = page.startsWith('mobile') ? ['report-blocks.js', 'tree.js', 'app.js'] : ['building.js', 'app.js'];   // 桌面端 UI-2 下线 home-sky，手机端保持原样
     for (const user of users) assert.ok(html.indexOf('<script src="' + user + '">') > at, user + ' after motion.js in ' + page);
   }
   assert.match(read('phone.js'), /'\.\.\/renderer\/motion\.js'/);

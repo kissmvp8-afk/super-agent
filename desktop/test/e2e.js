@@ -372,22 +372,24 @@ read answer
       await page.waitForFunction(() => document.querySelector('#input').value === '' && !document.querySelector('#composer-doing:not([hidden])'));
     };
 
-    // 1. First start: the first page, a conversation with the project assistant; with no AI yet, one line says to connect one.
-    await page.locator('#home .hs-title').waitFor();
+    // 1. First start (no projects yet): minimal neutral welcome guide; with no AI yet, one line says to connect one.
+    await page.locator('#home .welcome-title', { hasText: '开始工作' }).waitFor();
     await page.locator('#home-nudge', { hasText: '先连上一个 AI' }).waitFor();
-    assert.equal(await page.locator('#hands-wrap').isVisible(), false, 'nothing of a project on the first page');
-    assert.equal(await page.locator('#page-title').textContent(), '首页');
+    assert.equal(await page.locator('#hands-wrap').isVisible(), false, 'nothing of a project on the welcome guide');
+    assert.equal(await page.locator('#page-title').textContent(), '工作台');
     await shot('1-welcome.png');
 
-    // 2. An existing folder made a project with ＋ in the left panel (the folder dialog is the operating system's; the test answers it).
+    // 2. An existing folder made a project via ＋ in the left panel -> native project-new dialog -> 打开本地文件夹.
     await app.evaluate(({ dialog }, folder) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
     }, project);
     if (!(await page.locator('#projects-choose').isVisible())) await page.locator('#left-toggle').click();
     await page.locator('#projects-choose').click();
+    await page.locator('#project-new-dialog[open]').waitFor();
+    await page.locator('#proj-dialog-open').click();
     await page.locator('#page-title', { hasText: '记账小工具' }).waitFor();
     await page.locator('#home').waitFor({ state: 'hidden' });
-    assert.equal(await page.locator('#nav-home').getAttribute('aria-current'), null);
+    assert.equal(await page.locator('#nav-home').getAttribute('aria-current'), 'page');
 
     // 3. A request in plain words is recorded, and only recorded: no AI is connected yet.
     const words = '做一个记录每天花销的小工具，能按月份看总数。';
@@ -1211,42 +1213,34 @@ read answer
     await page.locator('#hands-label', { hasText: '我盯着' }).waitFor();
     assert.equal((await page.evaluate(() => window.superAgent.state())).handsOff, 'watch');
     await shot('9b-finished-projects.png');
-    // The first page: a question about everything is answered at once from every project; a change meant for a project points there.
-    if (!(await page.locator('#nav-home').isVisible())) await page.locator('#left-toggle').click();
+    // UI-2: top-bar two-segment breadcrumb (project / task), keyboard nav, task switching, and #nav-home returning to the active project.
+    await page.locator('#crumb-project', { hasText: '记账小工具' }).waitFor();
+    await page.locator('#crumb-task').waitFor();
+    const crumbTaskText = (await page.locator('#crumb-task').textContent()).trim();
+    assert.ok(crumbTaskText.length > 0 && !['已记下', '已完成', '正在做'].includes(crumbTaskText), 'task breadcrumb shows task title, not status: ' + crumbTaskText);
+    await page.locator('#crumb-task').click();
+    await page.locator('#crumb-task-menu:not([hidden])').waitFor();
+    assert.equal(await page.locator('#crumb-task').getAttribute('aria-expanded'), 'true');
+    assert.ok(await page.locator('#crumb-task-menu [role="menuitem"]').count() >= 2, 'task dropdown lists tasks plus 新建任务');
+    await page.keyboard.press('Escape');
+    await page.locator('#crumb-task-menu').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#crumb-task').getAttribute('aria-expanded'), 'false');
+    // Keyboard ArrowDown opens menu; selecting a task opens it, then #nav-home returns to project chat.
+    await page.locator('#crumb-task').focus();
+    await page.keyboard.press('ArrowDown');
+    await page.locator('#crumb-task-menu:not([hidden])').waitFor();
+    await page.locator('#crumb-task-menu [role="menuitem"]', { hasText: words }).click();
+    await page.locator('#outline').waitFor();
+    await page.locator('#crumb-task', { hasText: words }).waitFor();
+    await page.locator('#nav-memory').click();
+    await page.locator('#memory-page').waitFor();
+    assert.equal(await page.locator('#page-title').textContent(), 'Memory');
     await page.locator('#nav-home').click();
-    await page.locator('#home').waitFor();
-    assert.equal(await page.locator('#page-title').textContent(), '首页');
-    assert.equal(await page.locator('#hands-wrap').isVisible(), false);
-    await page.locator('#home .assistant-hint', { hasText: '有什么要我看的？' }).click();
-    await page.locator('#assistant-thread .assistant-turn.ai', { hasText: /\d+ 个项目，\d+ 条需求里已交付 \d+ 条/ }).waitFor();
-    assert.equal(await page.locator('#assistant-hints').isVisible(), false, 'the examples go once you have asked');
-    await page.locator('#home .hs-title').waitFor({ state: 'hidden' });   // the conversation takes the page; the city is a strip along the top
-    // 插话（talk-queue.js）：小区总管还在想时接着说，第二句不被吞掉——先排着，答完第一句接着答第二句
-    const aiBefore = await page.locator('#assistant-thread .assistant-turn.ai').count();
-    await page.locator('#assistant-input').fill('有什么要我看的？');
-    await page.locator('#assistant-input').press('Enter');
-    await page.locator('#assistant-input').fill('现在做到哪了？');
-    await page.locator('#assistant-input').press('Enter');
-    assert.equal(await page.locator('#assistant-input').inputValue(), '', 'the second sentence left the box');
-    await page.locator('#assistant-thread .assistant-turn.me', { hasText: '现在做到哪了？' }).waitFor();
-    await page.locator('#assistant-thread .assistant-turn.ai').nth(aiBefore + 1).waitFor();
-    assert.equal(await page.locator('#assistant-thread .assistant-turn.me.queued').count(), 0, 'nothing left waiting');
-    assert.deepEqual(await page.locator('#assistant-thread .assistant-turn').evaluateAll(ns => ns.slice(-4).map(n => n.className.includes(' me') ? 'me' : 'ai')),
-      ['me', 'ai', 'me', 'ai'], 'each answer follows its own question');
-    await page.locator('#assistant-input').fill('加一个深色模式');
-    await page.locator('#assistant-input').press('Enter');
-    // 认准了是哪个项目就直接交给它的总管（2026-12-18，phone.js surely/handTo，电脑首页同一套），不再出「放进哪个项目」的按钮
-    const where = page.locator('#assistant-thread .assistant-turn.ai', { hasText: '听出来是「记账小工具」的事，已交给它的总管' });
-    await where.locator('.assistant-handed', { hasText: '已交给「记账小工具」的总管' }).waitFor();
-    await where.locator('.assistant-from', { hasText: '「记账小工具」的总管' }).waitFor();
-    assert.equal(await where.locator('.assistant-picks .chip').count(), 0, 'no "which project" buttons once the project is clear');
-    await shot('9e-assistant.png');
-    await page.locator('#assistant-clear').click();
-    await page.locator('#assistant-hints').waitFor();
-    await page.locator('#home .hs-title').waitFor();
-    if (!(await page.locator('.project-row', { hasText: '记账小工具' }).isVisible())) await page.locator('#left-toggle').click();
-    await page.locator('.project-row', { hasText: '记账小工具' }).locator('.project-open').click();
-    await page.locator('#page-title', { hasText: '记账小工具' }).waitFor();
+    await page.locator('#memory-page').waitFor({ state: 'hidden' });
+    await page.locator('#outline').waitFor({ state: 'hidden' });
+    await page.locator('#crumb-project', { hasText: '记账小工具' }).waitFor();
+    await page.locator('#home').waitFor({ state: 'hidden' });
+    await shot('9e-breadcrumb.png');
     await finishedItem.getByRole('button', { name: '打开项目文件夹' }).click();
     await finishedItem.getByRole('button', { name: '打开做好的文件（工作副本）' }).click();
     let opened = [];
@@ -1622,34 +1616,32 @@ read answer
       return results;
     });
     assert.deepEqual(lanes, ['fast', 'plan', 'plan']);
-    // An idea talked into a seed on the first page, then made a project: a new folder under 文稿/Super Agent 项目, opened, with
-    // the seed as its first request, and its planning starts there.
-    if (!(await page.locator('#nav-home').isVisible())) await page.locator('#left-toggle').click();
-    await page.locator('#nav-home').click();
-    await page.locator('#home .assistant-hint', { hasText: '我有个点子' }).click();
-    assert.equal(await page.locator('#assistant-input').inputValue(), '我有个点子：');
-    await page.locator('#assistant-input').fill('我有个点子：让我家老人每天拍一张药盒照片，忘了吃药能提醒子女');
-    await page.locator('#assistant-input').press('Enter');
-    await page.locator('#assistant-thread').getByRole('button',{name:'查看灵感卡'}).waitFor();
-    assert.equal(await page.locator('#assistant-thread .seed-card').count(),1);
-    const seed = page.locator('#assistant-thread .seed-card');
-    await seed.locator('.seed-name', { hasText: '吃药打卡' }).waitFor();
-    assert.equal(await seed.locator('dt').count(),1,'district only shows the idea, not the complete project brief');
-    await shot('9f-seed.png');
-    await seed.getByRole('button', { name: '建成项目' }).click();
-    await page.locator('#page-title', { hasText: '吃药打卡' }).waitFor();
-    await page.locator('#project-hub .project-intake').waitFor();
-    assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0,'building alone does not start planning');
-    await page.locator('#input').fill('你定吧');
-    await page.locator('#send').click();
-    await page.locator('#project-hub .project-intake').getByRole('button',{name:'确认项目卡，交给规划'}).click();
-    await page.locator('#outline').waitFor();
-    await page.locator('#outline-request', { hasText: '吃药打卡：到点没拍照，30 分钟后发微信给子女。' }).waitFor({ state: 'attached' });
-    await page.locator('#outline-request',{hasText:'已定背景（小区与项目总管交接）'}).waitFor({ state: 'attached' });
+    // UI-2: one-step create project via 项目 + -> native <dialog>, top-bar project breadcrumb switch, and reload auto-entering last project.
+    if (!(await page.locator('#projects-choose').isVisible())) await page.locator('#left-toggle').click();
+    await page.locator('#projects-choose').click();
+    await page.locator('#project-new-dialog[open]').waitFor();
+    await page.locator('#proj-create-name').fill('吃药打卡');
+    await page.locator('#proj-create-core').fill('让我家老人每天拍一张药盒照片，忘了吃药能提醒子女');
+    await shot('9f-create-dialog.png');
+    await page.locator('#proj-create-submit').click();
+    await page.locator('#project-new-dialog[open]').waitFor({ state: 'hidden' });
+    await page.locator('#crumb-project', { hasText: '吃药打卡' }).waitFor();
     const founded = (await page.evaluate(() => window.superAgent.state())).project.folder;
     assert.match(founded, /[\\/]Super Agent 项目[\\/]吃药打卡$/);
     assert.ok(fs.statSync(founded).isDirectory());
     await page.locator('.project-row.on', { hasText: '吃药打卡' }).waitFor({ state: 'attached' });
+    // Top-bar project breadcrumb dropdown switches directly between projects.
+    await page.locator('#crumb-project').click();
+    await page.locator('#crumb-project-menu:not([hidden])').waitFor();
+    await page.locator('#crumb-project-menu [role="menuitem"]', { hasText: '记账小工具' }).click();
+    await page.locator('#crumb-project', { hasText: '记账小工具' }).waitFor();
+    await page.locator('#crumb-project').click();
+    await page.locator('#crumb-project-menu [role="menuitem"]', { hasText: '吃药打卡' }).click();
+    await page.locator('#crumb-project', { hasText: '吃药打卡' }).waitFor();
+    // Reloading the desktop window lands directly on the last active project (never a district home).
+    await page.reload();
+    await page.locator('#crumb-project', { hasText: '吃药打卡' }).waitFor();
+    await page.locator('#home').waitFor({ state: 'hidden' });
     await settled();
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
@@ -1707,7 +1699,7 @@ print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[
   const rows = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY state").fetchall()))`,
     path.join(data, 'command-inbox.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(rows), [['pending', 10]]);   // the seven conversation requests plus three dispatch route fixtures
+  assert.deepEqual(JSON.parse(rows), [['pending', 9]]);   // the six conversation requests plus three dispatch route fixtures
   const settings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
   assert.match(settings.project, /[\\/]Super Agent 项目[\\/]吃药打卡$/);   // the project made from the seed is open
   assert.ok(settings.projects.includes(project));

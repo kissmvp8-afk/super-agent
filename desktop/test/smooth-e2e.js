@@ -78,18 +78,10 @@ console.log('<<<COORD_JSON\\n' + JSON.stringify({ action: 'answer', reply: '好�
     assert.ok(!(await page.locator('.hub-stream').textContent()).includes('我们继续聊聊甲？'));
     await expect(page.locator('.project-row.on')).toContainText('乙项目');
 
-    // ---- 4. the skyline rests while another app is in front ----
+    // ---- 4. UI-2 removed desktop skyline animations; #nav-home stays on the active project with zero hs-* animations ----
     await page.locator('#nav-home').click();
-    await page.locator('.hs-b').first().waitFor();
-    await page.waitForTimeout(1500);
-    const running = () => page.evaluate(() => document.getAnimations().filter(a => /^hs-/.test(a.animationName || '')
-      && a.effect.getTiming().iterations === Infinity && a.playState === 'running').length);
-    await page.evaluate(() => { document.hasFocus = () => true; window.dispatchEvent(new Event('focus')); });
-    await expect.poll(running).toBeGreaterThan(0);
-    await page.evaluate(() => { document.hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
-    await expect.poll(running).toBe(0);
-    await page.evaluate(() => { document.hasFocus = () => true; window.dispatchEvent(new Event('focus')); });
-    await expect.poll(running).toBeGreaterThan(0);
+    await expect(page.locator('#crumb-project')).toContainText('乙项目');
+    assert.equal(await page.evaluate(() => document.getAnimations().filter(a => /^hs-/.test(a.animationName || '')).length), 0);
 
     assert.deepEqual(errors, []);
     console.log('smooth e2e: all passed');

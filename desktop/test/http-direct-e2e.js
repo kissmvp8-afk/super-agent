@@ -61,8 +61,12 @@ async function check() {
     assert.equal(state.roles.find(r => r.id === 'plan').provider, 'openai-compat');
     assert.ok(!JSON.stringify(state).includes('fake-test-key'));
     await page.locator('#settings-close').click();
-    await page.locator('#assistant-input').fill('请用一句话解释数据库的索引有什么作用');
-    await page.locator('#assistant-input').press('Enter');
+    await page.locator('#welcome-new-project').click();
+    await page.locator('#proj-create-name').fill('直连测试');
+    await page.locator('#proj-create-submit').click();
+    await page.locator('#crumb-project', { hasText: '直连测试' }).waitFor();
+    await page.locator('#input').fill('请用一句话解释数据库的索引有什么作用');
+    await page.locator('#input').press('Enter');
     await page.waitForFunction(() => window.superAgent.state().then(s => s.usage['openai-compat']), null, { timeout: 10000 });
     assert.deepEqual(requests[0], { url: '/v1/chat/completions', key: 'Bearer fake-test-key', model: 'local-model' });
     const runs = JSON.parse(fs.readFileSync(path.join(data, 'usage.json'), 'utf8'));

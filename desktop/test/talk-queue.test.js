@@ -57,11 +57,10 @@ test('排队、开始处理沿用同一个编号，不同队列不会把新消�
   await tick();
 });
 
-test('页面载入了 talk-queue.js，两处总管对话都走排队', () => {
+test('页面载入了 talk-queue.js，项目总管对话走排队', () => {
   const src = p => fs.readFileSync(path.join(__dirname, '../src/renderer', p), 'utf8');
   assert.match(src('index.html'), /talk-queue\.js/);
   const app = src('app.js');
-  assert.match(app, /homeQueue = window\.TalkQueue\.make/);
   assert.match(app, /projectQueue = window\.TalkQueue\.make/);
   assert.doesNotMatch(app, /if \(thinking \|\| !text\) return;/);   // 不再在想的时候直接吞掉
 });

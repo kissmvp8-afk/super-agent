@@ -136,28 +136,28 @@ setInterval(() => {}, 1000);
     await menu.getByRole('menuitem', { name: '从列表移除' }).click();
     await menu.getByRole('menuitem', { name: '停下并移除' }).click();
     await expect(row(busy)).toHaveCount(0);
-    await expect(page.locator('#page-title')).toHaveText('首页');
     const alive = () => fs.readFileSync(pids, 'utf8').trim().split('\n').filter(pid => { try { process.kill(Number(pid), 0); return true; } catch { return false; } }).length;
     await expect.poll(alive).toBe(0);
-    assert.notEqual((await page.evaluate(() => window.superAgent.state())).project.folder, busy);
+    await expect.poll(async () => (await page.evaluate(() => window.superAgent.state())).project?.folder).not.toBe(busy);
     await assert.rejects(page.evaluate(f => window.superAgent.switchProject(f), busy), /已从列表移除/);
 
-    // said to the 小区总管, two names fit: it asks which, no AI is started
+    // backend district assistant (shared with phone): two names fit -> asks which, no AI is started
     const calls = fs.readFileSync(pids, 'utf8');
-    const say = async text => { await page.locator('#assistant-input').fill(text); await page.locator('#assistant-send').click(); };
-    await say('把YOLO那个项目从列表移除');
-    const picks = page.locator('.assistant-picks .chip');
-    await expect(picks).toHaveCount(2);
-    await shoot('4-说一句话');
-    await picks.filter({ hasText: names[0] }).click();
+    const firstAsk = await page.evaluate(() => window.superAgent.askAssistant('把YOLO那个项目从列表移除', null, [], null, null));
+    assert.equal(firstAsk.choices.length, 2);
+    const pick = firstAsk.choices.find(c => c.name === names[0]);
+    assert.ok(pick);
+    await page.evaluate(c => window.superAgent.askAssistant(c.ask || '把YOLO那个项目从列表移除', c.folder, [], null, null), pick);
     await expect(row(idle)).toHaveCount(0);
-    await say('把' + names[0] + '放回来');
+    await page.evaluate(n => window.superAgent.askAssistant('把' + n + '放回来', null, [], null, null), names[0]);
     await expect(row(idle)).toHaveCount(1);
     assert.equal(fs.readFileSync(pids, 'utf8'), calls);
 
-    // the last one leaves: an empty list says so, and what was removed is still offered
+    // the last one leaves: welcome guide & empty list appear, and what was removed is still offered
     for (const f of [idle, second]) { await row(f).hover(); await row(f).locator('.project-more').click(); await menu.getByRole('menuitem', { name: '从列表移除' }).click(); await expect(row(f)).toHaveCount(0); }
     await expect(page.locator('#projects-empty')).toBeVisible();
+    await expect(page.locator('#home .welcome-title')).toHaveText('开始工作');
+    await expect(page.locator('#page-title')).toHaveText('工作台');
     await expect(page.locator('.shelf-group')).toContainText('已移除 · 3');
     assert.equal((await page.evaluate(() => window.superAgent.state())).project, null);
     assert.deepEqual(new Set(shelved()), new Set(folders));
