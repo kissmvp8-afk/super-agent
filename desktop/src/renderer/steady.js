@@ -5,12 +5,14 @@
 // Left alone: a change of width (the window), what already changes its height by an animation of its own
 // (a fold, Motion.size), and steps too small to be seen as a jump (text coming in line by line).
 (function () {
-  const COLUMNS = ['.cr-page, .cr-col, .cr-sec, .cr-line, .cost-part, .servers-body, .permits-body',        // 设置
-    '.leaf-page, .rs-ask, .rr, .rr-panel, .machine-form, .rs-rounds, .rs-round, .rs-round-body, .rc-more, .rs-plan, .doc-revise',   // 研究和论文
+  const COLUMNS = ['.cr-page, .cr-col, .cr-sec, .cr-line, .cost-part, .servers-body, .permits-body, #papers-settings, #papers-member-help',        // 设置
+    '.rs, .rs-top, .rs-cmds, .rr-slot, .leaf-page, .rs-ask, .rr, .rr-panel, .machine-form, .rs-rounds, .rs-round, .rs-round-body, .rc-more, .rs-plan, .doc-revise',   // 研究和论文
     '.eo-body, .eo-list, .eo-card-body, .fl-intake, .fl-intake-group',                                   // 专家公寓、立项
     '.ap-body, .ap-rows, .ap-more, .wbd, .wp-side',                                                     // 右侧的工作流和成果
-    '.projects-list, .recents-list'].join(', ');
-  const SMALL = 14;
+    '.projects-list, .recents-list',
+    '.rn-sheet, .rn-box'].join(', ');                                                                    // 并行过程卡
+  const ROWS = '.project-bar', TALK = '.hub-stream';   // ROWS: one beside another, the same thing sideways. TALK: talk-in.js moves the bubbles when the room is drawn again; here only a card in it that opens or shuts
+  const WATCHED = [COLUMNS, ROWS, TALK].join(', '), SMALL = 14, PASSAGE = 40;   // an answer being written grows by lines: left alone
   const on = new Map();   // column → what stood where when it was last painted
 
   const kids = box => [...box.children].filter(n => n.offsetParent && !n.classList.contains('is-leaving') && n.offsetHeight);
@@ -21,14 +23,14 @@
       const same = seen.get(key) || 0;
       seen.set(key, same + 1);
       if (same) key += '#' + same;
-      at.set(key, { n, top: n.offsetTop - base, h: n.offsetHeight, x: n.offsetLeft - side });
+      at.set(key, { n, top: n.offsetTop - base, h: n.offsetHeight, x: n.offsetLeft - side, at: [n.offsetLeft, n.offsetTop, n.offsetWidth] });
     }
     return { at, wide: box.offsetWidth, tall: 0 };
   }
   // The page may also be scrolled by the change itself (it got shorter than where it was scrolled to, or the browser keeps in place what is being
   // read). The outermost column in a scrolled box counts that in; the ones inside it are carried along.
   const scrollerOf = box => { for (let n = box; n; n = n.parentElement) if (/auto|scroll/.test(getComputedStyle(n).overflowY)) return n; return null; };
-  const outermost = (box, scroller) => { const up = box === scroller ? null : box.parentElement?.closest(COLUMNS); return !up || !scroller?.contains(up); };
+  const outermost = (box, scroller) => { const up = box === scroller ? null : box.parentElement?.closest(COLUMNS + ', ' + TALK); return !up || !scroller?.contains(up); };
   // its height is on its way already
   const growing = n => n.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect && (/height|size|grid-template|margin|padding/.test(a.transitionProperty || '') || (a.id === 'spring' && a.effect.getKeyframes()[0]?.height)));
 
@@ -38,6 +40,18 @@
   function forget(box, it) {
     it.sizes.disconnect(); it.kids.disconnect(); on.delete(box);
     if (it.was) { lately.set(it.name, it.was); requestAnimationFrame(() => requestAnimationFrame(() => lately.delete(it.name))); }
+  }
+  const arrive = n => { if (!n.getAnimations().some(a => a.id !== 'spring')) window.Motion.animate(n, [{ opacity: 0 }, { opacity: 1 }], { duration: 'base', easing: 'out' }); };
+  // what was taken out fades where it stood, while the ones after it close up
+  function fade(box, { n, h, at: [x, y, w] }, slid) {
+    const copy = n.cloneNode(true);
+    for (const c of [copy, ...copy.querySelectorAll('[id]')]) c.removeAttribute('id');
+    copy.inert = true;
+    copy.setAttribute('aria-hidden', 'true');
+    copy.classList.add('is-leaving');
+    Object.assign(copy.style, { position: 'absolute', left: x + 'px', top: y + slid + 'px', width: w + 'px', height: h + 'px', margin: 0, boxSizing: 'border-box', pointerEvents: 'none' });
+    box.append(copy);
+    window.Motion.animate(copy, [{ opacity: 1 }, { opacity: 0 }], { duration: 'press', easing: 'out', fill: 'forwards' }).finished.then(() => copy.remove(), () => copy.remove());
   }
   function look(box) {
     const it = on.get(box);
@@ -52,36 +66,46 @@
     if (!was || !was.at.size || !is.at.size || was.wide !== is.wide || window.Motion.calm()) return;
     const left = it.way?.moving ? it.way.now().at.d / it.far : 0;   // still on the way from the last time: it goes on from where it is seen
     const slid = outermost(box, it.scroller) ? is.scroll - was.scroll : 0;
-    if (Math.abs(slid) > innerHeight / 2) return;   // sent to another place on purpose
-    const move = [], fresh = [];
+    const sent = Math.abs(slid) > innerHeight / 2;   // to another place on purpose: nothing glides that far
+    const move = [], fresh = [], row = box.matches(ROWS), talk = box.matches(TALK), past = new Map([...was.at.values()].map(a => [a.n, a])), kept = new Set();
     let far = 0;
     for (const [key, b] of is.at) {
-      const a = was.at.get(key);
+      const same = was.at.get(key), a = past.get(b.n) || (same && !same.n.isConnected ? same : null);   // the same one, or the one that was drawn anew in its place
       if (!a) { fresh.push([key, b]); continue; }
+      kept.add(a);
+      if (row) {
+        const dx = a.x - b.x + (it.off.get(b.n)?.dx || 0) * left;
+        if (Math.abs(a.top - b.top) < 4 && Math.abs(dx) >= 1) { far = Math.max(far, Math.abs(dx)); move.push([b.n, 0, 0, dx]); }
+        continue;
+      }
       if (a.x !== b.x) continue;
-      const dy = a.top - b.top + slid + (it.off.get(key)?.dy || 0) * left, dh = Math.max(0, b.h - a.h + (it.off.get(key)?.dh || 0) * left);
+      const off = it.off.get(b.n) || it.off.get(key);
+      const dy = a.top - b.top + slid + (off?.dy || 0) * left, dh = Math.max(0, b.h - a.h + (off?.dh || 0) * left);
       if (Math.abs(b.h - a.h) > 1 && growing(b.n)) return;
       if (Math.abs(dy) < 1 && dh < 1) continue;
       far = Math.max(far, Math.abs(dy), dh);
-      move.push([key, b.n, dy, dh]);
+      move.push([b.n, dy, dh, 0, key]);
     }
-    if (far < SMALL || far > innerHeight * 2) return;
-    for (const [key, b] of fresh) { far = Math.max(far, b.h); move.push([key, b.n, 0, b.h]); }   // what is new opens downwards too
-    if (move.some(([, n]) => n.getAnimations().some(a => a.id === 'spring' && a !== it.way && !it.mine.has(n)))) return;   // somebody moves them already
+    if (talk && (fresh.length || kept.size < was.at.size || [...past.keys()].some(n => n.getAnimations().some(a => /^talk-/.test(a.id))))) return;
+    if (!row) for (const a of was.at.values()) if (!kept.has(a) && !a.n.isConnected && a.h >= SMALL * 2) fade(box, a, slid);
+    if (!row && (far < SMALL || sent) && was.at.size) for (const [, b] of fresh) if (b.h >= SMALL * 2) arrive(b.n);
+    if (sent || far < (talk ? PASSAGE : SMALL) || far > innerHeight * 2) return;
+    if (!row) for (const [key, b] of fresh) { far = Math.max(far, b.h); move.push([b.n, 0, b.h, 0, key]); }   // what is new opens downwards too
+    if (move.some(([n]) => n.getAnimations().some(a => a.id === 'spring' && a !== it.way && !it.mine.has(n)))) return;   // somebody moves them already
     const way = window.Motion.spring('move', v => {
       const k = v.d / far, out = [];
-      for (const [, n, dy, dh] of move) {
+      for (const [n, dy, dh, dx] of move) {
         const f = {};
-        if (dy) f.transform = 'translateY(' + dy * k + 'px)';
+        if (dy || dx) f.transform = 'translate(' + dx * k + 'px, ' + dy * k + 'px)';
         if (dh) f.clipPath = 'inset(-60px -60px ' + (dh * k - 60 * (1 - k)) + 'px -60px)';
         out.push([n, f]);
       }
       return out;
     });
     it.way?.stop();
-    Object.assign(it, { way, far, off: new Map(move.map(([key, , dy, dh]) => [key, { dy, dh }])), mine: new WeakSet(move.map(m => m[1])) });
+    Object.assign(it, { way, far, off: new Map(move.flatMap(([n, dy, dh, dx, key]) => { const o = { dy, dh, dx }; return key ? [[n, o], [key, o]] : [[n, o]]; })), mine: new WeakSet(move.map(m => m[0])) });
     way.to({ d: 0 }, { start: { d: far } });
-    for (const [, { n }] of fresh) if (!n.getAnimations().some(a => a.id !== 'spring')) window.Motion.animate(n, [{ opacity: 0 }, { opacity: 1 }], { duration: 'base', easing: 'out' });
+    for (const [, { n }] of fresh) arrive(n);
   }
 
   function watch(box) {
@@ -89,7 +113,7 @@
     let due = 0;
     const name = nameOf(box);
     for (const [old, it] of on) if (!old.isConnected) forget(old, it);
-    const it = { name, was: lately.get(name) || null, off: new Map(), known: new WeakSet(), mine: new WeakSet(), way: null, far: 1,
+    const it = { name, was: (!box.matches(TALK) && lately.get(name)) || null, off: new Map(), known: new WeakSet(), mine: new WeakSet(), way: null, far: 1,
       sizes: new ResizeObserver(() => look(box)),
       kids: new MutationObserver(() => { if (!due) due = requestAnimationFrame(() => { due = 0; look(box); }); }) };
     on.set(box, it);
@@ -97,7 +121,7 @@
     it.sizes.observe(box);
     for (const n of box.children) { it.known.add(n); it.sizes.observe(n); }
   }
-  const find = root => { if (root.nodeType !== 1) return; if (root.matches(COLUMNS)) watch(root); for (const n of root.querySelectorAll(COLUMNS)) watch(n); };
+  const find = root => { if (root.nodeType !== 1) return; if (root.matches(WATCHED)) watch(root); for (const n of root.querySelectorAll(WATCHED)) watch(n); };
   find(document.documentElement);
   new MutationObserver(list => { for (const m of list) for (const n of m.addedNodes) find(n); }).observe(document.documentElement, { subtree: true, childList: true });
   // scrolled by the person, or by a jump to a part: that is no change of the page. One that has just got shorter was scrolled by that, and is looked at in a moment

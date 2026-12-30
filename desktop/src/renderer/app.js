@@ -885,7 +885,9 @@
       return li;
     });
     const draw = () => ui.attentionList.replaceChildren(...drawn);
-    if (there.length && window.Isle) window.Isle.settle(ui.attentionPop, draw); else draw();
+    const entry = n => n.dataset.entry || n.querySelector('[data-entry]')?.dataset.entry;
+    // the open list: what was dealt with fades where it stood, the rest closes up (motion.js list)
+    if (there.length && window.Motion) window.Motion.list(ui.attentionList, ':scope > li', draw, { keyOf: entry, also: () => ui.attentionPop.querySelectorAll('.isle-working > *, .isle-card > *') }); else draw();
   }
 
   // 「待你处理」 and 「正在做」 both open the same sheet (the island growing); a second tap on either closes it

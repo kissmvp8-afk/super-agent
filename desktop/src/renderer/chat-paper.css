@@ -263,5 +263,9 @@ main.staged > #chat { --empty-lift: 24vh; }
 #chat #composer.busy:not(.has-text) .composer-tools { position: relative; }
 #chat #composer.busy:not(.has-text) #send { position: absolute; right: 0; opacity: 0; scale: .6; }
 /* the floors' quick suggestions wait until the room has started (the three examples speak for an empty room) */
-#chat #say-ideas { transition: translate var(--motion-float) var(--ease-spring), opacity var(--motion-base) var(--ease); }
+/* the first letter typed puts them away: they fold down and the talk above settles with them, instead of dropping by a line at once */
+#chat #say-ideas { overflow: clip; transition: translate var(--motion-float) var(--ease-spring), opacity var(--motion-base) var(--ease), height var(--motion-base) var(--ease), padding-block var(--motion-base) var(--ease),
+  display var(--motion-base) allow-discrete; }
+#chat #say-ideas[hidden] { height: 0; padding-block: 0; opacity: 0; }
+@starting-style { #chat #say-ideas:not([hidden]) { height: 0; padding-block: 0; opacity: 0; } }
 #chat:has(#empty:not([hidden])) #say-ideas { opacity: 0; pointer-events: none; }
