@@ -46,7 +46,7 @@
   }
   const arrive = n => { if (!n.getAnimations().some(a => a.id !== 'spring')) window.Motion.animate(n, [{ opacity: 0 }, { opacity: 1 }], { duration: 'base', easing: 'out' }); };
   // what was taken out fades where it stood, while the ones after it close up
-  function fade(box, { n, h, at: [x, y, w] }, slid) {
+  function fade(box, { n, h, at: [x, y, w] }, slid, scroller) {
     const copy = n.cloneNode(true);
     for (const c of [copy, ...copy.querySelectorAll('[id]')]) c.removeAttribute('id');
     copy.inert = true;
@@ -54,6 +54,12 @@
     copy.classList.add('is-leaving');
     Object.assign(copy.style, { position: 'absolute', left: x + 'px', top: y + slid + 'px', width: w + 'px', height: h + 'px', margin: 0, boxSizing: 'border-box', pointerEvents: 'none' });
     box.append(copy);
+    // out of the scrolled page: a room that follows its last line must not take the copy for something still there
+    const seen = copy.getBoundingClientRect(), clip = scroller?.getBoundingClientRect();
+    Object.assign(copy.style, { position: 'fixed', left: seen.left + 'px', top: seen.top + 'px' });
+    const now = copy.getBoundingClientRect();   // under something that is itself moving, fixed is measured from that
+    Object.assign(copy.style, { left: 2 * seen.left - now.left + 'px', top: 2 * seen.top - now.top + 'px' });
+    if (clip) copy.style.clipPath = 'inset(' + Math.max(0, clip.top - seen.top) + 'px 0 ' + Math.max(0, seen.bottom - clip.bottom) + 'px)';
     window.Motion.animate(copy, [{ opacity: 1 }, { opacity: 0 }], { duration: 'press', easing: 'out', fill: 'forwards' }).finished.then(() => copy.remove(), () => copy.remove());
   }
   function look(box) {
@@ -91,7 +97,12 @@
       move.push([b.n, dy, dh, 0, key]);
     }
     if (talk && (fresh.length || kept.size < was.at.size || [...past.keys()].some(n => n.getAnimations().some(a => /^talk-/.test(a.id))))) return;
-    for (const a of was.at.values()) if (!kept.has(a) && !a.n.isConnected && a.h >= SMALL * 2) fade(box, a, slid);
+    // drawn anew where it stood, in another state (the best round so far): the same one, not one gone and one new
+    for (let i = fresh.length; i--;) {
+      const b = fresh[i][1], a = [...was.at.values()].find(a => !kept.has(a) && !a.n.isConnected && a.n.localName === b.n.localName && a.n.classList[0] === b.n.classList[0] && Math.abs(a.top - b.top) < SMALL);
+      if (a) { kept.add(a); fresh.splice(i, 1); }
+    }
+    for (const a of was.at.values()) if (!kept.has(a) && !a.n.isConnected && a.h >= SMALL * 2) fade(box, a, slid, it.scroller);
     if (!row && (far < SMALL || sent) && was.at.size) for (const [, b] of fresh) if (b.h >= SMALL * 2) arrive(b.n);
     if (sent || far < (talk ? PASSAGE : SMALL) || far > innerHeight * 2) return;
     if (!row) for (const [key, b] of fresh) { far = Math.max(far, b.h); move.push([b.n, 0, b.h, 0, key]); }   // what is new opens downwards too
