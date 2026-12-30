@@ -108,10 +108,10 @@
 .mem-move .mem-face:not(:last-of-type) { opacity: .4; scale: .8; margin-right: 2px; }
 .mem-move em { margin-left: 10px; font-style: normal; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
 .mem-share { flex: 1; min-width: 40px; height: 7px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--line) 65%, transparent); overflow: hidden; }
-.mem-share i { display: block; width: var(--w); height: 100%; border-radius: var(--r-pill); background: linear-gradient(90deg, var(--deep), var(--accent)); }
+.mem-share i { display: block; width: var(--w); height: 100%; transform-origin: 0 50%; border-radius: var(--r-pill); background: linear-gradient(90deg, var(--deep), var(--accent)); }
 @media (prefers-reduced-motion: no-preference) {
   .mem.open .mem-share i { animation: mem-grow var(--motion-draw) var(--ease-out) backwards; }
-  @keyframes mem-grow { from { width: 0; } }
+  @keyframes mem-grow { from { transform: scaleX(0); } }
 }
 
 /* 你拍过的板 */
@@ -143,8 +143,9 @@
 .mem-scope button { font-size: var(--fs-m); padding-bottom: 9px; }
 .mem-scope .on { color: var(--accent); font-weight: 600; }
 .mem-project { display: grid; grid-template-columns: minmax(260px, .74fr) minmax(0, 1.6fr); gap: 38px; align-items: start; }
-.mem-project button { padding: 5px 7px; color: var(--muted); border: 0; border-radius: var(--r-s); background: transparent; font: inherit; font-size: var(--fs-s); cursor: pointer; }
+.mem-project button { transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); padding: 5px 7px; color: var(--muted); border: 0; border-radius: var(--r-s); background: transparent; font: inherit; font-size: var(--fs-s); cursor: pointer; }
 .mem-project button:hover { background: var(--soft); color: var(--text); }
+.mem-project button:active:not(:disabled) { scale: .97; }
 .mem-project button:disabled { opacity: .55; cursor: default; }
 .mem-project .mem-primary { color: var(--accent-text); background: var(--accent); padding: 8px 14px; }
 .mem-project .mem-primary:hover { background: var(--accent-2); color: var(--accent-text); }
