@@ -655,6 +655,7 @@
     // Band 1: Pending review queue above '现在'
     const pendingSec = el('section', 'cs-pending');
     pendingSec.setAttribute('aria-label', '待你处理');
+    pendingSec.hidden = !onPick;   // nowhere to answer from here (the island and the left rail do that): no queue either
     const pendingHead = el('div', 'cs-pending-head');
     const pendingLabel = el('span', 'cs-pending-title', '待你处理');
     const pendingCount = el('span', 'cs-pending-count', '0');

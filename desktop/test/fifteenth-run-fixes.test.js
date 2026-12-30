@@ -9,7 +9,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const paper = require('../src/paper');
 const fork = require('../src/research-fork');
-const Board = require('../src/renderer/board.js');
 
 test('1. a 避坑 is a line of its own on the Memory page, whole, and no strip over the message box (moved 2026-12-26)', () => {
   const read = name => fs.readFileSync(path.join(__dirname, '../src/renderer', name), 'utf8');
@@ -55,17 +54,6 @@ test('4. the writing floor\'s facts print the table\'s numbers and one number un
   const again = paper.evidence(floors, '/p', 'w', { get: () => state }, { factMap: Object.fromEntries(cited) });
   assert.match(again.facts.F9, /439\.686/);
   assert.doesNotMatch(again.facts.F9, /439\.6860000/);
-});
-
-test('5. the project in the middle of the web is as wide as its name needs, and a longer one takes two lines', () => {
-  const floor = id => ({ id, name: id, template: 'research', steps: { steps: [{ name: '基线', state: 'done' }] } });
-  const rootOf = name => Board.webLayout([floor('a'), floor('b')], { name }).nodes.find(n => n.kind === 'root');
-  assert.equal(rootOf('p').w, 176);
-  const long = rootOf('PPO 在 CartPole-v1 上的超参数对比');
-  assert.ok(long.w > 176 && long.w <= 260, String(long.w));
-  const css = fs.readFileSync(path.join(__dirname, '../src/renderer/board-float.css'), 'utf8');
-  assert.match(css, /\.wb-map\.is-web \.wb-node\.k-root > \* \{ grid-column: 1; \}/);
-  assert.match(css, /-webkit-line-clamp: 2/);
 });
 
 test('6. a step\'s small badge leaves its model name a few more pixels', () => {

@@ -1121,50 +1121,11 @@
 
   // Development details: what the module consists of (as the writing AI reported it, each part with its file and lines; a click
   // opens the code), or, before it is written, what it is planned to consist of.
-  function diffStatsOf(m) {
-    let added = 0, removed = 0;
-    const raw = m.professional?.diff || '';
-    if (raw) {
-      for (const line of String(raw).split('\n')) {
-        if (line.startsWith('+++') || line.startsWith('---')) continue;
-        if (line.startsWith('+')) added++;
-        else if (line.startsWith('-')) removed++;
-      }
-    } else if (Array.isArray(m.parts)) {
-      for (const p of m.parts) {
-        const s = Number(p.start) || 0, e = Number(p.end) || s;
-        if (e >= s && e > 0) added += (e - s + 1);
-      }
-    }
-    return { added, removed };
-  }
   function developmentDetails(m) {
     const box = el('div', 'dev');
     if (m.parts && m.parts.length) {
       box.append(el('div', 'tag', m.done ? '功能组成（点开看代码）' : '功能组成（最近写好的版本，点开看代码）'));
-      const card = el('div', 'diff-summary-card');
-      const files = new Set(m.parts.map(p => p.file).filter(Boolean));
-      const fileCount = files.size || m.parts.length;
-      const stats = diffStatsOf(m);
-      const head = el('div', 'diff-card-head');
-      const title = el('span', 'diff-card-title');
-      if (window.Icon) title.append(window.Icon('file-diff'));
-      title.append(document.createTextNode(fileCount + ' 个文件改动'));
-      const counts = el('span', 'diff-card-counts');
-      if (stats.added) counts.append(el('span', 'diff-stat-add', '+' + stats.added));
-      if (stats.removed) counts.append(el('span', 'diff-stat-del', '-' + stats.removed));
-      head.append(title, counts);
-      const list = el('ul', 'parts');
-      for (const p of m.parts) {
-        const li = el('li');
-        const open = el('button', 'part');
-        open.append(el('span', 'part-name', p.name), el('span', 'part-what', p.what), el('span', 'part-where', p.file + ' · 第 ' + p.start + '–' + p.end + ' 行'));
-        open.addEventListener('click', () => openCode(m, p));
-        li.append(open);
-        list.append(li);
-      }
-      card.append(head, list);
-      box.append(card);
+      box.append(window.ArtifactsPane.diffCard(m, p => openCode(m, p)));
     } else if (m.planned && m.planned.length && !(m.exports && m.exports.length)) {
       box.append(el('div', 'tag', '计划的组成（还没写）'));
       const list = el('ul', 'parts planned');
@@ -1197,7 +1158,7 @@
   // ---- the code view (code-viewer.js): read only, line numbers, simple colouring, the part's lines marked; or what changed ----
   const { code, openCode } = window.createCodeViewer({
     $, el, show, glide, api, plainError, showToast,
-    getCurrentId: () => services.current.id,
+    getCurrentId: () => services.current?.id,
   });
 
   // Sharing an accepted module with every user (share-offers.js): desensitized and written up in the background, one card, one click.
@@ -1291,22 +1252,10 @@
   }
 
   function counterexampleBox(m) {
-    const found = services.workState?.counterexamples?.[String(m.index)]?.found || [];
-    if (!found.length) return null;
-    const box = el('div', 'artifact-box');
-    box.append(el('div', 'tag', '验收反例'));
-    for (const item of found) {
-      const detail = document.createElement('details');
-      detail.open = true;
-      detail.append(el('summary', null, window.TrialSteps.counterexample(item)),
-        el('div', 'note', item.words || ''),
-        button('撤销误报', 'link', () => act(async () => {
-          await api.revokeCounterexample(services.current.id, m.index, item.id);
-          loadOutline();
-        })));
-      box.append(detail);
-    }
-    return box;
+    return window.ArtifactsPane.counterexamples(services.workState?.counterexamples?.[String(m.index)]?.found, item => act(async () => {
+      await api.revokeCounterexample(services.current.id, m.index, item.id);
+      loadOutline();
+    }));
   }
 
   function artifactBox(m) {
@@ -2339,7 +2288,7 @@
     if (!services.current) await refresh();
   });
 
-  return { loadOutline, openOutline, link, openGithub, runAutopilotPlan, runPlanner, replayRequest,
+  return { loadOutline, openOutline, link, openGithub, runAutopilotPlan, runPlanner, replayRequest, openScroll, openCode,
     get openOutlineSeq() { return openOutlineSeq; }, set openOutlineSeq(value) { openOutlineSeq = value; }, clone,
     AI_COLOURS, mascotPicture, pickModule, clock, renderOutline, STEP_WORDS, dayTime, refreshHeader, code,
     requestTitle, act, renderWork, startPlanning, undoX };

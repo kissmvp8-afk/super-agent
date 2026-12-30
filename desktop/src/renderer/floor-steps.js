@@ -1,5 +1,5 @@
 'use strict';
-// Small pieces about a floor's steps that several pages use. The step list itself is drawn on the 白板 (board.js, step-flow.js); the
+// Small pieces about a floor's steps that several pages use. The step list itself is drawn on the 白板 (workflow-pane.js, artifacts-pane.js); the
 // checklist that stood in the 现场 panel went with it (2026-12-23 用户选「只留白板」).
 //
 //   FloorSteps.swarmBadge(view)                        「蜂群 2/3路」

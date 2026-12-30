@@ -35,20 +35,8 @@ test('a module stands where its work is, with the AI that does it', () => {
   assert.equal(words({ ...m, state: 'accepting' }), '等你验收');
   assert.equal(words({ ...m, waiting_for: ['接口', '页面'] }), '等「接口」等 2 块');
 });
-test('the section draws every floor as a storey, the ground floor at the bottom', () => {
-  const { layout } = require('../src/renderer/board-section');
-  const floor = (id, level, states) => ({ id, level, name: id, state: 'active', steps: { steps: states.map((state, i) => ({ key: id + i, name: '步骤' + i, state })) } });
-  const lay = layout([floor('f-a', 1, ['done', 'doing']), floor('f-b', 2, ['todo'])], { name: '项目' });
-  assert.equal(lay.storeys.length, 2);
-  const y = id => lay.nodes.find(n => JSON.stringify(n).includes(id)).y;
-  assert.ok(y('f-a') > y('f-b'));
-  assert.equal(layout([], { name: '空' }), null);
-});
-test('the best lane of another swarm and the best branch of a split step reach the section marked, so they are drawn gold', () => {
-  const { layout } = require('../src/renderer/board-section');
-  const kids = [{ key: 'a', label: '短视野', state: 'done' }, { key: 'b', label: '加长视野', state: 'done', best: true }];
-  const lay = layout([{ id: 'r', level: 1, name: '研究层', state: 'active', steps: { steps: [{ name: '想方案', state: 'done', tree: kids }],
-    swarmList: [{ current: false, title: '四路', lanes: kids }] } }], { name: '项目' }, { fold: { 'tree:f:r|想方案': true } });
-  assert.deepEqual(lay.nodes.filter(n => n.room === 'twig' && n.best).map(n => n.node.label), ['加长视野']);
-  assert.deepEqual(lay.nodes.filter(n => n.room === 'lane' && n.step.best).map(n => n.step.name), ['加长视野']);
+test('the folded page is plain: no gold ruling, no serif, no wide letters, no heavy shadow (UI-3)', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../src/renderer/fold-book.css'), 'utf8');
+  assert.doesNotMatch(css, /--gold|--font-serif|drop-shadow|--shadow-[23]|linear-gradient\([^)]*rgba/);
+  assert.ok([...css.matchAll(/letter-spacing:\s*\.(\d+)em/g)].every(m => Number('.' + m[1]) <= .06));
 });

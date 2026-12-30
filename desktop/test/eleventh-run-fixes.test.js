@@ -11,7 +11,6 @@ const paper = require('../src/paper');
 const { roundReport } = require('../src/research-report');
 const { swarmView } = require('../src/swarm-view');
 const Stage = require('../src/renderer/stage.js');
-const Board = require('../src/renderer/board.js');
 
 const data = { facts: { F1: '默认组第 2 轮的最低种子回报为 498.2' }, prose: {}, sources: [] };
 
@@ -97,7 +96,7 @@ test('3. a round the app found to be a re-run is skipped: the next round is comp
   assert.equal(Stage.recDelta(L, p(2)).words, '更好 5%（比第 0 轮，同一组种子）');
 });
 
-test('4. a finished research floor\'s swarm reads 「蜂群完成」 on the whiteboard and the floor card', () => {
+test('4. a finished research floor\'s swarm reads 「研究已完成」', () => {
   const sv = swarmView({ template: 'research', swarm: 3, research: { ...researchState(), confirmed: true }, machine: { kind: 'local', slots: [{}, {}, {}] } });
   assert.equal(sv.status, 'done');
   // a finished floor whose last round ran its seeds side by side
@@ -106,7 +105,4 @@ test('4. a finished research floor\'s swarm reads 「蜂群完成」 on the whit
   const batch = swarmView({ template: 'research', swarm: 3, research: seeded, machine: { kind: 'local', slots: [{}, {}, {}], assigned: { gpu: 0 } } });
   assert.equal(batch.status, 'done');
   assert.match(batch.summary, /研究已完成/);
-  assert.equal(Board.bandTag({ done: true, live: false, scope: '多种子复现', run: [0, 3], lanes: 3 }), '蜂群完成 · 多种子复现');
-  assert.equal(Board.bandTag({ done: false, live: false, scope: '多种子复现', run: [0, 3], lanes: 3 }), '蜂群 · 多种子复现 · 3 路待命');
-  assert.equal(Board.bandTag({ live: true, scope: '论文分章', run: [3, 3], lanes: 6 }), '蜂群 · 论文分章 · 3 / 3 路同时在跑');
 });

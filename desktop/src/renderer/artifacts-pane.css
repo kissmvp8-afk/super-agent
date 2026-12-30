@@ -1,0 +1,94 @@
+/* 成果与执行面板（artifacts-pane.js，UI-3）：头部、一行元信息、分段细条，下面一次一项（执行 / 实验 / 文稿 / 回放）。
+   中性灰阶、1px 发丝线，颜色只留低饱和的状态色。切换胶囊、状态胶囊、小圆点和里面图的配色在 workflow-pane.css。 */
+.ap-pane { container: ap / inline-size; box-sizing: border-box; height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-l);
+  background: var(--panel); color: var(--text); font: 400 var(--fs-s)/1.5 var(--font-sans); }
+.ap-pane button { font: inherit; color: inherit; cursor: pointer; }
+.ap-pane :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ap-pane .ico { width: 14px; height: 14px; }
+.ap-head { flex: none; padding: 12px 16px 10px; border-bottom: 1px solid var(--line); }
+.ap-top { display: flex; align-items: center; gap: 12px; }
+.ap-mark { flex: none; box-sizing: border-box; width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface-1); color: var(--ink-soft); }
+.ap-words { flex: 1; min-width: 0; display: grid; }
+.ap-words small, .ap-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-words small { font-size: var(--fs-xs); color: var(--muted); }
+.ap-title { font-weight: 600; }
+.ap-meta { display: flex; align-items: center; gap: 8px; margin-top: 10px; min-width: 0; font-size: var(--fs-xs); color: var(--muted); }
+.ap-meta .ap-face { width: 18px; height: 18px; }
+.ap-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-chip { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border: 1px solid var(--line); border-radius: var(--r-xs); font: 400 var(--fs-2xs)/1.5 var(--font-mono); overflow: hidden; white-space: nowrap; }
+.ap-chip .ico { width: 12px; height: 12px; }
+.ap-time { margin-left: auto; flex: none; color: var(--text); font-variant-numeric: tabular-nums; }
+.ap-bar { display: flex; gap: 3px; height: 4px; margin-top: 8px; }
+.ap-bar i { flex: 1; border-radius: 2px; background: var(--soft); }
+.ap-bar .s-done { background: var(--done-line); }
+.ap-bar .s-doing { background: var(--ink-soft); }
+.ap-bar :is(.s-wait, .s-pending) { background: var(--wait); }
+.ap-bar .s-stuck { background: var(--danger); }
+.ap-tabs { margin-top: 10px; }
+.ap-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 16px 16px; scrollbar-width: thin; }
+
+.ap-need { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--wait) 34%, var(--line)); border-radius: var(--r-s); background: color-mix(in srgb, var(--wait) 7%, var(--panel)); }
+.ap-need > .ico { flex: none; color: var(--wait); }
+.ap-need span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ap-row { border-bottom: 1px solid var(--line); }
+.ap-rows > .ap-row:last-child { border-bottom: 0; }
+.ap-row.is-target { background: color-mix(in srgb, var(--text) 6%, var(--panel)); box-shadow: -8px 0 0 color-mix(in srgb, var(--text) 6%, var(--panel)), 8px 0 0 color-mix(in srgb, var(--text) 6%, var(--panel)); }
+.ap-line { box-sizing: border-box; width: 100%; min-height: 38px; display: flex; align-items: center; gap: 10px; padding: 8px 0; border: 0; background: none; text-align: left; list-style: none; cursor: pointer; }
+.ap-line::-webkit-details-marker { display: none; }
+.ap-line b { flex: 0 1 auto; min-width: 0; max-width: 46%; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-line:hover b { text-decoration: underline; text-decoration-color: var(--off); text-underline-offset: 3px; }
+.ap-said { flex: 1; min-width: 0; font: 400 var(--fs-xs)/1.5 var(--font-mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-line time { flex: none; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.ap-line > .ico { flex: none; color: var(--off); }
+.ap-state { flex: none; box-sizing: border-box; width: 16px; height: 16px; display: grid; place-items: center; border: 1px solid var(--off); border-radius: 50%; color: var(--panel); }
+.ap-pane .ap-state .ico { width: 10px; height: 10px; stroke-width: 2.6; }
+.s-done > .ap-line > .ap-state { border-color: var(--done-line); background: var(--done-line); }
+.s-stuck > .ap-line > .ap-state { border-color: var(--danger); background: var(--danger); }
+:is(.s-wait, .s-pending) > .ap-line > .ap-state { border-color: var(--wait); background: var(--wait); }
+.s-doing > .ap-line > .ap-state { border-color: var(--text); }
+.s-doing > .ap-line > .ap-state::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--text); }
+.s-todo > .ap-line b { color: var(--muted); }
+.ap-chapter > .ap-line > .ico:last-child { transition: rotate var(--motion-fast) var(--ease); }
+.ap-chapter[open] > .ap-line > .ico:last-child { rotate: 90deg; }
+.ap-more { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 10px; padding: 0 0 12px 26px; }
+.ap-more > :is(.ap-log, .diff-summary-card, .artifact-box, .doc-proof, .ap-text, .wbd) { width: 100%; box-sizing: border-box; }
+.ap-log { margin: 0; max-height: 220px; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-s); background: #111111; color: #d6d6d6; font: 400 var(--fs-xs)/1.65 var(--font-mono); font-variant-numeric: tabular-nums; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ap-acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 0; }
+.ap-pane .ap-act { flex: none; padding: 4px 12px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--panel); font-size: var(--fs-xs); }
+.ap-pane .ap-act:hover { background: var(--surface-1); }
+.ap-pane .ap-act.is-main { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
+.ap-pane .ap-act.is-main:hover { background: var(--accent-2); }
+.ap-pane .ap-act.is-quiet { border-color: transparent; padding-inline: 4px; background: none; color: var(--muted); }
+.ap-pane .ap-act.is-quiet:hover { color: var(--text); }
+.ap-note, .ap-summary { margin: 8px 0; color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.ap-summary { color: var(--text); font-size: var(--fs-s); white-space: pre-line; }
+.ap-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; font-size: var(--fs-xs); color: var(--muted); }
+.ap-flow span { flex: 1; min-width: 200px; }
+.ap-fold { padding: 8px 0; border-top: 1px solid var(--line); }
+.ap-fold > summary { cursor: pointer; font-size: var(--fs-xs); color: var(--muted); }
+.ap-fold > summary:hover { color: var(--text); }
+
+.ap-picks b, .wp-side .ap-picks b { color: var(--text); font-weight: 500; }
+.wp-side .ap-picks { margin-top: 12px; }
+.ap-twigs { width: 100%; display: grid; gap: 4px; }
+.ap-twigs .ap-twigs { box-sizing: border-box; padding-left: 16px; }
+.ap-twig { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); }
+.ap-twig span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-twig small { margin-left: auto; flex: none; font-size: var(--fs-2xs); color: var(--muted); }
+
+.ap-best { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.ap-best .ap-note { margin: 0; }
+.ap-metric { display: inline-flex; align-items: baseline; gap: 6px; }
+.ap-metric small { font-size: var(--fs-xs); color: var(--muted); }
+.ap-metric b { font-size: var(--fs-l); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ap-offer { display: grid; justify-items: start; gap: 6px; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface-1); }
+.ap-offer p { margin: 0; font-size: var(--fs-xs); color: var(--ink-soft); }
+.ap-text { font-size: var(--fs-s); line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ap-scroll { margin: 10px 0; cursor: pointer; }
+.ap-figures { margin-top: 12px; }
+.ap-more .doc-proof { background: var(--surface-1); border-color: var(--line); }
+
+@container ap (max-width: 480px) {
+  .ap-line b { max-width: none; flex: 1; }
+  .ap-said { display: none; }
+}

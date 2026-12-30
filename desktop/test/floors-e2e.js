@@ -650,9 +650,10 @@ async function main() {
     // the @'ed ops floor's routine, under the conversation (floors.js)
     await pickFloor('ops');
     await page.locator('#floors-slot .fl-banner', { hasText: '补充关注：重点关注刹车距离退步' }).waitFor();
-    // 白板: the only place the floors are drawn. The round button opens it, a floor's 步骤树 is one click away
+    // 白板: the only place the floors are drawn. The round button opens it: who is at work above, what came of it below
     await page.locator('#board-fab').click();
-    await page.locator('#board-full .wb-node.k-floor.t-research').waitFor();
+    await page.locator('#board-workflow .wp-node.is-agent').first().waitFor();
+    await page.locator('#board-artifacts .ap-title').waitFor();
     await shot('6-白板.png');
     await page.keyboard.press('Escape');
     await page.locator('#board-full').waitFor({ state: 'hidden' });

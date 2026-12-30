@@ -139,7 +139,7 @@ window.createCodeViewer = function ({ $, el, show, glide, api, plainError, showT
       const b = el('button', 'code-file-btn' + (entry.file === activeFile ? ' on' : ''), entry.file.split('/').pop());
       b.type = 'button';
       b.title = entry.file;
-      b.addEventListener('click', () => openCode(m, entry.part));
+      b.addEventListener('click', () => openCode(m, entry.part, codeOpen.request));
       return b;
     }));
     const stats = [];
@@ -222,7 +222,7 @@ window.createCodeViewer = function ({ $, el, show, glide, api, plainError, showT
     else if (q && hunkRows[0]) hunkRows[0].scrollIntoView({ block: 'center' });
   }
 
-  async function openCode(m, p) {
+  async function openCode(m, p, request = getCurrentId()) {
     ensureTools();
     glide(code.view, true);
     code.error.textContent = '';
@@ -230,8 +230,8 @@ window.createCodeViewer = function ({ $, el, show, glide, api, plainError, showT
     code.file.textContent = p.end >= p.start ? p.file + ' · 第 ' + p.start + '–' + p.end + ' 行' : p.file;
     code.body.replaceChildren(el('div', 'note', '正在读取……'));
     try {
-      const v = await api.viewCode(getCurrentId(), m.index, p.file);
-      codeOpen = { ...v, part: p, module: m.index, mod: m };
+      const v = await api.viewCode(request, m.index, p.file);
+      codeOpen = { ...v, request, part: p, module: m.index, mod: m };
       renderCodeSubbar(m, p.file);
       renderCode('code');
     } catch (error) {
@@ -283,7 +283,7 @@ window.createCodeViewer = function ({ $, el, show, glide, api, plainError, showT
   }
   code.editor.addEventListener('click', async () => {
     if (!codeOpen) return;
-    try { await api.openInEditor(getCurrentId(), codeOpen.module, codeOpen.file, codeOpen.part.start); }
+    try { await api.openInEditor(codeOpen.request, codeOpen.module, codeOpen.file, codeOpen.part.start); }
     catch (error) { code.error.textContent = plainError(error); }
   });
 

@@ -40,7 +40,6 @@
   <link rel="stylesheet" href="stage-dials.css">
   <link rel="stylesheet" href="board-float.css">
   <link rel="stylesheet" href="swarm-figures.css">
-  <link rel="stylesheet" href="board-section.css">
   <link rel="stylesheet" href="line-compare.css">
   <link rel="stylesheet" href="seal.css">
   <link rel="stylesheet" href="fold-book.css">
@@ -67,6 +66,8 @@
   <link rel="stylesheet" href="chat-paper.css">
   <link rel="stylesheet" href="side-rail.css">
   <link rel="stylesheet" href="focus-chat.css">
+  <link rel="stylesheet" href="workflow-pane.css">
+  <link rel="stylesheet" href="artifacts-pane.css">
 </head>
 <body>
   <!-- (2026-12-11, 简洁不简陋) one set of line icons instead of typed glyphs (☰ « » ＋ ↑ ↓ ×): drawn once here, used as
@@ -611,39 +612,27 @@
   </main>
   </div>
 
-  <!-- (2026-12-11) 白板: opens over the window; what you pin from the chat room is dragged anywhere,
-       the board zooms (wheel, ＋/－) and pans (drag the empty space). board.js -->
-  <!-- (2026-12-17 用户：白板做成蛛网样式的悬浮窗，点击就会浮现) the round button that brings the floating 白板 up, and takes it down -->
+  <!-- (2026-12-17 用户：白板做成悬浮窗，点击就会浮现；2026-12-30 UI-3：里面是工作流面板和成果面板) the round button that brings the floating 白板 up, and takes it down -->
   <button id="board-fab" class="wb-fab" type="button" aria-haspopup="dialog" aria-controls="board-full" aria-expanded="false" title="白板" aria-label="白板" hidden>
     <svg class="wb-fab-web" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 4h7c.6 2.2 2.4 3.8 5 4.4H3.5c2.6-.6 4.4-2.2 5-4.4zM6 8.4v4.2M18 8.4v4.2M12 8.4v4.2M3 14.6c1.5-.2 2.6-.9 3-2h12c.4 1.1 1.5 1.800 3 2zM5.5 14.6V20M18.5 14.6V20M12 14.6V20M3 20h18"/></svg>
     <svg class="wb-fab-x" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
     <span id="board-fab-count" class="wb-fab-count" hidden></span>
   </button>
   <section id="rank-sheet" class="lb" role="dialog" aria-modal="true" aria-label="模型排行榜" hidden></section>
-  <section id="board-full" class="wb-full is-float" role="dialog" aria-modal="false" aria-labelledby="board-title" hidden>
+  <section id="board-full" class="wb-full is-float" role="dialog" aria-modal="false" aria-labelledby="board-title" tabindex="-1" hidden>
     <header class="wb-bar">
       <b id="board-title" class="wb-title">白板</b>
-      <div class="wb-modes">
-        <button type="button" id="board-notes" aria-pressed="true" aria-controls="board-slot">剖面</button>
-        <button type="button" id="board-web" aria-pressed="false" aria-controls="board-slot">蛛网</button>
-        <button type="button" id="board-team" aria-pressed="false" aria-controls="board-collaboration">蜂群协作</button>
-      </div>
       <span class="wb-hint" id="board-hint"></span>
       <div class="wb-tools">
-        <button id="board-out" class="wb-tool" type="button" aria-label="缩小"><svg class="ico" aria-hidden="true"><use href="#i-minus"/></svg></button>
-        <button id="board-zoom" class="wb-tool wb-zoom" type="button" title="回到 100%" aria-label="回到 100%">100%</button>
-        <button id="board-in" class="wb-tool" type="button" aria-label="放大"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
-        <button id="board-fit" class="wb-tool" type="button">全部看见</button>
         <button id="board-close" class="wb-tool wb-close" type="button" aria-label="关上白板"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
     </header>
-    <div id="board-collaboration" class="co-view" hidden></div>
-    <div id="board-slot" class="wb-slot"></div>
+    <div class="wb-panes">
+      <div id="board-workflow" class="wb-pane"></div>
+      <div id="board-artifacts" class="wb-pane"></div>
+    </div>
+    <div id="board-pins" class="wb-pins" aria-label="钉到白板的话" hidden></div>
   </section>
-
-
-
-
 
   <div id="code-view" class="code-view" hidden role="dialog" aria-label="代码">
     <div class="code-panel">
@@ -800,8 +789,7 @@
   <script src="quota-river.js"></script>
   <script src="report-blocks.js"></script>
   <script src="work-steps.js"></script>
-  <script src="board-section.js"></script>
-  <script src="board.js"></script>
+  <script src="board-pins.js"></script>
   <script src="seal.js"></script>
   <script src="fold-book.js"></script>
   <script src="work-lanes.js"></script>
@@ -811,6 +799,8 @@
   <script src="collab-stream.js"></script>
   <script src="swarm-figures.js"></script>
   <script src="collaboration.js"></script>
+  <script src="workflow-pane.js"></script>
+  <script src="artifacts-pane.js"></script>
   <script src="stage.js"></script>
   <script src="delivery-eta.js"></script>
   <script src="isle-figure.js"></script>
