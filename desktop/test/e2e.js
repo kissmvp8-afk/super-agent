@@ -1463,7 +1463,7 @@ read answer
       'sendModuleMessage', 'setBlindReview', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
       'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'shareModule', 'shareRole', 'onShareNews', 'onTroubleNews', 'onTroubles', 'troubleCancel', 'troubleFix', 'troubleSolved', 'troubleStorage', 'shareAuto', 'onShareAuto',
       'quotaMap', 'publicLibrary', 'publicLesson', 'publicShares', 'pushwardDemo', 'pushwardOn', 'pushwardRemoveKey', 'pushwardSetKey', 'pushwardStatus', 'pushwardTest', 'retryShare', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
-      'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'turnOutline', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());
+      'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'turnOutline', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState', 'world'].sort());
     // Memory (left panel, above 设置): the words sent back in this run are there, and one of them is forgotten for good.
     await page.click('#nav-memory');
     await page.waitForSelector('.mem-said li');
