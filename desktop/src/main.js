@@ -2283,14 +2283,14 @@ function registerActions() {
   // 停 by the input box (2026-12-16, like the chat apps): the answer being worked out for this folder stops; its AI runs end
   // (doing.js signal → runAI) and the page puts the words back in the box, as for any answer that did not come.
   const coordinatorStops = new Map();   // folder -> the AbortController of the answer in hand
-  handle('coordinator:send', async (text, images, floor = null, ref = null) => {
+  handle('coordinator:send', async (text, images, floor = null, ref = null, answers = null) => {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
     const stop = new AbortController();
     coordinatorStops.set(project.folder, stop);
     try {
       return await doing.track(now => send('coordinator:doing', { folder: project.folder, ...now }),
-        () => coordinatorTurn(project, text, images, typeof floor === 'string' ? floor : null, ref), { signal: stop.signal });
+        () => coordinatorTurn(project, text, images, typeof floor === 'string' ? floor : null, ref, null, typeof answers === 'string' ? answers : null), { signal: stop.signal });
     } finally { if (coordinatorStops.get(project.folder) === stop) coordinatorStops.delete(project.folder); }
   });
   handle('coordinator:stop', () => {
@@ -2401,10 +2401,13 @@ function registerActions() {
     }).catch(error => tell('这次没准备好：' + error.message));
     return { created: null, hub: await projectHubView(folder), reply, state: appState(), action: null };
   }
-  async function coordinatorTurn(project, text, images, floor = null, ref = null, originalMessage = null) {
+  async function coordinatorTurn(project, text, images, floor = null, ref = null, originalMessage = null, answers = null) {
     // An option pressed on the 总管's choice card arrives as its words (or its / command): the card keeps the tick, and a plain
     // pick reaches the 总管 with the question and what the option leads to (coordinator-choice.js, 2026-12-18 用户：选择题而不是填空题).
-    const picked = !floor && typeof text === 'string' ? coordinatorChoice.pick(projectStore.get(project.folder).messages, text) : null;
+    // answers: the message whose choices these words turned down (own-words.js). They are an answer to that question, whatever words are in
+    // them (「先试十个客户，下周再看」 sets nothing aside): the AI that asked reads them, no keyword guesses at them.
+    const answering = Boolean(answers) && typeof text === 'string' && !/^\s*[\/／]/.test(text);
+    const picked = !floor && !answering && typeof text === 'string' ? coordinatorChoice.pick(projectStore.get(project.folder).messages, text) : null;
     // 「@官网 一月号哪天发」, or one of 「你问的是哪个项目？」 pressed (ask-across.js): that project is asked straight away, nobody has to work out which
     const way = picked?.message.choice.options[picked.index];
     const toProject = way?.project ? { ids: [way.project], exact: true, question: picked.message.choice.ask || across.at(project.folder, way.say)?.question || way.say } : across.at(project.folder, text);
@@ -2435,16 +2438,17 @@ function registerActions() {
       projectStore.answerChoice(project.folder, picked.message.id, picked.index);
       if (!picked.message.choice.options[picked.index].say.startsWith('/')) text = coordinatorChoice.words(picked.message.choice, picked.index);
     }
+    if (answering && !floor) text = coordinatorChoice.ownWords(projectStore.get(project.folder).messages, answers, text.trim());
     // 「/」命令（slash-commands.js）：/swarm 记下几路同时干，其余换成总管听得懂的一句话或直接执行
     let slash = slashCommands.expand(typeof text === 'string' ? text : '');
     // 「把这次的经验分享到愚公」（share-offers.js）：后台备好了，再出一张卡点一下
-    if (!slash.command && !images?.length && shareOffers?.heard(text)) {
+    if (!slash.command && !answering && !images?.length && shareOffers?.heard(text)) {
       const what = '把这个项目做出来的东西和经验分享到愚公公共库', yes = ordered || await meant(project, text, what, floor);
       if (yes === null) return unsureTurn(project, String(text).trim(), what, floor);
       if (yes) return shareTurn(project, String(text).trim());
     }
     // 不打 /swarm，直接说「第三章分头写」「蜂群都停了吧」（swarm-intent.js）：听懂了就开/停，带着新的事就照常建需求再开
-    if (!slash.command && !images?.length) {
+    if (!slash.command && !answering && !images?.length) {
       const heard = ordered ? null : await hearSwarm(project, text, floor);
       if (heard?.result) return heard.result;
       if (heard?.slash) slash = heard.slash;
@@ -2477,7 +2481,7 @@ function registerActions() {
       projectStore.skipRouteQuestions(project.folder);
       const before = slash.swarm || slash.modifiers?.length ? await callIn(project.folder, 'request.list', { all: true }).then(all => all.map(r => r.id), () => null) : null;
       const res = await require('./design-chat').run(project.folder, originalMessage,
-        () => processTurn(project, cleanText, images, floor, ref, attachmentKey, { picked: Boolean(picked), ordered }));
+        () => processTurn(project, cleanText, images, floor, ref, attachmentKey, { picked: Boolean(picked) || answering, ordered, answering }));
       // 「/plan /model opus 写实验方案」: the modifiers said in front go on the requests this sentence made
       if (slash.modifiers?.length && before) {
         const parsedMods = slashActions().parseModifiers(slash.modifiers);

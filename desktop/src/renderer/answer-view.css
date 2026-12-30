@@ -70,6 +70,26 @@
 .an-way:disabled { cursor: default; opacity: 1; }
 .an-way.off { max-height: 0; min-height: 0; padding-block: 0; opacity: 0; }
 .an-way.on { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.an-ways:has(> svg.off) { display: none; }   /* answered in their own words: only the capsule is left */
+.an-own { width: fit-content; max-width: 100%; box-sizing: border-box; padding: 3px 11px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--soft);
+  color: var(--ink-soft); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.an-own[hidden] { display: none; }
+
+/* 「以上都不满意，我自己说」（own-words.js）：选项底下安静的一行，决定卡片和岔路共用 */
+.own-words[hidden], .own-words [hidden] { display: none; }
+.own-words-open { padding: 4px 2px; border: 0; background: none; box-shadow: none; color: var(--muted); font: inherit; font-size: var(--fs-s); text-align: left; cursor: pointer; }
+.own-words-open:hover { color: var(--text); }
+.own-words-line { display: flex; align-items: center; gap: 6px; scroll-margin-bottom: 28px; }
+.own-words-line input { flex: 1; min-width: 0; box-sizing: border-box; min-height: 32px; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--r-s);
+  background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-s); outline: none; }
+.own-words-line input:focus { border-color: color-mix(in srgb, var(--text) 55%, var(--line)); }
+.own-words-line button { flex: none; min-height: 32px; padding: 4px 10px; border: 1px solid transparent; border-radius: var(--r-s); background: none; box-shadow: none; color: var(--muted);
+  font: inherit; font-size: var(--fs-s); cursor: pointer; }
+.own-words-line .own-words-go { border-color: var(--line); background: var(--soft); color: var(--text); }
+.own-words-line button:hover:not(:disabled) { color: var(--text); }
+.own-words-line button:disabled { opacity: .5; cursor: default; }
+.own-words button:focus-visible { outline: 2px solid color-mix(in srgb, var(--text) 40%, transparent); outline-offset: 1px; }
+.an-ways + .own-words { padding-left: 72px; }
 
 /* 排班、合计：大字是算出来的结果，下面拖 */
 .an-big { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 12px; margin-bottom: 10px; }

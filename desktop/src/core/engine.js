@@ -144,10 +144,11 @@ function create(services) {
     send('coordinator:changed', { folder });
   }
 
-  async function processTurn(project, cleanText, images, floor, ref, attachmentKey, { picked = false, ordered = false } = {}) {
+  async function processTurn(project, cleanText, images, floor, ref, attachmentKey, { picked = false, ordered = false, answering = false } = {}) {
     // The keywords below only guess that the app is being told to do something; whether it is, an AI says after reading the sentence
     // (heard-first.js). true: do it; false: it means something else; anything else: nobody could read it, and this turn's answer says so.
     const really = async what => {
+      if (answering) return false;   // the person's own words to a question with choices: an answer, not an order to the app
       if (ordered) return true;   // a / command, or 「对，就这么办」 on the card
       const yes = await meant(project, cleanText, what, floor);
       stopIfAsked();

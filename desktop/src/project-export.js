@@ -186,7 +186,7 @@ function outlineOf(value, depth = 0) {
 }
 const PAGES = {
   decisions: d => '## ' + shown(d.q) + '\n\n' + [when(d.at), d.phone && '在手机上定的', d.feishu && '在飞书里定的'].filter(Boolean).join('，') + '\n\n'
-    + d.options.map((o, i) => '- ' + (i === d.chosen ? '**' + shown(o) + '**（你选的）' : shown(o)) + (i === d.rec ? '（推荐）' : '')).join('\n'),
+    + d.options.map((o, i) => '- ' + (i === d.chosen ? '**' + shown(o) + '**（你选的）' : shown(o)) + (i === d.rec ? '（推荐）' : '')).join('\n') + (d.said ? '\n\n你的原话：' + shown(d.said) : ''),
   memory: m => '- ' + shown(m.text) + [m.pinned && '（置顶）', m.archived && '（归档）'].filter(Boolean).join(''),
   chat: m => '### ' + ({ user: '你', coord: '总管', system: '软件' }[m.from] || shown(m.from || m.role || '')) + '　' + when(m.at) + '\n\n' + quoted(m.text || ''),
   files: f => '- ' + shown(f.id) + '（' + f.bytes + ' 字节）',

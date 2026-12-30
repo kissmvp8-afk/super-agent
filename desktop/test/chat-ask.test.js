@@ -147,3 +147,17 @@ test('expired delivery answers cancel the pending question and old ids cannot be
   assert.deepEqual(await result, { response: 1, checkboxChecked: false, expired: true });
   assert.deepEqual(s.sent.at(-1), ['ask:changed', []]);
 });
+
+test('「自己说」 pressed where nothing can be written leaves the question open and asks the app\'s own card to open its line', async () => {
+  const s = setup();
+  const back = ChatAsk.picker(s.ask.dialog.showMessageBox)({ message: '哪种表格？', buttons: ['Excel', 'CSV', '自己说'], recommended: 0, free: 2 });
+  const [card] = s.ask.list();
+  assert.equal(s.ask.write(card.id), true);
+  assert.equal(s.ask.list()[0].write, true);
+  assert.equal(s.ask.write('nobody'), false);
+  s.tick(500); s.ask.input();
+  s.ask.answer(card.id, 2, 'page', null, false, '两种都要');
+  assert.deepEqual(await back, { said: '两种都要' });
+  s.ask.dialog.showMessageBox(s.win, { message: '开工吗？', buttons: ['开工', '先不了'], cancelId: 1 });
+  assert.equal(s.ask.write(s.ask.list()[0].id), false, 'only a card that takes words');
+});

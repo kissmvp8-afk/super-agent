@@ -148,6 +148,27 @@ async function run(browser, scheme) {
   await page.locator('#ask-dock').waitFor({ state: 'hidden' });
   await page.evaluate(() => { w.answered = null; });
 
+  // ask_user of a working AI (lead-tools.js): its choices, the recommended one in front, and 「自己说」 last
+  const asks = { id: 'a'.repeat(24), message: '导出成哪种表格？', detail: '在做「导出」时要你定一下。\n推荐「Excel」：大多数人能直接打开', buttons: ['你来定', 'Excel', 'CSV', '以上都不满意，自己说'], cancelId: 0, defaultId: 1, free: 3, level: 'ask' };
+  await page.evaluate(v => w.on.onAsks([v]), asks);
+  await exampleAsk.waitFor();
+  assert.match(await exampleAsk.locator('.ask-btn.is-main').innerText(), /Excel/);
+  await shot(page, '11-ask-user');
+  await exampleAsk.locator('.ask-btn', { hasText: '自己说' }).click();
+  await words.press('Escape');
+  await exampleAsk.locator('.ask-btn', { hasText: 'CSV' }).waitFor();
+  await exampleAsk.locator('.ask-btn', { hasText: '自己说' }).click();
+  await words.fill('两种都要，默认 CSV');
+  await words.press('Enter');
+  await page.waitForFunction(() => w.answered);
+  assert.deepEqual(await page.evaluate(() => w.answered), [asks.id, 3, null, false, '两种都要，默认 CSV']);
+  await page.locator('#ask-dock').waitFor({ state: 'hidden' });
+  // pressed on the desktop's capsule instead, where nothing can be written: the card here has its line open already
+  await page.evaluate(v => w.on.onAsks([v]), { ...asks, id: 'b'.repeat(24), write: true });
+  await words.waitFor();
+  await page.evaluate(() => { w.answered = null; w.on.onAsks([]); });
+  await page.locator('#ask-dock').waitFor({ state: 'hidden' });
+
   // the capsule on the desktop
   const desk = await context.newPage();
   desk.on('pageerror', e => errors.push('desk: ' + e.message));

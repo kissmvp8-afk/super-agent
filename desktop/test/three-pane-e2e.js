@@ -26,6 +26,9 @@ const LONG = ['先看早高峰的换乘等待。', '走廊 A 的两条线几乎�
 function fakeCli(bin, name, slow) {
   const answers = `
     *"我选「先试一周」"*COORD_JSON*) ${say(COORD, { action: 'answer', reply: '好，先在走廊 A 试一周。' })} ;;
+    *"再出一次选项"*COORD_JSON*) ${say(COORD, { action: 'answer', reply: '还是这两种。', choice: { question: '那先试还是直接推广？', recommended: 0, why: '花费小',
+      options: [{ label: '先试一周', consequence: '只动走廊 A。' }, { label: '全线推广', consequence: '所有线路一起改。' }] } })} ;;
+    *"按我说的做：先给十个老客户试"*COORD_JSON*) ${say(COORD, { action: 'answer', reply: '好，先给十个老客户试，下周看结果。' })} ;;
     *"怎么推广"*COORD_JSON*) ${say(COORD, { action: 'answer', reply: '有两种走法。', choice: { question: '先试还是直接推广？', recommended: 0, why: '花费小',
       options: [{ label: '先试一周', consequence: '只动走廊 A。' }, { label: '全线推广', consequence: '所有线路一起改。' }] } })} ;;
     *"把建议写详细"*COORD_JSON*) ${say(COORD, { action: 'answer', reply: LONG })} ;;
@@ -232,7 +235,31 @@ async function main() {
     assert.ok((await hand.locator('small').innerText()).length > 2);
     await input.fill('怎么推广');
     await page.locator('#send').click();
-    await page.locator('#project-hub .decision-option', { hasText: '先试一周' }).click();
+    // none of them will do: the line opens in the card, survives the room being drawn again behind it, Esc shuts it, and what is sent is a turn of their own
+    const own = page.locator('#project-hub .own-words:visible'), line = own.locator('input'), WORDS = '先给十个老客户试，下周再看';
+    await own.locator('.own-words-open').click();
+    await line.pressSequentially('先给十个');
+    await page.locator('#project-hub .decision-card:visible').last().evaluate(n => { n.dataset.old = '1'; });
+    await app.evaluate(({ BrowserWindow }, folder) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('floors:changed', { folder }); }, first);
+    await page.waitForFunction(() => !document.querySelector('#project-hub [data-old]'));   // the card is a new one
+    assert.deepEqual(await line.evaluate(n => [n.value, n === document.activeElement]), ['先给十个', true], 'written on through a redraw');
+    await shot('4a-自己说');
+    await line.press('Escape');
+    await own.locator('.own-words-open').waitFor();
+    assert.equal(await page.locator('#project-hub .decision-card:visible', { has: page.locator('.own-words') }).locator('.decision-option').count(), 2, 'Esc leaves the choices as they were');
+    assert.equal(await page.evaluate(() => document.activeElement.className), 'own-words-open');
+    await own.locator('.own-words-open').click();
+    await line.fill(WORDS);
+    await line.press('Enter');
+    await page.locator('#project-hub .decision-done:visible', { hasText: '已回复 · ' + WORDS }).waitFor();
+    await page.locator('#project-hub .hub-msg.user', { hasText: WORDS }).waitFor();
+    await page.locator('#project-hub .own-words').waitFor({ state: 'detached' });
+    assert.equal(await page.locator('#project-hub', { hasText: '没找到标题里有' }).count(), 0, '「下周再看」 is part of the answer, not an order to set something aside');
+    await page.locator('#project-hub .hub-msg.coordinator', { hasText: '好，先给十个老客户试，下周看结果。' }).waitFor();
+    await shot('4b-已回复');
+    await input.fill('再出一次选项');
+    await page.locator('#send').click();
+    await page.locator('#project-hub .decision-option:visible', { hasText: '先试一周' }).last().click();
     const settled = page.locator('#project-hub .decision-done:visible', { hasText: '已确认 · 先试一周' });
     await settled.waitFor();
     await page.evaluate(() => { void window.superAgent.widenRule('r-three'); });

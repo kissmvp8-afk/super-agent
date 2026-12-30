@@ -139,8 +139,8 @@
     const d = el('details', 'ap-fold ap-picks');
     d.append(el('summary', '', '你拍过的板 · ' + all.length + ' 次，照推荐 ' + all.filter(x => x.chosen === x.rec).length + ' 次'));
     for (const x of all.slice(0, 20)) {
-      const own = x.chosen < 0 && x.own, row = el('p', 'ap-note');
-      row.append(el('b', '', x.q || '选了'), ' ' + (own ? x.own + '（你的主意）' : (x.options[x.chosen] || '') + (x.chosen === x.rec ? '（照推荐）' : '（推荐的是' + (x.options[x.rec] || '没写') + '）')));
+      const said = x.said || (x.chosen < 0 && x.own), row = el('p', 'ap-note');
+      row.append(el('b', '', x.q || '选了'), ' ' + (said ? said + '（你的主意）' : (x.options[x.chosen] || '') + (x.chosen === x.rec ? '（照推荐）' : '（推荐的是' + (x.options[x.rec] || '没写') + '）')));
       if (x.example) row.append('。例子：' + [x.example.given, x.example.result && '结果：' + x.example.result, x.rule && '定下：' + x.rule].filter(Boolean).join('；'));
       d.append(row);
     }

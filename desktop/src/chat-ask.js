@@ -135,6 +135,15 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     return ok;
   }
 
+  // 「自己说」 was pressed on the desktop's capsule, where nothing can be written: the app's own card opens its line for it (ask-card.js).
+  function write(id) {
+    const p = pending.get(id);
+    if (!p || !Number.isInteger(p.view.free)) return false;
+    p.view.write = true;
+    changed();
+    return true;
+  }
+
   // The window is going away: every open question gets its cancel answer (the same as closing a native dialog).
   function cancelAll() { for (const [id, p] of [...pending]) settle(id, p.cancelId, p.view.share ? { closed: true } : {}); readyFor = null; }
 
@@ -147,7 +156,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     showSaveDialogSync: (...args) => dialog.showSaveDialogSync(...args),
     showErrorBox: (...args) => dialog.showErrorBox(...args),
   };
-  return { dialog: proxy, isReady: pageReady, ready, input, touched, answer, list, cancelAll, get pending() { return pending.size; } };
+  return { dialog: proxy, isReady: pageReady, ready, input, touched, answer, write, list, cancelAll, get pending() { return pending.size; } };
 }
 
 // A question an AI puts with its choices (lead-tools.js) as a card: the index of the button, { said } for the one that takes the person's own

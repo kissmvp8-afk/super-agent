@@ -54,7 +54,7 @@ const PAGE_FILES = new Map([
   '../renderer/report-blocks.js', '../renderer/report-blocks.css', '../renderer/quota-river.js', '../renderer/quota-river.css',   // 图文汇报：小区总管的数字画成图（district-blocks.js 算的）
   '../renderer/work-steps.js', '../renderer/work-steps.css',   // 总管的工作步骤：做完一步打勾留一行，答完收成「用了 N 步」
   '../renderer/share-card.js', '../renderer/share-card.css',   // 分享到愚公的卡片：逐件的清单
-  '../renderer/answer-parts.js', '../renderer/answer-blocks.js', '../renderer/answer-view.js', '../renderer/answer-view.css', '../renderer/sketch.html',   // 边写边长的回答
+  '../renderer/own-words.js', '../renderer/answer-parts.js', '../renderer/answer-blocks.js', '../renderer/answer-view.js', '../renderer/answer-view.css', '../renderer/sketch.html',   // 边写边长的回答
   '../renderer/isle-figure.js',   // 灵动岛的小图（2026-12-22 用户「电脑上灵动岛有的，手机上也要有」）：曲线、模块格子、章条、进度环，和电脑同一份画法
   'works.js', '../renderer/work-face.js', '../renderer/work-face.css',   // 作品：做完的东西，点开就能用
   '../renderer/line-compare.js', '../renderer/line-compare.css', '../renderer/board-feed.js',   // 同一层同时做着的几件（2026-12-26）：和电脑同一份
@@ -1327,7 +1327,7 @@ class PhoneLink {
           } } : {}),
           ideas: a.ideaCount?.() ?? 0,...(a.machineViews?{machines:a.machineViews()}:{}),
           ...(a.asks ? { asks: a.asks().map(q => ({ id: q.id, ...(q.proposal ? { proposal: q.proposal } : {}), message: q.message, detail: q.detail, buttons: q.buttons, cancelId: q.cancelId, level: q.level,
-            ...(q.example ? { example: q.example } : {}), ...(Number.isInteger(q.free) ? { free: q.free } : {}),
+            ...(q.example ? { example: q.example } : {}), ...(Number.isInteger(q.free) ? { free: q.free, defaultId: q.defaultId } : {}),
             ...(q.share ? { detail: '', share: { foot: q.share.foot, always: q.share.always, items: q.share.items.map(i => ({ ...i, text: i.text.length > 3000 ? i.text.slice(0, 3000) + '\n……（完整内容在电脑上看）' : i.text })) } } : {}) })) } : {}),
           allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
           ...(gh ? { github: gh } : {}), addresses: this.addresses() };

@@ -29,7 +29,7 @@
 | 图块 | 用来说什么 | 你能做的 |
 | --- | --- | --- |
 | `curve` 曲线 | 几轮、几天的变化。写 `@需求编号` 的线由软件直接读那条实验的记录，新一轮有结果会自己接上 | 拖时间标记，「追问这点」 |
-| `fork` 岔路 | 要你拿主意的事：代价、后果、推荐 | 点一条就定，其余收走，等于替你说出来 |
+| `fork` 岔路 | 要你拿主意的事：代价、后果、推荐 | 点一条就定，其余收走，等于替你说出来；都不满意就点底下的「以上都不满意，我自己说」，原地写一句 |
 | `lanes` 排班 | 几台机器跑多少次、几点跑完 | 拖数量，格子重排；「按这个来」告诉它 |
 | `mix` 合计 | 预算、配比 | 拖每一份，看够不够 |
 | `pick` 多选 | 从几项里挑几项 | 勾选后一次交回 |
@@ -46,4 +46,4 @@
 
 提示词让 AI 先写话（夹着图块）再写动作，写法见 [roles/answers.md](../desktop/src/roles/answers.md)。Claude 本来就能一段段收；ChatGPT（Codex）改用 `codex app-server`，老版本没有它时照旧用 `codex exec`。Kimi、DeepSeek、智谱和 Antigravity 走各自程序自带的 ACP（`acp-live.js`），Grok 本来就逐段打印。程序太旧、接不上时退回原来的办法，写完才给，页面收到后按同样的动效放出来。首页的小区总管和手机聊天用同一套图块。离开了项目，`@需求编号` 的曲线由主进程先换成当时的记录（answer-parts.js 的 `pinned`）；手机上现画的图同样关在隔离框里，由 phone.js 单独给它一条不能联网的规则。
 
-代码：[answer-parts.js](../desktop/src/renderer/answer-parts.js) 读写到一半的回答，[answer-view.js](../desktop/src/renderer/answer-view.js) 边收边放，[answer-blocks.js](../desktop/src/renderer/answer-blocks.js) 画每种图块，[sketch.html](../desktop/src/renderer/sketch.html) 是现画的隔离框，[codex-live.js](../desktop/src/codex-live.js) 接 Codex，[acp-live.js](../desktop/src/acp-live.js) 接 Kimi、OpenCode 和 Antigravity。加一种图块要一起改 answers.md、answer-parts.js 的 `BLOCKS` 和 answer-blocks.js 的 `draw`。
+代码：[answer-parts.js](../desktop/src/renderer/answer-parts.js) 读写到一半的回答，[answer-view.js](../desktop/src/renderer/answer-view.js) 边收边放，[answer-blocks.js](../desktop/src/renderer/answer-blocks.js) 画每种图块，[own-words.js](../desktop/src/renderer/own-words.js) 是岔路底下自己说的那一行，[sketch.html](../desktop/src/renderer/sketch.html) 是现画的隔离框，[codex-live.js](../desktop/src/codex-live.js) 接 Codex，[acp-live.js](../desktop/src/acp-live.js) 接 Kimi、OpenCode 和 Antigravity。加一种图块要一起改 answers.md、answer-parts.js 的 `BLOCKS` 和 answer-blocks.js 的 `draw`。

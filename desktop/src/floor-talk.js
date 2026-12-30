@@ -102,6 +102,8 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
       '4. "stop"：用户要这一层停下、暂停、先别做。只有写了这个动作软件才会真的去停；说的是其中一条就给 target_request_id，否则写 null。没写这个动作，就不要说已经停了。',
       '5. "resume"：用户要停着的活接着做，target_request_id 同上。',
     ]),
+    // 选择题优先 (2026-12-30), the same as the 总管's (coordinator.js)
+    '要用户澄清需求、选方案、定范围或做权衡时，尽量出选择题（在话里画一个岔路 :::fork），不要甩一串问号让用户自己组织语言：给 2 到 4 个具体选项，每个写清选了会怎样（多久、花什么、牺牲什么），明确标出 1 个推荐和理由，能推断的默认值就是推荐项。要问的有好几件时先问最关键的一件。只有猜不到的外部事实（路径、数据集名字、只有用户知道的阈值、报错原文）才简短直接地问。无关紧要、事后能改的小事按最合理的做法自己定，说一声就行。用户没选、自己说了一句的，照原话做，不再追问。',
     '这一层的目标：' + (floor.goal || '（没写）'),
     floor.routine?.note ? '用户补充关注：' + floor.routine.note : '',
     latestReport ? '最近一次巡检简报：' + [latestReport.body, latestReport.note].filter(Boolean).join('\n').slice(0, 1200) : '',
@@ -117,15 +119,24 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
     mayHandUp ? handUpRule() : '',
     // 先说话、后给动作（reply-draft.js）：和总管一样，这一层也是一边写一边显示
     replyDraft.replyFormat(COORD_START, 'JSON 里不要再写 reply'),
-    JSON.stringify({ ...(isOps ? { focus: null } : {}), action: isOps ? 'answer' : 'answer | route_existing | create_request | stop | resume', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan' }),
+    JSON.stringify({ ...(isOps ? { focus: null } : {}), action: isOps ? 'answer' : 'answer | route_existing | create_request | stop | resume', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan',
+      choice: '话里已经画了岔路就写 null。没画、又要用户拿主意时：{"question":"一句话的问题","options":[{"label":"选项（<=12字）","consequence":"选了会怎样"}],"recommended":推荐项序号(从0数),"why":"为什么推荐"}，2 到 4 个选项' }),
     COORD_END,
   ].filter(Boolean).join('\n\n');
 }
 
+// A question the AI put in the JSON instead of drawing it: a floor's words are all it says, so the fork is drawn under them.
+function withFork(d) {
+  if (!d.choice || /^\s*:::\s*fork/m.test(d.reply)) return d;
+  const cell = s => String(s || '').replace(/[|\n]/g, ' ').trim(), { question, options, recommended, why } = d.choice;
+  return { ...d, reply: d.reply + '\n\n:::fork ' + cell(question) + '\n' + options.map((o, i) => [cell(o.label), '', cell(o.consequence), ...(i === recommended ? ['推荐：' + cell(why)] : [])].join(' | ')).join('\n') + '\n:::' };
+}
+
 function parseFloorOutput(output, open, floor = null, { mayHandUp = false } = {}) {
   if (handsUp(output)) return mayHandUp ? { handUp: true } : null;
-  const d = parseCoordinatorOutput(output);
-  if (!d) return null;
+  const heard = parseCoordinatorOutput(output);
+  if (!heard) return null;
+  const d = withFork(heard);
   if (floor?.template === 'ops' || d.action === 'ask_project') return { ...d, action: 'answer' };   // a floor asks no other project
   if (d.action === 'propose') {   // a floor takes one thing at a time: the first suggestion becomes its new request; keep the rest attached
     const first = d.suggestions[0];

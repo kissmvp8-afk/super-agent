@@ -8,7 +8,7 @@
 //   AnswerView.slot(key)                     重画聊天室时占个位置；AnswerView.swap(host, nodes) 换上新节点，把各段回答原样挪过去
 //
 // ctx（由 app.js 给）：series(id) 读一条需求的真实实验记录；say(text) 替你说一句；draft(text) 放进输入框；chosen() 这道选择题选了哪项；
-// choose(i) 选；picked() 多选题已经交了什么；pills(node, text) 把「」里的需求名变成胶囊；grew() 内容变高了。
+// choose(i) 选；own() 都没选、自己说了哪句；reply(text) 不选、用自己的话回答这道题（没有就用 say）；picked() 多选题已经交了什么；pills(node, text) 把「」里的需求名变成胶囊；grew() 内容变高了。
 (function () {
   const { read, letters } = window.AnswerParts;
   const live = new Map();   // key -> view
@@ -128,6 +128,7 @@
     let sent = null;
     const chosen = () => { if (sent !== null) return sent; const at = ways.findIndex(w => said().includes(w)); return at < 0 ? null : at; };
     return { guessed: m.guessed || [], grew, draft, say, chosen,
+      own: () => m.own || null, reply: text => { if (chosen() !== null || m.own) return; m.own = text; say(text); },   // kept on the message
       choose: i => { if (chosen() !== null || !ways[i]) return; sent = i; say(ways[i]); },
       picked: lead => said().find(t => t.startsWith(lead))?.slice(lead.length) ?? null };
   }
@@ -153,6 +154,7 @@
       const v = live.get(s.dataset.answer);
       if (v && v.el.parentNode !== s) put(s, v.el);
     }
+    window.OwnWords?.place(host, old, put);   // 「我自己说」写到一半的那一行也是（own-words.js）
     window.RunCard?.place(host, old, put);   // 并行过程卡也原样挪过去（run-card.js）
     for (const o of old) o.remove();
     if (live.size > 60) for (const [k, v] of live) if (!v.el.isConnected && !v.frame) live.delete(k);

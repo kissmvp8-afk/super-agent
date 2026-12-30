@@ -203,6 +203,7 @@
       b.setAttribute('aria-pressed', String(chosen));
       b.setAttribute('aria-label', o.label + (i === rec ? '（推荐）' : '') + (o.consequence ? '：' + o.consequence : ''));
       if (!answered) b.addEventListener('click', () => {
+        window.OwnWords?.drop(id);
         if (id) { picking.set(id, i); row.classList.add('picking'); }
         spec.onChoose?.(i);
       });
@@ -211,6 +212,8 @@
       list.append(row);
     });
     box.append(list);
+    if (answered) window.OwnWords?.drop(id);
+    else if (spec.onCustom && !spec.busy) box.append(window.OwnWords.keep(id, { send: text => spec.onCustom(text) }));   // none of them will do: said in the person's own words, right here
     if (spec.doneText && !Number.isInteger(spec.chosen)) box.append(el('div', 'note route-done', spec.doneText));
     if (answered) {   // all that is left of it in the 三框 chat (three-pane.css)
       const label = spec.options[spec.chosen]?.label;

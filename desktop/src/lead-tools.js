@@ -20,6 +20,7 @@ const ASKS_MAX = 2, CHECKS_MAX = 8;      // per step: as many questions as an ou
 const TEXT_MAX = 24000, FOUND_MAX = 12;
 const EXPERTS_MAX = 2, MAX_EXPERT_CONTEXT = 12000;
 const ALIAS = Object.freeze({ 'verify.preflight': 'check_run', 'human.ask': 'ask_user', 'project.read_context': 'library_search' });
+const OWN = '以上都不满意，自己说';   // the last button of every ask_user card: the person's own words instead (chat-ask.js free)
 const S = (properties, required = []) => ({ type: 'object', properties, required });
 const str = (description, more = {}) => ({ type: 'string', description, ...more });
 const LOOK = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -66,7 +67,7 @@ class LeadTools {
     const tools = [
       ...(typeof step.check === 'function' ? [{ name: 'check_run', annotations: LOOK, inputSchema: S({}),
         description: '用软件交接时的同一套检查，把你现在写的样子先检查一遍：语法、项目自己的测试。只看结果，不改文件，也不算一轮正式检查。' }] : []),
-      { name: 'ask_user', annotations: { ...LOOK, idempotentHint: false }, description: '问用户一个会明显改变结果的问题。给 2 到 4 个短选项和你的推荐。每一步最多 ' + ASKS_MAX + ' 次。删除、付费、密钥、发布这类事不能用它放行。',
+      { name: 'ask_user', annotations: { ...LOOK, idempotentHint: false }, description: '问用户一个会明显改变结果的问题。尽量不出开放题：给 2 到 4 个短选项和你的推荐，用户点一下就定。软件会在最后自动加一项「' + OWN + '」，你不用写；用户自己写了，就按原话做。每一步最多 ' + ASKS_MAX + ' 次。删除、付费、密钥、发布这类事不能用它放行。',
         inputSchema: S({ question: str('一句大白话，不出现文件名和术语'), options: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4, description: '每个十个字以内，互不相同' },
           recommended: { type: 'integer', description: '你推荐第几个，从 1 数' }, why: str('为什么推荐它，选别的会怎样，一两句话'),
           ...(this.log ? { look: { type: 'boolean', description: '问的是好不好看、喜欢哪种样子时写 true：只记成用户的偏好，不做成测试' }, shots: { type: 'array', items: { type: 'string' }, description: 'look 用：每个选项一张截图，工作文件夹里的相对路径，png 或 jpg' } } : {}) }, ['question', 'options', 'recommended', 'why']) },
@@ -84,7 +85,7 @@ class LeadTools {
   note(topics, tools) {
     return '\n\n软件给了你几样工具，用不用、什么时候用由你决定：'
       + (tools.some(t => t.name === 'check_run') ? '\n- check_run：用交接时的同一套检查先自测。能自己查出来的问题，不要留给检查的人。' : '')
-      + '\n- ask_user：只问会明显改变结果的事，给选项和推荐。其他小事选最稳妥的做法，在汇报里写一句。'
+      + '\n- ask_user：只问会明显改变结果的事，给具体选项和推荐，不要让用户自己组织答案。用户没选、自己写了一句的，照那句话做，不再追问。其他小事选最稳妥的做法，在汇报里写一句。'
       + (this.log ? '\n- ask_example：需求里一句规则（门槛、先后、边界）有两种以上算法、结果会不一样时，用具体例子问。原话已经说清楚的不要问；好不好看这类事用 ask_user 并写 look。' : '')
       + '\n- library_search、library_read：找现成的模块、经验和公共角色。角色只预览，采用由用户点。'
       + (tools.some(t => t.name === 'delivery.propose') ? '\n- delivery.propose：做完后固定交付版本，不能自己写回原目录。' : '')
@@ -122,7 +123,7 @@ class LeadTools {
     const asked = clean(question, 120), reason = clean(why, 300);
     const buttons = Array.isArray(options) ? options.map(o => clean(o, 24)) : [];
     if (!asked) throw new Error('请写清要问什么');
-    if (buttons.length < 2 || buttons.length > 4 || buttons.some(b => !b) || new Set(buttons).size !== buttons.length) throw new Error('要给 2 到 4 个不同的选项');
+    if (buttons.length < 2 || buttons.length > 4 || buttons.some(b => !b || b === OWN) || new Set(buttons).size !== buttons.length) throw new Error('要给 2 到 4 个不同的选项（「' + OWN + '」软件会自动加）');
     if (!Number.isInteger(recommended) || recommended < 1 || recommended > buttons.length) throw new Error('recommended 要写推荐的是第几个选项，从 1 数');
     if (!reason) throw new Error('请写一句为什么推荐它');
     const pick = buttons[recommended - 1];
@@ -132,16 +133,20 @@ class LeadTools {
     }
     const key = 'ask ' + asked + '\n' + buttons.join('\n');
     this.count(key, door, used);
-    const card = { message: asked, buttons, recommended: recommended - 1, ...(step.folder ? { folder: step.folder } : {}),
+    const card = { message: asked, buttons: [...buttons, OWN], recommended: recommended - 1, free: buttons.length, ...(step.folder ? { folder: step.folder } : {}),
       detail: '在做「' + clean(step.name, 60) + '」时要你定一下。\n推荐「' + pick + '」：' + reason + '\n\n选「你来定」就按推荐的做。' };
-    if (look === true && this.log) card.run = async show => {   // a matter of taste: what was picked and its picture are kept, nothing is made of it to check
-      const n = await show({ ...card, run: undefined });
-      if (Number.isInteger(n)) this.log.prefer(step.folder, asked, inside(step.cwd, Array.isArray(shots) ? shots[n] : null));
-      return n;
+    card.run = async show => {
+      const n = await show({ ...card, run: undefined }), own = n === card.free || Boolean(n) && typeof n === 'object';
+      const said = own ? clean(n.said, 500) : '';
+      // a matter of taste: what was picked (or said) and its picture are kept, nothing is made of it to check
+      if (look === true && this.log && (said || Number.isInteger(n) && !own)) this.log.prefer(step.folder, asked, own ? null : inside(step.cwd, Array.isArray(shots) ? shots[n] : null));
+      if (!own) return n;
+      return said ? '用户没有选上面的选项，自己说：「' + said + '」。请直接按这句原话做，不要再换个说法追问；还拿不准的小处选最稳妥的做法，在汇报里写一句。'
+        : '用户觉得几个选项都不合适，但没有写想要什么。不要猜，也不要替用户选一个；先做不依赖它的部分，在汇报里请用户用自己的话说一句。';
     };
     const answer = await door.choose(key, card);
     if (answer === 'waiting') return door.WAITING;
-    return door.words(answer, { buttons, recommended: recommended - 1 });
+    return door.words(answer, { buttons: card.buttons, recommended: recommended - 1 });
   }
   count(key, door, used) {
     if (door.known(key)) return;   // the same question again only collects its answer
@@ -255,4 +260,4 @@ class LeadTools {
   }
 }
 
-module.exports = { LeadTools, ASKS_MAX, CHECKS_MAX, EXPERTS_MAX, MAX_EXPERT_CONTEXT, SEARCH_BYTES };
+module.exports = { LeadTools, OWN, ASKS_MAX, CHECKS_MAX, EXPERTS_MAX, MAX_EXPERT_CONTEXT, SEARCH_BYTES };

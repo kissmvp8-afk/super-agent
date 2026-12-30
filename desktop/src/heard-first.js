@@ -19,7 +19,7 @@ function read(answer) {
 }
 
 const recentOf = messages => (messages || []).filter(m => m.role !== 'report' && m.kind !== 'note').slice(-5)
-  .map(m => ({ who: m.role === 'user' ? '用户' : '总管', text: String(m.text || '').slice(0, 120) }));
+  .map(m => ({ who: m.role === 'user' ? '用户' : '总管', text: String(m.text || '').slice(0, 120), ...(m.choice ? { asked: m.choice.question } : {}) }));
 
 // ask(prompt) -> the light AI's words, or null when there is none
 async function judge({ project, what, text, messages, ask }) {

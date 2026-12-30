@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { LeadTools, ASKS_MAX, CHECKS_MAX } = require('../src/lead-tools');
+const { LeadTools, OWN, ASKS_MAX, CHECKS_MAX } = require('../src/lead-tools');
 const { ServerTools } = require('../src/server-tools');
 const { Workspace } = require('../src/workspace');
 const { Settings } = require('../src/settings');
@@ -85,7 +85,7 @@ test('a question put to the person ends the run, and the answer brings the same 
   assert.equal(waited, 1);
   assert.deepEqual(states, [{ ask: true }, null]);
   assert.equal(s.shown.length, 2);
-  assert.deepEqual([s.shown[0].buttons, s.shown[0].recommended], [['Excel', 'CSV'], 0]);
+  assert.deepEqual([s.shown[0].buttons, s.shown[0].recommended, s.shown[0].free], [['Excel', 'CSV', OWN], 0, 2]);
   assert.match(s.shown[0].detail, /在做「导出」时.*\n推荐「Excel」：大多数人能直接打开/);
 });
 
@@ -93,12 +93,33 @@ test('a question needs real choices, is limited per step, and is not asked at al
   const s = setup(t, { pick: () => 1 });
   const door = { known: () => false, choose: async () => 1, words: a => '选了 ' + a, WAITING: '等' };
   const one = s.lead.forStep({ name: '导出' });
-  for (const bad of [{ options: ['Excel'] }, { options: ['A', 'A'] }, { options: ['1', '2', '3', '4', '5'] }, { recommended: 3 }, { recommended: 0 }, { why: ' ' }, { question: '' }]) await assert.rejects(one.call('ask_user', { ...ASK, ...bad }, door));
+  for (const bad of [{ options: ['Excel'] }, { options: ['A', 'A'] }, { options: ['1', '2', '3', '4', '5'] }, { options: ['Excel', OWN] }, { recommended: 3 }, { recommended: 0 }, { why: ' ' }, { question: '' }]) await assert.rejects(one.call('ask_user', { ...ASK, ...bad }, door));
   for (let i = 0; i < ASKS_MAX; i++) await one.call('ask_user', ASK, door);
   await assert.rejects(one.call('ask_user', ASK, door), /已经问过 2 次了/);
   await lead().forStep({ name: '下一步' }).call('ask_user', ASK, door);   // the next step has its own
   const free = lead({ handsOff: () => true }).forStep({ name: '导出' });
   assert.match(await free.call('ask_user', ASK, { ...door, choose: () => assert.fail('asked') }), /请按你推荐的「Excel」做/);
+});
+
+test('ask_user ends every card with 「自己说」: the person\'s own words go back as they are, empty ones are never guessed', async t => {
+  const s = setup(t, { pick: q => q.free });
+  const asked = async answer => {
+    let card;
+    const tools = new ServerTools({ file: path.join(s.dir, 'o.json'), dir: path.join(s.dir, 'own'), pickMs: 1000, ask: async () => assert.fail(), machines: {}, store: { list: () => [], ledger: { data: () => ({ active: [], queue: [] }) } }, pick: async q => { card = q; return answer; } });
+    try { return { text: await s.lead.forStep({ name: '导出' }).call('ask_user', ASK, tools.door({ scope: 'r1' })), card }; } finally { tools.close(); }
+  };
+  const said = await asked({ said: '两种都要，默认 CSV' });
+  assert.deepEqual(said.card.buttons, [...ASK.options, OWN]);
+  assert.equal(said.card.free, 2);
+  assert.equal(said.card.recommended, 0, 'the recommended one is still one of the choices given');
+  assert.match(said.text, /自己说：「两种都要，默认 CSV」。请直接按这句原话做，不要再换个说法追问/);
+  for (const empty of [2, { said: '' }, { said: '  ' }]) {
+    const { text } = await asked(empty);
+    assert.match(text, /没有写想要什么。不要猜/);
+    assert.doesNotMatch(text, /Excel|CSV/);
+  }
+  assert.match((await asked(1)).text, /用户选了「CSV」/);
+  assert.match((await asked(null)).text, /请按你推荐的「Excel」做/);
 });
 
 test('check_run looks at the lane as it is now and leaves it as it was', async t => {
