@@ -34,7 +34,7 @@
 .an-seg { fill: none; stroke-width: 2.6; stroke-linecap: round; transition: d var(--motion-slow) var(--ease); }
 .an-dot { transform-box: fill-box; transform-origin: center; transition: cx var(--motion-slow) var(--ease), cy var(--motion-slow) var(--ease); }
 .an-end { transition: transform var(--motion-slow) var(--ease); }
-.an-halo { transform-box: fill-box; transform-origin: center; animation: an-halo var(--motion-flow) var(--ease-out) infinite; }
+.an-halo { transform-box: fill-box; transform-origin: center; animation: an-halo var(--motion-flow) var(--ease-out) 2 both; }
 @keyframes an-halo { from { transform: scale(.5); opacity: .6; } to { transform: scale(2.4); opacity: 0; } }
 
 /* 比大小 */
@@ -58,7 +58,7 @@
 .an-root { fill: var(--accent); }
 .an-way { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 18px; width: 100%; max-height: 200px; min-height: 64px;
   padding: 9px 14px; border: 0; border-radius: var(--r-m); background: none; color: var(--text); font: inherit; text-align: left; overflow: hidden; cursor: pointer;
-  transition: background var(--motion-fast) var(--ease), translate var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease), opacity var(--motion-base) var(--ease),
+  transition: background var(--motion-fast) var(--ease), translate var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring), opacity var(--motion-base) var(--ease),
     max-height var(--motion-slow) var(--ease), min-height var(--motion-slow) var(--ease), padding var(--motion-slow) var(--ease); }
 .an-way b { font-weight: 600; }
 .an-way em { margin-left: 9px; font-style: normal; font-size: var(--fs-xs); color: var(--accent); }
@@ -123,7 +123,7 @@
 .an-ctl input:active::-webkit-slider-thumb { scale: 1.2; }
 .an-ctl input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-xs); }
 .an-go { margin-top: 10px; padding: 6px 18px; border: 0; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-text); font: inherit; font-size: var(--fs-s); cursor: pointer;
-  transition: opacity var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease), filter var(--motion-fast) var(--ease); }
+  transition: opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring), filter var(--motion-fast) var(--ease); }
 .an-go:hover { filter: brightness(1.08); }
 .an-go:active { scale: .96; }
 .an-go:disabled { opacity: .45; cursor: default; }
@@ -141,7 +141,7 @@
 /* 多选 */
 .an-picks { display: flex; flex-wrap: wrap; gap: 8px; }
 .an-picks button { display: grid; padding: 8px 16px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-s); text-align: left; cursor: pointer;
-  transition: border-color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease), opacity var(--motion-base) var(--ease); }
+  transition: border-color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring), opacity var(--motion-base) var(--ease); }
 .an-picks button:not(:disabled):hover { border-color: var(--accent); }
 .an-picks button:not(:disabled):active { scale: .97; }
 .an-picks button[aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
@@ -150,6 +150,14 @@
 .an-picks b { font-weight: 600; }
 .an-picks span { font-size: var(--fs-xs); color: var(--muted); }
 .an-picks span:empty { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* the line to write in comes where the button stood, and the other way round */
+  .own-words-open, .own-words-line { transition: opacity var(--motion-base) var(--ease-out), color var(--motion-fast) var(--ease); }
+  @starting-style { .own-words-open, .own-words-line { opacity: 0; } }
+  .own-words-line button { transition: color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), opacity var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  .own-words-line input { transition: border-color var(--motion-fast) var(--ease); }
+}
 
 /* AI 现画 */
 .an-sketch { display: block; width: 100%; border: 0; background: transparent; color-scheme: light dark; transition: height var(--motion-base) var(--ease); }

@@ -10,8 +10,15 @@
 
   function mount({ button, beside, boxes, watch = [] }) {
     const root = document.documentElement;
-    let docked = false;
+    let docked = false, wasShown = false;
     const shown = () => button.getClientRects().length > 0;
+    // where a box stands once the page is still: a scene that is gliding there has its transform on it (app.js inScene)
+    const stand = n => {
+      if (!n.getClientRects().length) return { left: 0, right: 0 };
+      let left = 0;
+      for (let e = n; e; e = e.offsetParent) left += e.offsetLeft;
+      return { left, right: left + n.offsetWidth };
+    };
 
     function place() {
       if (!docked) return;
@@ -21,9 +28,10 @@
     }
 
     function check() {
-      const next = needsDock(boxes.map(b => b.getBoundingClientRect()), innerWidth);
+      const next = needsDock(boxes.map(stand), innerWidth), stood = wasShown;
+      wasShown = shown();
       if (next === docked) { place(); return; }
-      const from = shown() ? button.getBoundingClientRect() : null;
+      const from = stood && wasShown ? button.getBoundingClientRect() : null;   // one that only now comes on screen comes up where it belongs
       docked = next;
       root.classList.toggle('board-docked', docked);
       place();
@@ -39,7 +47,7 @@
     let timer = 0, last = '', still = 0;
     function settle() {
       check();
-      const at = boxes.map(b => Math.round(b.getBoundingClientRect().right)).join();
+      const at = boxes.map(b => Math.round(stand(b).right)).join();
       still = at === last ? still + 1 : 0;
       last = at;
       timer = still < 8 ? setTimeout(settle, 80) : 0;

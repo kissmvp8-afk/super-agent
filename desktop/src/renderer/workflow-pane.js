@@ -229,7 +229,7 @@
       const model = window.StepFlow?.shortModel(n.model), effort = window.StepFlow?.effortWord(n.effort);
       const b = button('wp-node is-' + n.role + ' s-' + n.state + (model ? ' has-model' : '') + (n.id === picked ? ' is-on' : ''), null, () => select(n.id), n.id === picked);
       b.dataset.id = n.id;
-      b.style.top = topOf(i, count, rows) + 'px';
+      b.style.translate = '0 ' + topOf(i, count, rows) + 'px';   // a node that moves up the list glides there, and its lines with it
       const text = el('span', 'wp-node-text'), meta = el('span', 'wp-node-meta');
       meta.append(el('small', 'wp-node-model', n.role === 'tool' ? n.sub : model || providerOf(n) || fallbackOf(n)));
       if (effort) meta.append(el('small', 'wp-node-effort', '· 强度' + effort));

@@ -52,8 +52,8 @@
 :where(details > summary):hover { color: var(--accent); }
 
 @media (prefers-reduced-motion: no-preference) {
-  :where(input[type="checkbox"], input[type="radio"]) { transition: background-color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease); }
-  :where(input[type="checkbox"]:not([role="switch"]), input[type="radio"]):active:not(:disabled) { scale: .88; }
+  :where(input[type="checkbox"], input[type="radio"]) { transition: background-color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  :where(input[type="checkbox"]:not([role="switch"]), input[type="radio"]):active:not(:disabled) { scale: .94; }
   :where(input[type="checkbox"]:not([role="switch"]))::before { transition: clip-path var(--motion-base) var(--ease-out); }
   :where(input[type="radio"])::before { transition: scale var(--motion-base) var(--ease-spring); }
   :where(input[role="switch"])::before { transition: left var(--motion-base) var(--ease-spring), width var(--motion-fast) var(--ease); }

@@ -63,7 +63,7 @@
 
 .rf-tabs { display: flex; justify-content: center; gap: 6px; }
 .rf-tab { display: inline-flex; align-items: center; gap: 7px; padding: 5px 13px; border: 1px solid transparent; border-radius: var(--r-pill); background: none; box-shadow: none; color: var(--muted); font: inherit; font-size: var(--fs-s); cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease); }
+  transition: background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
 .rf-tab svg { width: 20px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .rf-tab:hover { color: var(--text); }
 .rf-tab:active { scale: .95; }

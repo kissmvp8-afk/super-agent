@@ -103,19 +103,20 @@
              --ease-in   something leaves (it accelerates away and is gone before you notice)
              --ease-spring  something lands: a press springing back, a tick appearing (about 2% overshoot, never a bounce)
              --ease-flow only for slow loops (breathing, flowing)
-     times:  --motion-press 90ms   the press of a button
-             --motion-fast  150ms  hover, colour, small toggles, anything the user repeats
-             --motion-base  240ms  unfold, a value changing, a small thing appearing, a panel resizing
-             --motion-slow  360ms  a page, a drawer, a dialog arriving
-             --motion-exit  200ms  anything leaving: always quicker than it came
+     times:  --motion-press 100ms  the press of a button
+             --motion-fast  180ms  hover, colour, small toggles, anything the user repeats
+             --motion-base  280ms  unfold, a value changing, a small thing appearing, a panel resizing
+             --motion-slow  400ms  a page, a drawer, a dialog arriving
+             --motion-exit  260ms  anything leaving: always quicker than it came
+             --motion-turn  1s     one turn of a ring that waits
              --motion-tide  2.4s   one breath of "this is being worked on"
-             --stagger      35ms   between items arriving together */
+             --stagger      40ms   between items arriving together */
   --ease: cubic-bezier(.35, .1, .2, 1);
   --ease-out: cubic-bezier(.33, 1, .68, 1);
   --ease-in: cubic-bezier(.4, 0, .8, .4);
   --ease-flow: cubic-bezier(.45, .05, .55, .95);
   --ease-spring: linear(0, .041, .14, .266, .4, .528, .642, .74, .82, .883, .931, .965, .989, 1.005, 1.014, 1.019, 1.02, 1.019, 1.017, 1.015, 1.012, 1.01, 1.007, 1.005, 1);
-  --motion-press: 100ms; --motion-fast: 180ms; --motion-base: 280ms; --motion-slow: 400ms; --motion-exit: 260ms; --motion-tide: 2.4s;
+  --motion-press: 100ms; --motion-fast: 180ms; --motion-base: 280ms; --motion-slow: 400ms; --motion-exit: 260ms; --motion-tide: 2.4s; --motion-turn: 1s;
   --stagger: 40ms;
   /* the outline whiteboard's own (it draws itself once, so it may take a little longer) */
   --motion-float: 560ms; --motion-flow: 1.6s; --motion-draw: 700ms;

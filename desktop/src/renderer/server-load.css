@@ -3,7 +3,7 @@
 .sload {
   position: absolute; inset: 0; z-index: 20; overflow: hidden auto; color: var(--text);
   background: linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
-  opacity: 0; transition: opacity var(--motion-fast, .18s) ease-out;
+  opacity: 0;   /* 来去和主区上的别的整页一样：motion.css */
 }
 .sload[hidden] { display: none; }
 .sload.open { opacity: 1; }
@@ -16,10 +16,10 @@
   background: color-mix(in srgb, var(--text) 5%, transparent);
   border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
   border-radius: var(--r-s); padding: 6px 12px;
-  transition: background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), transform var(--motion-press) var(--ease);
+  transition: background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring);
 }
 .sload-close:hover, .sload-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 10%, transparent); }
-.sload-close:active, .sload-btn:active:not(:disabled) { transform: scale(.97); }
+.sload-close:active, .sload-btn:active:not(:disabled) { scale: .97; }
 .sload-btn:disabled { opacity: .55; cursor: default; }
 .sload-btn.is-paused { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 45%, transparent); }
 
@@ -28,10 +28,10 @@
 .sload-tlabel { font-size: var(--fs-xs); color: var(--muted); padding: 0 10px 0 8px; }
 .sload-tbtn {
   border: 0; cursor: pointer; font: inherit; font-size: var(--fs-xs); padding: 4px 12px; border-radius: 999px; background: transparent; color: var(--muted);
-  transition: background-color var(--motion-base) var(--ease), color var(--motion-base) var(--ease), transform var(--motion-press) var(--ease);
+  transition: background-color var(--motion-base) var(--ease), color var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring);
 }
 .sload-tbtn:hover { color: var(--text); }
-.sload-tbtn:active { transform: scale(.95); }
+.sload-tbtn:active { scale: .95; }
 .sload-tbtn.on { background: color-mix(in srgb, var(--gold) 20%, transparent); color: var(--text); font-weight: 600; }
 .sload-actions { display: flex; align-items: center; gap: 8px; }
 .sload-summary { margin-top: 12px; font-size: var(--fs-xs); color: var(--muted); transition: opacity var(--motion-fast) var(--ease); }

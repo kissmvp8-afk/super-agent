@@ -3,7 +3,7 @@
    style.css has the same names); every value has a fallback so the phone can load this file as it is. */
 
 /* a request brought into view (floor-steps.js jump) */
-.fs-flash { animation: fs-flash 1.6s var(--ease-out, ease) 1; }
+.fs-flash { animation: fs-flash var(--motion-flow) var(--ease-out, ease) 1; }
 @keyframes fs-flash { 0%, 35% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); } 100% { box-shadow: 0 0 0 3px transparent; } }
 @media (prefers-reduced-motion: reduce) { .fs-flash { animation: none; } }
 
@@ -22,7 +22,7 @@
 .fs-swarm-right { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .fs-swarm-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--gold, var(--wait)); }
 .fsteps-swarm.s-active .fs-swarm-dot { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
-  animation: fs-swarm-pulse 2s var(--ease-flow, ease-in-out) infinite; }
+  animation: fs-swarm-pulse var(--motion-tide) var(--ease-flow, ease-in-out) infinite; }
 .fsteps-swarm.s-unsupported .fs-swarm-dot { background: transparent; border: 1.5px solid var(--muted); box-sizing: border-box; }
 
 .fs-swarm-ctrl { display: inline-flex; align-items: center; gap: 1px; padding: 1px 2px; border-radius: var(--r-pill);
@@ -31,7 +31,7 @@
   border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ink-soft, var(--text)); font: inherit;
   font-size: var(--fs-2xs); line-height: 1; cursor: pointer;
   transition: background-color var(--motion-fast, .18s) var(--ease, ease), color var(--motion-fast, .18s) var(--ease, ease), scale var(--motion-press, .12s) var(--ease, ease); }
-.fs-swarm-btn:active:not(:disabled) { scale: .92; }
+.fs-swarm-btn:active:not(:disabled) { scale: .94; }
 .fs-swarm-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--gold, var(--wait)) 14%, transparent); color: var(--text); }
 .fs-swarm-btn:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 0; }
 .fs-swarm-btn:disabled { opacity: .38; cursor: default; }
@@ -60,15 +60,7 @@
 .fs-cost-chip.k-runs { color: var(--muted); border-color: transparent; background: transparent; padding-inline: 2px; }
 
 @keyframes fs-swarm-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.86); } }
-@keyframes fs-shimmer { 0% { background-position: 180% 0; } 100% { background-position: -80% 0; } }
-@media (prefers-reduced-motion: no-preference) {
-  .fsteps-swarm.s-active {
-    background-image: linear-gradient(105deg, transparent 35%, color-mix(in srgb, var(--panel) 55%, transparent) 50%, transparent 65%);
-    background-size: 220% 100%;
-    animation: fs-shimmer calc(var(--motion-tide, 2.4s) * 2.2) var(--ease-flow, ease-in-out) infinite;
-  }
-}
-@media (prefers-reduced-motion: reduce) { .fsteps-swarm.s-active .fs-swarm-dot, .fsteps-swarm.s-active { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .fsteps-swarm.s-active .fs-swarm-dot { animation: none; } }
 /* decision buttons on a floor's conversation and in 待你处理 (decision-row.js) */
 .city-decide { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 0 10px; }
 .city-decide p { flex-basis: 100%; margin: 0; font-size: var(--fs-s); line-height: 1.55; color: var(--ink-soft, var(--text)); }

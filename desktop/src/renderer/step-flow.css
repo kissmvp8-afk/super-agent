@@ -217,7 +217,7 @@
 }
 .sf-card:not(.s-plan):active { scale: .97; translate: 0 0; transition-duration: var(--motion-press); }
 .sf-seg-i:active { scale: .95; }
-.sf-back:active { scale: .9; }
+.sf-back:active { scale: .94; }
 .sf-card:focus-visible, .sf-seg-i:focus-visible, .sf-back:focus-visible { outline: 3px solid color-mix(in srgb, var(--sf-doing) 55%, transparent); outline-offset: 2px; }
 .sf-card.is-open { box-shadow: 0 0 0 2px var(--sf-label), var(--sf-shadow-up); }
 
@@ -268,10 +268,10 @@
     animation: sf-in var(--motion-slow) var(--ease-spring) both; animation-delay: calc(min(var(--k, 0), 12) * var(--stagger)); }
   .sf-next .sf-card { animation-delay: calc(13 * var(--stagger)); }
   .sf-wires { animation: sf-fade var(--motion-slow) var(--ease-out) both; animation-delay: calc(6 * var(--stagger)); }
-  .sf-ring-spin { animation: sf-spin 1s linear infinite; }
+  .sf-ring-spin { animation: sf-spin var(--motion-turn) linear infinite; }
   .sf-card.s-doing::after { animation: sf-glow var(--motion-tide) var(--ease-flow) var(--motion-slow) infinite; }
   .sf-bar-fill { animation: sf-grow var(--motion-draw, 700ms) var(--ease-out) both; animation-delay: calc(4 * var(--stagger)); }
-  .sf-wire.done.to-now { stroke-dasharray: 6 6; animation: sf-flow 1.2s linear infinite; }
+  .sf-wire.done.to-now { stroke-dasharray: 6 6; animation: sf-flow var(--motion-tide) linear infinite; }
   .sf-tally-n, .sf-crew { animation: sf-in var(--motion-slow) var(--ease-spring) both; }
   /* the sheet: rises like an iOS sheet on a spring, leaves quicker on an ease-in */
   .sf-sheet { animation: sf-sheet-in var(--motion-slow) var(--ease-spring) both; }

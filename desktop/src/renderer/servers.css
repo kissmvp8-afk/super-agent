@@ -59,7 +59,7 @@
 .sv-say { font-size: var(--fs-s); color: var(--ink-soft); } .sv-say.bad { color: var(--danger); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .sv-card, .sv-chip { transition: border-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), box-shadow var(--motion-base) var(--ease), scale var(--motion-press) var(--ease); }
+  .sv-card, .sv-chip { transition: border-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), box-shadow var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring); }
   .sv-card:hover { box-shadow: var(--shadow-1); }
   .sv-chip:active { scale: .96; }
   .sv-fold { transition: grid-template-rows var(--motion-base) var(--ease-out), opacity var(--motion-base) var(--ease), margin-top var(--motion-base) var(--ease-out); }

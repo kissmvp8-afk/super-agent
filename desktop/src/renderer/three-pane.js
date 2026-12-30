@@ -115,6 +115,11 @@
     }
 
     function show(yes) {
+      // the two frames fade where they stood (three-pane.css): the layout they stood in is gone by then
+      if (!yes) for (const n of hosts) if (!n.hidden && n.offsetWidth) for (const [k, v] of Object.entries({ x: n.offsetLeft, y: n.offsetTop, w: n.offsetWidth, h: n.offsetHeight })) n.style.setProperty('--was-' + k, v + 'px');
+      // a page opened over all three: the chat has lost its frame too, so it is simply gone while the two fade
+      const chat = main.querySelector(':scope > #chat');
+      chat?.classList.toggle('at-once', !yes && chat.hidden && main.classList.contains('is-three-pane'));
       main.classList.toggle('is-three-pane', yes);
       for (const n of [...hosts, ...Object.values(grips)]) n.hidden = !yes;
     }

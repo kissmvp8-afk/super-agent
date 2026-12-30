@@ -15,6 +15,9 @@
 // An element without a match is new and arrives normally. Nothing here runs when the system asks for less motion: motion.css
 // switches the motion off and a match is then simply left as it is.
 window.Settle = {};
+// What is being opened now: its last filling was put away with it, so what it holds comes in as new. Said in the turn that fills it.
+const opening = new Set();
+window.Settle.anew = box => { if (box) opening.add(box); };
 // Only the time in it moved on: the same words around a duration (「已用 1 分 59 秒」 to 「已用 2 分」, 「00:09」 to 「00:10」). A bare 「72 分」 is a score.
 window.Settle.ticked = (was, now) => {
   const TIME = /\d+:\d\d|\d+\s*(?:秒|分钟?|小时|天)/g, SURE = /\d+:\d\d|\d\s*(?:秒|分钟|小时)/;
@@ -29,7 +32,7 @@ window.Settle.observe = function ({ ownSelector, skipHidden, restoreStyle }) {
     else node.setAttribute(attr, value);
   };
   const KEYS = ['id', 'index', 'ai', 'criterion', 'provider', 'role', 'step', 'request', 'pool', 'folder', 'version', 'line'];
-  const CARRY = ['class', 'style', 'hidden', 'stroke-dashoffset', 'd'];   // what a match starts from, so the change is animated
+  const CARRY = ['class', 'style', 'hidden', 'stroke-dashoffset', 'd', 'aria-pressed', 'aria-expanded', 'aria-selected'];   // what a match starts from, so the change is animated
   const SHORT = 40;                                      // a text up to this long that changes plays the swap
 
   const kind = n => {
@@ -79,11 +82,14 @@ window.Settle.observe = function ({ ownSelector, skipHidden, restoreStyle }) {
   };
 
   const settle = records => {
+    const fresh = [...opening];
+    opening.clear();
     if (!document.body) return;
     const byParent = new Map();
     for (const r of records) {
       if (r.type !== 'childList' || !r.target.isConnected) continue;
       if (r.target.nodeType === 1 && r.target.closest(ignoredTarget)) continue;
+      if (fresh.some(box => box.contains(r.target))) continue;
       let g = byParent.get(r.target);
       if (!g) byParent.set(r.target, g = { removed: [], added: [] });
       g.removed.push(...r.removedNodes);

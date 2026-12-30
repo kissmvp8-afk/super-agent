@@ -14,11 +14,15 @@
 .wp-title small { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
 .wp-right { flex: none; display: flex; align-items: center; gap: 12px; }
 .wp-rate { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
-.wp-switch, .ap-tabs { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface-1); }
-.wp-switch button, .ap-tabs button { padding: 2px 11px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); font-size: var(--fs-xs); }
+.wp-switch, .ap-tabs { position: relative; anchor-scope: --seg; display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface-1); }
+.wp-switch button, .ap-tabs button { position: relative; z-index: 1; padding: 2px 11px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); font-size: var(--fs-xs); }
 .wp-switch button:hover, .ap-tabs button:hover { color: var(--text); }
-.wp-switch button[aria-pressed=true], .ap-tabs button[aria-pressed=true] { background: var(--panel); color: var(--text); box-shadow: 0 0 0 1px var(--line); }
-@media (prefers-color-scheme: dark) { .wp-switch button[aria-pressed=true], .ap-tabs button[aria-pressed=true] { background: var(--soft); } }
+.wp-switch button[aria-pressed=true], .ap-tabs button[aria-pressed=true] { anchor-name: --seg; color: var(--text); }
+/* one thumb under the chosen word: it slides to the next one instead of going out here and coming on there */
+.wp-switch::before, .ap-tabs::before { content: ''; position: absolute; position-anchor: --seg; left: anchor(left); top: anchor(top); width: anchor-size(width); height: anchor-size(height);
+  border-radius: var(--r-pill); background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
+.wp-switch:not(:has([aria-pressed=true]))::before, .ap-tabs:not(:has([aria-pressed=true]))::before { content: none; }
+@media (prefers-color-scheme: dark) { .wp-switch::before, .ap-tabs::before { background: var(--soft); } }
 
 .wp-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(212px, 26%); }
 .wp-pane[data-mode=evidence] .wp-body { display: block; overflow: auto; }
@@ -107,8 +111,15 @@ button.wp-link:hover b { text-decoration: underline; text-underline-offset: 3px;
   .wp-node.has-model > .wp-dot { grid-area: 1 / 3; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .wp-node, .wp-link, .ap-line, .ap-act { transition: background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease); }
-  .wp-wire { transition: stroke var(--motion-fast) var(--ease); }
+  .wp-switch::before, .ap-tabs::before { transition: left var(--motion-base) var(--ease), width var(--motion-base) var(--ease); }
+  :is(.wp-switch, .ap-tabs) button { transition: color var(--motion-base) var(--ease); }
+  .wp-link, .ap-line, .ap-act, .wp-open, .wp-more { transition: background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  /* a node keeps its element's look across a redraw (settle.js), so one that moves, is chosen or changes its state goes there; a new one fades in */
+  .wp-node { animation: arrive-soft var(--motion-base) var(--ease-out);
+    transition: translate var(--motion-slow) var(--ease), scale var(--motion-base) var(--ease-spring), background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease); }
+  .wp-wire { animation: arrive-soft var(--motion-slow) var(--ease-out); transition: d var(--motion-slow) var(--ease), stroke var(--motion-base) var(--ease), stroke-width var(--motion-base) var(--ease); }
+  .wp-dot, .ap-dot { transition: background-color var(--motion-base) var(--ease); }
+  .wp-claims, .wp-link, .wp-say, .wp-task, .wp-empty { animation: arrive-soft var(--motion-base) var(--ease-out); }
 }
 
 /* the figures are drawn to the width they get; past this they would only grow bigger letters */

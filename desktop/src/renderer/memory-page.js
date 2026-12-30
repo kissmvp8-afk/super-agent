@@ -466,9 +466,6 @@
     closing = 0;
     root.classList.remove('closing');
     root.hidden = false;
-    // the page grows out of the line in the left panel that opened it
-    const r = opener.getBoundingClientRect(), m = root.getBoundingClientRect();
-    root.style.setProperty('--from-y', Math.max(0, r.top + r.height / 2 - m.top) + 'px');
     void root.offsetWidth;
     root.classList.add('open');
     onToggle();

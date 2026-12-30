@@ -17,7 +17,7 @@
   color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out); }
 .ws-head:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 80%, transparent); }
-.ws-head:active { transform: scale(.97); }
+.ws-head:active { scale: .97; }
 .ws-done-mark { position: relative; width: 14px; height: 14px; border-radius: 50%; background: color-mix(in srgb, var(--ok, #34c759) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok, #34c759) 28%, transparent); }
 .ws-done-mark::after { content: ''; position: absolute; left: 4.5px; top: 2.5px; width: 3px; height: 6px; border: solid var(--ok, #34c759); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .ws-chev { width: 6px; height: 6px; margin-left: 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg);

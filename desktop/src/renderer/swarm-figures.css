@@ -194,31 +194,30 @@
   .sw-halo { transition: opacity var(--motion-fast) var(--ease); }
   .sw-edge, .sw-lane, .sw-node, .sw-wire { transition: color var(--motion-base) var(--ease), opacity var(--motion-fast) var(--ease); }
   .sw-lane-bg { transition: opacity var(--motion-base) var(--ease); }
-  .sw-fill { transition: transform 620ms var(--ease); }
-  .sw-head { transition: transform 620ms var(--ease); }
+  .sw-fill { transition: transform var(--motion-float) var(--ease); }
+  .sw-head { transition: transform var(--motion-float) var(--ease); }
   .sw-fill.is-still, .sw-head.is-still { transition: none; }
   .sw-dot-ring { transition: opacity var(--motion-fast) var(--ease); }
   .sw-dot { transition: opacity var(--motion-fast) var(--ease); }
   .sw-dot-fill { transition: transform var(--motion-fast) var(--ease-spring); transform-box: fill-box; transform-origin: center; }
   .sw-dot:hover .sw-dot-fill { transform: scale(1.08); }
   .sw-wire path { transition: opacity var(--motion-base) var(--ease); }
-  .sw-wire.is-live .sw-comet { opacity: 1; animation: sw-comet 1.8s var(--ease-flow) infinite; animation-delay: calc(var(--i, 0) * -.31s); }
+  .sw-wire.is-live .sw-comet { opacity: 1; animation: sw-comet var(--motion-tide) var(--ease-flow) infinite; animation-delay: calc(var(--i, 0) * -.31s); }
   .sw-spin { transition: opacity var(--motion-base) var(--ease); }
-  .sw-node:is([data-state=working], [data-state=doing]) .sw-spin { animation: sw-spin 1.2s linear infinite; }
+  .sw-node:is([data-state=working], [data-state=doing]) .sw-spin { animation: sw-spin var(--motion-turn) linear infinite; }
   .sw-leg { transition: fill var(--motion-slow) var(--ease), opacity var(--motion-slow) var(--ease); }
   .sw-leg.is-now { animation: sw-leg var(--motion-tide) var(--ease-flow) infinite; }
 
   /* Entrance of a new view: nodes rise in turn, finished wires draw themselves, the rest fades in. */
-  .sw-enter .sw-card { animation: sw-rise 420ms var(--ease-out) backwards; animation-delay: calc(min(var(--i, 0), 6) * 35ms); }
-  .sw-enter .sw-wire.is-solid path:first-child { stroke-dasharray: 1; animation: sw-draw 560ms var(--ease-out) backwards; animation-delay: calc(120ms + min(var(--i, 0), 6) * 35ms); }
-  .sw-enter .sw-wire:not(.is-solid), .sw-enter .sw-wire .sw-tip, .sw-enter .sw-edge { animation: sw-fade 360ms var(--ease-out) backwards; animation-delay: calc(160ms + min(var(--i, 0), 6) * 35ms); }
-  .sw-enter .sw-lane { animation: sw-fade 360ms var(--ease-out) backwards; animation-delay: calc(min(var(--i, 0), 6) * 35ms); }
+  .sw-enter .sw-card { animation: sw-rise var(--motion-slow) var(--ease-out) backwards; animation-delay: calc(min(var(--i, 0), 6) * 35ms); }
+  .sw-enter .sw-wire.is-solid path:first-child { stroke-dasharray: 1; animation: sw-draw var(--motion-float) var(--ease-out) backwards; animation-delay: calc(120ms + min(var(--i, 0), 6) * 35ms); }
+  .sw-enter .sw-wire:not(.is-solid), .sw-enter .sw-wire .sw-tip, .sw-enter .sw-edge { animation: sw-fade var(--motion-slow) var(--ease-out) backwards; animation-delay: calc(160ms + min(var(--i, 0), 6) * 35ms); }
+  .sw-enter .sw-lane { animation: sw-fade var(--motion-slow) var(--ease-out) backwards; animation-delay: calc(min(var(--i, 0), 6) * 35ms); }
   .sw-enter .sw-fill:not(.is-still) { transition: none; }
 
   /* Live multi-lane stream motion */
   .cs-review-wrap, .cs-reason-wrap, .cs-ev-detail-wrap { transition: grid-template-rows var(--motion-base) var(--ease-out), opacity var(--motion-fast) var(--ease); }
   .cs-ev-chev { transition: transform var(--motion-fast) var(--ease-spring); }
-  .cs-rail-pending { animation: cs-dash var(--motion-flow) linear infinite; }
   .cs-rail-pulse { animation: cs-pulse var(--motion-tide) var(--ease-flow) infinite; }
   .cs-now-pill.is-live .cs-now-dot{ animation: co-breathe var(--motion-tide) var(--ease-flow) infinite; }
   .cs-ev.cs-ev-new { animation: cs-slide-in var(--motion-base) var(--ease-out) backwards; }

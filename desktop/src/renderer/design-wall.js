@@ -191,7 +191,7 @@
     );
     dialog.append(form);
     document.body.append(dialog);
-    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    dialog.addEventListener('close', () => window.Motion.gone(dialog), { once: true });
     dialog.showModal();
   }
   function pinForm(ctx, figure, d, v, o, x, y, message = null) {
@@ -566,7 +566,7 @@
     });
     dialog.append(bar, stage);
     document.body.append(dialog);
-    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    dialog.addEventListener('close', () => window.Motion.gone(dialog), { once: true });
     show(idx);
     dialog.showModal();
   }
@@ -691,7 +691,7 @@
     document.body.append(dialog);
     dialog.addEventListener('close', () => {
       for (const f of cleanups) f();
-      dialog.remove();
+      window.Motion.gone(dialog);
     }, { once: true });
     dialog.showModal();
   }
