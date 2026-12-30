@@ -71,16 +71,16 @@ async function run(browser, scheme) {
 
   // several: a card asks which, the list has a button for each
   await tell({ held: ['r1', 'r2', 'r3'], answer: { did: true, asks: 0, text: '' } });
-  await page.locator('.isle-held-name', { hasText: '3 件' }).waitFor();
+  await page.locator('#isle .isle-held-name', { hasText: '3 件' }).waitFor();
   await go.click();
   await page.locator('#isle-ask .isle-opt', { hasText: '全部继续' }).waitFor();
   await shot(page, '2-which', TOP);
   await page.locator('#isle-ask .isle-opt', { hasText: '遥感数据对比' }).click();
-  await page.locator('.isle-held-name', { hasText: '2 件' }).waitFor({ state: 'attached' });
+  await page.locator('#isle .isle-held-name', { hasText: '2 件' }).waitFor({ state: 'attached' });
   assert.deepEqual(await calls(), [['r3', '/demo/b']]);
   await page.locator('#isle-ask').waitFor({ state: 'hidden' });
   await page.waitForFunction(() => !document.getElementById('isle').classList.contains('flaring'), null, { timeout: 15000 });
-  await page.locator('.isle-held-name').click();
+  await page.locator('#isle .isle-held-name').click();
   await page.locator('#isle-paused .isle-row-line').nth(1).waitFor();
   assert.equal(await page.locator('#isle-project-list').count(), 0, 'duplicate all-projects list removed from isle sheet');
   await shot(page, '3-list', TOP);
