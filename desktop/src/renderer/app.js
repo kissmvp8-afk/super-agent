@@ -126,7 +126,7 @@
       } catch (error) { words = plainError(error); }
     }
     await loadProjects();
-    if (asks) { await goTo(asks.folder, asks.request); return 'open'; }
+    if (asks) { await goTo(asks.folder, asks.request, null, { page: true }); return 'open'; }
     if (!did) throw new Error(words || '没能接上，请再试一次');
     if (words) showToast({ text: words, tone: 'warn' });   // one of several did not
     return 'done';
@@ -493,10 +493,88 @@
     renderIsle();
     markPages();
     renderNudge();
+    syncThree();
     syncStage();
     renderSides();
     renderRecents();
   }
+
+  // ---- 三框工作台 (three-pane.js, 2026-12-30 UI-4) ---------------------------------------------------------------------------------
+  // The same two panes as the floating 白板, moved into the main area over and beside the chat; the chat itself never moves.
+  // var, not let: renderMain runs before the lines below on start-up
+  var threeView = null, threeOn = false, threeSeen = false, threeFolder = null, threeTask = null;   // threeTask: the request the panes stand on
+  const usesThree = () => Boolean(threeView?.on && state.project && !atHome);
+  function syncThree() {
+    if (!window.ThreePane) return;
+    threeView ||= window.ThreePane.mount({ main: document.querySelector('.shell > main'), switcher: $('view-mode-switch'), scroller: ui.chatScroll, toast: showToast, onChange: () => renderMain() });
+    if (state.project && threeFolder !== state.project.folder) { threeFolder = state.project.folder; threeTask = null; teamPick = null; }
+    const on = usesThree(), shown = on && !current;
+    if (on !== threeOn) {
+      threeOn = on;
+      if (on && !boardFull.hidden) shutBoard();
+      placePanes();
+      renderBoard();
+    }
+    threeView.show(shown);
+    if ($('ask-done').dataset.folder !== state.project?.folder) $('ask-done').hidden = true;
+    // what changed while a request's page stood in front of the panes was not read: it is now
+    const back = shown && !threeSeen, elsewhere = shown && teamFolder !== state.project.folder;
+    threeSeen = shown;
+    renderRoomHead();
+    if (back || elsewhere) void loadTeam();
+  }
+  // where the two panes stand now: in the main area, or in the floating 白板. They are moved, not made again: what is chosen, unfolded and read stays.
+  const paneHost = name => $((threeOn ? 'ws-' : 'board-') + name);
+  function placePanes() {
+    for (const name of ['workflow', 'artifacts']) {
+      const from = $((threeOn ? 'board-' : 'ws-') + name);
+      if (from.firstChild) paneHost(name).replaceChildren(...from.childNodes);
+    }
+    if (threeOn) $('room-pins').append($('board-pins')); else boardFull.append($('board-pins'));
+  }
+  // 「聚焦 | 三框」 is there while the chat of a project is: not on the welcome page, a request's page, or under a page that covers it
+  function renderViewMode() { show($('view-mode-switch'), Boolean(state.project) && !atHome && !current && !room.isOpen && !overPages.some(p => p.page.isOpen())); }
+  function renderRoomHead() {
+    if (!threeOn) return;
+    const floor = selectedFloor && (floorsData.floors || []).find(f => f.id === selectedFloor);
+    const topo = teamFolder === state.project.folder ? window.WorkflowPane.topology({ floors: teamFloors }) : null;
+    let team = [...new Set([topo?.lead, ...(topo?.agents || [])].map(n => n?.provider).filter(Boolean))];
+    if (!team.length) team = state.providers.filter(p => p.chosen && p.ready).map(p => p.id);
+    const sign = JSON.stringify([state.project.name, floor?.name, team]);
+    if ($('room-head').dataset.sign === sign) return;
+    $('room-head').dataset.sign = sign;
+    $('room-head-name').textContent = state.project.name + (floor ? ' · ' + floor.name : '');
+    $('room-head-sub').textContent = team.length ? team.length + ' 位 AI 助手与你' : '还没有连接 AI 助手';
+    $('room-faces').replaceChildren(...team.slice(0, 6).map(id => { const f = el('span', 'room-face'); f.title = nameOf(id); window.AiFace.fill(f, id); return f; }));
+  }
+  // A request chosen from the breadcrumb, the list, ⌘K or the island: in 三框 the panes turn to it; in 聚焦 its page opens.
+  async function goTask(request, module = null) {
+    if (!usesThree()) return openById(request);
+    closePages(); room.close();
+    leavePage();
+    threeTask = request;
+    teamPick = { request, module };
+    takePick();
+    renderMain();
+    renderHeader();
+    await loadTeam();
+  }
+  function leavePage() { current = null; outlineState = null; documentOpen = false; researchOpen = false; }
+  // the panes on what was asked for, as soon as they know of it
+  function takePick() {
+    if (!teamPick || !workflow || teamFolder !== state.project?.folder) return false;
+    const pick = teamPick;
+    const onMap = workflow.selectNode({ floor: pick.floor, request: pick.request });
+    const below = artifacts.focusTarget(onMap && !Number.isInteger(pick.module) ? { ...workflow.selected } : pick);
+    if (onMap || below) teamPick = null;
+    return onMap || below;
+  }
+  document.addEventListener('ask-answered', e => {
+    const box = $('ask-done');
+    box.firstElementChild.textContent = e.detail.word + ' · ' + e.detail.message;
+    box.dataset.folder = state.project?.folder || '';
+    box.hidden = false;
+  });
 
   // ---- the project's main area (stage.js, 2026-12-12) --------------------------------------------------------------------------
   // In a project the chat room keeps the middle and a side panel on its right shows what matters most in its kind of work (the 白板,
@@ -534,7 +612,7 @@
       });
     }
     if (!$('stage').querySelector(':scope > .stage-resizer')) sideResizer($('stage'));
-    const on = !atHome && Boolean(state.project) && !current && stageRoom.matches;
+    const on = !atHome && Boolean(state.project) && !current && stageRoom.matches && !usesThree();
     stageView.update(on ? { folder: state.project.folder, floors: floorsData.floors || [], items: stageItems, designs: designFolder === state.project.folder ? designData : [],
       designHint: Boolean(designFolder === state.project.folder && designIssue) || /设计|海报|标志|画册|界面/.test(state.project.name || '') } : null);
     placeDesignEntry();
@@ -590,7 +668,7 @@
   function openDesign(ref = null) {
     if (!state.project) return;
     designFocus = ref;syncStage();
-    if (stageRoom.matches && designData.length) { stageView.choose('design'); return; }
+    if (stageRoom.matches && !usesThree() && designData.length) { stageView.choose('design'); return; }
     const dialog = el('dialog', 'dw-full-dialog'), host = el('div', 'dw-body');
     dialog.append(button('关闭', 'secondary', () => dialog.close()), host);
     document.body.append(dialog);dialog.showModal();
@@ -610,7 +688,8 @@
   const middling = window.matchMedia('(min-width: 1000px) and (max-width: 1279px)');
   let leftOver = false;
   let slimPinned = false;
-  const isSlim = () => !narrow.matches && middling.matches && stageOn && leftOpen;
+  // 三框 under 1440 is as short of room, whether the list pane is kept open or not
+  const isSlim = () => !narrow.matches && ((usesThree() && threeView.tight) || (middling.matches && stageOn && leftOpen));
   const leftShown = () => (narrow.matches ? leftOver : (isSlim() ? slimPinned : leftOpen));
   function renderSides() {
     const slim = isSlim();
@@ -621,7 +700,7 @@
       glide(ui.sideLeft, left);
     } else {
       glide(ui.sideLeft, true);
-      ui.sideLeft.classList.toggle('rail-only', !leftOpen);
+      ui.sideLeft.classList.toggle('rail-only', !leftOpen && !slim);
       ui.sideLeft.classList.toggle('slim', slim);
       ui.sideLeft.classList.toggle('pinned', slim && slimPinned);
     }
@@ -689,7 +768,7 @@
       (row || helper || $(it.kind === 'patrol' ? 'connect-step' : 'budget-form')).scrollIntoView({ block: 'center' });
     } else {
       await goTo(p.folder, it.request, it.floor);
-      if (Number.isInteger(it.module)) jumpToModule(it.module);
+      if (Number.isInteger(it.module)) { if (usesThree() && it.request) await goTask(it.request, it.module); else jumpToModule(it.module); }
       if (it.kind === 'project-card') {
         const card = [...ui.projectHub.querySelectorAll('.project-intake')].at(-1);
         if (card) roomLine.release();
@@ -825,7 +904,7 @@
   function openIdeas(scope, selected = null) {
     if (!scope) return;
     window.IdeaBox({ scope, selected, call: (action, s, ref, options) => api.ideaCard(action, s, ref && { id: ref.id, version: ref.version }, options),
-      planted: async result => { await goTo(result.folder, result.request); },
+      planted: async result => { await goTo(result.folder, result.request, null, { page: true }); },
       resume: c => { projectIdea = c; ui.input.placeholder = c.reply; ui.input.focus(); } });
   }
 
@@ -1035,13 +1114,14 @@
     ui.input?.focus({ preventScroll: true });
   }
 
+  const shownTask = () => current?.id || (usesThree() && threeTask) || null;
   function fillTaskCrumbMenu() {
     const menu = crumbUi.taskMenu;
     if (!menu) return;
     const tasks = projectTasks().slice().reverse();
     const nodes = [];
     for (const t of tasks) {
-      const active = current?.id === t.id;
+      const active = shownTask() === t.id;
       const item = el('button', 'crumb-item' + (active ? ' is-current' : ''));
       item.type = 'button';
       item.setAttribute('role', 'menuitem');
@@ -1052,7 +1132,7 @@
       item.addEventListener('click', () => {
         closeCrumbMenus(false);
         closePages();
-        openById(t.id);
+        goTask(t.id);
       });
       nodes.push(item);
     }
@@ -1134,7 +1214,7 @@
       return;
     }
     const tasks = projectTasks();
-    const activeTask = (current && tasks.find(t => t.id === current.id)) || (tasks.length ? tasks[tasks.length - 1] : null);
+    const activeTask = tasks.find(t => t.id === shownTask()) || (tasks.length ? tasks[tasks.length - 1] : null);
     const taskTitle = activeTask ? crumbLabel(activeTask.text) : '';
     const sig = 'proj|' + state.project.folder + '|' + state.project.name + '|' + (activeTask?.id || '') + '|' + taskTitle + '|' + tasks.length;
     if (crumbSig === sig) {
@@ -1313,6 +1393,7 @@
     ui.navHome.classList.toggle('on', workspaceOn);
     if (workspaceOn) ui.navHome.setAttribute('aria-current', 'page'); else ui.navHome.removeAttribute('aria-current');
     renderBreadcrumb(activeName);
+    renderViewMode();
     const paneTitle = $('side-pane-title');
     if (paneTitle) paneTitle.textContent = activeName || (state.project?.name || '工作台');
   }
@@ -1383,7 +1464,7 @@
   }
 
   // Go to a project (and, given one, to one of its requests).
-  async function goTo(folder, request, floor = null) {
+  async function goTo(folder, request, floor = null, { page = false } = {}) {
     closeCrumbMenus(false);
     closePages();
     ui.projectsError.textContent = '';
@@ -1401,7 +1482,7 @@
       if (projectsCache.length) renderProjects(projectsCache.map(p => ({ ...p, current: p.folder === folder })));   // the left panel turns with the page
       await refresh({ after: shown ? pageTurn() : null });
       const found = request && requestsById.get(request);
-      if (found) await openOutline(found);
+      if (found) await (page ? openOutline(found) : goTask(found.id));
     } catch (error) { ui.projectsError.textContent = plainError(error); }
   }
 
@@ -1473,7 +1554,7 @@
     const sec = $('side-recents'), list = $('recents-list'), more = $('recents-more');
     if (!sec || !list || !more) return;
     const all = collectRecents();
-    const activeId = (!atHome && current?.id) || '';
+    const activeId = (!atHome && shownTask()) || '';
     const sig = activeId + '|' + recentsExpanded + '|' + JSON.stringify(all.map(x => [x.id, x.text, x.folder]));
     if (!force && sig === recentsSig) return;
     recentsSig = sig;
@@ -1742,7 +1823,7 @@
   // 「看看研究层办公室」 and the team card's floor names: who works on that floor is on the board
   function openFloorBoard(id) {
     teamPick = { floor: id };
-    if (boardFull.hidden) openBoard(); else void loadTeam();
+    if (boardFull.hidden) openBoard(); else void loadTeam();   // 三框: openBoard only turns to the panes
   }
 
   // The floors of the open project; with more than one floor, the requests shown are those of the picked floor.
@@ -1865,6 +1946,12 @@
   }
   function openBoard() {
     if (!boardFull || !state.project) return;
+    if (usesThree()) {   // already in the main area
+      closePages(); room.close();
+      if (current) { leavePage(); renderMain(); renderHeader(); } else void loadTeam();
+      workflow?.focus();
+      return;
+    }
     if (!boardFull.hidden) { workflow?.focus(); return; }
     if (teamFolder !== state.project.folder) teamFolder = null;   // another project's panes are put up anew, not a reason to shut
     boardFull.hidden = false;
@@ -1889,7 +1976,7 @@
   let workflow = null, artifacts = null, teamFolder = null, teamFloors = [], teamLink = null, teamTimer = null, teamSeq = 0, teamBusy = 0, teamAgain = false, teamPick = null;
   function mountPanes() {
     workflow?.destroy(); artifacts?.destroy();
-    artifacts = window.ArtifactsPane.mount($('board-artifacts'), {
+    artifacts = window.ArtifactsPane.mount(paneHost('artifacts'), {
       nameOf, plainError, notify: showToast, onOpen: leaveBoardFor, token: f => window.Room.floorToken(f),
       load: (kind, id) => ({ work: api.workState, document: api.floorDocument, research: api.researchView, story: api.readStory, flow: api.readFlow })[kind](id),
       // 「给这一步换模型」: the chat box gets 「@层 /model 模块2 」 and the command picker goes on from there
@@ -1905,8 +1992,8 @@
       rate: async (id, key, vote) => { await api.rateResearch(id, key, vote); await loadTeam(); },
       onDrop: async (id, lane) => { await api.dropLane(id, lane); await loadTeam(); },
     });
-    workflow = window.WorkflowPane.mount($('board-workflow'), {
-      nameOf, onSelectNode: target => artifacts.focusTarget(target), onOpen: target => leaveBoardFor(target.request), onOpenEvidence: ({ request }) => leaveBoardFor(request),
+    workflow = window.WorkflowPane.mount(paneHost('workflow'), {
+      nameOf, onSelectNode: target => { teamPick = null; artifacts.focusTarget(target); standOn(target.request); }, onOpen: target => leaveBoardFor(target.request), onOpenEvidence: ({ request }) => leaveBoardFor(request),
       // 「− N路 +」 and 「单路」 for a swarm that still runs
       controls: node => {
         if (node.id === 'lead') return window.ArtifactsPane.decisions(floorsData.asked);   // 请你定夺 answered in the chat
@@ -1916,9 +2003,16 @@
     });
   }
   function leaveBoardFor(request) { closeBoard(); if (request) void openById(request); }
+  // the request the panes stand on is the one the breadcrumb and the list name
+  function standOn(request) {
+    if (!request || request === threeTask) return;
+    threeTask = request;
+    if (usesThree()) { markPages(); renderRecents(); }
+  }
+  const teamOpen = () => threeSeen || !boardFull.hidden;
   async function loadTeam() {
     const folder = state.project?.folder, seq = ++teamSeq;
-    if (!folder || boardFull.hidden) return;
+    if (!folder || !teamOpen()) return;
     const fresh = teamFolder !== folder;
     if (fresh) { teamFolder = folder; teamLink = null; mountPanes(); }
     teamBusy++;
@@ -1930,8 +2024,9 @@
       const prs = Object.fromEntries([...requestsById.values()].filter(r => r.pr).map(r => [r.id, r.pr]));
       workflow.update({ project: { name: state.project.name }, floors: teamFloors, machines: machines || [], github, prs });
       artifacts.update({ floors: teamFloors, prs, threads: backstage.folder === folder ? backstage.threads : [], automatic: state.personalRouting });
-      if (teamPick && workflow.selectNode(teamPick)) teamPick = null;
-      else if (fresh) artifacts.focusTarget(workflow.selected);
+      if (!takePick() && fresh) artifacts.focusTarget(workflow.selected);
+      if (!threeTask) standOn(workflow.selected?.request || artifacts.request);
+      renderRoomHead();
       $('board-hint').textContent = '';
     } catch (error) {
       if (seq === teamSeq) $('board-hint').textContent = '未能刷新：' + plainError(error);
@@ -1943,7 +2038,7 @@
   // What changed while a reading is under way is read right after it. A second reading beside it would throw the first one away, and
   // with changes coming faster than a reading takes, none was ever shown (2026-12-24).
   function teamSoon() {
-    if (boardFull.hidden || teamTimer) return;
+    if (!teamOpen() || teamTimer) return;
     if (teamBusy) { teamAgain = true; return; }
     teamTimer = setTimeout(() => { teamTimer = null; void loadTeam(); }, 250);
   }
@@ -1955,7 +2050,7 @@
   api.onResearchOutput?.(m => { if (m?.chunk) artifacts?.output(m.request, m.chunk, { replace: true }); });
   api.onAiDoing?.(window.DoingRing.hear);
   api.aiDoing?.().then(list => list?.forEach(window.DoingRing.hear), () => {});   // a page that opens while something is being done
-  if (boardFab) window.BoardDock?.mount({ button: boardFab, beside: $('load-open'), boxes: [$('composer')], watch: [$('home'), $('chat')] });
+  if (boardFab) window.BoardDock?.mount({ button: boardFab, beside: $('view-tools'), boxes: [$('composer')], watch: [$('home'), $('chat')] });
   boardFab?.addEventListener('click', () => (boardFull && !boardFull.hidden ? closeBoard() : openBoard()));
   // drag the window by its bar (not by its buttons); it stays inside the window
   boardFull?.querySelector('.wb-bar')?.addEventListener('pointerdown', e => {
@@ -1991,14 +2086,14 @@
     if (!boardFull.hidden && (!state.project || (teamFolder && teamFolder !== state.project.folder))) shutBoard();
     if (!state.project) { if (boardFab) boardFab.hidden = true; return; }
     pinsRow().update(state.project.folder);
-    if (boardFab) boardFab.hidden = !(floorsData.floors || []).some(f => !f.virtual && f.steps);   // the round button: once some floor has steps
+    if (boardFab) boardFab.hidden = threeOn || !(floorsData.floors || []).some(f => !f.virtual && f.steps);   // the round button: once some floor has steps
     const count = $('board-fab-count'), pinned = boardPins.pins.length;
     if (count) { count.hidden = !pinned; count.textContent = String(pinned); }
   }
   // 钉到白板: a small card flies from the message to the 白板 button and lands there
   function pinToBoard(node, item) {
     pinsRow().pin(item);
-    const tab = boardEntry(), from = node.getBoundingClientRect(), to = tab?.getBoundingClientRect();
+    const tab = threeOn ? $('board-pins') : boardEntry(), from = node.getBoundingClientRect(), to = tab?.getBoundingClientRect();
     if (tab && to && to.width && !window.Motion?.calm()) {
       const ghost = el('div', 'pin-ghost', item.text.slice(0, 40));
       ghost.style.left = from.left + 'px'; ghost.style.top = from.top + 'px'; ghost.style.width = Math.min(from.width, 260) + 'px';
@@ -2026,6 +2121,7 @@
     return b;
   }
   function renderFloors() {
+    renderRoomHead();
     projectFiles?.render();
     const slot = $('floors-slot');
     if (!window.FloorsView || !state.project) { show(slot, false); renderSides(); return; }
@@ -2169,6 +2265,13 @@
     backstage.folder = folder; backstage.threads = threads; backstage.sig = sig;
     if (!same) { renderProjectHub(); teamSoon(); }
   }
+  // 「谁 ─── 谁」 and what about, for the 三框 chat; in 聚焦 the one-line form beside it shows (three-pane.css)
+  function handLine(from, to, note) {
+    const box = el('span', 'hand'), ends = el('span', 'hand-ends');
+    ends.append(el('b', '', from), el('i'), el('b', '', to));
+    box.append(ends, el('small', '', note));
+    return box;
+  }
   // one faint line: who talked to whom and how much; a click unfolds what they said, in small quiet bubbles
   function backstageNode(e) {
     const t = e.backstage, f = e.floor, open = backstage.open.has(t.id);
@@ -2179,7 +2282,8 @@
     line.setAttribute('aria-expanded', String(open));
     line.title = window.Room.floorLabel(f) + ' · ' + t.title;
     const what = { lines: '聊了 ' + t.lines.length + ' 句', checks: '复核意见', panel: '审稿意见', modules: '互相留言 ' + t.lines.length + ' 条', ask: t.state }[t.kind] || t.lines.length + ' 条';
-    line.append(el('span', 'room-bs-tag', t.kind === 'ask' ? '互问' : '幕后'), el('span', 'room-bs-floor t-' + (f.template || 'build'), f.level ? f.level + 'F' : f.name),
+    const said = t.lines.find(l => l.to);
+    line.append(handLine(said?.who || t.lines[0]?.who || '幕后', said?.to || f.name, t.title + ' · ' + what), el('span', 'room-bs-tag', t.kind === 'ask' ? '互问' : '幕后'), el('span', 'room-bs-floor t-' + (f.template || 'build'), f.level ? f.level + 'F' : f.name),
       el('span', 'room-bs-title', t.title), el('span', 'room-bs-count', what), el('span', 'room-bs-chev'));
     line.addEventListener('click', () => {
       const was = backstage.open.has(t.id);
@@ -2402,8 +2506,9 @@
       const t = e.handoff, from = (floorsData.floors || []).find(x => x.id === t.from);
       const box = el('div', 'room-handoff');
       box.dataset.id = e.key;
-      box.append(el('span', 'room-handoff-tag', '层间递单 · 不用你管'),
-        el('span', 'room-handoff-text', (from ? window.Room.floorLabel(from) + ' → ' : '') + window.Room.floorLabel(f) + '：' + String(t.text || '').split('\n')[0]),
+      const about = String(t.text || '').split('\n')[0];
+      box.append(handLine(from ? from.name : '另一层', f.name, [about, ticketWords[t.status]].filter(Boolean).join(' · ')), el('span', 'room-handoff-tag', '层间递单 · 不用你管'),
+        el('span', 'room-handoff-text', (from ? window.Room.floorLabel(from) + ' → ' : '') + window.Room.floorLabel(f) + '：' + about),
         el('span', 'room-handoff-state', ticketWords[t.status] || ''));
       return box;
     }
@@ -3145,6 +3250,7 @@
     root: ui.settings, opener: ui.settingsButton, over: document.querySelector('.shell > main'),
     onOpen() {
       closePages();
+      renderViewMode();
       roomLoading = Promise.all([loadSettings(), loadHelpers(), loadPermits()]).finally(() => { roomLoading = null; });
       helpersDrawer.river = null;
       const reading = readRiver();
@@ -3153,6 +3259,7 @@
       room.whenSeen('phone', loadPhone);   // a code to scan is good for 5 minutes: it is made when it comes into view
     },
     async onClose() {
+      renderViewMode();
       directPanel.open = false;
       directKey.value = '';
       helpersDrawer.helpersOpenSeq++;
@@ -3232,7 +3339,7 @@
     }
     for (const it of requestsById.values()) {
       if (seenReq.has(it.id) || !state.project) continue;
-      items.push({ cat: '需求', label: it.text, hint: state.project.name, keywords: it.text, run: () => openOutline(it) });
+      items.push({ cat: '需求', label: it.text, hint: state.project.name, keywords: it.text, run: () => goTask(it.id) });
     }
     if (!atHome && state.project && !current && (floorsData.floors || []).length) {
       items.push(
@@ -3275,6 +3382,7 @@
       }),
       { cat: '操作', label: '新建或打开项目', hint: '', keywords: 'new open project folder github 新建 打开 项目 仓库', run: () => openProjectDialog() },
       { cat: '操作', label: leftShown() ? '收起列表栏' : '展开列表栏', hint: '⌘B', keywords: 'sidebar left projects 侧栏 项目栏', run: () => toggleLeft() },
+      ...(state.project && !atHome && !current ? [{ cat: '操作', label: threeView?.on ? '切到聚焦模式' : '切到三框工作台', hint: '⌘\\', keywords: 'three pane focus workspace view 三框 聚焦 工作台 视图', run: () => threeView?.toggle() }] : []),
       { cat: '操作', label: '打开专家公寓', hint: '', keywords: 'expert office apartment 专家 公寓 规范', run: () => openExperts('all') },
       { cat: '操作', label: '浏览器小窗', hint: '', keywords: 'browser preview window 浏览器 小窗 网页', run: () => { closeOver(); window.superAgent.openBrowser(); } },
       ...HANDS.map(h => ({ cat: '托管', label: '切到「' + h.name + '」', hint: h.id === handsOf().id ? '现在' : '',
@@ -3297,6 +3405,13 @@
     if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k' && !inTerminal) {
       event.preventDefault();
       if (ui.palette && !ui.palette.hidden) closePalette(); else openPalette();
+      return;
+    }
+    // also while writing: the draft stays where it is
+    if (mod && !event.altKey && !event.shiftKey && (event.key === '\\' || event.code === 'Backslash') && !inTerminal) {
+      if ($('view-mode-switch').hidden) return;
+      event.preventDefault();
+      threeView?.toggle();
       return;
     }
     if (event.key === 'Escape') {
@@ -3918,6 +4033,7 @@
     const command = window.SlashCommands?.read(to.text)?.command;
     if (command?.kind === 'panel') { runPanelCommand(command.name); return; }
     if (!to.text && !files.length) return;
+    $('ask-done').hidden = true;   // answered and gone past
     const text = to.text || FILES_ONLY_QUESTION;
     const toFloor = to.floor && floorsData.floors.find(f => f.id === to.floor);
     ui.input.value = toFloor ? window.Room.floorToken(toFloor) + ' ' : '';   // the next sentence goes to the same place

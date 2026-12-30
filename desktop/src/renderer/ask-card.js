@@ -120,6 +120,9 @@
     try {
       await (index === it.free ? api.askAnswer(it.id, index, null, false, own) : api.askAnswer(it.id, index));
       dock.querySelector('.ask-card')?.classList.add('is-done');
+      document.dispatchEvent(new CustomEvent('ask-answered', { detail: { message: it.message,
+        word: index === it.free || it.buttons.length < 2 ? '已确认' : index === it.cancelId ? '已回复「' + it.buttons[index] + '」'
+          : it.buttons.length === 2 ? '已批准' : '已确认「' + it.buttons[index] + '」' } }));
     } catch (e) {
       busy = false;
       error = String(e && e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');

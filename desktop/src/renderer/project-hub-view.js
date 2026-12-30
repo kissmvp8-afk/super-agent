@@ -275,7 +275,7 @@
       if (services.state.project?.folder!==folder && services.state.project?.folder!==made.folder) return;
       if (made.folder && made.project !== c.scope) await goTo(made.folder,null);
       else if (made.request) {
-        await goTo(folder,made.request);
+        await goTo(folder,made.request,null,{page:true});   // the planning below starts from its page
         if (!c.research && services.outlineState?.planner && !services.outlineState.latest && !services.outlineState.running && services.state.providers.some(p=>p.chosen && p.ready))
           await (services.state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
       }

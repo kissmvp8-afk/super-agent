@@ -212,6 +212,10 @@
     });
     box.append(list);
     if (spec.doneText && !Number.isInteger(spec.chosen)) box.append(el('div', 'note route-done', spec.doneText));
+    if (answered) {   // all that is left of it in the 三框 chat (three-pane.css)
+      const label = spec.options[spec.chosen]?.label;
+      box.append(el('div', 'decision-done', !label ? spec.doneText : /^(?:同意|批准)/.test(label) ? '已批准' : '已确认 · ' + label));
+    }
     return box;
   }
 

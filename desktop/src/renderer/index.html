@@ -68,6 +68,7 @@
   <link rel="stylesheet" href="focus-chat.css">
   <link rel="stylesheet" href="workflow-pane.css">
   <link rel="stylesheet" href="artifacts-pane.css">
+  <link rel="stylesheet" href="three-pane.css">
 </head>
 <body>
   <!-- (2026-12-11, 简洁不简陋) one set of line icons instead of typed glyphs (☰ « » ＋ ↑ ↓ ×): drawn once here, used as
@@ -113,8 +114,15 @@
     </nav>
     <div class="spacer"></div>
     <!-- 服务器负载：顶栏一步到「负载」页，实时看本机与各服务器的 CPU、显卡槽位与负载曲线 (server-load.js) -->
+    <div id="view-tools" class="view-tools">
+    <!-- (2026-12-30 UI-4) 主区两种摆法：聚焦聊天，或上 1 下 2 三框工作台 (three-pane.js) -->
+    <div id="view-mode-switch" class="wp-switch view-mode" role="group" aria-label="主区摆法" title="切换聚焦聊天和三框工作台（⌘\ / Ctrl+\）" hidden>
+      <button type="button" data-mode="focus" aria-pressed="true">聚焦</button>
+      <button type="button" data-mode="three" aria-pressed="false">三框</button>
+    </div>
     <button id="load-open" class="chip lb-open" type="button" aria-controls="load-page" aria-expanded="false" title="实时看本机和各服务器的 CPU、显卡、内存与工作负载">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19v-5M9.5 19V6M15 19v-8M20.5 19V9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>负载</button>
+    </div>
   </header>
   <!-- (2026-12-13) 灵动岛: what is working, what waits for you and how much you hand over, in one capsule at the top centre.
        Outside the bar (2026-12-22), so that what it says is seen over an open drawer too. isle.js / isle.css -->
@@ -215,7 +223,16 @@
     <!-- (2026-12-12) the project's main area: what matters most in this kind of project (curves, module capsules, the manuscript),
          drawn by stage.js; the chat room becomes a rail on its right -->
     <section id="stage" class="stage" hidden aria-label="项目主区"></section>
+    <!-- 三框工作台的上框和左下框（three-pane.css）：里面是白板那两个面板，由 app.js 的 placePanes 挪进来；右下框就是下面的 #chat -->
+    <div id="ws-workflow" class="tp-host" hidden></div>
+    <div id="ws-artifacts" class="tp-host" hidden></div>
     <section id="chat" class="chat" hidden>
+      <!-- 只在三框里显示：房间名、几位助手、各家 AI 的小标；钉到白板的话也排在这里 -->
+      <header id="room-head" class="room-head">
+        <div class="room-head-words"><b id="room-head-name"></b><small id="room-head-sub"></small></div>
+        <span id="room-faces" class="room-faces"></span>
+      </header>
+      <div id="room-pins"></div>
       <div id="connect-hint" class="hint" hidden>
         还没有连接 AI 助手。<button id="connect-now" class="link">去连接</button>
       </div>
@@ -261,6 +278,8 @@
       <div class="composer-aux">
         <div id="quota-rings" class="quota-rings" aria-label="各家 AI 的剩余额度" hidden></div>
       </div>
+      <!-- 三框里：刚才那张「请你定夺」点过以后，原地留一颗浅灰胶囊 (ask-card.js) -->
+      <p id="ask-done" class="ask-done" role="status" hidden><span></span></p>
       <form id="composer" class="composer">
         <div id="composer-refs" class="ref-strip" hidden aria-label="附带的文件和图片"></div>
         <span id="composer-doing" class="composer-doing" hidden></span>
@@ -273,8 +292,8 @@
           <textarea id="input" rows="2" maxlength="20000" aria-keyshortcuts="Enter" placeholder="想做什么直接说，句首打 @ 交给某一层，打 / 用命令"></textarea>
           <div class="composer-tools">
             <button id="ref-add" type="button" class="link chat-file-add" aria-label="添加图片、录屏或文件" title="添加图片、录屏或文件"><svg class="ico" aria-hidden="true"><use href="#i-paperclip"/></svg></button>
-            <button type="button" class="composer-tool" data-insert="@" title="交给某一层：句首打 @">@ 层</button>
-            <button type="button" class="composer-tool" data-insert="/" title="用命令：句首打 /">/ 命令</button>
+            <button type="button" class="composer-tool" data-insert="@" title="交给某一层：句首打 @">@<span> 层</span></button>
+            <button type="button" class="composer-tool" data-insert="/" title="用命令：句首打 /">/<span> 命令</span></button>
             <span class="composer-hint" aria-hidden="true">回车发送 · Shift + 回车换行</span>
             <button id="stop" type="button" class="composer-stop" hidden title="停下这次回答，话放回输入框" aria-label="停下"><span class="composer-stop-ring" aria-hidden="true"></span><span class="composer-stop-square" aria-hidden="true"></span></button>
             <button id="send" class="assistant-send composer-send" type="submit" title="发送（回车发送，Shift + 回车换行）" aria-label="发送" disabled><svg class="ico" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
@@ -801,6 +820,7 @@
   <script src="collaboration.js"></script>
   <script src="workflow-pane.js"></script>
   <script src="artifacts-pane.js"></script>
+  <script src="three-pane.js"></script>
   <script src="stage.js"></script>
   <script src="delivery-eta.js"></script>
   <script src="isle-figure.js"></script>

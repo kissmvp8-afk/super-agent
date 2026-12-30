@@ -57,7 +57,7 @@
 
   // The three columns and who calls whom. Counts are calls and tool uses the app itself logged (board-history.js, 60 days).
   function topology(snap = {}) {
-    const floors = (snap.floors || []).filter(f => f && !f.virtual), now = snap.now || Date.now();
+    const floors = (snap.floors || []).filter(f => f && (!f.virtual || f.rooms?.length)), now = snap.now || Date.now();
     const items = floors.flatMap(f => (f.rooms || []).map(r => taskOf()(f, r)));
     const agents = [], edges = [], tools = new Map();
     const tool = (id, kind, name, sub, extra = {}) => { if (!tools.has(id)) tools.set(id, { id: 'tool:' + id, role: 'tool', kind, name, sub, state: 'idle', ...extra }); return tools.get(id); };
