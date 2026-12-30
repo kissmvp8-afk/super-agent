@@ -16,15 +16,18 @@ const SAYS_NO = /^(?:先不|不|取消|暂|算了)/;   // answers kept before th
 const short = words => String(words).replace(/（.*?）/g, '').trim();
 const place = folder => (folder ? path.basename(folder) || folder : '所有项目');
 
-function view({ memory, experts, habitStore, modelChoices, decisionLog, permits, names, projectMemory }) {
+function view({ memory, experts, habitStore, modelChoices, decisionLog, permits, names, projectMemory, activeWorlds }) {
+  const recent = decisionLog.all();
+  const copies = (activeWorlds?.() || []).filter(w => !recent.some(d => d.folder === w.folder && d.at === w.at));
   return {
     project: projectMemory?.() || null,
     looks: memory.list(),
     scenes: experts.learnedTastes(),
     said: habitStore.said(),
     choices: modelChoices.cells(names()),
-    decisions: decisionLog.all().map(d => ({ folder: d.folder, project: place(d.folder), at: d.at, q: d.q, answer: d.options[d.chosen],
-      yes: Number.isInteger(d.no) ? d.chosen !== d.no : !SAYS_NO.test(d.options[d.chosen]) })),
+    decisions: recent.map(d => ({ folder: d.folder, project: place(d.folder), at: d.at, q: d.q, answer: d.options[d.chosen],
+      yes: Number.isInteger(d.no) ? d.chosen !== d.no : !SAYS_NO.test(d.options[d.chosen]) })).concat(copies.map(w => ({
+        ...w, project: place(w.folder), q: '已分叉的历史决定', answer: '查看分支', copy: true }))),
     allows: permits.list().rules.map(r => ({ id: r.id, words: short(r.words), project: place(r.folder), uses: r.uses || 0 })),
   };
 }

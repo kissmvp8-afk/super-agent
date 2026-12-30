@@ -8,6 +8,7 @@
 
 | 用户在做什么 | 从哪读，改哪里 |
 | --- | --- |
+| 历史决定分叉、选择性合回（3A） | [Worlds.capture / fork / merge](../../../desktop/src/parallel-worlds.js) 为每个项目保留独立的决定版本，分支通过 [Workspace.forkFrom / takeFrom](../../../desktop/src/workspace.js) 从空目录取回指定版本。合回时 `selectFrom` 把选中文件投影到历史基线，与当前项目三方比较。冲突时整次不写入。通过重新验收后只用 `propose / apply` 的固定版本写回，按分支、版本与有序路径读取 0B 备份清单去重。见 [分叉回归](../../../desktop/test/parallel-worlds.test.js)。 |
 | 其他模块哪些接口可用，重开时旧版本会不会残留 | [WorkLedger._contracts / _contracts_section / live / prompt_for](../../../super_agent/local_work.py) 只把已完成且有合并版本的接口放入共享记录。[Workspace.placeBoard](../../../desktop/src/workspace.js) 单独替换 `accepted.md`，进度仍在 `board.md`。见[账本测试](../../../tests/test_local_work.py)和[工作副本测试](../../../desktop/test/work.test.js)。 |
 | 一批开发任务为何选择同一服务 | [Worker.perform](../../../desktop/src/worker.js) 在准备工作副本时保留已分配的模型，结束后释放。查[主进程的派单](../../../desktop/src/main.js)和[执行通道](../../model-channels.md)。 |
 | 设了蜂群但模块仍在排队 | [Worker.nextStep](../../../desktop/src/worker.js) 读[主进程](../../../desktop/src/main.js) 的 `runSwarmFor`，新模块受[额度与预算](../../../desktop/src/swarm-router.js)及项目槽位限制。见[派单测试](../../../desktop/test/swarm-router.test.js)。 |

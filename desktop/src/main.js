@@ -252,6 +252,7 @@ let habitStore = null;        // the team's rules, grown from what the user keep
 let pushward = null;            // 手机灵动岛：任务换段时推到 PushWard App (pushward.js)
 let deskIsle = null;            // 灵动岛 on the desktop while the person is in another program (desk-isle.js)
 let aligner = null;             // 总管主动对齐: a change in one part of a project reaches the other work going on (align.js)
+let worlds = null;
 let memoryPage = null;          // the Memory page: what is kept, forgetting it, and saying it once when something new is (memory-page.js)
 let memory = null;              // 项目记忆: what the user likes, carried into the next project (memory.js)
 let projectStore = null;        // 持续项目总管、常驻简报、有上限项目记忆与协作节奏 (project-store.js)
@@ -651,11 +652,20 @@ function cardPushSoon() {
 
 // 对话框里的权限请求 (chat-ask.js): every question that needs the person's yes is a card above the chat box, answered only after
 // a real click or key there (input-event below); before the page has mounted the card it is the native dialog, as before.
-const decisionLog = require('./decision-log').create({ file: path.join(app.getPath('userData'), 'decisions.json') });   // 决定账本·项目这一级
+const decisionLog = require('./decision-log').create({ file: path.join(app.getPath('userData'), 'decisions.json'),
+  onDrop: (folder, at) => worlds?.drop(folder, at).catch(() => console.warn('清理决定快照失败')) });   // 决定账本·项目这一级
 const flowStats = require('./flow-stats').create({ file: path.join(app.getPath('userData'), 'flow-stats.json'), enabled: process.env.SUPER_AGENT_FLOW_REPORT !== '0' });   // 流程统计：格式改了几次、卡片问了几次，只记数
 const chatAsk = require('./chat-ask').create({ dialog, getWindow: () => window, send: (c, p) => send(c, p), onChange: items => { feishuBridge?.sync(items); tellPhone('asks', null); deskIsle?.refresh(); },
   onDesk: () => Boolean(deskIsle?.showing()),   // the capsule on the desktop asks it there
-  onAnswer: (view, index, via, { folder, said }) => { const p = folder ? { folder } : projectInfo(); if (p) flowStats.card(p.folder, view); if (p && decisionLog.add(p.folder, view, index, via, said)) send('floors:changed', { folder: p.folder }); } });
+  onAnswer: (view, index, via, { folder, said }) => {
+    const p = folder ? { folder } : projectInfo();
+    if (!p || view.category === 'world-merge') return;
+    flowStats.card(p.folder, view);
+    const decision = decisionLog.add(p.folder, view, index, via, said);
+    if (!decision) return;
+    worlds?.capture(p.folder, decision.at).catch(() => console.warn('未能保存这次决定的分叉基线'));
+    send('floors:changed', { folder: p.folder });
+  } });
 const askDialog = chatAsk.dialog;
 function startFeishu() {
   feishuBridge?.stop();
@@ -2044,8 +2054,47 @@ function registerActions() {
   }
 
   // ---- Memory 页 (memory-page.js): everything kept about what the user likes, in one place ------------------------------------
+  worlds = new (require('./parallel-worlds').Worlds)({
+    root: path.join(app.getPath('userData'), 'worlds'), decisions: decisionLog,
+    layers: folder => ({
+      designs: designs.archive.read(folder).designs,
+      requests: building.floors.list(folder).flatMap(f => f.requests.map(id => ({
+        id, document: building.documents.get(id), study: building.research.get(id), arena: arenaStore.read(id),
+      }))),
+    }),
+  });
+  handle('memory:world', async ({ action, folder, at, id, draft, notes, selection }) => {
+    if (!folder || folder !== projectInfo()?.folder) throw Error('请先切换到这次决定所在的项目');
+    if (action === 'list') return worlds.list(folder, at);
+    if (action === 'fork') return worlds.fork(folder, at);
+    const state = worlds.state(folder, id);
+    if (state.decision.at !== at) throw Error('分支和决定不对应');
+    if (action === 'open') {
+      const files = worlds.code(folder, id).files;
+      if (!fs.lstatSync(files).isDirectory()) throw Error('找不到分支代码目录');
+      const reason = await shell.openPath(files);
+      if (reason) throw Error(reason);
+      return;
+    }
+    if (action === 'save') return worlds.save(folder, id, draft, notes);
+    if (action === 'changes') return worlds.changes(folder, id);
+    if (action === 'cancel') return worlds.cancel(folder, id);
+    if (action === 'merge') return worlds.merge(folder, id, selection, (proposal, diff) =>
+      askDialog.showMessageBox(window, {
+        folder, category: 'world-merge', proposal, redline: true, fileCount: proposal.files.length,
+        message: '重新验收「' + state.title + '」并写回「' + path.basename(folder) + '」？',
+        detail: '仅合回以下改动，原文件会备份。请核对差异，15 分钟内有效。\n' +
+          proposal.files.map(f => f.status + ' ' + f.path).join('\n').slice(0, 600) + '\n' + diff,
+        buttons: ['验收通过并合回', '先不了'], cancelId: 1, defaultId: 1,
+      }));
+    throw Error('无效的分支操作');
+  });
   memoryPage = require('./memory-page').register({ handle, send, memory, habitStore, modelChoices, decisionLog, permits,
     experts: building.experts, names: providerNames,
+    activeWorlds: () => {
+      const folder = projectInfo()?.folder;
+      return folder ? [...new Set(worlds.active(folder).map(s => s.decision.at))].map(at => ({ folder, at })) : [];
+    },
     projectMemory: preview => {
       const project = projectInfo();
       if (!preview) return project ? { ...projectStore.memoryView(project.folder), gotchas: memory.listGotchas(project.folder).map(g => ({ text: g.text, at: g.at })) } : null;

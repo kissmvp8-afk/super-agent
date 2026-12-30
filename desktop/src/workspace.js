@@ -109,27 +109,8 @@ class Workspace {
     fs.rmSync(this.root, { recursive: true, force: true });
     fs.mkdirSync(this.files, { recursive: true, mode: 0o700 });
     fs.mkdirSync(this.hooks, { recursive: true, mode: 0o700 });
-    const base = {};
-    let count = 0;
-    let bytes = 0;
-    const walk = rel => {
-      for (const entry of fs.readdirSync(path.join(project, ...rel), { withFileTypes: true })) {
-        const parts = [...rel, entry.name];
-        if (entry.isDirectory()) {
-          if (!SKIP_DIRS.has(entry.name)) { fs.mkdirSync(path.join(this.files, ...parts), { recursive: true }); walk(parts); }
-        } else if (entry.isFile() && !SKIP_FILES.has(entry.name)) {
-          if (isSensitivePath(parts.join('/')) || assetPath(parts.join('/')) || largeProjectFile(fs.statSync(path.join(project,...parts)).size)) continue;
-          const data = fs.readFileSync(path.join(project, ...parts));
-          count += 1;
-          bytes += data.length;
-          if (count > MAX_FILES || bytes > MAX_BYTES) throw new WorkspaceError('项目文件太多或太大（最多 2 万个文件、500 MB），暂时不能自动开发');
-          fs.writeFileSync(path.join(this.files, ...parts), data, { mode: 0o600 });
-          base[parts.join('/')] = sha256(data);
-        }   // links, devices and the like are not copied, so the work never reaches outside the project through them
-      }
-    };
     try {
-      walk([]);
+      const { files: base } = this.copyProject(project, this.files);
       await this.git(['init', '-q']);
       fs.mkdirSync(path.join(this.gitDir, 'info'), { recursive: true });
       fs.writeFileSync(path.join(this.gitDir, 'info', 'exclude'), EXCLUDE.join('\n') + '\n');
@@ -143,11 +124,41 @@ class Workspace {
     }
   }
 
+  copyProject(project, destination) {
+    const base = {};
+    let count = 0;
+    let bytes = 0;
+    const walk = rel => {
+      for (const entry of fs.readdirSync(path.join(project, ...rel), { withFileTypes: true })) {
+        const parts = [...rel, entry.name];
+        if (entry.isDirectory()) {
+          if (!SKIP_DIRS.has(entry.name)) { fs.mkdirSync(path.join(destination, ...parts), { recursive: true }); walk(parts); }
+        } else if (entry.isFile() && !SKIP_FILES.has(entry.name)) {
+          if (isSensitivePath(parts.join('/')) || assetPath(parts.join('/')) || largeProjectFile(fs.statSync(path.join(project,...parts)).size)) continue;
+          const data = fs.readFileSync(path.join(project, ...parts));
+          count += 1;
+          bytes += data.length;
+          if (count > MAX_FILES || bytes > MAX_BYTES) throw new WorkspaceError('项目文件太多或太大（最多 2 万个文件、500 MB），暂时不能自动开发');
+          fs.writeFileSync(path.join(destination, ...parts), data, { mode: 0o600 });
+          base[parts.join('/')] = sha256(data);
+        }   // links, devices and the like are not copied, so the work never reaches outside the project through them
+      }
+    };
+    walk([]);
+    return { files: base, bytes };
+  }
+
   base() { return JSON.parse(fs.readFileSync(path.join(this.root, 'base.json'), 'utf8')); }
 
   // ---- forks: a research round that tries several plans side by side (research-fork.js) -------------------------------------------
   // Bring `commit` of another work copy's records into this one and move the work copy there (ignored files such as datasets stay).
   async takeFrom(source, commit) {
+    await this.fetchVersion(source, commit);
+    await this.git(['reset', '-q', '--hard', commit]);
+    return commit;
+  }
+
+  async fetchVersion(source, commit) {
     if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(commit))) throw new WorkspaceError('要接过来的版本不对');
     const ref = 'refs/super-agent/fork-' + crypto.randomBytes(4).toString('hex');
     await source.git(['update-ref', ref, commit]);
@@ -156,8 +167,6 @@ class Workspace {
     } finally {
       await source.git(['update-ref', '-d', ref]).catch(() => {});
     }
-    await this.git(['reset', '-q', '--hard', commit]);
-    return commit;
   }
 
   // A new work copy for one of several plans tried side by side: copied from the project like any other (so the ignored data and
@@ -373,6 +382,33 @@ class Workspace {
     return fs.readFileSync(at);
   }
 
+  async mergeTrees(left, right) {
+    const merged = await this.git(['-c', 'core.quotePath=false', 'merge-tree', '--write-tree', '--name-only', '--no-messages', left, right], { raw: true });
+    if (merged.code > 1) throw new WorkspaceError('接上项目的新改动时出错了（需要 Git 2.38 或更新的版本）');
+    return { merged, lines: merged.stdout.split('\n') };
+  }
+
+  // Fresh copy of today's parent. Give both trees the historical ancestor, projecting only
+  // selected branch paths onto it. The actual delivery base remains today's whole project.
+  async selectFrom(source, base, head, paths) {
+    const parent = this.base().commit;
+    await this.fetchVersion(source, head);
+    const project = (await this.git(['commit-tree', parent + '^{tree}', '-p', base, '-m', '当前主线'])).trim();
+    const env = { GIT_INDEX_FILE: path.join(this.root, 'selected.index') };
+    await this.git(['read-tree', base], { env });
+    await this.git(['--literal-pathspecs', 'restore', '--staged', '--source=' + head, '--', ...paths], { env });
+    const tree = (await this.git(['write-tree'], { env })).trim();
+    const branch = (await this.git(['commit-tree', tree, '-p', base, '-m', '选中的改动'])).trim();
+    const { merged, lines } = await this.mergeTrees(project, branch);
+    if (merged.code) {
+      const conflicts = lines.slice(1).filter(Boolean);
+      return conflicts.length ? conflicts : ['（未知文件）'];
+    }
+    const next = (await this.git(['commit-tree', lines[0], '-p', parent, '-m', '待验收的合回结果'])).trim();
+    await this.git(['reset', '-q', '--hard', next]);
+    return [];
+  }
+
   // The project's present version of `files` (and of everything its git changed since `since`) merged into the main work copy, so
   // that this request goes on from it and only its own changes are delivered. Returns
   //   {state: 'same'}                     nothing new
@@ -432,9 +468,7 @@ class Workspace {
     }
     const own = new Set((await this.git(['diff', '--no-renames', '--name-only', '-z', base.commit, head])).split('\0').filter(Boolean));
     const project2 = (await this.git(['commit-tree', next, '-p', base.commit, '-m', '项目里别处新放进来的改动'])).trim();
-    const merged = await this.git(['merge-tree', '--write-tree', '--name-only', '--no-messages', head, project2], { raw: true });
-    if (merged.code > 1) throw new WorkspaceError('接上项目的新改动时出错了（需要 Git 2.38 或更新的版本）');
-    const lines = merged.stdout.split('\n');
+    const { merged, lines } = await this.mergeTrees(head, project2);
     const commit = (await this.git(['commit-tree', lines[0].trim(), '-p', head, '-p', project2, '-m', '接上项目的新改动'])).trim();
     if (merged.code === 1) {
       const clash = [...new Set(lines.slice(1).map(l => l.trim()).filter(Boolean))];

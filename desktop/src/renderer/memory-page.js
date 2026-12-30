@@ -154,6 +154,58 @@
   }
   const day = at => { const d = new Date(at); return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日'; };
   const keyOf = d => d.folder + '\n' + d.at;
+  function parallel(now) {
+    const box = make('details', '', make('summary', '', '平行世界'));
+    const content = make('div', 'mem-project');
+    box.append(content);
+    const call = (action, id, extra) => api.world({ action, folder: now.folder, at: now.at, id, ...extra });
+    const fail = e => toast(String(e.message || e).split('Error: ').at(-1));
+    const button = (text, run) => action(text, async e => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      try { await run(); } catch (error) { fail(error); } finally { b.disabled = false; }
+    });
+    async function show() {
+      const { bytes, worlds } = await call('list');
+      content.replaceChildren(make('small', '', bytes === null ? '这次决定没有代码快照，无法从这里分叉。'
+        : '本地副本约 ' + Math.ceil(bytes / 1024) + ' KB，不启动付费任务。'));
+      if (bytes !== null) content.append(button('从此处分叉', async () => { await call('fork'); await show(); }));
+      for (const { id, title, draft, notes, detail } of worlds) {
+        const edit = Object.assign(make('textarea'), { value: draft, placeholder: '分支草稿' });
+        const log = Object.assign(make('textarea'), { value: notes, placeholder: '分支会话笔记' });
+        const choices = make('div');
+        content.append(make('details', '', make('summary', '', title), make('small', '', detail), edit, log,
+          button('保存草稿和笔记', async () => { await call('save', id, { draft: edit.value, notes: log.value }); toast('已保存到本分支'); }),
+          button('打开代码副本', () => call('open', id)),
+          button('选择性合回', async () => {
+            const { head, files } = await call('changes', id);
+            choices.replaceChildren(files.length ? '勾选要合回的文件' : '副本还没有改动');
+            const picks = files.map(f => {
+              const input = Object.assign(make('input'), { type: 'checkbox', value: f.path });
+              choices.append(make('div', '', make('label', '', input, ({ A: '新增 ', D: '删除 ', M: '修改 ' })[f.status] + f.path)));
+              return input;
+            });
+            if (files.length) choices.append(button('比较并重新验收', async () => {
+              const paths = picks.filter(p => p.checked).map(p => p.value);
+              if (!paths.length) return toast('请先选文件');
+              close();
+              const r = await call('merge', id, { selection: { head, paths } });
+              toast(r.conflicts ? '主线和分支有冲突，未写入。请处理 ' + r.conflicts.join('、')
+                : r.unchanged ? '主线已有这些改动' : r.declined ? '没有写入' : '已合回 ' + r.files.join('、'));
+            }));
+          }), choices, button('取消分支', () => {
+            choices.replaceChildren(button('确认删除私有副本、草稿和笔记', async () => {
+              const kept = await call('cancel', id);
+              if (kept.length) toast('已保留被引用的证据');
+              await show();
+            }));
+          })));
+      }
+    }
+    box.addEventListener('toggle', () => { if (box.open) show().catch(fail); });
+    return box;
+  }
+
   function decisions() {
     if (!data.decisions.length) return null;
     const yes = data.decisions.filter(d => d.yes).length;
@@ -170,11 +222,11 @@
     let foot;
     if (now) {
       foot = make('div', 'mem-said-yes one', make('b', '', now.answer), make('span', 'mem-words', now.q), make('small', '', now.project + ' · ' + day(now.at)));
-      foot.append(forgetButton(foot, { type: 'decision', folder: now.folder, at: now.at }, '忘掉这一次'));
+      if (!now.copy) foot.append(forgetButton(foot, { type: 'decision', folder: now.folder, at: now.at }, '忘掉这一次'));
     } else {
       foot = make('div', 'mem-said-yes', make('span', '', make('b', '', String(yes)), '答应了'), make('span', '', make('b', '', String(data.decisions.length - yes)), '没答应'));
     }
-    return section('你拍过的板', '最近 ' + data.decisions.length + ' 次', 'mem-calls', row, foot);
+    return section('你拍过的板', '最近 ' + data.decisions.length + ' 次', 'mem-calls', row, foot, now ? parallel(now) : null);
   }
   function allows() {
     if (!data.allows.length) return null;
