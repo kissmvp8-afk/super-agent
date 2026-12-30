@@ -71,6 +71,17 @@
   // 低于目标是冷的一半，过了目标才进暖的一半
   const warmth = (u, target) => (u < target ? 0.55 * (u / Math.max(1, target)) : 0.56 + 0.44 * clamp((u - target) / Math.max(1, 100 - target), 0, 1));
 
+  // 两种颜色之间的一格（24 级，算过的记着）：断线和连上之间在本色和灰之间走，刚聚成形的柱子从蓝走到本色，都不是一下子换
+  const between = new Map(), rgb = c => (c[0] === '#' ? hex(c) : c.match(/\d+/g).map(Number));
+  function mix(a, b, t) {
+    const k = Math.round(t * 24);
+    if (k <= 0) return a;
+    if (k >= 24) return b;
+    const key = a + k + b;
+    if (!between.has(key)) { const x = rgb(a), y = rgb(b); between.set(key, `rgb(${x.map((v, j) => Math.round(lerp(v, y[j], k / 24))).join(',')})`); }
+    return between.get(key);
+  }
+
   const wobble = (seed, t) => 0.5 + 0.5 * Math.sin(t * (3.1 + (seed % 7) * 0.63) + seed * 12.9898) * Math.sin(t * 1.7 + seed * 4.1);
   const seeded = i => { const x = Math.sin(i * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
   const CELL_DELAY = Array.from({ length: COLS * ROWS }, (_, i) => 0.12 + (Math.floor(i / COLS) / ROWS) * 0.3 + seeded(i) * 0.25);
@@ -152,6 +163,7 @@
 
     // 新读数到了：增减槽位、记下目标值、开始该有的聚拢或飘散
     function update(next, calm = false) {
+      if (!card) live = next.ok ? 1 : 0;
       card = next; still = calm;
       const was = ok, list = next.slots || [];
       ok = Boolean(next.ok);
@@ -230,7 +242,7 @@
     }
 
     function drawCore() {
-      const tone = ok ? pick(FLOW, warmth(demand, target)) : OFF, breathe = Math.sin(clock * (1.4 + load * 4)) * (0.4 + load * 0.9);
+      const tone = mix(OFF, pick(FLOW, warmth(demand, target)), live), breathe = Math.sin(clock * (1.4 + load * 4)) * (0.4 + load * 0.9);
       if (load > 0.05) { ctx.globalAlpha = load * 0.5; const r = 44 + load * 16; ctx.drawImage(glowSprite(make), CORE.x - r / 2, CORE.y - r / 2, r, r); }
       ctx.fillStyle = tone;
       RINGS.forEach(([r, n], ring) => {
@@ -264,8 +276,8 @@
         return;
       }
       for (const p of particles) {
-        const s = p.s, heat = warmth(s.u, target), alpha = Math.min(1, p.t / 0.07) * (ok ? 1 : 0.35) * (s.gone ? 1 - p.t : 1);
-        ctx.fillStyle = ok ? pick(FLOW, heat) : OFF;
+        const s = p.s, heat = warmth(s.u, target), alpha = Math.min(1, p.t / 0.07) * (0.35 + 0.65 * live) * (s.gone ? 1 - p.t : 1);
+        ctx.fillStyle = mix(OFF, pick(FLOW, heat), live);
         const size = p.big ? 2.8 : 2;
         // 线中间散开一点，两头收拢；后面拖两颗越来越淡的
         for (let k = 0; k < 3; k++) {
@@ -305,14 +317,14 @@
             }
             if (a <= 0) continue;
             const fresh = still ? 0 : clamp((FORM_S - s.form) / 0.35, 0, 1);
-            ctx.fillStyle = !ok ? OFF : fresh > 0.4 ? BLUE : hot;
+            ctx.fillStyle = mix(OFF, mix(hot, BLUE, fresh), live);
             px(x, y, S, a * shown * s.shade * (row < lit - 1 ? 0.9 : 1));
           }
         }
       }
       // 进料口：粒子撞上来就亮
       for (const s of slots) {
-        ctx.fillStyle = ok ? pick(FLOW, warmth(s.u, target)) : OFF;
+        ctx.fillStyle = mix(OFF, pick(FLOW, warmth(s.u, target)), live);
         const a = (0.25 + 0.75 * s.pulse) * s.shade;
         for (const [dx, dy] of [[-2, -1], [-1, 0], [0, 1], [1, 0], [2, -1]]) px(q(s.x + dx * 2.6 - 1), q(POD_TOP - 6 + dy * 2.2 - 1), 2, a);
         if (s.pulse > 0.02 && s.u > 1) {
@@ -334,7 +346,7 @@
     function drawDebris() {
       for (const d of debris) {   // 位置跟着它那根柱子走，柱子横移时不会错开
         const ox = d.s.x;
-        if (d.t < 0) { if (!d.in) { ctx.fillStyle = PURPLE; px(ox + d.x0, d.y0, S, 0.75); } continue; }
+        if (d.t < 0) { if (!d.in) { ctx.fillStyle = PURPLE; px(ox + d.x0, d.y0, S, 0.75 * clamp(1 + d.t / 0.3, 0, 1)); } continue; }
         const t = d.t / d.dur;
         if (d.in) {
           const e = 1 - Math.pow(1 - t, 3), size = lerp(1.6, S, e);
@@ -359,13 +371,13 @@
         const line = (clamp(v.c, 0, 100) / 100) * CHART_ROWS;
         for (let r = 0; r < level; r++) {
           const part = clamp(level - r, 0, 1), head = r >= level - 1;
-          const above = ok && r >= line;
-          ctx.fillStyle = !ok ? OFF : above ? WARM : pick(DEMAND, head ? 1 : (r + 1) / CHART_ROWS + 0.12);
-          px(x, CHART_BOTTOM - (r + 1) * P + (P - S), S, edge * part * (head ? 1 : above ? 0.7 : 0.3 + 0.42 * (r / Math.max(1, level))));
+          const above = r >= line;
+          ctx.fillStyle = mix(OFF, above ? WARM : pick(DEMAND, head ? 1 : (r + 1) / CHART_ROWS + 0.12), live);
+          px(x, CHART_BOTTOM - (r + 1) * P + (P - S), S, edge * part * (head ? 1 : lerp(0.3 + 0.42 * (r / Math.max(1, level)), 0.7, above ? live : 0)));
         }
-        if (level > 1 && level % 1 < 0.35) { ctx.fillStyle = ok ? pick(DEMAND, 1) : OFF; px(x, CHART_BOTTOM - Math.floor(level) * P + (P - S), S, edge * (1 - (level % 1) / 0.35) * 0.85); }
+        if (level > 1 && level % 1 < 0.35) { ctx.fillStyle = mix(OFF, pick(DEMAND, 1), live); px(x, CHART_BOTTOM - Math.floor(level) * P + (P - S), S, edge * (1 - (level % 1) / 0.35) * 0.85); }
         // 目标承载：点状阶梯线，改目标的那一刻在时间上留一级台阶
-        ctx.fillStyle = ok ? CAP : OFF;
+        ctx.fillStyle = mix(OFF, CAP, live);
         const y = CHART_BOTTOM - line * P;
         px(x + 0.2, y - 1, 2, edge * 0.95); px(x + 0.2 + P / 2, y - 1, 2, edge * 0.95);
         if (after != null && Math.abs(after - y) > P * 0.8) for (let k = Math.min(after, y) + 3; k < Math.max(after, y); k += 3) px(x + P - 0.4, k - 1, 2, edge * 0.8);

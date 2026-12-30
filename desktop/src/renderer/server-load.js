@@ -34,6 +34,7 @@
 
   const rgbCache = new Map();
   function hexRgb(hex) {
+    if (hex[0] !== '#') return hex.match(/\d+/g).map(Number);   // 过渡到一半的颜色
     if (rgbCache.has(hex)) return rgbCache.get(hex);
     const n = parseInt(hex.slice(1), 16);
     const v = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
@@ -174,7 +175,7 @@
   function motionRun(elm, frames, opts) {
     if (!elm || typeof elm.animate !== 'function' || isCalm()) return null;
     if (window.Motion?.animate) return window.Motion.animate(elm, frames, opts);
-    const dur = { slow: 400, base: 280, fast: 180 }[opts?.duration] || 280;
+    const dur = { draw: 900, slow: 400, base: 280, fast: 180 }[opts?.duration] || 280;
     try { return elm.animate(frames, { ...opts, duration: dur, easing: opts?.easing === 'out' ? 'cubic-bezier(.33, 1, .68, 1)' : opts?.easing || 'ease-out' }); } catch { return null; }
   }
 
@@ -184,9 +185,12 @@
     writeText(v.count, c.slots.length || c.ok ? String(Math.round(s.count)) : '—');
     writeText(v.loadVal, s.loadOn ? s.load.toFixed(2) : '—');
 
-    // 36 格按小数连续着色，游标连续移动；每格颜色只在小数变化或档位切换时才写 DOM
-    const litColor = !c.ok ? '#6e4842' : s.demand >= 92 ? '#e06648' : s.demand >= s.target ? '#d9993b' : '#2faf7c';
-    if (v._litColor !== litColor) { v._litColor = litColor; v.tickFracs.fill(-1); }
+    // 36 格按小数连续着色，游标连续移动；换档时整条颜色一起过渡过去，每格只在自己变了时才写 DOM
+    const goal = !c.ok ? '#6e4842' : s.demand >= 92 ? '#e06648' : s.demand >= s.target ? '#d9993b' : '#2faf7c';
+    if (v.lit !== goal) { v.litFrom = isCalm() || !v.lit ? goal : v.litNow; v.lit = goal; v.litAt = performance.now(); }
+    const passed = v.litFrom === v.lit ? 1 : clamp((performance.now() - v.litAt) / MotionSafeMs('slow'), 0, 1);
+    const litColor = passed >= 1 ? v.lit : mixHex(v.litFrom, v.lit, 1 - (1 - passed) ** 3);
+    if (v.litNow !== litColor) { v.litNow = litColor; v.tickFracs.fill(-1); }
     for (let i = 0; i < STRIP_TICKS; i++) {
       const frac = clamp((s.demand / 100) * STRIP_TICKS - i, 0, 1);
       if (Math.abs(frac - v.tickFracs[i]) >= 0.008 || (frac !== v.tickFracs[i] && (frac === 0 || frac === 1))) {
@@ -194,7 +198,8 @@
         v.ticks[i].style.backgroundColor = frac <= 0 ? '#2c2f36' : mixHex('#2c2f36', litColor, frac);
       }
     }
-    v.cursor.style.left = clamp(s.demand, 0.4, 99.6).toFixed(2) + '%';
+    const at = `translateX(${clamp(s.demand, 0.4, 99.6).toFixed(2)}%)`;   // 游标那一层和格子一样宽，按百分比平移，不引起重新排版
+    if (v.cursorAt !== at) v.cursor.style.transform = v.cursorAt = at;
     v.cursor.hidden = !c.ok && s.demand <= 0 && c.demand == null;
 
     for (const slot of v.scene.slots) {
@@ -282,17 +287,40 @@
     else { applyNumbers(v, currentNumbers(v)); ensureLoop(); }
   }
 
+  // ---- 卡片里有东西来去 ----
+  const standing = box => [...box.children].filter(n => !n.classList.contains('is-leaving'));
+  // 要拿走的先留一份影子原地淡掉，本身立刻离开，后面的好让上来
+  function takeOut(node) { window.Motion?.leave?.(node, { duration: 'fast' }); node.remove(); }
+  function inOrder(box, nodes) {
+    let at = box.firstElementChild;
+    for (const n of nodes) {
+      while (at?.classList.contains('is-leaving')) at = at.nextElementSibling;
+      if (at === n) at = n.nextElementSibling;
+      else box.insertBefore(n, at);
+    }
+  }
+  // 会改变卡片高矮的那几样；没变就只写数字，不量也不动
+  const shapeOf = c => [Boolean(c.error), (c.events || []).map(e => e.id).join(), (c.projects || []).slice(0, 4).map(p => p.tag + p.name + Boolean(p.stage)).join(), (c.projectTotal || 0) > 4, c.ok].join('|');
+  // 卡片长高或变矮：底边、下面几块和每一行一起滑到新位置，不跳
+  function glide(v, change) {
+    if (!window.Motion?.flow || isCalm() || !v.box.isConnected) { change(); return; }
+    const parts = () => [v.projs, v.events, v.foot, ...standing(v.projsList), ...standing(v.events)].filter(n => !n.hidden);
+    window.Motion.size(v.box, () => window.Motion.flow(parts, change, { axis: 'y' }));
+  }
+
   function syncEvents(v, c) {
     const evs = c.events || [];
     const sig = evs.map(e => e.id).join(',') || 'none';
     const existing = new Map();
-    for (const node of [...v.events.children]) {
+    for (const node of standing(v.events)) {
       if (node.dataset.eid && evs.some(e => e.id === node.dataset.eid)) existing.set(node.dataset.eid, node);
-      else node.remove();
+      else if (evs.length || node.dataset.eid) takeOut(node);
     }
     if (!evs.length) {
       if (v.evSig !== 'none') {
-        v.events.replaceChildren(el('p', 'sl-ev-empty', c.ok ? '正在连续采样，有越线或回落会记在这里。' : '等待连接…'));
+        const words = el('p', 'sl-ev-empty', c.ok ? '正在连续采样，有越线或回落会记在这里。' : '等待连接…');
+        v.events.append(words);
+        if (v.evSig) motionRun(words, [{ opacity: 0 }, { opacity: 1 }], { duration: 'base', easing: 'out' });
         v.evSig = 'none';
       }
       return;
@@ -310,24 +338,17 @@
       row.append(icon, el('span', 'sl-ev-text', ev.text), right);
       return row;
     };
-    const fresh = sig !== v.evSig && evs.some(e => !existing.has(e.id));
-    const tops = new Map(fresh ? [...existing].map(([id, node]) => [id, node.getBoundingClientRect().top]) : []);
-    evs.forEach((ev, i) => {
-      const isNew = !existing.has(ev.id);
-      const row = existing.get(ev.id) || makeRow(ev);
-      writeText(row.querySelector('.sl-ev-time'), agoWords(ev.at));
-      if (v.events.children[i] !== row) v.events.insertBefore(row, v.events.children[i] || null);
-      if (isNew && fresh) {
-        motionRun(row, [
-          { opacity: 0, transform: 'translateY(-100%)', backgroundColor: 'rgba(229, 165, 75, .2)' },
-          { opacity: 1, transform: 'translateY(0)', backgroundColor: 'rgba(229, 165, 75, 0)' },
-        ], { duration: 'slow', easing: 'out', delay: MotionSafeMs('stagger') * i });
-      }
+    const fresh = sig !== v.evSig && v.evSig !== '';
+    const rows = evs.map(ev => existing.get(ev.id) || makeRow(ev));
+    rows.forEach((row, i) => writeText(row.querySelector('.sl-ev-time'), agoWords(evs[i].at)));
+    inOrder(v.events, rows);
+    if (fresh) rows.filter(row => !existing.has(row.dataset.eid)).forEach((row, i) => {   // 新的一条先亮一下再退回底色；旧的几条往下让（glide）
+      motionRun(row, [
+        { opacity: 0, transform: 'translateY(-8px)', backgroundColor: 'rgba(229, 165, 75, .16)' },
+        { opacity: 1, transform: 'none', backgroundColor: 'rgba(229, 165, 75, .16)', offset: .4 },
+        { opacity: 1, transform: 'none', backgroundColor: 'rgba(229, 165, 75, 0)' },
+      ], { duration: 'draw', easing: 'out', delay: MotionSafeMs('stagger') * i, fill: 'backwards' });
     });
-    for (const [id, top] of tops) {   // 旧的几条被新的一条推下去，而不是跳下去
-      const node = existing.get(id), dy = top - node.getBoundingClientRect().top;
-      if (Math.abs(dy) > 1) motionRun(node, [{ transform: `translateY(${dy.toFixed(1)}px)` }, { transform: 'translateY(0)' }], { duration: 'slow', easing: 'out' });
-    }
     v.evSig = sig;
   }
 
@@ -339,9 +360,7 @@
     writeText(v.projsMeta, c.ok === false && projs.length ? '上次读到' : (c.projectTotal > 0 ? '共 ' + c.projectTotal + ' 个' : ''));
     v.projs.classList.toggle('is-stale', c.projectsFresh === false && projs.length > 0);
 
-    const oldTops = new Map();
-    const hadBefore = v.activeProjRows.length > 0;
-    for (const item of v.activeProjRows) if (item.row.isConnected) oldTops.set(item.key, item.row.getBoundingClientRect().top);
+    const hadBefore = v.activeProjRows.length > 0, before = new Set(v.activeProjRows.map(item => item.key));
 
     const baseCounts = new Map();
     for (const p of shown) { const b = p.tag + ':' + p.name; baseCounts.set(b, (baseCounts.get(b) || 0) + 1); }
@@ -380,39 +399,25 @@
         writeText(item.stTag, (p.stageTag || '阶段') + '：');
         writeText(item.stVal, stageText);
       }
-      if (!isCalm() && item.lastStage !== undefined && item.lastStage !== stageText && stageText) {
+      if (item.lastStage !== undefined && item.lastStage !== stageText && stageText) {
         motionRun(item.stageRow, [
-          { opacity: 0.2, transform: 'translateY(-5px)', backgroundColor: 'rgba(216, 180, 90, .26)' },
-          { opacity: 1, transform: 'translateY(0px)', backgroundColor: 'rgba(216, 180, 90, 0)' },
-        ], { duration: 'slow', easing: 'out' });
+          { opacity: 0, backgroundColor: 'rgba(216, 180, 90, .2)' },
+          { opacity: 1, backgroundColor: 'rgba(216, 180, 90, .2)', offset: .4 },
+          { opacity: 1, backgroundColor: 'rgba(216, 180, 90, 0)' },
+        ], { duration: 'draw', easing: 'out' });
       }
       item.lastStage = stageText;
       const tip = (p.tip || p.name) + (mv.kind === 'vram' ? '\n显存为该进程在 nvidia-smi 中的实际占用' : '');
       if (item.row.title !== tip) item.row.title = tip;
-      item.freshKey = !oldTops.has(key);
+      item.freshKey = !before.has(key);
       nextActive.push(item);
     });
 
-    // 移除不再展示的节点（池里保留复用），再按目标顺序就位；已在正确位置的节点绝不重挂
-    for (const item of v.activeProjRows) {
-      if (!nextKeys.has(item.key) && item.row.parentNode === v.projsList) item.row.remove();
-    }
-    nextActive.forEach((item, i) => {
-      if (v.projsList.children[i] !== item.row) v.projsList.insertBefore(item.row, v.projsList.children[i] || null);
-    });
+    // 不再展示的一行淡掉（池里保留复用），其余按目标顺序就位；已在正确位置的节点绝不重挂。让位由 glide 统一做
+    for (const item of v.activeProjRows) if (!nextKeys.has(item.key) && item.row.parentNode === v.projsList) takeOut(item.row);
+    inOrder(v.projsList, nextActive.map(item => item.row));
     v.activeProjRows = nextActive;
-
-    if (!isCalm() && hadBefore && shown.length) {
-      for (const item of nextActive) {
-        const oldTop = oldTops.get(item.key);
-        if (oldTop != null) {
-          const dy = oldTop - item.row.getBoundingClientRect().top;
-          if (Math.abs(dy) > 1) motionRun(item.row, [{ transform: `translateY(${dy.toFixed(1)}px)` }, { transform: 'translateY(0px)' }], { duration: 'base', easing: 'out' });
-        } else if (item.freshKey) {
-          motionRun(item.row, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'translateY(0px)' }], { duration: 'base', easing: 'out' });
-        }
-      }
-    }
+    if (hadBefore) for (const item of nextActive) if (item.freshKey) motionRun(item.row, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 'base', easing: 'out' });
 
     if (shown.length) {
       v.projsList.hidden = false;
@@ -441,6 +446,11 @@
   }
 
   function updateCard(v, c) {
+    const shape = shapeOf(c);
+    if (v.shape && v.shape !== shape) glide(v, () => fillCard(v, c)); else fillCard(v, c);
+    v.shape = shape;
+  }
+  function fillCard(v, c) {
     v.lastCard = c;
     v.box.dataset.id = c.id;
     writeText(v.name, c.name);
@@ -454,7 +464,10 @@
     });
 
     const chipInfo = stateChip(c);
-    writeText(v.chip, chipInfo.text);
+    if (v.chip.textContent !== chipInfo.text) {
+      if (v.mood) motionRun(v.chip, [{ opacity: .2 }, { opacity: 1 }], { duration: 'base', easing: 'out' });
+      v.chip.textContent = chipInfo.text;
+    }
     if (v.chip.className !== 'sl-state-chip ' + chipInfo.cls) v.chip.className = 'sl-state-chip ' + chipInfo.cls;
     writeText(v.unit, c.hasGpu ? '张卡在忙' : '槽位在忙');
     writeText(v.maxText, 'max ' + (c.totalSlots || '—'));
@@ -462,7 +475,7 @@
 
     v.box.classList.toggle('is-offline', !c.ok);
     if (v.mood !== chipInfo.cls) {   // 状态换了：灯格一列一列翻过去，之后按新状态的动法走（server-load.css data-mood）
-      if (v.mood) v.healthCells.forEach((cell, i) => motionRun(cell, [{ transform: 'scale(.2)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 'base', easing: 'out', delay: MotionSafeMs('stagger') * (i % 5) }));
+      if (v.mood) v.healthCells.forEach((cell, i) => motionRun(cell, [{ transform: 'scale(.4)', opacity: .2 }, { transform: 'none', opacity: 1 }], { duration: 'base', easing: 'out', delay: MotionSafeMs('stagger') * (i % 5), fill: 'backwards' }));
       v.mood = v.box.dataset.mood = chipInfo.cls;
     }
     v.loadBox.title = c.load1 != null ? `1/5/15 分钟平均负载：${c.load1.toFixed(2)} / ${c.load5?.toFixed(2)} / ${c.load15?.toFixed(2)}（${c.cores || '?'} 核）` : '';
@@ -472,7 +485,7 @@
     fit(v);
     v.scene.update({ ok: c.ok, slots: drawSlots, history: c.history, demand: c.demand ?? 0 }, isCalm());
     const ids = new Set(drawSlots.map(s => s.id));
-    for (const [id, r] of v.slotRefs) if (!ids.has(id)) { r.box.remove(); v.slotRefs.delete(id); }
+    for (const [id, r] of v.slotRefs) if (!ids.has(id)) { takeOut(r.box); v.slotRefs.delete(id); }
     for (const s of drawSlots) {
       let r = v.slotRefs.get(s.id);
       if (!r) {
@@ -480,6 +493,7 @@
         r.box.append(r.label, r.code);
         v.slotRefs.set(s.id, r);
         v.slotLayer.append(r.box);
+        if (v.shape) motionRun(r.box, [{ opacity: 0 }, { opacity: 1 }], { duration: 'slow', easing: 'out' });   // 柱子聚成形的时候字也跟着浮出来
       }
       writeText(r.code, s.label || '');
       r.box.title = `${s.label} · ${s.name}：${s.util == null ? '无读数' : Math.round(s.util) + '%'}${s.memPct != null ? `（显存 ${s.memPct}%）` : ''}`;
@@ -518,7 +532,11 @@
       v.mB.w.title = c.memUsedGiB != null ? `内存已用 ${c.memUsedGiB.toFixed(1)} / ${c.memTotalGiB.toFixed(1)} GB` : '内存占用';
     }
 
-    v.err.hidden = !c.error;
+    if (v.err.hidden === Boolean(c.error)) {
+      if (!c.error) window.Motion?.leave?.(v.err, { duration: 'fast' });
+      v.err.hidden = !c.error;
+      if (c.error && v.mood) motionRun(v.err, [{ opacity: 0 }, { opacity: 1 }], { duration: 'slow', easing: 'out' });
+    }
     if (c.error) writeText(v.err, (c.cpuFresh ? '' : '连不上，下面是上次读数：') + c.error);
 
     syncEvents(v, c);
@@ -532,7 +550,7 @@
 
   let api = null, root = null, onToggle = () => {}, onOpenServers = () => {};
   let openState = false, target = 60, paused = false, timer = null, data = null, focusId = '';
-  let els = null, reqSeq = 0;
+  let els = null, reqSeq = 0, arriving = 0;   // arriving: 整页淡进来到哪一刻，第一批卡片等到那时再出来
   const cards = new Map();
   const allCards = new Map(), order = [], appliedSeq = new Map(), lastSent = new Map(), pendingIds = new Set();
 
@@ -607,6 +625,16 @@
     els.summary.textContent = parts.join(' · ');
   }
 
+  // 拿走的一台：卡片原地淡掉。复制一份的话画布是空的，所以淡的就是它本身，先从排版里退出来
+  function putAway(box) {
+    const at = [box.offsetLeft, box.offsetTop, box.offsetWidth, box.offsetHeight];
+    box.classList.add('is-leaving');
+    box.inert = true;
+    Object.assign(box.style, { position: 'absolute', left: at[0] + 'px', top: at[1] + 'px', width: at[2] + 'px', height: at[3] + 'px', boxSizing: 'border-box', pointerEvents: 'none' });
+    const run = motionRun(box, [{ opacity: 1 }, { opacity: 0 }], { duration: 'fast', easing: 'out', fill: 'forwards' });
+    if (run) run.finished.then(() => box.remove(), () => box.remove()); else box.remove();
+  }
+
   // 只更新本次变化的卡片；对已在正确位置的节点绝不做 detach/reappend。
   function paint(changedIds) {
     if (!els || !data) return;
@@ -616,7 +644,7 @@
     for (const id of [...cards.keys()]) {
       if (!live.has(id)) dropCard(id);
     }
-    let newIdx = 0;
+    const fresh = [];
     for (const c of data.machines) {
       if (!changedIds || changedIds.includes(c.id)) {
         let v = cards.get(c.id), created = false;
@@ -627,20 +655,21 @@
           created = true;
         }
         updateCard(v, c);
-        if (created && !v.entered) {
-          v.entered = true;
-          const delay = MotionSafeMs('stagger') * Math.min(8, newIdx);
-          motionRun(v.box, [
-            { opacity: 0, transform: 'translateY(18px) scale(.985)' },
-            { opacity: 1, transform: 'translateY(0px) scale(1)' },
-          ], { duration: 'slow', easing: 'out', delay });
-          newIdx++;
-        }
+        if (created && !v.entered) { v.entered = true; fresh.push(v.box); }
       }
     }
     const boxes = data.machines.map(c => cards.get(c.id)?.box).filter(Boolean);
-    for (const node of [...els.grid.children]) if (!live.has(node.dataset.id)) node.remove();
-    boxes.forEach((node, i) => { if (els.grid.children[i] !== node) els.grid.insertBefore(node, els.grid.children[i] || null); });
+    const gone = standing(els.grid).filter(node => !live.has(node.dataset.id));
+    const place = () => { for (const node of gone) putAway(node); inOrder(els.grid, boxes); };
+    // 少了一台、多了一台：同一行、同一列里挪的滑过去；换了行又换列的在新地方淡进来，整张大卡不斜着飞过别的卡
+    if ((gone.length || fresh.length) && window.Motion?.flow) {
+      const was = new Map(standing(els.grid).map(n => [n, [n.offsetLeft, n.offsetTop]]));
+      const wrapped = n => was.has(n) && was.get(n)[0] !== n.offsetLeft && was.get(n)[1] !== n.offsetTop;
+      window.Motion.flow(() => standing(els.grid).filter(n => !wrapped(n)), place);
+      for (const n of was.keys()) if (n.isConnected && !n.classList.contains('is-leaving') && wrapped(n)) fresh.push(n);
+    } else place();
+    fresh.forEach((box, i) => motionRun(box, [{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 'slow', easing: 'out', delay: MotionSafeMs('stagger') * Math.min(8, i) + Math.max(0, arriving - performance.now()), fill: 'backwards' }));
     els.summary.hidden = data.machines.length === 0 && order.length === 0;
     if (focusId) {
       const targetCard = els.grid.querySelector(`[data-id="${CSS.escape(focusId)}"]`);
@@ -745,6 +774,7 @@
     if (!els) buildShell();
     els.pauseBtn.textContent = '暂停';
     els.pauseBtn.classList.remove('is-paused');
+    arriving = performance.now() + MotionSafeMs('press');
     root.hidden = false;
     void root.offsetWidth;
     root.classList.add('open');
