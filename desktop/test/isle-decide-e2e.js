@@ -111,7 +111,7 @@ async function run(browser, scheme) {
   await pick('放进项目').click();
   await ask1.waitFor({ state: 'hidden' });
   assert.equal((await calls())[0].act.do, 'apply');
-  assert.notEqual(await page.locator('.isle-flash-text').innerText(), '放进项目', 'nothing is done yet');
+  assert.notEqual(await page.locator('#isle .isle-flash-text').innerText(), '放进项目', 'nothing is done yet');
   await page.evaluate(() => { w.how = 'done'; });
 
   // the desktop is told all of it, and a tap there is carried out here with its reason
@@ -218,7 +218,7 @@ async function run(browser, scheme) {
   await show({ rest: '托管 · 我盯着' });
   await desk.locator('#isle-ask').waitFor({ state: 'hidden' });
   await desk.evaluate(() => say({ text: '放进「城市热岛调研」了，5 个文件', tone: 'ok', keep: true }));
-  await desk.locator('.isle-flash-text', { hasText: '5 个文件' }).waitFor();
+  await desk.locator('#isle .isle-flash-text', { hasText: '5 个文件' }).waitFor();
   await shot(desk, '7-desk-said', { x: 0, y: 0, width: 560, height: 60 });
   assert.deepEqual(errors, []);
   await context.close();
