@@ -22,7 +22,7 @@
   function now(box) {
     const own = kids(box)[0]?.offsetParent === box || !box.offsetParent, base = own ? 0 : box.offsetTop, side = own ? 0 : box.offsetLeft, seen = new Map(), at = new Map();
     for (const n of kids(box)) {
-      let key = n.id || n.dataset.id || n.dataset.key || n.localName + '.' + [...n.classList].filter(c => !STATE.test(c)).slice(0, 2).join('.');
+      let key = n.id || n.dataset.id || n.dataset.key || n.dataset.folder || n.dataset.entry || n.dataset.index || n.localName + '.' + [...n.classList].filter(c => !STATE.test(c)).slice(0, 2).join('.');
       const same = seen.get(key) || 0;
       seen.set(key, same + 1);
       if (same) key += '#' + same;
