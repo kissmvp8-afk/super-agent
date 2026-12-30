@@ -51,7 +51,8 @@ window.createQuickPalette = function ({ ui, el, glide, closeAttention, buildItem
     paletteIndex = 0;
     renderPalette();
     glide(ui.palette, true);
-    requestAnimationFrame(() => ui.paletteInput.focus());
+    ui.paletteInput.focus();   // at once: whoever types on right after ⌘K must not lose the first letters to what had the focus before
+    requestAnimationFrame(() => { if (!ui.palette.hidden && document.activeElement !== ui.paletteInput) ui.paletteInput.focus(); });
     ensureProjects(() => { if (!ui.palette.hidden) redraw(); });
   }
 

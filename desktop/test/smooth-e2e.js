@@ -135,6 +135,10 @@ console.log('<<<COORD_JSON\\n' + JSON.stringify({ action: 'answer', reply: '好�
     });
     assert.deepEqual(bits, { glides: true, pushed: 0, rolled: 300, quiet: true });
 
+    // ---- 7. ⌘K takes the keyboard in the same turn: letters typed right after it land in its box ----
+    assert.equal(await page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })); return document.activeElement.id; }), 'palette-input');
+    await page.keyboard.press('Escape');
+
     assert.deepEqual(errors, []);
     console.log('smooth e2e: all passed');
   } finally {
