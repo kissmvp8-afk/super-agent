@@ -7,6 +7,13 @@ const costs = require('../src/costs');
 
 const agents = [{ id: 'claude', models: [{ model: 'sonnet' }, { model: 'opus' }] }, { id: 'kimi', models: [{ model: null }] }];
 
+test('1A lead bands keep strong models on light and ordinary work, and guard hard or weak ones', () => {
+  const tiers = difficulty.modelTiers(agents, providers.modelFor);
+  assert.equal(difficulty.leadBand({ level: 'light', provider: 'claude', model: 'sonnet', tiers }).band, 'slim');
+  assert.equal(difficulty.leadBand({ level: 'hard', provider: 'claude', model: 'opus', tiers }).band, 'guarded');
+  assert.equal(difficulty.downgradeBand({ band: 'slim' }, 'hard').downgraded, true);
+});
+
 test('the level decides the writer model of each AI; 质量优先 writes ordinary modules with the hard one', () => {
   assert.deepEqual(difficulty.modelTiers(agents, providers.modelFor), {
     claude: { light: 'sonnet', normal: 'sonnet', hard: 'opus' }, kimi: { light: null, normal: null, hard: null } });

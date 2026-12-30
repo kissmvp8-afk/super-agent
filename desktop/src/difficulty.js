@@ -59,4 +59,27 @@ function suggest(rows, current, now = Date.now()) {
   return null;
 }
 
-module.exports = { LEVELS, DEFAULT, MIN_SAMPLES, clean, modelTiers, rates, suggest };
+// 1A: slim = strong model + light/normal difficulty; guarded = weaker model or hard work. Out of bounds downgrades to guarded.
+function strongModel(provider, model, tiers) {
+  const row = tiers && tiers[provider];
+  if (!row) return false;
+  if (row.hard && row.light && row.hard !== row.light) {
+    if (model && row.light && model === row.light && row.light !== row.normal) return false;
+    return true;
+  }
+  return false;
+}
+
+function leadBand({ level, provider, model, tiers } = {}) {
+  const difficulty = LEVELS.includes(level) ? level : 'normal';
+  const strong = strongModel(provider, model, tiers);
+  if (strong && difficulty !== 'hard') return { band: 'slim', downgraded: false, reason: null, difficulty, strong };
+  return { band: 'guarded', downgraded: false, reason: !strong ? 'model' : 'hard', difficulty, strong };
+}
+
+function downgradeBand(current, why) {
+  if (!current || current.band !== 'slim') return current || leadBand({});
+  return { ...current, band: 'guarded', downgraded: true, reason: why || 'out-of-bounds' };
+}
+
+module.exports = { LEVELS, DEFAULT, MIN_SAMPLES, clean, modelTiers, rates, suggest, strongModel, leadBand, downgradeBand };

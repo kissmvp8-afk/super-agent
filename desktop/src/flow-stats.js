@@ -23,12 +23,12 @@ function create({ file, now = () => Date.now(), enabled = true } = {}) {
     let raw = null;
     try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none yet */ }
     const rows = key => (Array.isArray(raw?.[key]) ? raw[key].filter(r => r && Number.isFinite(r.at)) : []);
-    return (data = { repairs: rows('repairs'), cards: rows('cards'), spans: rows('spans') });
+    return (data = { repairs: rows('repairs'), cards: rows('cards'), spans: rows('spans'), bands: rows('bands') });
   };
   const add = (key, row) => {
     const all = load(), oldest = now() - KEEP_DAYS * DAY;
     all[key].push({ at: now(), ...row });
-    for (const k of ['repairs', 'cards', 'spans']) all[k] = all[k].filter(r => r.at >= oldest).slice(-KEEP);
+    for (const k of ['repairs', 'cards', 'spans', 'bands']) all[k] = all[k].filter(r => r.at >= oldest).slice(-KEEP);
     try { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); writeStateJson(file, all); } catch { /* counting never stops the work */ }
   };
 
@@ -37,6 +37,15 @@ function create({ file, now = () => Date.now(), enabled = true } = {}) {
   }
   function card(folder, view) {
     if (typeof folder === 'string' && folder && view) add('cards', { folder, ...(view.category ? { category: String(view.category).slice(0, 20) } : {}) });
+  }
+  function band(request, info) {
+    if (typeof request !== 'string' || !request || !info) return;
+    add('bands', { request, band: info.band === 'slim' ? 'slim' : 'guarded', downgraded: info.downgraded === true,
+      reason: String(info.reason || '').slice(0, 40) });
+  }
+  function bandOf(request) {
+    const rows = load().bands.filter(r => r.request === request);
+    return rows.length ? rows[rows.length - 1] : null;
   }
 
   // ledger: work.flow_stats of the request (seconds). A card carries no request, so these are the project's cards while this one was worked
@@ -101,11 +110,12 @@ function create({ file, now = () => Date.now(), enabled = true } = {}) {
       equivalentCny: runs && priced === runs ? subtotal : 'unknown', knownCny: priced ? subtotal : 'unknown', unknownRuns: runs - priced,
       steps: stats.steps, unreadable: stats.unreadable, rechecks: stats.rechecks,
       stops: stats.stops, lost: stats.lost, asked: stats.asked, repairs: stats.repairs, firstPass: stats.first_pass, tweaks: stats.tweaks,
+      leadBand: bandOf(request),
       summary: words({ ...stats, cards: 0 }), // project-wide cards cannot be attributed to this request
     };
   }
 
-  return { repaired, card, of, timer, report, enabled };
+  return { repaired, card, band, bandOf, of, timer, report, enabled };
 }
 
 // One plain line for the page, or null when the work never started. Limits that cost something first, then what the user was asked.

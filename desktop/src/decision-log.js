@@ -149,7 +149,17 @@ function create({ file, now = () => Date.now(), onDrop = () => {} } = {}) {
     const r = found[0];
     return { at, q: r.q, answer: r.options[r.chosen] };
   }
-  return { add, list, locate, all, forget, standing, settle, against, mapPage, toPlay, prefer };
+
+  // 省心托管替人选的 human_as_tool：记下推荐项，标 source: 'autopilot'，交付卡可撤回。approval 不走这里。
+  function autopilot(folder, q, chosen, rec = chosen) {
+    if (!folder || typeof folder !== 'string' || !q) return null;
+    const entry = { q: clip(q, 60), options: [], chosen: Number.isInteger(chosen) ? chosen : 0,
+      rec: Number.isInteger(rec) ? rec : 0, at: now(), source: 'autopilot' };
+    put(folder, [entry, ...rows(folder)]);
+    return entry;
+  }
+
+  return { add, list, locate, all, forget, standing, settle, against, mapPage, toPlay, prefer, autopilot };
 }
 
 module.exports = { create, KEEP };

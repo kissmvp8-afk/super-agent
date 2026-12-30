@@ -48,7 +48,10 @@ function register(services) {
   // judged; its "fast" still has to pass coordinator.fastAllowed). Anything else, or any doubt, keeps the full planning.
   function laneFor(folder, item, text, lane) {
     if (!lane || lane === 'plan' || tuningOf(item.id)?.planOnly) return 'plan';
-    const small = lane === 'fast' ? coordinator.fastAllowed(text) : coordinator.smallChange(text);
+    const pilot = services.settings.devTools === true;
+    const small = lane === 'fast'
+      ? (pilot ? coordinator.mediumAllowed(text) : coordinator.fastAllowed(text))
+      : (pilot ? coordinator.mediumChange(text) : coordinator.smallChange(text));
     if (!small || (item.place && item.place.template !== 'build') || modeFor(folder, item.id)) return 'plan';
     const list = agents(pinnedOn('write', 'review'));
     if (list.length < 2 || coordinator.namedEmployee(text, list) || !listProjectFilesShallow(folder, 5).length) return 'plan';
@@ -76,6 +79,7 @@ function register(services) {
       if (floor) throw error;
       item.place = { floor: null, template: 'build', auto: false };
     }
+    services.projectStore.setLeadPilot(folder, item.id, services.settings.devTools === true);
     if (!(Array.isArray(images) && images.length) && laneFor(folder, item, words, lane) === 'fast') {
       services.projectStore.setFastLane(folder, item.id);
       item.lane = 'fast';
@@ -404,7 +408,8 @@ function register(services) {
     const item = await backendCall('request.get', { request });
     const list = agents(pinnedOn('write', 'review'));
     // A saved fast lane or the manual shortcut must respect complex work and the user's named team too.
-    if (modeFor(projectInfo().folder, request) || !coordinator.fastAllowed(item.text, list)) {
+    const allowed = services.settings.devTools === true ? coordinator.mediumAllowed(item.text, list) : coordinator.fastAllowed(item.text, list);
+    if (modeFor(projectInfo().folder, request) || !allowed) {
       await runOutline(request, 'draft');
       return { approved: false };
     }

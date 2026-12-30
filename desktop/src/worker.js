@@ -674,11 +674,23 @@ class Worker {
           this.serverHolds.hold(options, before);
         };
         // 开发插件 (lead-tools.js): tools the writer may use as it sees fit; null while the switch is off
-        const lead = step.role ? null : this.leadTools?.forStep({ name: step.name, folder, request, module: step.module, cwd: options.cwd, check: typeof this.preflight !== 'function' ? null : async () => {
+        const lead = step.role ? null : this.leadTools?.forStep({ name: step.name, folder, request, scopeFolder: folder, module: step.module, cwd: options.cwd, check: typeof this.preflight !== 'function' ? null : async () => {
           const { commit, files } = await ws.laneTouched(step.module, before);
           return { files, gate: await this.preflight({ request, module: step.module, trials: [], cwd: options.cwd, files, commit, folder, draft: true }).catch(() => null) };
+        }, propose: async () => {
+          const state = await this.call('work.state', { folder, request });
+          if (!state?.finished) throw new Error('还有模块没做完，不能交付');
+          if (state.applied) throw new Error('已经放进项目了');
+          return ws.propose(folder);
         } });
-        if (lead) options.lead = lead;
+        if (lead) {
+          options.lead = lead;
+          const difficulty = require('./difficulty');
+          const band = difficulty.leadBand({ level: effectiveLevel, provider: runProvider, model: options.model, tiers: this.leadTiers?.() });
+          if ((Number(step.round) || 1) > 1 || effectiveLevel === 'hard') Object.assign(band, difficulty.downgradeBand(band, (Number(step.round) || 1) > 1 ? 'round' : 'hard'));
+          options.leadBand = band.band;
+          this.flowStats?.band?.(request, band);
+        }
         ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse, folder) : [], options.cwd);   // read-only reference, never recorded
         if (step.live) {   // the notice board and inbox, kept up to date while it works (refreshBoards)
           ws.placeBoard(options.cwd, step.live);

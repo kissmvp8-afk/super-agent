@@ -65,6 +65,7 @@ function defaultProject() {
     pastRouteChoices: {},   // original message id -> choice; offline phones can replay a button after chat rolls over
     supplements: {},   // request id -> original messages, retained after the chat log rolls over
     fastLanes: {},     // request id -> true: a small change that goes straight to 小改动快车道 (no outline)
+    leadPilot: {},     // request id -> true/false: 1A 主会话试点，提交时记下，在途任务不改道
     snoozes: {},       // request id -> { until, at, days, title }: set aside by 「这条先放 3 天」 (request-snooze.js)
     rollingSummary: '',
     held: [],          // reports kept while the person is away; one summary when they are back (report-digest.js)
@@ -552,6 +553,19 @@ class ProjectStore {
   fastLane(folder, request) {
     return this.projects[folder]?.fastLanes?.[request] === true;
   }
+  setLeadPilot(folder, request, on) {
+    if (typeof request !== 'string' || !/^[a-z0-9-]{1,80}$/i.test(request)) return;
+    const p = this._ensure(folder);
+    if (!p.leadPilot) p.leadPilot = {};
+    p.leadPilot[request] = on === true;
+    const ids = Object.keys(p.leadPilot);
+    for (const old of ids.slice(0, Math.max(0, ids.length - 200))) delete p.leadPilot[old];
+    try { this.save(true); } catch { delete p.leadPilot[request]; }
+  }
+  leadPilot(folder, request) {
+    const v = this.projects[folder]?.leadPilot?.[request];
+    return v === true ? true : v === false ? false : null;
+  }
 
   // forAI: goes into a prompt. The work only runs when nobody holds it, so a 「停下」 kept among the notes (2026-12-24: every later run
   // answered 「已暂停」 to it) no longer counts, and the AI is told so.
@@ -836,6 +850,9 @@ function load(file) {
     }
     for (const [id, on] of Object.entries(entry.fastLanes || {})) {
       if (on === true && /^[a-z0-9-]{1,80}$/i.test(id) && !Object.hasOwn(Object.prototype, id)) base.fastLanes[id] = true;
+    }
+    for (const [id, on] of Object.entries(entry.leadPilot || {})) {
+      if ((on === true || on === false) && /^[a-z0-9-]{1,80}$/i.test(id) && !Object.hasOwn(Object.prototype, id)) base.leadPilot[id] = on;
     }
     for (const [id, sn] of Object.entries(entry.snoozes || {})) {
       if (!sn || !Number.isFinite(sn.until) || !/^[a-z0-9][\w-]{0,79}$/i.test(id) || Object.hasOwn(Object.prototype, id)) continue;

@@ -44,7 +44,7 @@
 
 ```sh
 python3 -m unittest tests.test_local_backend tests.test_outline_plans tests.test_local_work tests.test_outline_roles
-node --test desktop/test/blind-review.test.js desktop/test/workbench-learnings.test.js desktop/test/lead-tools.test.js desktop/test/counterexample.test.js
+node --test desktop/test/blind-review.test.js desktop/test/workbench-learnings.test.js desktop/test/lead-tools.test.js desktop/test/lead-pilot.test.js desktop/test/counterexample.test.js
 node --test desktop/test/work.test.js desktop/test/takeover.test.js desktop/test/github.test.js
 node --test desktop/test/delivery-proposal.test.js desktop/test/chat-ask.test.js desktop/test/phone.test.js
 ```
@@ -57,6 +57,6 @@ node --test desktop/test/delivery-proposal.test.js desktop/test/chat-ask.test.js
 
 **检查按难度**　`main.js` 的 `simpleOutline`：大纲只有一两个简单模块、没有开专业模式、用户没有指定点评的 AI 时不开会审，写完由上述盲审规则决定检查人。[planning-review.js](../../../desktop/src/planning-review.js) 的 `convene`：点评全部同意就不再请规划 AI 回复。
 
-**开发插件**（2026-12-28，松绑改造方案第 3 步，设置 → 其他 → 开发插件，默认关）　[lead-tools.js](../../../desktop/src/lead-tools.js) 的 `LeadTools.forStep`：写模块的 AI 多几样可用可不用的工具。`check_run` 用交接时的体检先自测（`Workspace.laneTouched` 看还没交的改动，不记版本、不拍截图、不算一轮）；`ask_user` 带选项问用户，每步最多 2 次，托管时不问、按推荐做，不能放行红线（写 `look` 的只记成偏好和截图）；`ask_example` 在一句规则有几种理解时拿例子问，和 `ask_user` 合计每步 2 次，定下的规则和验收用例回到同一步，给了 `page` 的在交回时自动试玩；`library_search`、`library_read` 查愚公和自己的模块库；`guide_read` 读 [lead-guide](../../../desktop/src/lead-guide/) 里的一章。经 [server-tools.js](../../../desktop/src/server-tools.js) 的 `run` 交给 Claude、ChatGPT、DeepSeek、智谱，提问没答时先放下、答了叫回同一步；别家和检查、额外岗位没有。加一章说明只要放一个 .md。见 [lead-tools.test.js](../../../desktop/test/lead-tools.test.js)。
+**开发插件 / 1A 主会话试点**（2026-12-28 起，设置 → 其他 → 开发插件，默认关）　[lead-tools.js](../../../desktop/src/lead-tools.js) 的 `LeadTools.forStep`：写模块的 AI 多几样可用可不用的工具。`check_run`（`verify.preflight`）用交接时的体检先自测（`Workspace.laneTouched` 看还没交的改动，不记版本、不拍截图、不算一轮）；`ask_user`（`human.ask`）带选项问用户，每步最多 2 次，托管时不问、按推荐做并记 `source: 'autopilot'`，不能放行红线（写 `look` 的只记成偏好和截图）；`ask_example` 在一句规则有几种理解时拿例子问，和 `ask_user` 合计每步 2 次；`library_search`（`project.read_context`）在 [library-shelf.js](../../../desktop/src/library-shelf.js) 的精简目录上做本地混合检索，单次摘要 ≤8 KB；`library_read` 读模块/经验全文（`library-texts.js`），公共角色走 `library.js` `getRole` 预览，用户点「采用」才入队；`delivery.propose` 在模块做完后固定 `proposalId + targetDigest`，写回仍须真人确认；`guide_read` 读 [lead-guide](../../../desktop/src/lead-guide/) 里的一章。开关关上、或需求提交时开关是关的（`project-store.js` `leadPilot`），一律走旧账本。打开后中等需求也可走快车道（`coordinator.mediumChange`）。分档见 [difficulty.js](../../../desktop/src/difficulty.js) `leadBand`，对照报告带 `leadBand`。经 [server-tools.js](../../../desktop/src/server-tools.js) 的 `run` 交给 Claude、ChatGPT、DeepSeek、智谱。见 [lead-tools.test.js](../../../desktop/test/lead-tools.test.js)、[lead-pilot.test.js](../../../desktop/test/lead-pilot.test.js)。
 
 **界面做完自己看截图**　[worker.js](../../../desktop/src/worker.js) 的 `lookAtOwn`：第一轮写完有网页界面、体检通过，而且写的是能看图的 AI，就把软件拍的电脑和手机截图给它看，改一次再送检。没改、出错或改坏了都用第一版。测试 [loosen-ai.test.js](../../../desktop/test/loosen-ai.test.js)。
