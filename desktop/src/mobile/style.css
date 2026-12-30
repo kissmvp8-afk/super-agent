@@ -489,7 +489,9 @@ html.sheet-up, html.sheet-up body { background: #000; }
 .dcard-reason { flex: 1; border: 0; border-radius: var(--r-m); padding: 9px 12px; background: var(--bg); resize: none; font-size: 16px; outline: none; }
 .dcard-reason-row .primary { width: auto; padding: 10px 16px; font-size: 15px; }
 /* answered: a tick draws itself (Face ID 式), then the card folds away */
-.dcard-tick { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: color-mix(in srgb, var(--panel) 82%, transparent); }
+.dcard-tick { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: color-mix(in srgb, var(--panel) 82%, transparent);
+  animation: tick-in var(--motion-fast) var(--ease-out) both; }
+@keyframes tick-in { from { opacity: 0; } }
 .dcard-tick::after { content: ""; width: 22px; height: 40px; margin-top: -10px; border: solid var(--ok); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg);
   clip-path: inset(100% 0 0 0); animation: tick-draw var(--motion-slow) var(--ease-out) forwards; }
 @keyframes tick-draw { to { clip-path: inset(0 0 0 0); } }
@@ -508,10 +510,17 @@ html.sheet-up, html.sheet-up body { background: #000; }
 /* ---- 灵动岛（2026-12-22 用户「电脑上灵动岛有的，手机上也要有」）：顶栏正中一颗墨色胶囊，和电脑那颗、iPhone 真的灵动岛同一个样子。
    深浅模式都是黑底白字；只有「等你」是陶土色。它在时连接灯挪到它左边；连不上电脑时它收起。白板页顶上是项目名，它让位。 */
 .isle { grid-column: 2; justify-self: center; display: inline-flex; align-items: center; gap: 10px; height: 36px; min-width: 92px; max-width: max(120px, calc(100vw - 224px));
-  padding: 0 14px; border: 0; border-radius: var(--r-pill); background: #000; color: #f5f4f2; font: 600 13px/1 var(--font-sans); letter-spacing: -.01em;
-  box-shadow: 0 0 0 .5px rgba(255, 255, 255, .14), 0 6px 18px -8px rgba(0, 0, 0, .45); cursor: pointer; overflow: hidden;
-  transition: max-width var(--motion-slow) var(--ease-spring), min-width var(--motion-slow) var(--ease-spring); }
+  position: relative; padding: 0 14px; border: 0; border-radius: var(--r-pill); background: none; color: #f5f4f2; font: 600 13px/1 var(--font-sans); letter-spacing: -.01em; cursor: pointer; }
+/* its black, apart from the words on it: it goes to a new width by itself (app.js isleTurn) */
+.isle-ink { position: absolute; z-index: -1; top: 0; bottom: 0; left: 50%; width: 100%; translate: -50% 0; border-radius: inherit; background: #000;
+  box-shadow: 0 0 0 .5px rgba(255, 255, 255, .14), 0 6px 18px -8px rgba(0, 0, 0, .45); contain: strict; }
+.isle { isolation: isolate; }
 .isle[hidden] { display: none; }
+.isle.is-ghost { position: absolute; isolation: auto; min-width: 0; margin: 0; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .isle, .pager { transition: opacity var(--motion-base) var(--ease-out), scale var(--motion-base) var(--ease-out); }
+  @starting-style { .isle:not([hidden], .is-ghost) { opacity: 0; scale: .94; } .app[data-tab="board"] .pager { opacity: 0; } }
+}
 .app[data-tab="board"] .isle { display: none; }
 .bar > :is(#new-chat, .link, .isle) { grid-row: 1; }
 .bar:has(#isle:not([hidden])) .link { grid-column: 1; justify-self: end; }   /* the light steps left, beside the capsule */
@@ -522,9 +531,9 @@ html.sheet-up, html.sheet-up body { background: #000; }
 .isle-two { width: 10px; height: 10px; border-radius: 50%; background: rgba(245, 244, 242, .55); flex: none; }
 .isle-say { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .isle.saying { min-width: 150px; }
-.isle.saying > :not(.isle-say) { display: none; }
+.isle.saying > :not(.isle-say, .isle-ink) { display: none; }
 .isle.saying .isle-say { display: block; }
-.isle.saying.is-wait::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+.isle.saying.is-wait .isle-say::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 10px; border-radius: 50%; background: var(--accent); vertical-align: middle; translate: 0 -1px; }
 /* the small figures (renderer/isle-figure.js) on the black capsule */
 .isle .if-line { fill: none; stroke: #f5f4f2; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
 .isle .if-now { fill: #f5f4f2; }
@@ -554,7 +563,6 @@ html.sheet-up, html.sheet-up body { background: #000; }
 .isle-sheet .if-cell { fill: var(--soft); }
 .isle-sheet .if-cell.doing { fill: var(--live); }
 .isle-sheet .if-cell.done { fill: var(--text); }
-@media (prefers-reduced-motion: reduce) { .isle { transition: none; } }
 
 /* ---- 作品 (works.js, 2026-12-22): a card a work, its picture on a quiet stand; opened it takes the whole screen ---- */
 .works-pane { overflow-y: auto; overscroll-behavior-y: contain; padding: calc(var(--safe-t) + 60px) 16px calc(84px + var(--safe-b)); }
