@@ -100,7 +100,8 @@ async function main() {
     // 2. 执行: what was written down besides the steps, folded
     await press(out, '执行');
     assert.equal(await out.locator('.co-record').isVisible(), false);
-    await out.getByText('分工、会审与交接').click();
+    // unfolded and drawn anew in the same moment, before the browser has said 「toggle」
+    await out.getByText('分工、会审与交接').evaluate(n => { n.click(); window.artifacts.refresh(); });
     assert.match((await out.locator('.co-fact').allInnerTexts()).join(' '), /责任编辑.*保留研究记录.*核对高峰时段.*保留交接摘要/s);
     await render();
     assert.ok(await out.locator('.co-record').isVisible(), 'a refresh keeps what was unfolded');

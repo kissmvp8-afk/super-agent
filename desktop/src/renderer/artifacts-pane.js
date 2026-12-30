@@ -293,8 +293,10 @@
     function fold(id, words, ...inner) {
       const d = el('details', 'ap-fold');
       d.open = folds[id];
-      d.append(el('summary', '', words), ...inner);
-      d.addEventListener('toggle', () => { folds[id] = d.open; });
+      const line = el('summary', '', words);
+      d.append(line, ...inner);
+      // 「toggle」 comes a moment later, and a refresh in between would fold it again: the click itself is written down
+      line.addEventListener('click', () => { folds[id] = !d.open; });
       return d;
     }
 
@@ -344,8 +346,8 @@
         const box = el('details', 'ap-row ap-chapter s-' + (needs ? 'wait' : c.reviewer ? 'done' : c.body ? 'doing' : 'todo'));
         box.dataset.key = key;
         box.open = !shut.has(key) && (open.has(key) || Boolean(sample));
-        box.addEventListener('toggle', () => { (box.open ? open : shut).add(key); (box.open ? shut : open).delete(key); });
         const line = el('summary', 'ap-line'), mark = el('span', 'ap-state');
+        line.addEventListener('click', () => { const on = !box.open; (on ? open : shut).add(key); (on ? shut : open).delete(key); });
         if (c.reviewer && !needs) mark.append(icon('check')); else if (needs) mark.append(icon('bell'));
         line.append(mark, el('b', '', c.title), el('span', 'ap-said', c.author ? nameOf(c.author) + ' 起草' + (c.reviewer ? ' · ' + nameOf(c.reviewer) + ' 复核' : '') : ''), el('time', '', needs ? '等你核对' : c.reviewer ? '已复核' : c.body ? '待复核' : '待写作'), icon('chevron-right'));
         const more = el('div', 'ap-more');
