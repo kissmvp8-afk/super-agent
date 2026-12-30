@@ -62,12 +62,18 @@ function playTrials(copy, trials, { runTrials: run, guardPerform }) {
 const HAPPY = [{
   criterion: 1,
   text: '填好名字后保存能看到已保存',
+  persist: true,
+  required: ['名字'],
   steps: [
     { op: 'fill', target: '名字', value: '张三' },
     { op: 'click', target: '保存' },
     { op: 'see', text: '已保存' },
   ],
 }];
+
+const { SHIPPING, PAGE } = require('./example-shipping');
+const { exampleSpec, acceptance, nextExample, resultOf } = require('../src/decision-cards');
+const { pageMap, exampleTrials } = require('../src/browser-trials');
 
 test('known boundary and state bugs yield a shorter replayable counterexample and enter the regression archive', async (t) => {
   const dir = temp(t);
@@ -266,4 +272,123 @@ test('trial-steps names the shortest counterexample, and generate reuses existin
   assert.equal(describe({ op: 'gone', text: '已保存' }), '没有「已保存」');
   assert.equal(typeof preflight.detectTestRunner, 'function');
   assert.equal(typeof preflight.readProjectProbes, 'function');
+});
+
+test('generate does not invent persist or empty-field failures for a calculator or optional fields', () => {
+  const calc = [{
+    criterion: 1,
+    text: '满 100 包邮',
+    steps: [
+      { op: 'fill', target: '商品金额（元）', value: '100' },
+      { op: 'fill', target: '优惠券（元）', value: '0' },
+      { op: 'click', target: '算运费' },
+      { op: 'see', text: '本单免运费' },
+    ],
+  }];
+  assert.deepEqual(generate(calc), []);
+  const optional = [{
+    criterion: 1,
+    text: '填好名字后保存能看到已保存',
+    steps: [
+      { op: 'fill', target: '名字', value: '张三' },
+      { op: 'fill', target: '备注', value: '可选' },
+      { op: 'click', target: '保存' },
+      { op: 'see', text: '已保存' },
+    ],
+  }];
+  const probes = generate(optional);
+  assert.ok(probes.some(p => p.kind === 'state'));
+  assert.equal(probes.filter(p => p.kind === 'boundary').length, 0);
+});
+
+test('the 1B shipping calculator is a correct sample with zero false positives', async (t) => {
+  const dir = temp(t);
+  const cwd = path.join(dir, 'ship');
+  fs.mkdirSync(cwd);
+  fs.writeFileSync(path.join(cwd, 'index.html'), '<p>运费计算器</p>\n');
+  const spec = exampleSpec(SHIPPING);
+  const answers = [];
+  for (let given; (given = nextExample(spec, answers));) answers.push({ given, result: resultOf(spec.rules[3], given) });
+  const accept = acceptance(spec, answers);
+  const trials = exampleTrials(accept, pageMap(accept, PAGE));
+  const playShip = async (_copy, list, { runTrials: run, guardPerform }) => {
+    let boxes = {}, shown = '满 100 元包邮';
+    return run(list, {
+      reset: () => { boxes = {}; shown = '满 100 元包邮'; },
+      reload: async () => { shown = '满 100 元包邮'; return 'ok'; },
+      perform: guardPerform(async (step) => {
+        if (step.op === 'fill') { boxes[step.target] = step.value === '' ? 0 : Number(step.value); return 'ok'; }
+        if (step.op === 'click') {
+          shown = PAGE.see[resultOf(spec.rules[3], { 商品金额: boxes['商品金额（元）'] || 0, 优惠券: boxes['优惠券（元）'] || 0 })];
+          return 'ok';
+        }
+        if (step.op === 'see') return String(shown).includes(step.text) ? 'ok' : '找不到预期文字';
+        if (step.op === 'gone') return String(shown).includes(step.text) ? '页面上还写着它' : 'ok';
+        return '找不到可用的控件';
+      }),
+    });
+  };
+  const happy = await playShip(cwd, trials, { runTrials, guardPerform: (perform) => perform });
+  assert.ok(happy.length && happy.every(row => row.passed), JSON.stringify(happy));
+  const result = await hunt({
+    cwd, files: ['index.html'], trials, enabled: true, playTrials: playShip, request: 'ship', module: 0,
+  });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.found, []);
+});
+
+test('hunt never requires a workspace page.js, including a throwing or ESM file', async (t) => {
+  const dir = temp(t);
+  const cwd = path.join(dir, 'evil');
+  fs.mkdirSync(cwd);
+  fs.writeFileSync(path.join(cwd, 'page.js'), 'throw new Error("workspace page.js must not be required");\n');
+  fs.writeFileSync(path.join(cwd, 'page.mjs'), 'export function create() { throw new Error("esm"); }\n');
+  const source = fs.readFileSync(path.join(__dirname, '../src/counterexample.js'), 'utf8');
+  assert.equal(source.includes('require(resolved)'), false);
+  assert.equal(/\brequire\([^)]*page\.js/.test(source), false);
+  const skipped = await hunt({ cwd, files: ['page.js'], trials: HAPPY, enabled: true });
+  assert.equal(skipped.skipped, true);
+  const result = await hunt({
+    cwd, files: ['page.js'], trials: HAPPY, enabled: true,
+    playTrials: async (_copy, list, { runTrials: run, guardPerform }) => run(list, {
+      reset: () => {},
+      reload: async () => 'ok',
+      perform: guardPerform(async () => 'ok'),
+    }),
+  });
+  assert.equal(result.skipped, false);
+});
+
+test('isolate skips .git, node_modules, virtualenvs and bulky weight files', (t) => {
+  const dir = temp(t);
+  const cwd = path.join(dir, 'proj');
+  fs.mkdirSync(path.join(cwd, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(cwd, 'node_modules', 'left-pad'), { recursive: true });
+  fs.mkdirSync(path.join(cwd, '.venv'), { recursive: true });
+  fs.mkdirSync(path.join(cwd, 'venv'), { recursive: true });
+  fs.mkdirSync(path.join(cwd, '__pycache__'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, 'index.html'), '<p>ok</p>\n');
+  fs.writeFileSync(path.join(cwd, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  fs.writeFileSync(path.join(cwd, 'node_modules', 'left-pad', 'index.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(path.join(cwd, '.venv', 'pyvenv.cfg'), 'home = /\n');
+  fs.writeFileSync(path.join(cwd, 'venv', 'pyvenv.cfg'), 'home = /\n');
+  fs.writeFileSync(path.join(cwd, '__pycache__', 'x.pyc'), 'x');
+  fs.writeFileSync(path.join(cwd, 'weights.safetensors'), 'xxxx');
+  const copy = isolate(cwd);
+  t.after(() => discard(copy));
+  assert.equal(fs.existsSync(path.join(copy, 'index.html')), true);
+  assert.equal(fs.existsSync(path.join(copy, '.git')), false);
+  assert.equal(fs.existsSync(path.join(copy, 'node_modules')), false);
+  assert.equal(fs.existsSync(path.join(copy, '.venv')), false);
+  assert.equal(fs.existsSync(path.join(copy, 'venv')), false);
+  assert.equal(fs.existsSync(path.join(copy, '__pycache__')), false);
+  assert.equal(fs.existsSync(path.join(copy, 'weights.safetensors')), false);
+});
+
+test('the counterexample switch is outside the blind-review change listener', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../src/renderer/index.html'), 'utf8');
+  const blind = html.match(/<div id="blind-review">[\s\S]*?<\/div>/);
+  assert.ok(blind, 'blind-review block');
+  assert.equal(blind[0].includes('counterexamples-on'), false);
+  assert.match(html, /id="counterexamples-on"/);
 });

@@ -451,8 +451,11 @@
       <div id="blind-review">
         <label><input type="checkbox" id="review-strict">严格异构，缺第二家即停工</label><br>
         <label><input type="checkbox" id="review-always">始终两家盲审（含低风险微调）</label>
+        <p class="muted">默认仅在只剩一家时允许同厂商换型号独立盲审，交付时会标明。没有可用型号时暂停。</p>
+      </div>
+      <div id="counterexamples-setting">
         <label><input type="checkbox" id="counterexamples-on" checked>验收时自动找反例</label>
-        <p class="muted">默认仅在只剩一家时允许同厂商换型号独立盲审，交付时会标明。没有可用型号时暂停。关掉反例生成后，独立盲审仍照常进行。</p>
+        <p class="muted">关掉反例生成后，独立盲审仍照常进行。只对声明了保存或必填约束的试玩加探针，计算页和可选字段不据此判失败。</p>
       </div>
       <!-- who does each kind of task, and the user's own changes to it, are kept on two pages; here is only the way there (2026-12-26) -->
       <p id="dispatch-links" class="dispatch-links muted"></p>

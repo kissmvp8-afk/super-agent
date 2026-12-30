@@ -1,6 +1,7 @@
 'use strict';
 // 1C 对抗式验收：在干净隔离副本上找边界/状态反例，缩成最短可重放步骤，稳定的才进回归库。
-// 回放只走 browser-trials.runTrials；语法/测试仍走 preflight.run。不另写浏览器驱动或预检引擎。
+// 回放只走注入的 playTrials（生产里是 preview.capture / browser-trials.inWindow）。
+// 绝不在主进程 require 用户项目里的 page.js。语法/测试仍由 worker 先跑过的 preflight 负责。
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -8,10 +9,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { runTrials, isExternalSideEffect } = require('./browser-trials');
 const { describe } = require('./renderer/trial-steps');
-const preflight = require('./preflight');
 const { writeStateJson } = require('./state-json');
+const { SKIP_DIRS } = require('./workspace');
 
-const SAVE = /保存|提交|确定|save|submit|计算/i;
+// 只有明确的保存语义才生成「刷新后仍在 / 连点保存」探针。计算、查询不算。
+const PERSIST = /保存|提交|确定|\bsave\b|\bsubmit\b/i;
+const SKIP_COPY_DIRS = new Set([...SKIP_DIRS, 'datasets', 'checkpoints', '.super-agent-run']);
+const SKIP_COPY_EXT = /\.(?:pt|pth|ckpt|safetensors|onnx|npz|mp4|bin|gguf|wasm)$/i;
+const MAX_COPY_FILE_BYTES = 8 * 1024 * 1024;
 const REPLAYS = 3;
 const MAX_PROBES = 12;
 
@@ -19,9 +24,25 @@ function isExternal(step) {
   return isExternalSideEffect(step);
 }
 
+function skipCopy(src, cwd) {
+  const rel = path.relative(cwd, src);
+  if (!rel || rel.startsWith('..')) return false;
+  const parts = rel.split(path.sep);
+  if (parts.some(part => SKIP_COPY_DIRS.has(part))) return true;
+  let stat;
+  try { stat = fs.lstatSync(src); } catch { return true; }
+  if (stat.isSymbolicLink()) return true;
+  if (stat.isFile() && (SKIP_COPY_EXT.test(src) || stat.size > MAX_COPY_FILE_BYTES)) return true;
+  return false;
+}
+
 function isolate(cwd) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-counterexample-'));
-  fs.cpSync(cwd, dir, { recursive: true, dereference: false });
+  fs.cpSync(cwd, dir, {
+    recursive: true,
+    dereference: false,
+    filter: (src) => !skipCopy(src, cwd),
+  });
   return dir;
 }
 
@@ -41,18 +62,33 @@ function wordsOf(steps) {
   return (steps || []).map(describe).join(' → ');
 }
 
-// Conservative probes: a correct page that passed the original trial still passes these.
+function persistClick(trial, steps) {
+  if (trial && trial.persist === true) {
+    return steps.find(step => step.op === 'click') || { op: 'click', target: '' };
+  }
+  return steps.find(step => step.op === 'click' && PERSIST.test(step.target || ''));
+}
+
+function requiredFills(trial, steps) {
+  const named = new Set([
+    ...(Array.isArray(trial?.required) ? trial.required : []),
+    ...steps.filter(step => step.op === 'fill' && step.required === true).map(step => step.target),
+  ].map(name => String(name || '')).filter(Boolean));
+  return steps.filter(step => step.op === 'fill' && named.has(step.target) && String(step.value || '').trim());
+}
+
+// Conservative probes: only persist-save trials, or fields the trial declared required.
+// A calculator, a query, or an optional field must not be turned into a failing assertion.
 function generate(trials) {
   const out = [];
   for (const trial of trials || []) {
     const steps = Array.isArray(trial.steps) ? trial.steps : [];
     if (!steps.length) continue;
-    const fills = steps.filter(step => step.op === 'fill' && String(step.value || '').trim());
-    const save = steps.find(step => step.op === 'click' && SAVE.test(step.target || ''));
+    const save = persistClick(trial, steps);
     const asserts = steps.filter(step => step.op === 'see' || step.op === 'gone');
     const sees = asserts.filter(step => step.op === 'see');
 
-    if (save && !steps.some(step => step.op === 'reload') && asserts.length) {
+    if (save && save.target && !steps.some(step => step.op === 'reload') && asserts.length) {
       out.push({
         criterion: trial.criterion,
         text: '反例·刷新后仍成立：' + trial.text,
@@ -61,7 +97,7 @@ function generate(trials) {
       });
     }
 
-    if (save) {
+    if (save && save.target) {
       const doubled = [];
       let inserted = false;
       for (const step of steps) {
@@ -79,7 +115,7 @@ function generate(trials) {
       });
     }
 
-    for (const fill of fills) {
+    for (const fill of requiredFills(trial, steps)) {
       if (!sees.length) continue;
       const empty = [];
       for (const step of steps) {
@@ -108,30 +144,13 @@ function guardPerform(perform, intercepted) {
   };
 }
 
-async function defaultPlay(copy, trials, intercepted) {
-  const pageFile = path.join(copy, 'page.js');
-  if (!fs.existsSync(pageFile)) return [];
-  const resolved = require.resolve(pageFile);
-  delete require.cache[resolved];
-  const factory = require(resolved);
-  const open = () => (typeof factory.create === 'function' ? factory.create(copy) : factory(copy));
-  let page = open();
-  return runTrials(trials, {
-    reset: () => { page = open(); },
-    reload: async () => { if (typeof page.reload === 'function') page.reload(); return 'ok'; },
-    perform: guardPerform(async (step) => page.perform(step), intercepted),
-  });
-}
-
 async function replay(copy, trials, playTrials, intercepted) {
-  if (typeof playTrials === 'function') {
-    const reports = await playTrials(copy, trials, {
-      runTrials,
-      guardPerform: (perform) => guardPerform(perform, intercepted),
-    });
-    if (Array.isArray(reports) && reports.length) return reports;
-  }
-  return defaultPlay(copy, trials, intercepted);
+  if (typeof playTrials !== 'function') return [];
+  const reports = await playTrials(copy, trials, {
+    runTrials,
+    guardPerform: (perform) => guardPerform(perform, intercepted),
+  });
+  return Array.isArray(reports) ? reports : [];
 }
 
 async function failsOnFreshCopy(cwd, trial, playTrials, intercepted) {
@@ -146,7 +165,7 @@ async function failsOnFreshCopy(cwd, trial, playTrials, intercepted) {
 
 function canDrop(step, steps) {
   if (!step || step.op === 'see' || step.op === 'gone' || step.op === 'reload') return false;
-  if (step.op === 'click' && SAVE.test(step.target || '')) return false;
+  if (step.op === 'click' && PERSIST.test(step.target || '')) return false;
   if (step.op === 'fill') {
     const same = steps.filter(item => item.op === 'fill' && item.target === step.target);
     return same.length > 1;
@@ -252,13 +271,16 @@ class Archive {
 
 async function hunt({
   cwd, files = [], trials = [], seeds = [], enabled = true, playTrials = null,
-  archive = null, request = 'local', module = 0, python = null,
+  archive = null, request = 'local', module = 0,
 } = {}) {
   if (!enabled) {
     return { ok: true, skipped: true, found: [], flaky: [], intercepted: [], problems: [], evidence: ['反例生成已关闭，独立盲审仍照常进行'] };
   }
   if (!cwd || !fs.existsSync(cwd)) {
     return { ok: true, skipped: true, found: [], flaky: [], intercepted: [], problems: [], evidence: [] };
+  }
+  if (typeof playTrials !== 'function') {
+    return { ok: true, skipped: true, found: [], flaky: [], intercepted: [], problems: [], evidence: ['没有可回放的试玩入口，跳过反例'] };
   }
 
   const intercepted = [];
@@ -270,10 +292,6 @@ async function hunt({
   }
   const copy = isolate(cwd);
   try {
-    // Isolated copy: syntax/tests via the existing preflight, never the writer's own folder.
-    const listed = (files && files.length) ? files : fs.readdirSync(copy).filter(name => !name.startsWith('.'));
-    await preflight.run({ cwd: copy, files: listed, python, runTests: true, trials: [], regressions });
-
     if ((trials || []).length) await replay(copy, trials, playTrials, intercepted);
     const probes = [...generate(trials), ...(seeds || []), ...regressions];
     const seen = new Set();

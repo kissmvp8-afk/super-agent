@@ -4068,7 +4068,7 @@ app.whenReady().then(async () => {
       return done ? check.finally(done) : check;
     },
     counterexamples: ({ request, module, cwd, files, commit, folder, trials }) => require('./counterexample').hunt({
-      cwd, files, trials, enabled: settings.counterexamples, archive: counterexampleArchive, request, module, python,
+      cwd, files, trials, enabled: settings.counterexamples, archive: counterexampleArchive, request, module,
       playTrials: async (copy, list) => {
         const cap = await artifacts.capture(request, module, copy, files, { commit, trials: list, tag: 'cx', simulateExternal: true });
         return cap?.trials || [];
