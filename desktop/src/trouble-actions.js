@@ -74,6 +74,8 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
   }
   function documentTrouble(d) {
     if (!d || d.status !== 'waiting' || !d.error || d.waitingForTicket || d.deep?.status === 'waiting') return null;
+    const audit = d.paper?.finalEval;
+    if (audit?.pending && audit.rows.some(r => r.id === audit.pending && r.index === d.paper.index && !r.human)) return null;
     return { type: 'document', folder: d.folder, request: d.request, message: hidePaths(d.error), provider: (d.badAnswer && d.returned?.at(-1)?.by) || d.author || null, place: d.step || null,
       extra: d.badAnswer ? { badAnswer: true } : null };
   }
