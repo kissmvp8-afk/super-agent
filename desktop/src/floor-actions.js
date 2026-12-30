@@ -879,7 +879,8 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const { answers, error } = await swarm.collect(async (seat, by) => {
         const prompt = pmr.seatPrompt(s, venueId, seat, { brief: panel.brief(seat, read(seat.modules, panel.BUDGET.modules)), notes, before: base });
         const output = await ask(by, prompt, seat.name);
-        return { ...pmr.parseSeat(textOf(output), venueId, seat), by, model: output && Object.hasOwn(output, 'model') ? output.model : modelOf(by) };
+        return { ...pmr.parseSeat(textOf(output), venueId, seat), by, model: output && Object.hasOwn(output, 'model') ? output.model : modelOf(by),
+          ...(output?.effort?.sent ? { effort: output.effort.sent } : {}) };
       });
       const order = seats.map(x => x.id);
       if (!answers.length) return record({ status: 'unavailable', venueId, reason: '专家团的审稿人都没能给出意见：' + String(error?.message || '').slice(0, 160) });
@@ -900,7 +901,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
             review = await swarm.edit(by, async () => {
               const output = await ask(by, prompt, '责任编辑');
               return { ...pmr.parse(textOf(output), venueId, documents.get(request).paper.sections, order),
-                model: output && Object.hasOwn(output, 'model') ? output.model : modelOf(by) };
+                model: output && Object.hasOwn(output, 'model') ? output.model : modelOf(by), ...(output?.effort?.sent ? { effort: output.effort.sent } : {}) };
             });
             editor = by;
             break;

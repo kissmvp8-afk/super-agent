@@ -14,7 +14,9 @@
 .ap-title { font-weight: 600; }
 .ap-meta { display: flex; align-items: center; gap: 8px; margin-top: 10px; min-width: 0; font-size: var(--fs-xs); color: var(--muted); }
 .ap-meta .ap-face { width: 18px; height: 18px; }
-.ap-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-who, .ap-caption { display: flex; min-width: 0; }
+.ap-caption-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-effort { flex: none; color: var(--ink-soft); white-space: pre; }
 .ap-chip { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border: 1px solid var(--line); border-radius: var(--r-xs); font: 400 var(--fs-2xs)/1.5 var(--font-mono); overflow: hidden; white-space: nowrap; }
 .ap-chip .ico { width: 12px; height: 12px; }
 .ap-time { margin-left: auto; flex: none; color: var(--text); font-variant-numeric: tabular-nums; }
@@ -91,4 +93,5 @@
 @container ap (max-width: 480px) {
   .ap-line b { max-width: none; flex: 1; }
   .ap-said { display: none; }
+  .ap-said:has(.ap-effort) { display: flex; }
 }

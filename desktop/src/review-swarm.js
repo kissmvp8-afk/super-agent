@@ -9,10 +9,12 @@ function reviewSwarm(seats, pool, notify, now = Date.now) {
   const update = (row, patch) => { Object.assign(row, patch); notify(); };
   async function attempt(row, provider, work) {
     const start = now();
+    delete row.effort;
     update(row, { provider, status: 'working', startedAt: start, elapsed: null, ...(row.status === 'failed' ? { previous: row.provider } : {}) });
     try {
       const result = await work();
       update(row, { status: 'returned', model: result.model, elapsed: now() - start,
+        ...(result.effort ? { effort: result.effort } : {}),
         ...(result.comments ? { count: result.comments.length } : {}) });
       return result;
     } catch (error) {

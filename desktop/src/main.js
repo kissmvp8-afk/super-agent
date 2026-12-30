@@ -1007,7 +1007,6 @@ function registerActions() {
           const hasRunningSlot = f.template === 'research' && Boolean(busySlots?.has(raw.id));
           return {
             ...require('./collaboration').collaboration(f, raw, view, scorecard?.cells, key, now, { ...context, history, tickets, hasRunningSlot }),
-            history,
             historyUnavailable: boardHistory?.unavailable,
           };
         } : null).floors;

@@ -274,6 +274,9 @@ function defaultLaneLabel(id) {
   return '主线';
 }
 
+const effortField = effort => (typeof effort === 'string' && effort.trim() ? { effort: effort.slice(0, 24) } : {});
+const actorOf = a => (a?.provider ? { provider: a.provider, ...(a.model ? { model: a.model } : {}), ...effortField(a.effort) } : null);
+
 function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, history, workingCount, waiting, waitingSlot, scrub }) {
   const byId = new Map();
   const STATUS_RANK = { working: 5, failed: 4, wait: 3, queued: 2, done: 1 };
@@ -290,8 +293,10 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
       hasPending: false,
     };
     if (patch.label) prev.label = scrub(patch.label, 28) || prev.label;
+    if ((patch.provider && prev.provider && patch.provider !== prev.provider) || (patch.model && prev.model && patch.model !== prev.model)) delete prev.effort;
     if (patch.provider) prev.provider = patch.provider;
     if (patch.model) prev.model = patch.model;
+    Object.assign(prev, effortField(patch.effort));
     if (patch.canDrop) {
       prev.canDrop = true;
       if (patch.dropKey) prev.dropKey = patch.dropKey;
@@ -320,6 +325,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
     touch(lid, {
       provider: h.provider || undefined,
       model: h.model || undefined,
+      effort: h.effort,
       status: h.status,
       lastAt: h.end || h.start || h.queued || 0,
     }, false);
@@ -332,6 +338,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
         label: m.name || ('模块 ' + (m.index + 1)),
         provider: m.writer || undefined,
         model: m.write_run?.model || undefined,
+        effort: m.write_run?.effort,
         status: m.state === 'done' ? 'done' : m.state === 'failed' ? 'failed' : m.state === 'accepting' ? 'wait' : m.state === 'reviewing' ? 'working' : 'queued',
       }, true);
     }
@@ -343,8 +350,9 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
         : c.proof?.decision === 'REVIEW' ? 'wait' : c.proof?.decision === 'BLOCK' ? 'failed' : 'queued';
       touch('chapter:' + i, {
         label: c.title || ('第 ' + (i + 1) + ' 章'),
-        provider: c.reviewer || c.author || undefined,
-        model: c.checkerModel || c.authorModel || undefined,
+        provider: c.runInfo?.provider || c.reviewer || c.author || undefined,
+        model: c.runInfo?.model || c.checkerModel || c.authorModel || undefined,
+        effort: c.runInfo?.effort || c.effort,
         status: st,
       }, true);
     }
@@ -356,6 +364,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
         label: c.title || ('方案 ' + (i + 1)),
         provider: c.provider || c.who || undefined,
         model: c.model || undefined,
+        effort: c.effort,
         status: st,
         lastAt: c.endedAt || c.log?.at(-1)?.at || 0,
       }, true);
@@ -382,6 +391,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
       touch(lid, {
         label: b.angle || b.name || b.provider,
         provider: b.provider || undefined,
+        effort: b.effort,
         status: b.status,
         canDrop: busy,
         dropKey: busy ? 'ai:' + rawName : undefined,
@@ -395,6 +405,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
         label: b.name || ('审稿 ' + (i + 1)),
         provider: b.provider || undefined,
         model: b.model || undefined,
+        effort: b.effort,
         status: b.status,
       }, true);
     }
@@ -403,6 +414,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
         label: '责编',
         provider: review.editor.provider || undefined,
         model: review.editor.model || undefined,
+        effort: review.editor.effort,
         status: review.editor.status,
       }, true);
     }
@@ -414,6 +426,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
       touch(lid, {
         label: l.title,
         provider: l.ai || undefined,
+        effort: l.effort,
         status: l.state,
         canDrop: Boolean(l.canDrop && l.state === 'busy'),
         dropKey: l.canDrop && l.state === 'busy' ? l.id : undefined,
@@ -425,6 +438,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
     for (const l of plan.swarmView.lanes) {
       const lid = swarmLaneKey(l, roundNo);
       if (lid === 'main') continue;
+      // The swarm view's effort is a display label and may come from the model or difficulty.
       touch(lid, {
         label: l.title || l.label,
         provider: l.provider || undefined,
@@ -438,6 +452,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
       touch(c.lane, {
         provider: c.provider || undefined,
         model: c.model || undefined,
+        effort: c.effort,
         status: 'working',
         lastAt: c.updatedAt || c.startedAt || 0,
       }, true);
@@ -462,6 +477,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
     kind: l.kind,
     ...(l.provider ? { provider: l.provider } : {}),
     ...(l.model ? { model: l.model } : {}),
+    ...effortField(l.effort),
     status: l.status,
     colorSlot: slotOf.get(l.id),
     ...(l.canDrop ? { canDrop: true, ...(l.dropKey ? { dropKey: l.dropKey } : {}) } : {}),
@@ -483,6 +499,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
     kind: 'main',
     ...(mainCall?.provider ? { provider: mainCall.provider } : {}),
     ...(mainCall?.model ? { model: mainCall.model } : {}),
+    ...effortField(mainCall?.effort),
     status: mainStatus,
     colorSlot: 0,
   };
@@ -634,7 +651,7 @@ function buildStream({ raw, view, d, r, plan, calls, review, search, order, deba
       kind,
       badge,
       state,
-      actor: h.machine ? { machine: true } : (h.provider ? { provider: h.provider, ...(h.model ? { model: h.model } : {}) } : null),
+      actor: h.machine ? { machine: true } : actorOf(h),
       title: scrub(h.name || '模型调用', 80),
       ...(h.machine ? { subtitle: '训练机' } : {}),
       detail,
@@ -655,9 +672,9 @@ function buildStream({ raw, view, d, r, plan, calls, review, search, order, deba
       kind: 'working',
       badge: '进行中',
       state: 'working',
-      actor: c.provider ? { provider: c.provider, ...(c.model ? { model: c.model } : {}) } : null,
+      actor: actorOf(c),
       title: scrub(c.task || '执行中', 80),
-      ...(c.liveAction ? { subtitle: c.liveAction } : c.effort ? { subtitle: '强度 ' + c.effort } : {}),
+      ...(c.liveAction ? { subtitle: c.liveAction } : {}),
       detail: (c.liveAction || elapsedMs != null) ? {
         ...(c.liveAction ? { action: c.liveAction } : {}),
         ...(elapsedMs != null ? { elapsedMs } : {}),
@@ -683,7 +700,7 @@ function buildStream({ raw, view, d, r, plan, calls, review, search, order, deba
           kind: t.state === 'doing' || isCheck ? 'judge' : 'return',
           badge: t.state === 'doing' ? (isCheck ? '核查中' : '进行中') : '已推进',
           state: t.state === 'doing' ? 'working' : 'done',
-          actor: st.run?.provider ? { provider: st.run.provider, ...(st.run.model ? { model: st.run.model } : {}) } : null,
+          actor: actorOf(st.run),
           title: scrub(t.label || lv.step || st.name, 80),
           subtitle: scrub(st.name, 48),
           detail: (basis || metrics.length) ? {
@@ -702,7 +719,7 @@ function buildStream({ raw, view, d, r, plan, calls, review, search, order, deba
         kind: st.state === 'stuck' ? 'fail' : st.state === 'doing' ? (basis ? 'judge' : 'working') : st.state === 'wait' ? 'judge' : 'return',
         badge: st.state === 'doing' ? '进行中' : st.state === 'wait' ? '核查中' : st.state === 'stuck' ? '受阻' : '已推进',
         state: st.state === 'doing' ? 'working' : st.state === 'wait' ? 'wait' : st.state === 'stuck' ? 'failed' : 'done',
-        actor: st.run?.provider ? { provider: st.run.provider, ...(st.run.model ? { model: st.run.model } : {}) } : null,
+        actor: actorOf(st.run),
         title: scrub(lv.step || st.name, 80),
         ...(action ? { subtitle: action } : lv.who ? { subtitle: scrub(lv.who, 32) } : {}),
         detail: (basis || action) ? {
@@ -721,7 +738,7 @@ function buildStream({ raw, view, d, r, plan, calls, review, search, order, deba
         kind: isReview ? (isSendBack ? 'sendback' : 'accept') : 'return',
         badge: isSendBack ? '已退回' : isPass ? '已通过' : '已交回',
         state: 'done',
-        actor: st.output.provider ? { provider: st.output.provider, ...(st.output.model ? { model: st.output.model } : {}) } : null,
+        actor: actorOf(st.output),
         title: scrub(st.name, 80),
         detail: st.output.detail ? { summary: scrub(st.output.detail, 200) } : null,
       });
@@ -751,7 +768,7 @@ function buildStream({ raw, view, d, r, plan, calls, review, search, order, deba
         badge: active ? (isWrite ? '进行中' : '核查中') : isWrite ? (entry.outcome === 'ok' ? '已交回' : '受阻')
           : entry.outcome === 'ok' ? '已通过' : entry.outcome === 'changes' ? '已退回' : '受阻',
         state: active ? 'working' : entry.outcome === 'ok' ? 'done' : entry.outcome === 'changes' ? 'wait' : 'failed',
-        actor: entry.ai ? { provider: entry.ai } : null,
+        actor: actorOf({ provider: entry.ai, effort: entry.effort }),
         title: (isWrite ? '编写「' : '复核「') + scrub(m.name || ('模块 ' + (m.index + 1)), 36) + '」',
         ...(entry.round > 1 ? { subtitle: '第 ' + entry.round + ' 轮' } : {}),
         detail: (summary || (isWrite && modFiles.length) || (!isWrite && modProblems.length) || elapsedMs != null) ? {
@@ -779,7 +796,7 @@ function buildStream({ raw, view, d, r, plan, calls, review, search, order, deba
         kind: active ? 'working' : isReview ? (entry.ok ? 'accept' : entry.cut ? 'fail' : 'sendback') : (entry.ok ? 'return' : 'fail'),
         badge: active ? (isReview ? '核查中' : '进行中') : isReview ? (entry.ok ? '已通过' : entry.cut ? '受阻' : '已退回') : (entry.ok ? '已交回' : '受阻'),
         state: active ? 'working' : entry.ok ? 'done' : entry.cut ? 'failed' : 'wait',
-        actor: entry.ai ? { provider: entry.ai } : null,
+        actor: actorOf({ provider: entry.ai, effort: entry.effort }),
         title: (isReview ? '核稿「' : '起草「') + scrub(c.title || ('第 ' + (cIdx + 1) + ' 章'), 36) + '」',
         detail: (note || elapsedMs != null) ? {
           ...(note ? { summary: note } : {}),
@@ -806,7 +823,7 @@ function buildStream({ raw, view, d, r, plan, calls, review, search, order, deba
         kind: isSeed ? (st === 'failed' ? 'fail' : 'train') : st === 'working' ? 'working' : st === 'failed' ? 'fail' : st === 'queued' ? 'start' : 'return',
         badge: st === 'working' ? '进行中' : st === 'failed' ? '受阻' : st === 'wait' ? '核查中' : st === 'queued' ? '已开始' : '已交回',
         state: st,
-        actor: isSeed ? { machine: true } : (l.ai ? { provider: l.ai } : null),
+        actor: isSeed ? { machine: true } : actorOf({ provider: l.ai, effort: l.effort }),
         title: scrub(l.title || defaultLaneLabel(lane), 80),
         detail: (summary || elapsedMs != null) ? {
           ...(summary ? { summary } : {}),
@@ -828,7 +845,7 @@ function buildStream({ raw, view, d, r, plan, calls, review, search, order, deba
         kind: st === 'working' ? 'judge' : st === 'failed' ? 'fail' : st === 'queued' ? 'start' : 'return',
         badge: st === 'working' ? '核查中' : st === 'failed' ? '受阻' : st === 'queued' ? '已开始' : '已交回',
         state: st,
-        actor: b.provider ? { provider: b.provider, ...(b.model ? { model: b.model } : {}) } : null,
+        actor: actorOf(b),
         title: '专家审稿 · ' + scrub(b.name || ('席位 ' + (i + 1)), 36),
         detail: summary ? { summary } : null,
       });
@@ -842,7 +859,7 @@ function buildStream({ raw, view, d, r, plan, calls, review, search, order, deba
         kind: st === 'working' ? 'judge' : 'handoff',
         badge: st === 'working' ? '核查中' : st === 'done' ? '已通过' : '已推进',
         state: st,
-        actor: review.editor.provider ? { provider: review.editor.provider, ...(review.editor.model ? { model: review.editor.model } : {}) } : null,
+        actor: actorOf(review.editor),
         title: '责编汇总审稿意见',
         detail: Number.isFinite(review.editor.count) ? { summary: '共汇总 ' + review.editor.count + ' 条意见' } : null,
       });
@@ -865,7 +882,7 @@ function buildStream({ raw, view, d, r, plan, calls, review, search, order, deba
         kind: st === 'working' ? 'tool' : st === 'failed' ? 'fail' : 'return',
         badge: st === 'working' ? '进行中' : st === 'failed' ? '受阻' : '已交回',
         state: st,
-        actor: b.provider ? { provider: b.provider } : null,
+        actor: actorOf(b),
         title: '联网检索 · ' + scrub(b.angle || b.name || b.provider || '资料', 40),
         detail: (metrics.length || errText || Number.isFinite(b.elapsed)) ? {
           ...(metrics.length ? { metrics } : {}),
@@ -960,7 +977,6 @@ function collaboration(f, raw, view, cells, key, now, context = {}) {
   const calls = (view?.activity || []).map(a => {
     const liveAction = a.liveAction ? scrub(a.liveAction, 80) : '';
     const updatedAt = Number.isFinite(a.updatedAt) ? a.updatedAt : (Number.isFinite(a.lastActivity) ? a.lastActivity : undefined);
-    const effort = a.effort ? String(a.effort).slice(0, 24) : undefined;
     const kind = (a.kind || a.step) ? String(a.kind || a.step).slice(0, 32) : undefined;
     return {
       provider: a.provider,
@@ -970,38 +986,43 @@ function collaboration(f, raw, view, cells, key, now, context = {}) {
       lane: callLane(a),
       ...(liveAction ? { liveAction } : {}),
       ...(updatedAt !== undefined ? { updatedAt } : {}),
-      ...(effort ? { effort } : {}),
+      ...effortField(a.effort),
       ...(kind ? { kind } : {}),
     };
   });
 
   const r = s?.rounds?.at(-1);
   const work = [];
-  function add(label, by, model, detail) {
-    if (by && by !== 'app') work.push({ label, provider: by, model, detail: String(detail || '').slice(0, 160) });
+  function add(label, by, model, detail, effort) {
+    if (by && by !== 'app') work.push({ label, provider: by, model, detail: String(detail || '').slice(0, 160), ...effortField(effort) });
   }
   if (s) {
-    add('定路线图', s.roadmap?.by, s.roadmap?.model, s.roadmap?.goal);
-    add('改配置', r?.change?.by, r?.change?.model, r?.change?.summary);
-    add('审改动', r?.review?.by, r?.review?.model, r?.review?.verdict === 'ok' ? '通过' : '退回修改');
-    add('写结论', r?.conclusion?.by, r?.conclusion?.model, r?.conclusion?.text);
-    add('挑毛病', r?.critique?.by, r?.critique?.model, r?.critique?.verdict === 'ok' ? '通过' : '退回修改');
+    add('定路线图', s.roadmap?.by, s.roadmap?.model, s.roadmap?.goal, s.roadmap?.effort);
+    add('改配置', r?.change?.by, r?.change?.model, r?.change?.summary, r?.change?.effort);
+    add('审改动', r?.review?.by, r?.review?.model, r?.review?.verdict === 'ok' ? '通过' : '退回修改', r?.review?.effort);
+    add('写结论', r?.conclusion?.by, r?.conclusion?.model, r?.conclusion?.text, r?.conclusion?.effort);
+    add('挑毛病', r?.critique?.by, r?.critique?.model, r?.critique?.verdict === 'ok' ? '通过' : '退回修改', r?.critique?.effort);
   } else if (d) {
     const c = d.paper?.sections?.[Math.min(d.paper.index, d.paper.sections.length - 1)] || d;
-    add('起草', c.author, c.authorModel, c.title);
-    add('复核', c.reviewer || c.checker, c.checkerModel, c.title);
+    const reviewer = c.reviewer || c.checker, run = c.runInfo;
+    add('起草', c.author, c.authorModel, c.title, run?.phase === 'draft' && run.provider === c.author ? run.effort : reviewer ? undefined : c.effort);
+    add('复核', reviewer, c.checkerModel, c.title, run?.phase === 'review' && run.provider === reviewer ? run.effort : c.author ? undefined : c.effort);
   }
   // Put a completed action next to the corresponding step. A previous returned draft must not claim a retry.
   for (const step of plan?.steps || []) {
     const i = work.findIndex(a => a.label === step.name);
-    if (step.state === 'done' && i >= 0) step.output = work.splice(i, 1)[0];
+    if (step.state === 'done' && i >= 0) {
+      const [output] = work.splice(i, 1), run = step.run;
+      if (!output.effort && run?.provider === output.provider && (!output.model || run.model === output.model)) Object.assign(output, effortField(run.effort));
+      step.output = output;
+    }
   }
   const last = Object.values(f.orders || {}).findLast(o => o.request === raw.id && o.steps?.length);
   const order = last && { planner: last.by?.provider, runner: last.runner?.provider, status: last.status,
     steps: last.steps.map(x => ({ action: String(x.action).slice(0, 160), result: String(x.result).slice(0, 120), done: x.done === true })) };
   const panel = d?.paper?.mockReview;
   const review = panel?.swarm && { ...panel.swarm, status: panel.status,
-    branches: panel.swarm.branches.map(b => ({ ...b, summary: panel.panel?.find(x => x.name === b.name)?.summary })) };
+    branches: panel.swarm.branches.map(({ effort, ...b }) => ({ ...b, ...effortField(effort), summary: panel.panel?.find(x => x.name === b.name)?.summary })) };
   const { search, gather } = gathering(d);
   const meeting = s?.roadmap?.review;
   const debate = meeting?.items?.length ? { planner: meeting.planner, critic: meeting.critic, self: meeting.selfReview,
@@ -1024,7 +1045,7 @@ function collaboration(f, raw, view, cells, key, now, context = {}) {
   // The card's name is this floor's goal alone, cut where a sentence or clause ends (17th run: it ran on into the project card's words).
   const title = clause(headline(raw.text), 60);
   return {
-    title, claims, evidence, plan, calls, work, waiting, review, search, gather, order, debate, waitingSlot,
+    title, claims, evidence, plan, calls, work, history, waiting, review, search, gather, order, debate, waitingSlot,
     checks: checks(s, d), ratings: results(s, cells),
     workingCount, lanes, stream,
   };

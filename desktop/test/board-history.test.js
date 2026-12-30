@@ -26,7 +26,7 @@ function setup(t) {
 test('a stopped parent, a failed attempt and a new child remain separate after a restart, without raw tool arguments', t => {
   const { history, now, tick, file } = setup(t);
   const opts = { folder: 'private', root: 'r', request: 'r-r2c0', provider: 'claude', step: 'change', model: 'sonnet' };
-  const run = history.begin(opts);
+  const run = history.begin({ ...opts, effort: 'high' });
   run.start();
   run.tool({ kind: 'tool', name: 'Read', input: 'private' });
   run.tool({ kind: 'tool', name: 'READ' });
@@ -40,6 +40,8 @@ test('a stopped parent, a failed attempt and a new child remain separate after a
   assert.deepEqual(restored.forRoom('other', 'r'), []);
   const rows = restored.forRoom('private', 'r');
   assert.deepEqual(rows.map(x => x.status), ['failed', 'cancelled', 'unknown']);
+  assert.equal(rows[0].effort, 'high');
+  assert.equal(Object.hasOwn(rows[1], 'effort'), false);
   assert.match(rows[0].name, /第 2 轮 · 分支 1/);
   assert.equal(rows[0].actions[0].count, 2);
   assert.match(rows[1].name, /第 2 次/);

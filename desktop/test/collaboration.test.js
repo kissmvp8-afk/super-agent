@@ -36,13 +36,55 @@ test('an order and the actual author of the completed step are visible without t
   const f = { template: 'research', orders: { x: { request: 'r', by: { provider: 'claude' }, runner: { provider: 'codex' },
     steps: [{ action: '调整奖励', result: '奖励函数', done: true }] } } };
   const lab = { confirmed: true, roadmap: { train: 'private', compliance: { involvesHuman: true, ethics: { approvalNumber: 'private' } } },
-    rounds: [{ n: 1, step: 'review', change: { by: 'codex', model: 'v2', summary: '调整奖励' } }] };
+    rounds: [{ n: 1, step: 'review', change: { by: 'codex', model: 'v2', effort: 'high', summary: '调整奖励' },
+      critique: { by: 'claude', model: 'opus', effort: 'max' } }] };
   const data = collaboration(f, { id: 'r', research: lab, running: true }, {});
   assert.equal(data.plan.steps[0].output.model, 'v2');
+  assert.equal(data.plan.steps[0].output.effort, 'high');
+  assert.equal(data.stream.find(e => e.actor?.provider === 'codex' && e.actor.model === 'v2').actor.effort, 'high');
+  assert.equal(data.work.find(w => w.label === '挑毛病').effort, 'max');
   assert.equal(data.order.planner, 'claude');
   assert.equal(data.order.steps[0].result, '奖励函数');
   assert.ok(data.checks.some(x => x.name === '伦理审批' && x.warn));
   assert.doesNotMatch(JSON.stringify(data), /private/);
+});
+
+test('lanes, review branches and stream actors carry effort from their own records', () => {
+  const history = [
+    { id: 'old', lane: 'module:0', provider: 'claude', model: 'opus', effort: 'low', status: 'returned' },
+    { id: 'legacy', lane: 'main', provider: 'codex', model: 'gpt-6.3-astra', status: 'returned' },
+  ];
+  const modules = [
+    { index: 0, name: '登录', writer: 'claude', state: 'done', write_run: { provider: 'claude', model: 'opus', effort: 'medium' } },
+    { index: 1, name: '导出', writer: 'codex', state: 'reviewing' },
+  ];
+  const activity = [
+    { provider: 'codex', model: 'gpt-6.3-astra', effort: 'high', step: 'write', module: 1, liveAction: '读文件' },
+    { provider: 'claude', model: 'opus', effort: 'max', step: 'plan' },
+  ];
+  const view = { modules, activity };
+  const build = collaboration({ template: 'build' }, { id: 'r', running: true, view }, view, null, null, 100, { history });
+  const effort = (d, id) => d.lanes.find(l => l.id === id).effort;
+  assert.equal(effort(build, 'module:0'), 'medium');
+  assert.equal(effort(build, 'module:1'), 'high');
+  assert.equal(effort(build, 'main'), 'max');
+  assert.deepEqual(build.history, history);
+  assert.equal(build.stream.find(e => e.id === 'hist:old').actor.effort, 'low');
+  assert.equal(build.stream.find(e => e.lane === 'module:1').actor.effort, 'high');
+  assert.equal(build.stream.find(e => e.lane === 'module:1').subtitle, '读文件');
+  assert.equal(Object.hasOwn(build.stream.find(e => e.id === 'hist:legacy').actor, 'effort'), false);
+
+  const branches = [{ name: '方法', provider: 'claude', model: 'opus', status: 'returned', effort: 'xhigh' },
+    { name: '数据', provider: 'codex', model: 'gpt-6.3-astra-high', status: 'working' }];
+  const paper = { index: 0, sections: [{ title: '方法', author: 'claude', effort: 'low' }, { title: '数据' }], mockReview: { status: 'running', swarm: { branches } } };
+  const writing = collaboration({ template: 'writing' }, { id: 'p', document: { paper } }, {});
+  assert.equal(effort(writing, 'chapter:0'), 'low');
+  assert.equal(effort(writing, 'seat:0'), 'xhigh');
+  assert.equal(writing.review.branches[0].effort, 'xhigh');
+  assert.equal(writing.stream.find(e => e.id === 'review:seat:0').actor.effort, 'xhigh');
+  for (const record of [writing.review.branches[1], writing.lanes.find(l => l.id === 'seat:1'), writing.stream.find(e => e.id === 'review:seat:1').actor]) {
+    assert.equal(Object.hasOwn(record, 'effort'), false);
+  }
 });
 
 test('reviewers work in parallel, queue on the same provider, retry independently, then hand off to the editor', async () => {
@@ -55,13 +97,15 @@ test('reviewers work in parallel, queue on the same provider, retry independentl
     await new Promise(resolve => setImmediate(resolve));
     busy.delete(by);
     if (!tried.has(name) && ['方法', '数据'].includes(name)) { tried.add(name); throw Error('private'); }
-    return { name, model: 'actual', comments: [] };
+    return { name, model: 'actual', comments: [], ...(name === '方法' ? { effort: 'high' } : {}) };
   });
   assert.deepEqual(answers.map(a => a.name), seats.map(s => s.name));
   assert.ok(seen.some(v => v.branches.filter(b => b.status === 'working').length === 2 && v.branches.some(b => b.status === 'queued')));
   assert.ok(seen.some(v => v.branches.filter(b => b.status === 'working' && b.previous).length === 2));
   assert.equal(swarm.view.branches[0].previous, 'codex');
   assert.equal(swarm.view.branches[0].provider, 'claude');
+  assert.equal(swarm.view.branches[0].effort, 'high');
+  assert.equal(Object.hasOwn(swarm.view.branches[1], 'effort'), false);
   assert.equal(swarm.view.editor.status, 'waiting');
   await swarm.edit('codex', async () => ({ comments: [{ text: 'private' }], model: 'actual' }));
   assert.equal(swarm.view.editor.count, 1);

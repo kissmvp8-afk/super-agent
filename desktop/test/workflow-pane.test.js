@@ -11,7 +11,7 @@ const pane = require('../src/renderer/workflow-pane');
 function mounted(callbacks = {}) {
   const env = createDom(), picked = [], host = env.document.createElement('div');
   env.document.body.append(host);
-  for (const f of ['tool-words.js', 'renderer/collaboration.js', 'renderer/workflow-pane.js']) env.run(f);
+  for (const f of ['tool-words.js', 'renderer/step-flow.js', 'renderer/collaboration.js', 'renderer/workflow-pane.js']) env.run(f);
   const figures = [];
   env.window.SwarmFigures = { create: o => { const f = { tabs: o.tabs, shown: [], stopped: 0, open: o.open, show(slot, item) { f.shown.push(item.room.id); slot.textContent = '论断反查 ' + item.room.id; }, stop() { f.stopped++; } }; figures.push(f); return f; } };
   const view = env.window.WorkflowPane.mount(host, { nameOf: id => ({ claude: 'Claude', codex: 'Codex' })[id], onSelectNode: t => picked.push(t), ...callbacks });
@@ -45,6 +45,35 @@ test('it draws them, with a wire for every call and the counts in the head', () 
   assert.ok(host.querySelectorAll('.wp-wire').length >= 6);
   host.querySelector('.wp-more').click();
   assert.equal(host.querySelectorAll('.wp-node.is-agent').length, 5);
+});
+
+test('cards put the compact model first and show only recorded effort', () => {
+  const { host, view, node } = mounted({ nameOf: p => ({ codex: 'ChatGPT (Codex)', claude: 'Claude' })[p] });
+  const snap = snapshot(), build = snap.floors[0].rooms[0].collaboration;
+  Object.assign(build.calls[0], { model: 'gpt-6.3-astra', effort: 'high' });
+  Object.assign(build.lanes[1], { model: 'gpt-6.3-astra', effort: 'low' });
+  Object.assign(build.lanes[0], { model: 'claude-opus-5-6' });
+  Object.assign(build.history[0], { model: 'claude-opus-5-6', effort: 'max' });
+  Object.assign(snap.floors[2].rooms[0].collaboration.calls[0], { model: 'gemini-4-neon-high' });
+  view.update(snap);
+  const card = node('r1|module:1');
+  assert.equal(card.querySelector('.wp-node-model').textContent, 'gpt-6.3-astra');
+  assert.match(card.querySelector('.wp-node-meta').textContent, /gpt-6\.3-astra.*强度高/);
+  assert.match(card.title, /ChatGPT \(Codex\) · gpt-6\.3-astra · 思考强度 高/);
+  assert.match(card.getAttribute('aria-label'), /ChatGPT \(Codex\) · gpt-6\.3-astra · 思考强度 高/);
+  card.click();
+  assert.match(host.querySelector('.wp-side').textContent, /ChatGPT \(Codex\) · gpt-6\.3-astra.*思考强度 高/);
+  assert.equal(host.querySelectorAll('.wp-effort-bars .is-on').length, 3);
+  host.querySelector('.wp-more').click();
+  assert.equal(node('r1|module:0').querySelector('.wp-node-model').textContent, 'Opus 5.6');
+  assert.match(node('r1|module:0').title, /claude-opus-5-6 · 思考强度 最高/);
+  delete build.calls[0].effort;
+  view.update(snap);
+  assert.match(node('r1|module:1').title, /思考强度 低/);
+  assert.equal(node('p1|chapter:1').querySelector('.wp-node-model').textContent, 'Claude');
+  assert.equal(node('e1|main').querySelector('.wp-node-effort'), null);
+  node('e1|main').click();
+  assert.equal(host.querySelector('.wp-side-effort'), null);
 });
 
 test('picking a node turns the inspector to it, lights its wires and says where it is', () => {

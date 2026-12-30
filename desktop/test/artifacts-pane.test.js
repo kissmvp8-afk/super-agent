@@ -19,7 +19,7 @@ const DOC = { status: 'waiting', paper: { index: 1, bundle: { pdf: 'a.pdf', file
 function mounted(callbacks = {}) {
   const env = createDom(), host = env.document.createElement('div'), calls = [];
   env.document.body.append(host);
-  for (const f of ['tool-words.js', 'renderer/collaboration.js', 'renderer/artifacts-pane.js']) env.run(f);
+  for (const f of ['tool-words.js', 'renderer/step-flow.js', 'renderer/collaboration.js', 'renderer/artifacts-pane.js']) env.run(f);
   env.window.TrialSteps = { counterexample: x => '反例 ' + x.id };
   env.window.ResearchCharts = { panel: (_t, rounds) => { const n = env.document.createElement('div'); n.className = 'rc-fake'; n.textContent = rounds.length + ' 轮曲线'; return n; } };
   const say = name => (...a) => { calls.push([name, ...a]); };
@@ -52,6 +52,34 @@ test('a time is said in seconds, minutes or hours', () => {
   assert.equal(pane.span(125000), '2 分 05 秒');
   assert.equal(pane.span(3900000), '1 小时 05 分');
   assert.equal(pane.elapsedOf(items.r1, T), '1 分 00 秒');
+});
+
+test('task metadata, step captions and both log sources show effort only when recorded', async () => {
+  const list = floors(), floor = list[0], data = floor.rooms[0].collaboration, step = floor.steps.steps[2];
+  data.calls[0].effort = 'high';
+  step.run = { ai: 'Codex', model: 'gpt-6.3-astra', effort: 'high' };
+  step.live = { action: '跑命令' };
+  data.stream = [
+    { at: T, lane: 'module:1', title: '应用改动', actor: { provider: 'codex', model: 'gpt-6.3-astra', effort: 'xhigh' } },
+    { at: T + 100, lane: 'module:1', title: '旧记录', actor: { provider: 'codex', model: 'gemini-4-neon-high' } },
+  ];
+  const work = structuredClone(WORK);
+  work.modules[0].steps[0].effort = 'max';
+  const { host, view, row } = mounted({ load: async kind => kind === 'work' ? work : null });
+  view.update({ floors: list });
+  view.focusTarget({ request: 'r1' });
+  await tick();
+  assert.equal(host.querySelector('.ap-who').textContent, 'Codex · sol · 强度高');
+  assert.equal(row('module:1').querySelector('.ap-said').textContent, '跑命令 · 强度高');
+  assert.equal(row('module:0').querySelector('.ap-effort'), null);
+  row('module:0').querySelector('.ap-line').click();
+  assert.match(row('module:0').querySelector('.ap-log').textContent, /Claude opus · 强度最高 · 第 1 轮/);
+  const stream = pane.logOf(step, task(floor, floor.rooms[0]), null);
+  assert.match(stream[0], /应用改动 · codex gpt-6\.3-astra · 强度很高/);
+  assert.doesNotMatch(stream[1], /强度/);
+  delete data.calls[0].effort;
+  view.update({ floors: list });
+  assert.equal(host.querySelector('.ap-meta .ap-effort'), null);
 });
 
 test('a step unfolds into its log, its files and its counterexample; the one being done is open and takes what is printed', async () => {

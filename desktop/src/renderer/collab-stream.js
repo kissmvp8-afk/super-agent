@@ -1108,7 +1108,9 @@
       setText(entry.timeEl, formatClock(ev.at) || '—');
       renderAvatar(entry.avatar, ev.actor, ev.state === 'working');
       setText(entry.titleEl, ev.title);
-      const sub = ev.subtitle || (laneObj && laneObj.id !== 'main' ? laneObj.label : actorLabel(ev.actor, who));
+      const context = ev.subtitle || (laneObj && laneObj.id !== 'main' ? laneObj.label : actorLabel(ev.actor, who));
+      const effort = window.StepFlow?.effortWord(ev.actor?.effort);
+      const sub = [context, effort && '强度' + effort].filter(Boolean).join(' · ');
       if (sub) { entry.subEl.hidden = false; setText(entry.subEl, sub); }
       else { entry.subEl.hidden = true; setText(entry.subEl, ''); }
 

@@ -21,10 +21,10 @@ async function main() {
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
     await page.setContent('<html lang="zh-CN"><body>' + html.match(/<svg class="ico-sprite"[\s\S]*?<\/svg>/)[0] + html.match(/<section id="board-full"[\s\S]*?<\/section>/)[0] + '</body></html>');
     for (const name of ['tokens', 'style', 'icons', 'board', 'board-float', 'step-flow', 'swarm-figures', 'workflow-pane', 'artifacts-pane']) await page.addStyleTag({ path: path.join(root, name + '.css') });
-    for (const name of ['../tool-words', 'icons', 'ai-face', 'collab-stream', 'swarm-figures', 'collaboration', 'artifacts-pane', 'workflow-pane']) await page.addScriptTag({ path: path.join(root, name + '.js') });
+    for (const name of ['../tool-words', 'icons', 'ai-face', 'step-flow', 'collab-stream', 'swarm-figures', 'collaboration', 'artifacts-pane', 'workflow-pane']) await page.addScriptTag({ path: path.join(root, name + '.js') });
     await page.evaluate(() => {
       document.querySelector('#board-full').hidden = false;
-      const nameOf = id => ({ deepseek: 'DeepSeek', claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' })[id];
+      const nameOf = id => ({ deepseek: 'DeepSeek', claude: 'Claude', codex: 'ChatGPT (Codex)', antigravity: 'Gemini' })[id];
       window.peers = [['codex', 'gpt-6.2-sol', 27, 32, 37, 15, 18, 21], ['claude', 'sonnet', 22, 32, 21, 17, 21, 50],
         ['antigravity', 'gemini-4-neon-high', 12, 14, 14, 9, 10, 14], ['deepseek', 'default', 7, 14, 9, 5, 9, 8]]
         .map(([provider, model, positive, votes, seconds, passed, checks, price]) =>
@@ -188,6 +188,20 @@ async function main() {
     assert.match(await out.locator('.co-record').innerText(), /已汇总意见/);
     await render([]);
     assert.doesNotMatch(await page.locator('#board-full').innerText(), /城市公交换乘/);
+
+    // At a narrow width the model and its effort both fit, with the vendor still in the inspector.
+    const build = { id: 'build', name: '开发层', template: 'build', rooms: [] };
+    const task = { id: 'b', text: '测试模型副标', running: true };
+    build.rooms.push({ ...task, collaboration: collaboration(build, task, { activity: [{ provider: 'codex', model: 'gpt-6.3-astra', effort: 'high' }] }) });
+    await render([build]);
+    const card = flow.locator('.wp-node.is-agent');
+    const model = card.locator('.wp-node-model');
+    assert.equal(await model.innerText(), 'gpt-6.3-astra');
+    assert.ok(await model.evaluate(n => n.scrollWidth <= n.clientWidth + 1), 'the model fits at 390px');
+    assert.equal(await card.locator('.wp-node-effort').innerText(), '· 强度高');
+    await card.click();
+    assert.match(await flow.locator('.wp-side').innerText(), /ChatGPT \(Codex\) · gpt-6.3-astra.*思考强度 高/s);
+    assert.match(await out.locator('.ap-meta').innerText(), /ChatGPT \(Codex\) · gpt-6.3-astra.*强度高/s);
 
     // 模型体验 across projects is a page of 排行榜 now (研究实测): the same figure, on that page's own colours
     await page.evaluate(html => { document.querySelector('#board-full').hidden = true; document.body.insertAdjacentHTML('beforeend', html); }, html.match(/<section id="rank-sheet"[\s\S]*?<\/section>/)[0]);
