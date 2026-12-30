@@ -12,7 +12,7 @@
 
 /* the contents: names on a line, the gold bar slides to the one you are reading */
 .cr-nav { --at: 0px; --tall: 38px; flex: none; position: relative; width: 158px; padding: 34px 0 0 28px; display: flex; flex-direction: column; gap: 2px; }
-.cr-nav::before { content: ''; position: absolute; left: 28px; top: 0; width: 2px; height: 20px; border-radius: 1px; background: var(--accent); translate: 0 calc(var(--at) + (var(--tall) - 20px) / 2); }
+.cr-nav::before { content: ''; position: absolute; left: 28px; top: 0; width: 2px; height: 20px; border-radius: 1px; background: var(--text); translate: 0 calc(var(--at) + (var(--tall) - 20px) / 2); }
 .cr-nav button { display: flex; align-items: center; gap: 9px; min-height: 38px; padding: 0 12px 0 14px; border: 0; border-radius: var(--r-s); background: none; color: var(--muted);
   font: inherit; font-size: var(--fs-s); text-align: left; cursor: pointer; white-space: nowrap; }
 .cr-nav button .nav-icon { width: 16px; height: 16px; flex: none; margin: 0; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
@@ -23,8 +23,8 @@
 .cr-sec { min-width: 0; display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 26px; }
 .cr-sec[hidden] { display: none; }
 .cr-sec > h3, .cr-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 6px; padding-bottom: 9px;
-  border-bottom: 1px solid color-mix(in srgb, var(--gold) 60%, var(--line)); }
-.cr-sec > h3, .cr-head h3 { margin: 0; font-family: var(--font-serif); font-size: var(--fs-l); font-weight: 700; letter-spacing: .1em; }
+  border-bottom: 1px solid var(--line); }
+.cr-sec > h3, .cr-head h3 { margin: 0; font-family: var(--font-sans); font-size: var(--fs-l); font-weight: 600; letter-spacing: 0; }
 .cr-sec > h3 small { font: 400 var(--fs-xs) var(--font-sans); letter-spacing: 0; color: var(--muted); }
 .cr-head .summary { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; font-size: var(--fs-xs); color: var(--muted); }
 .cr-head .summary[hidden] { display: none; }
@@ -117,7 +117,7 @@
 .cr .dial-wrap { display: grid; gap: 8px; }
 .cr .dial { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; align-self: stretch; padding: 3px; border-radius: var(--r-m); background: color-mix(in srgb, var(--text) 5%, transparent); box-shadow: none; }
 .cr .dial::before { content: ''; position: absolute; left: 3px; top: 3px; bottom: 3px; width: calc((100% - 6px) / 3); border-radius: var(--r-s); background: var(--panel);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--gold) 60%, transparent), var(--shadow-1); translate: calc(100% * var(--pick, 1)) 0; }
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-1); translate: calc(100% * var(--pick, 1)) 0; }
 .cr .dial:has(input[value="save"]:checked) { --pick: 0; }
 .cr .dial:has(input[value="quality"]:checked) { --pick: 2; }
 .cr .dial .dial-option { position: relative; padding: 8px 6px; text-align: center; justify-content: center; }

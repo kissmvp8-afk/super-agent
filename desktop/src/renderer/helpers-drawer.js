@@ -545,39 +545,8 @@
     }));
   }
 
-  // ---- ③ who does which job --------------------------------------------------------------------------------------------------
-  function renderRoles() {
-    const list = chosen();
-    show(ui.rolesStep, list.length > 0);
-    // Who plans goes by the kind of project (software: the planning default below, Claude when connected; research topics: the research
-    // lead, GPT's Astra by default); a missing or exhausted one is replaced automatically (research-roles.js). Only the defaults are here.
-    const row = (id, label, current, options, onChange, why) => {
-      const li = el('li', 'role');
-      li.dataset.role = id;
-      const select = document.createElement('select');
-      for (const [value, text] of options) {
-        const option = new Option(text, value);
-        option.selected = current === value;
-        select.append(option);
-      }
-      select.addEventListener('change', async () => { services.state = await onChange(select.value); renderAll(); });
-      li.append(el('span', 'label', label), select, el('span', 'why', why));
-      return li;
-    };
-    const plan = services.state.roles.find(r => r.id === 'plan');
-    const rec = services.state.recommendation.plan;
-    const research = services.state.research || { provider: 'codex', model: 'gpt-6.3-astra' };
-    const astraWords = model => String(model || 'gpt-6.3-astra').replace(/^gpt-/, 'GPT-').replace(/-([a-z])/g, (_, c) => '-' + c.toUpperCase());
-    const researchName = id => nameOf(id) + (id !== 'codex' ? '' : services.state.researchModelTurnedDown && research.provider === 'codex'
-      ? ' · 默认模型（账号用不了 ' + astraWords(research.model) + '）' : ' · ' + astraWords(research.provider === 'codex' ? research.model : null));
-    ui.roleList.replaceChildren(
-      row('plan', '软件开发', plan && plan.provider || '', [...(plan && plan.provider ? [] : [['', '还没选']]), ...list.map(p => [p.id, p.name + (rec && rec.provider === p.id ? '（推荐）' : '')])],
-        value => api.setRole('plan', value || null), rec && rec.provider ? '推荐 ' + nameOf(rec.provider) + '：' + rec.reason : ''),
-      row('research', '研究课题', services.state.personalRouting ? '' : research.provider,
-        [['', '按我的评价自动分配'], ...[...new Set([research.provider, ...list.map(p => p.id)])].map(id => [id, researchName(id)])],
-        value => api.setRole('research', value ? { provider: value, model: value === 'codex' ? 'gpt-6.3-astra' : null } : null),
-        services.state.personalRouting ? '按白板上的同类评价选人。样本不足时沿用原分工。' : '定方向、排实验、要不要回头'));
-  }
+  // ---- ③ who does which job (UI-1: planning defaults table removed; AI decides automatically) -----------------------------------
+  function renderRoles() {}
 
   // ---- 派活: one dial (省钱 / 均衡 / 质量优先) and the weekly bill (costs.js in the main process) ------------------------------------
   const DIAL_WORDS = {
@@ -680,8 +649,7 @@
   function renderCleaning() {
     const v = services.state.cleaner;
     if (!v) return;
-    $('cleaner-frequency').value = v.frequency;
-    $('cleaner-audits').replaceChildren(...v.pending.map(p => {
+    $('cleaner-audits')?.replaceChildren(...v.pending.map(p => {
       const row = el('div','bill'); row.dataset.id = p.id;
       row.append(el('p','',p.name + ' · ' + p.reason),button('保留原文，处理完毕','link', async () => {
         try { services.state.cleaner = await api.cleaning('keep',p.id); renderCleaning(); await loadProjects(); }
@@ -690,11 +658,7 @@
       return row;
     }));
   }
-  $('cleaner-frequency').onchange = async e => {
-    try { services.state.cleaner = await api.cleaning('frequency',e.target.value); } catch(error) { showToast(plainError(error)); }
-    renderCleaning();
-  };
-  // 调研层读论文的设置（floor-actions.js papers:settings）
+  // 调研层读论文的设置（floor-actions.js papers:settings）：深度、服务和阅读篇数交由 AI 按任务自动决策，仅保留浏览器登录、API Key 与连通性检测
   const PAPER_KEYS = { core: ['CORE', '开放全文最多'], ieee: ['IEEE Xplore', '电子、机器人方向'], springer: ['Springer Nature', 'Springer 旗下期刊'],
     github: ['GitHub', '查代码不限流；不填就用已登录的 GitHub 账号'], patentsview: ['PatentsView', '查美国专利'] };
   const docMemberPanel = el('div');
@@ -703,6 +667,7 @@
   let memberPoll = null, memberReading = false, memberBusy = false, memberGeneration = 0;
 
   function renderMemberPanel(box) {
+    if (!box) return;
     const paired = memberStatus?.paired === true;
     const valid = memberPairing && memberPairing.expiresAt > Date.now();
     const key = JSON.stringify([paired, memberStatus?.listening, valid && memberPairing.expiresAt, Boolean(memberPairing), copiedPairing, memberBusy]);
@@ -717,7 +682,7 @@
         : '浏览器扩展已配对，电脑端的连接服务还未就绪。'));
       if (inSettings) row.append(button('断开扩展连接', 'link', () => memberAction('member-disconnect'), memberBusy));
     } else {
-      if (inSettings) nodes.push(el('p', 'muted', '连接一次常用浏览器，标准和深入调研会自动使用已登录的 Gemini 会员。'));
+      if (inSettings) nodes.push(el('p', 'muted', '连接一次常用浏览器，调研层会自动使用已登录的 Gemini 会员。'));
       if (valid) {
         const steps = el('ol', 'note');
         for (const step of [
@@ -753,7 +718,7 @@
     renderMemberPanel(memberSettingsPanel);
     if (docMemberPanel.isConnected) renderMemberPanel(docMemberPanel);
     clearTimeout(memberPoll);
-    const visible = !document.hidden && [memberSettingsPanel, docMemberPanel].some(box => !box.hidden && box.getClientRects().length);
+    const visible = !document.hidden && [memberSettingsPanel, docMemberPanel].some(box => box && !box.hidden && box.getClientRects().length);
     if (visible && memberPairing?.expiresAt > Date.now()) memberPoll = setTimeout(refreshMemberConnection, 2000);
   }
   function receiveMemberView(view) {
@@ -789,24 +754,15 @@
     finally { memberBusy = false; drawMemberConnection(); }
   }
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && memberPairing && [memberSettingsPanel, docMemberPanel].some(box => box.getClientRects().length))
+    if (!document.hidden && memberPairing && [memberSettingsPanel, docMemberPanel].some(box => box && box.getClientRects().length))
       refreshMemberConnection();
     else drawMemberConnection();
   });
   function renderPapers(v, memberCurrent) {
     if (!v) return;
-    $('papers-depth').value = v.depth || 'standard';
-    $('papers-engine').value = v.engine || 'gemini-member';
-    $('papers-engine-label').hidden = v.depth === 'quick';
-    memberSettingsPanel.hidden = v.depth === 'quick' || $('papers-engine').value !== 'gemini-member';
+    if (memberSettingsPanel) memberSettingsPanel.hidden = false;
     if (memberCurrent) receiveMemberView(v);
-    const count = $('papers-count');
-    count.replaceChildren(...v.counts.map(n => new Option(String(n), String(n))));
-    count.value = String(v.count);
-    $('papers-scholar').checked = v.scholar;
-    $('papers-scholar-stopped').hidden = !v.scholarStopped;
-    $('papers-scholar-stopped').textContent = v.scholarStopped ? '自动查 Google Scholar 已停用：' + v.scholarStopped + '。重新勾选上面这项即可恢复。' : '';
-    $('papers-keys').replaceChildren(...Object.entries(PAPER_KEYS).filter(([id]) => !v.academic || id !== 'ieee').map(([id, [name, note]]) => {
+    $('papers-keys')?.replaceChildren(...Object.entries(PAPER_KEYS).filter(([id]) => !v.academic || id !== 'ieee').map(([id, [name, note]]) => {
       const row = el('div', 'row');
       if (v.keys[id]) row.append(el('span', '', name + '：已填钥匙'), button('删除钥匙', 'link', () => papersDo('key-remove', id)));
       else {
@@ -816,9 +772,9 @@
       }
       return row;
     }));
-    if (v.academic) window.ResearchDesign?.keys($('papers-keys'),v.academic,api,()=>papersDo('view'),v.keychain);
+    if (v.academic && $('papers-keys')) window.ResearchDesign?.keys($('papers-keys'),v.academic,api,()=>papersDo('view'),v.keychain);
     if (Array.isArray(v.connectivity)) {
-      $('papers-connectivity').replaceChildren(...v.connectivity.map(c => el('div', '', (c.ok ? '✓ ' : '✗ ') + c.name + ' · ' + (c.ok ? c.ms + 'ms' : (c.diagnosis?.label || '不可达')))));
+      $('papers-connectivity')?.replaceChildren(...v.connectivity.map(c => el('div', '', (c.ok ? '✓ ' : '✗ ') + c.name + ' · ' + (c.ok ? c.ms + 'ms' : (c.diagnosis?.label || '不可达')))));
     }
   }
   async function papersDo(action, value, key) {
@@ -828,58 +784,19 @@
       renderPapers(view, version === memberGeneration && !memberBusy);
     } catch (error) { showToast(plainError(error)); }
   }
-  $('papers-settings').addEventListener('toggle', () => { if ($('papers-settings').open) papersDo('view'); });
-  $('papers-depth').onchange = e => papersDo('depth', e.target.value);
-  $('papers-engine').onchange = e => papersDo('engine', e.target.value);
-  $('papers-count').onchange = e => papersDo('count', Number(e.target.value));
-  $('papers-scholar').onchange = e => papersDo('scholar', e.target.checked);
+  $('papers-settings')?.addEventListener('toggle', () => { if ($('papers-settings').open) papersDo('view'); });
   if ($('papers-diagnose')) $('papers-diagnose').onclick = async () => {
     $('papers-connectivity').textContent = '正在检测各调研数据源连通性…';
     await papersDo('diagnose');
   };
   api.onCleaningChanged(v => { services.state.cleaner = v; renderCleaning(); loadProjects(); });
-  function professionalOffer(id, pending) {
+  // UI-1: 专业模式与按楼层专业模式开关已下线，避免界面干扰；后端接口仍保留兼容
+  function professionalOffer(id) {
     const box = $(id);
-    box.hidden = !pending;
-    if (!pending) { box.replaceChildren(); return; }
-    box.replaceChildren(el('span', null, '想自己定架构和接口、看详细的测试和改动吗？'),
-      button('打开专业模式', 'link', () => setProfessional(null, true)),
-      button('保持现在这样', 'link', () => setProfessional(null, false)));
+    if (box) { box.hidden = true; box.replaceChildren(); }
   }
-  async function setProfessional(floor, value) {
-    try {
-      services.state = await api.setProfessional(services.state.project.folder, floor, value);
-      professionalOffer('professional-offer-chat', services.state.professional.pending);
-      if (services.current) {
-        await services.loadOutline();
-        if (services.outlineState?.professionalMode && services.outlineState.latest && !services.outlineState.latest.outline.professional && !services.outlineState.running)
-          await services.runPlanner('revise');
-      }
-    } catch (error) { showToast(plainError(error)); }
-    renderProfessionalSettings();
-  }
-  function renderProfessionalSettings() {
-    const box = $('professional-settings');
-    box.hidden = !services.state.project;
-    if (!services.state.project) return;
-    const config = services.state.professional || {};
-    const enabled = $('professional-enabled');
-    enabled.checked = config.enabled === true;
-    enabled.onchange = () => setProfessional(null, enabled.checked);
-    const rows = (services.floorsData?.floors || []).map(f => {
-      const label = el('label', 'row', f.name + ' ');
-      const select = el('select');
-      for (const [value, words] of [['inherit', '跟随项目'], ['on', '打开'], ['off', '关闭']]) select.add(new Option(words, value));
-      const override = config.floors?.[f.id];
-      select.value = override === undefined ? 'inherit' : override ? 'on' : 'off';
-      select.onchange = () => setProfessional(f.id, select.value === 'inherit' ? null : select.value === 'on');
-      label.append(select);
-      return label;
-    });
-    $('professional-floors').replaceChildren(...rows);
-  }
+  function renderProfessionalSettings() {}
   function renderCost() {
-    renderProfessionalSettings();
     renderCleaning();
     show(ui.costStep, true);
     renderBudget();
@@ -1823,19 +1740,19 @@
     return box;
   }
 
-  ui.customNew.addEventListener('click', () => {
+  ui.customNew?.addEventListener('click', () => {
     services.roleDraft = { draft: { name: '', summary: '', steps: ['write'], prompt: '', ai: null }, replaces: null };
     services.publicRoles = null;
     renderCustomRoles();
   });
-  ui.teamImport.addEventListener('click', () => { team = { text: '' }; services.roleDraft = null; ui.customError.textContent = ''; renderCustomRoles(); });
+  ui.teamImport?.addEventListener('click', () => { team = { text: '' }; services.roleDraft = null; ui.customError.textContent = ''; renderCustomRoles(); });
   let drawerStarters = false;
   async function openTeam(starters = false) {
     if (starters || !chosen().length) { drawerStarters = true; renderCustomRoles(); }   // before any AI is connected 团队 has only the common roles to show
     await openPart('custom-roles-step');
   }
-  ui.customStarters.addEventListener('click', () => { drawerStarters = !drawerStarters; renderCustomRoles(); });
-  ui.customPublic.addEventListener('click', () => customAction(async () => { services.publicRoles = await loadPublicLibrary(); }));
+  ui.customStarters?.addEventListener('click', () => { drawerStarters = !drawerStarters; renderCustomRoles(); });
+  ui.customPublic?.addEventListener('click', () => customAction(async () => { services.publicRoles = await loadPublicLibrary(); }));
 
   // ---- who does a module ---------------------------------------------------------------------------------------------------
   // The model and how hard it thinks, as the app knows it (model-info.js): "Opus · 思考强度 高"; Codex's default is named.

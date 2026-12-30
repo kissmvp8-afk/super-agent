@@ -462,7 +462,7 @@ async function main() {
     const supplements = await page.evaluate(async () => (await window.superAgent.listRequests()).filter(r => r.text === '补充制动数据的采样条件'));
     assert.equal(supplements.length, 1, 'a report to the manager became one real downstairs request');
     await doc.getByRole('button',{name:'返回项目'}).click();
-    await page.locator('#projects-list').getByText('tita-论文',{exact:true}).click();
+    { const row = page.locator('#projects-list').getByText('tita-论文',{exact:true}); await row.waitFor({ state: 'attached' }); if (!(await row.isVisible())) await page.locator('#left-toggle').click(); await row.click(); }
     await say('研究课题：让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
     assert.equal(await page.locator('.fl-add input').first().inputValue(), '让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
     await page.getByRole('button',{name:'查看三层安排'}).click();
@@ -558,7 +558,7 @@ async function main() {
       });
       await page.evaluate(() => window.superAgent.chooseProject());
       await page.reload();
-      await page.locator('#projects-list').getByText('专业开发',{exact:true}).click();
+      { const row = page.locator('#projects-list').getByText('专业开发',{exact:true}); await row.waitFor({ state: 'attached' }); if (!(await row.isVisible())) await page.locator('#left-toggle').click(); await row.click(); }
       const goal = '做一个为数据库表保存条目的接口';
       await page.locator('#input').fill(goal);
       await page.locator('#send').click();
@@ -567,7 +567,8 @@ async function main() {
       await page.waitForTimeout(500);
       assert.equal(await page.locator('.message').filter({hasText:goal}).count(), 1, 'an older reading of the list does not take the new request away');
       const request = await page.evaluate(async text => (await window.superAgent.listRequests()).find(r => r.text === text).id, goal);
-      await page.getByRole('button',{name:'打开专业模式',exact:true}).filter({visible:true}).click();
+      // UI-1 retired the frontend professional-mode toggle while keeping backend professional mode intact.
+      await page.evaluate(f => window.superAgent.setProfessional(f, null, true), proProject);
       await page.evaluate(id => window.superAgent.runPlanner(id,'draft',''),request);
       const district = (await page.evaluate(() => window.superAgent.listProjects(true))).district;
       const split = district.items.find(i => i.kind === 'review-split' && i.request === request);
@@ -615,7 +616,7 @@ async function main() {
     fs.writeFileSync(path.join(takeoverProject,'thresholds.json'),JSON.stringify({thresholds:[{key:'distance',label:'距离',op:'<=',target:0.5,unit:'m'}]}));
     await app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},takeoverProject);
     await page.evaluate(()=>window.superAgent.chooseProject());await page.reload();
-    await page.locator('#projects-list').getByText('接手训练',{exact:true}).click();
+    { const row = page.locator('#projects-list').getByText('接手训练',{exact:true}); await row.waitFor({ state: 'attached' }); if (!(await row.isVisible())) await page.locator('#left-toggle').click(); await row.click(); }
     await say('接手已有进度');
     const confirm=page.getByRole('button',{name:'对，就是这样'});
     await confirm.waitFor();await page.waitForTimeout(800);

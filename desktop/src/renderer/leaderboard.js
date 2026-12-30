@@ -343,8 +343,8 @@
     // the sheet grows out of the button that opened it
     if (from) {
       const r = from.getBoundingClientRect();
-      root.style.setProperty('--from-x', (r.left + r.width / 2) + 'px');
-      root.style.setProperty('--from-y', (r.top + r.height / 2) + 'px');
+      root.style.setProperty('--from-x', (r.width ? r.left + r.width / 2 : window.innerWidth / 2) + 'px');
+      root.style.setProperty('--from-y', (r.height ? r.top + r.height / 2 : window.innerHeight / 2) + 'px');
     }
     root.hidden = false;
     from?.setAttribute('aria-expanded', 'true');
