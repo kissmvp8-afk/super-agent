@@ -289,6 +289,11 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   workCopy: id => ipcRenderer.invoke('works:copy', String(id)),
   onWorkState: cb => ipcRenderer.on('works:state', (_event, message) => cb(message)),
   world: input => ipcRenderer.invoke('memory:world', input),
+  skillEval: input => ipcRenderer.invoke('memory:skill', input && typeof input === 'object' ? {
+    action: String(input.action || 'view'), text: String(input.text || ''), note: String(input.note || ''),
+    version: Number(input.version) || 0, candidate: String(input.candidate || ''), paid: input.paid === true,
+    cases: Array.isArray(input.cases) ? input.cases : undefined, diff: input.diff, items: Array.isArray(input.items) ? input.items : undefined,
+  } : { action: 'view' }),
   memoryPage: preview => ipcRenderer.invoke('memory:page', preview ? {
     revision: String(preview.revision || ''), query: String(preview.query || '').slice(0, 3000),
   } : null),

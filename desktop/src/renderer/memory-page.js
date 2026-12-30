@@ -262,7 +262,7 @@
       if (busy) return;
       busy = true;
       try {
-        const next = { ...await api.saveProjectMemory({ action: kind, id: row?.id, text, revision: project.revision }), gotchas: project.gotchas };
+        const next = { ...await api.saveProjectMemory({ action: kind, id: row?.id, text, revision: project.revision }), gotchas: project.gotchas, skill: project.skill };
         if (!panel.isConnected) return;
         data.project = project = next;
         if (kind !== 'forget') { filter = 'all'; search.value = ''; }
@@ -308,7 +308,9 @@
     let allPits = false;
     function drawPits(q) {
       const all = project.gotchas || [], found = all.filter(g => g.text.toLowerCase().includes(q));
-      pits.hidden = Boolean(preview) || filter !== 'all' || !found.length;
+      const skill = project.skill;
+      const skillOn = Boolean(skill && (skill.current || skill.holdout || skill.abandonReason));
+      pits.hidden = Boolean(preview) || filter !== 'all' || (!found.length && !skillOn);
       if (pits.hidden) { pits.replaceChildren(); return; }
       const rows = found.slice(0, allPits || q ? found.length : 4).map(g => {
         const line = make('li', 'mem-entry mem-pit'), ops = make('div', 'mem-ops');
@@ -333,8 +335,39 @@
         return line;
       });
       const left = found.length - rows.length;
+      const skillBox = skillOn ? make('div', 'mem-ops',
+        make('small', '', '当前 Skill 第 ' + skill.current + ' 版'
+          + (skill.abandonReason ? '。' + skill.abandonReason : skill.autoPropose ? '' : '。已改回人工维护')),
+        action('对照评测', async () => {
+          try {
+            const report = await api.skillEval({ action: 'eval', candidate: skill.text || '', paid: false });
+            project.skill = report.view;
+            data.project = project;
+            const gain = report.gain > 0 ? '候选多过 ' + report.gain + ' 条' : '没有净收益';
+            toast(gain + (report.signals?.[0] ? '。' + report.signals[0].text : ''));
+            drawPits(q);
+          } catch (error) { fail(error); }
+        }),
+        skill.current ? action('回滚到上一版', async () => {
+          try {
+            const view = await api.skillEval({ action: 'rollback', version: Math.max(0, skill.current - 1) });
+            project.skill = view;
+            data.project = project;
+            toast('已回到第 ' + view.current + ' 版');
+            drawPits(q);
+          } catch (error) { fail(error); }
+        }) : null,
+        skill.current ? action('回滚到原版', async () => {
+          try {
+            const view = await api.skillEval({ action: 'rollback', version: 0 });
+            project.skill = view;
+            data.project = project;
+            toast('已回到原版');
+            drawPits(q);
+          } catch (error) { fail(error); }
+        }) : null) : null;
       pits.replaceChildren(make('h3', '', '本项目避坑', make('small', '', '做错又改对后记下的，规划和开发自动参考')), make('ul', 'mem-list', ...rows,
-        left ? make('li', '', action('再看 ' + left + ' 条', () => { allPits = true; drawPits(q); })) : null));
+        left ? make('li', '', action('再看 ' + left + ' 条', () => { allPits = true; drawPits(q); })) : null), skillBox);
     }
 
     function render(showPreview = false) {

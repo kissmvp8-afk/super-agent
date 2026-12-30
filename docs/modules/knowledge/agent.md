@@ -21,6 +21,7 @@
 | 愚公官方首发包 | [generate-official-pack.mjs](../../../module-library/scripts/generate-official-pack.mjs) 的 `officialPack / generate` 生成 5 个工程角色、5 个[零依赖模块](../../../module-library/scripts/official-modules.mjs)和 6 篇经验，复用 [build-index.mjs](../../../module-library/build-index.mjs) 校验并重建索引。桌面端用 `PublicCatalog` 离线验收。 |
 | 公共分享缺项、拒绝反馈、AI 帮忙补齐 | [public-submission.js](../../../desktop/src/public-submission.js) 定义模块 / 角色 / 经验共用的三项协议（与模板 `submission.cjs` 逐字一致）；[public-shares.js](../../../desktop/src/public-shares.js) 的 `prepare/upload/refresh/retry` 自动写说明、保存已公开回执、读取固定检查反馈，缺说明时自动补齐在原 PR 重提（`follow`，最多两次），补不了才告诉用户。单件分享 `module:share`、`roles:share` 与 IPC `shares:list/retry`、`library:public/lesson` 在 [role-actions.js](../../../desktop/src/role-actions.js)，入口在「你的团队 → 公共库」。 |
 | 想分享的笔记被提示含隐私 | [redaction.js](../../../desktop/src/redaction.js) 的 `privateFile / scrubText / leftovers` 共用私密文件识别、文本脱敏和残留检查。要修改公共包的内容，再追到 `share.js` 的预览和确认。 |
+| 留出集对照改进 Skill（2B） | [skill-eval.js](../../../desktop/src/skill-eval.js) 的 `splitHoldout / freezeSplit / proposalContext` 按项目和时间硬切改进集与冻结留出集，留出集不进候选提议上下文；`checkDiff` 只许改 `skills/*.md`，拦住评测集、授权、密钥和执行器；`SkillStore.apply / rollback / promptFor` 按项目记版本并可回到任意一版；`runEval` 先用确定性 scorer 对照原版、候选和去提示三组，LLM judge 只处理未决项，计费调用前须确认。连续 3 批无显著净收益或出现漏检/越权回归时 `recordBatch` 停用自动提议。教训经 `distillLesson` 只写本机私有库；晋升 `Yu-Gong` 走 `promoteGates`（留出集有效 + `library-shelf.gather` 去重、一手源 + `redaction.js` + `public-submission` 校验）再交给 `share-offers.js` 单卡最多 4 件。1C 反例由 `counterexample.Archive.regressions` 只读纳入（`casesFromArchive` 扫本机回归库）。IPC 在 [skill-eval-actions.js](../../../desktop/src/skill-eval-actions.js) 的 `memory:skill`；晋升过多件时走 `ShareOffers.prepare/question/send`，单卡最多 4 件。测试 [skill-eval.test.js](../../../desktop/test/skill-eval.test.js)。 |
 
 **维护边界。** 用户选中的 Obsidian 库里，专家有知识、出场条件、验收清单、口味和履历五份笔记。保留手写段落；清洁工先完整归档，再校验压缩结果。局部记忆或学习到的教训要脱敏、查过隐私，并由用户在分享卡片上点头，才能进入公共库。
 
@@ -32,7 +33,7 @@
 node --test desktop/test/project-memory.test.js desktop/test/experience.test.js desktop/test/memory-page.test.js desktop/test/project-coordinator.test.js desktop/test/research-workflow-and-slash.test.js
 node desktop/test/project-memory-e2e.js
 node --test desktop/test/research-experts-seeds.test.js desktop/test/contextual-experts.test.js desktop/test/expert-office.test.js desktop/test/habits.test.js
-node --test desktop/test/public-shares.test.js desktop/test/share-offers.test.js
+node --test desktop/test/public-shares.test.js desktop/test/share-offers.test.js desktop/test/skill-eval.test.js
 node module-library/scripts/generate-official-pack.mjs && node module-library/build-index.mjs --check
 node --test module-library/test/*.test.mjs
 node --test desktop/test/experience.test.js desktop/test/district-maintenance.test.js desktop/test/library.test.js desktop/test/library-shelf.test.js desktop/test/lead-pilot.test.js
