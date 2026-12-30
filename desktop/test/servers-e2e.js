@@ -158,7 +158,7 @@ run
     await page.locator('.sv-grants .sv-chip').click();
     await page.locator('.sv-grants').waitFor({ state: 'detached' });
     const kept = JSON.parse(fs.readFileSync(path.join(data, 'servers.json'), 'utf8'));
-    assert.deepEqual([kept.jobs[0].state, kept.grants.length], ['stopped', 0]);
+    assert.deepEqual([kept.jobs[0].state, kept.grants.length], ['cancelled', 0]);
 
     // removing asks first, and takes our key off that server again
     const third = page.locator('.sv-card', { hasText: 'me@new' });
