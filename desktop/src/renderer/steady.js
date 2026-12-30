@@ -47,11 +47,7 @@
   const arrive = n => { if (!n.getAnimations().some(a => a.id !== 'spring')) window.Motion.animate(n, [{ opacity: 0 }, { opacity: 1 }], { duration: 'base', easing: 'out' }); };
   // what was taken out fades where it stood, while the ones after it close up
   function fade(box, { n, h, at: [x, y, w] }, slid, scroller) {
-    const copy = n.cloneNode(true);
-    for (const c of [copy, ...copy.querySelectorAll('[id]')]) c.removeAttribute('id');
-    copy.inert = true;
-    copy.setAttribute('aria-hidden', 'true');
-    copy.classList.add('is-leaving');
+    const copy = window.Motion.still(n);
     Object.assign(copy.style, { position: 'absolute', left: x + 'px', top: y + slid + 'px', width: w + 'px', height: h + 'px', margin: 0, boxSizing: 'border-box', pointerEvents: 'none' });
     box.append(copy);
     // out of the scrolled page: a room that follows its last line must not take the copy for something still there

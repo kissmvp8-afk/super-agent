@@ -49,6 +49,15 @@
     }
     return shape;
   }
+  // A press where the sheet is about to stand, before the ink has got there, belongs to neither: it does not reach the page behind it.
+  if (typeof document !== 'undefined') for (const type of ['pointerdown', 'mousedown', 'click']) document.addEventListener(type, event => {
+    const root = document.getElementById('isle'), pop = root && shapes.get(root)?.body?.moving && popOf(root);
+    if (!pop || !event.clientX || pop.parentElement.contains(event.target)) return;
+    const at = pop.getBoundingClientRect();
+    if (event.clientX < at.left || event.clientX > at.right || event.clientY < at.top || event.clientY > at.bottom) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
   // the ink goes to the outline the page has now
   function reshape(root) {
     const shape = shapeOf(root), next = root.hidden ? null : outline(root);
