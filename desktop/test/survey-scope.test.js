@@ -63,4 +63,7 @@ test('one survey is asked about once: quick skips the deep research, deep uses i
   const before = asked;
   assert.equal((await go('four')).result.quick, true);
   assert.equal(asked, before, 'the person said it: no AI is asked');
+  Object.assign(settings, { surveyDepth: null, surveyEngine: 'papers-only' });
+  assert.equal((await go('five')).result.papersOnly, true);
+  assert.equal(asked, before, 'no deep research to choose for: the reading step asks');
 });

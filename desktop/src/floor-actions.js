@@ -1334,7 +1334,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       scope = parseScope(await offices.call({ ...offices.job('runner') }, scopePrompt(s.goal, tiers), s.folder, s.request, '定调研深浅', signal, 'read'), tiers);
     } catch {
       signal?.throwIfAborted();
-      return { depth: 'standard', papers: tiers.standard.paperLimit, reason: '' };   // no usable answer: the usual depth, asked again on a retry
+      return { depth: 'standard', papers: tiers.standard.paperLimit, reason: '' };   // no usable answer: the usual depth, asked again next time
     }
     s.scope = { ...scope, goal: s.goal };
     documents.save(s);
@@ -1420,9 +1420,9 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     deepResearch: (researchInDepth || memberExtensionFolder) ? async (s, signal, onStage) => {
       if (expertServices.offline?.()) return { by: null, offline: true, tried: [] };   // 离线模式: nothing goes out
       const dr = require('./deep-research');
+      if (settings.surveyEngine === 'papers-only') return { by: null, papersOnly: true };
       const scope = await scopeOf(s, signal);
       if (dr.DEPTH_TIERS[scope.depth].useDeepResearch === false) return { by: null, quick: true };
-      if (settings.surveyEngine === 'papers-only') return { by: null, papersOnly: true };
       const question = dr.questionFor(s.goal, (floors.stairs(s.folder, floors.floorOf(s.folder, s.request)?.id) || ''));
       // The member engine waits for a paired browser extension. When this computer was never paired, waiting would only pop a
       // 「请连接扩展」 todo in the middle of the survey (fifth CartPole run): carry on with AI web search and the paper libraries.
