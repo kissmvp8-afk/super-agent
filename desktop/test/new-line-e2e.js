@@ -66,11 +66,6 @@ async function desktop(work) {
       await page.reload(); await page.waitForLoadState('domcontentloaded');
     };
     await set({ home: messages[23].at, ['room:' + A]: messages[23].at });
-    await page.locator('.talk-new').first().waitFor({ state: 'attached' }); await page.waitForTimeout(900);
-    const homeAt = await page.locator('.talk-new').first().evaluate(n => { n.parentElement.dataset.e2e = 'home'; return n.parentElement.clientHeight; });
-    assert.ok(homeAt > 0);
-    atLine(await standing(page, '[data-e2e=home]'), messages[24].id);
-    await snap('首页');
     const go = async name => {
       if (await page.locator('#left-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#left-toggle').click();
       await page.locator('#projects-list').getByText(name, { exact: true }).click();
@@ -78,7 +73,8 @@ async function desktop(work) {
       await page.waitForTimeout(900);
     };
     const room = () => standing(page, '#chat-scroll');
-    await go('记账小工具');
+    // it opens on the last project by itself, at the line
+    await page.locator('.hub-stream .talk-new').waitFor({ state: 'attached' }); await page.waitForTimeout(900);
     atLine(await room(), messages[24].id);
     await snap('电脑');
     // read to the end: it stays while they are here, and is gone the next time

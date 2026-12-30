@@ -74,6 +74,7 @@ async function main() {
     const choose = page.locator('#projects-choose');
     if (!await choose.isVisible()) await page.locator('#left-toggle').click();
     await choose.click();
+    await page.locator('#project-new-dialog[open] #proj-dialog-open').click();
     await page.locator('#home').waitFor({state:'hidden'});
     await page.locator('#input').fill('做一个记账小工具');
     await page.locator('#send').click();

@@ -109,7 +109,7 @@ async function main() {
     assert.equal(outline.latest.outline.modules.length, 2);
     // the project chat says it, and the module's detail says where it came from
     await page.reload();
-    await page.locator('.project-item, .project-row, [data-folder]').filter({ hasText: '记账本' }).first().click();
+    await page.locator('#page-title', { hasText: '记账本' }).waitFor();   // it opens on the last project by itself
     await page.getByText('我自己补上了「账目保存」').first().waitFor();
     if (shots) await page.screenshot({ path: path.join(shots, 'chat.png') });
     assert.deepEqual(errors, []);
