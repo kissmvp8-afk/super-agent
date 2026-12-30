@@ -593,6 +593,9 @@
   // experiment curves, the manuscript, the design wall; 2026-12-16 用户：对话框占大头、主区和白板合成侧栏). Only in a window wide
   // enough for both, and only when there is something to draw.
   // var, not let: renderMain runs before the lines below on start-up
+  // where the talk and the stage were last seen side by side: measured by the browser when they change, so leaving costs no layout
+  var unstaging = 0;
+  const stood = new Map(), standing = new ResizeObserver(() => { if (stageOn && !ui.chat.hidden) for (const n of [ui.chat, $('stage')]) stood.set(n, [n.offsetLeft, n.offsetWidth]); });
   var stageView = null, stageItems = [], stageOn = false, designData = [], designFolder = null, designFocus = null, designIssue = null, designJump = null;
   var roomOpen = false;
   var stageRoom = window.matchMedia('(min-width: 1100px)');
@@ -619,7 +622,15 @@
           if (on === stageOn) return;
           stageOn = on;
           placeDesignEntry();
-          document.querySelector('.shell > main').classList.toggle('staged', on);
+          const main = document.querySelector('.shell > main'), both = [ui.chat, $('stage')];
+          const mine = ++unstaging;
+          for (const n of both) n.classList.remove('was-aside');
+          if (on || !ui.chat.hidden || !stood.size || window.Motion.calm()) main.classList.toggle('staged', on);
+          else {   // another page comes: the talk and the stage fade side by side, as they stood
+            for (const n of both) { const [x, w] = stood.get(n); n.style.setProperty('--was-x', x + 'px'); n.style.setProperty('--was-w', w + 'px'); n.classList.add('was-aside'); }
+            Promise.allSettled(both.flatMap(n => n.getAnimations()).map(a => a.finished)).then(() => { if (mine === unstaging) { main.classList.remove('staged'); for (const n of both) n.classList.remove('was-aside'); } });
+          }
+          if (on) for (const n of both) standing.observe(n); else standing.disconnect();
           renderSides();
         },
       });
@@ -2980,6 +2991,7 @@
         for (const [idx, c] of d.paper.sections.entries()) {
           const needsReview = docNeedsReview(c);
           const row = el('details', 'doc-section' + (needsReview ? ' needs-review' : ''));
+          row.dataset.id = 'part-' + idx;   // the same chapter when the page is drawn anew, reviewed or not
           const sum = el('summary');
           const badgeText = needsReview ? '等你核对' : c.reviewer ? '已复核' : c.body ? '待独立复核' : '待写作';
           const badgeCls = needsReview ? 'doc-badge warn' : c.reviewer ? 'doc-badge ok' : 'doc-badge';

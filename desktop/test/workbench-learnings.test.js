@@ -329,3 +329,14 @@ test('worker + backend: zero-token preflight gate rejects broken JS before invok
     await cleanup(backend, dir);
   }
 });
+
+test('the page server closes although a connection to it was left open', async () => {
+  const site = require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'sa-close-'));
+  const srv = await require('../src/preview').startStaticServer(site);
+  const left = require('node:net').connect(srv.port, '127.0.0.1');
+  left.on('error', () => {});
+  await new Promise(r => left.once('connect', r));
+  const how = await Promise.race([srv.close().then(() => 'closed'), new Promise(r => setTimeout(r, 3000, 'held'))]);
+  left.destroy();
+  assert.equal(how, 'closed');
+});

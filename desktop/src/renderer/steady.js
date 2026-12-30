@@ -6,7 +6,7 @@
 // (a fold, Motion.size), and steps too small to be seen as a jump (text coming in line by line).
 (function () {
   const COLUMNS = ['.cr-page, .cr-col, .cr-sec, .cr-line, .cost-part, .servers-body, .permits-body, #papers-settings, #papers-member-help',        // 设置
-    '.rs, .rs-top, .rs-cmds, .rr-slot, .leaf-page, .rs-ask, .rr, .rr-panel, .machine-form, .rs-rounds, .rs-round, .rs-round-body, .rc-more, .rs-plan, .doc-revise',   // 研究和论文
+    '.rs, .rs-top, .rs-cmds, .rr-slot, .leaf-page, .rs-ask, .rr, .rr-panel, .machine-form, .rs-rounds, .rs-round, .rs-round-body, .rc-more, .rs-plan, .doc-revise, .doc-shell, .doc-sections, .doc-people',   // 研究和论文
     '.eo-body, .eo-list, .eo-card-body, .fl-intake, .fl-intake-group',                                   // 专家公寓、立项
     '.ap-body, .ap-rows, .ap-more, .wbd, .wp-side',                                                     // 右侧的工作流和成果
     '.projects-list, .recents-list',
@@ -34,8 +34,12 @@
   // read). The outermost column in a scrolled box counts that in; the ones inside it are carried along.
   const scrollerOf = box => { for (let n = box; n; n = n.parentElement) if (/auto|scroll/.test(getComputedStyle(n).overflowY)) return n; return null; };
   const outermost = (box, scroller) => { const up = box === scroller ? null : box.parentElement?.closest(COLUMNS + ', .hub-stream'); return !up || !scroller?.contains(up); };
-  // its height is on its way already
-  const growing = n => n.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect && (/^(height|(min|max)-height|block-size|grid-template-rows|margin|padding)/.test(a.transitionProperty || '') || (a.id === 'spring' && a.effect.getKeyframes()[0]?.height)));
+  // its height is on its way already. A fold's own opening (::details-content) is in no list of animations, so it is known by when it was opened or shut
+  const folds = new Map();
+  new MutationObserver(list => { for (const m of list) { const f = m.target; folds.set(f, performance.now() + window.Motion.ms('base') + 60); setTimeout(() => { if (folds.get(f) <= performance.now()) folds.delete(f); }, window.Motion.ms('base') + 90); } })
+    .observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['open'] });
+  const folding = n => { for (const [f, end] of folds) if (n.contains(f) && end > performance.now()) return true; return false; };
+  const growing = n => folding(n) || n.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect && (/^(height|(min|max)-height|block-size|grid-template-rows|margin|padding)/.test(a.transitionProperty || '') || (a.id === 'spring' && a.effect.getKeyframes()[0]?.height)));
 
   // A page drawn anew holds new columns: each goes on from the one that stood in its place, taken out in the same turn
   const nameOf = box => { let s = ''; for (let n = box; n && !n.id; n = n.parentElement) s += '/' + (n.dataset.id || n.dataset.key || n.dataset.page || n.classList[0] || n.localName); return (box.closest('[id]')?.id || '') + s; };
@@ -50,6 +54,7 @@
     const copy = window.Motion.still(n);
     Object.assign(copy.style, { position: 'absolute', left: x + 'px', top: y + slid + 'px', width: w + 'px', height: h + 'px', margin: 0, boxSizing: 'border-box', pointerEvents: 'none' });
     box.append(copy);
+    if (copy.offsetLeft !== x || copy.offsetTop !== Math.round(y + slid)) Object.assign(copy.style, { left: 2 * x - copy.offsetLeft + 'px', top: 2 * (y + slid) - copy.offsetTop + 'px' });   // inside a fold, absolute is measured from the fold
     // out of the scrolled page: a room that follows its last line must not take the copy for something still there
     const seen = copy.getBoundingClientRect(), clip = scroller?.getBoundingClientRect();
     Object.assign(copy.style, { position: 'fixed', left: seen.left + 'px', top: seen.top + 'px' });

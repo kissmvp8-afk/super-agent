@@ -130,9 +130,11 @@
     const author = fold('作者资格与 CRediT 贡献矩阵'),
       rows = el('div'),
       forms = [];
+    rows.className = 'doc-people';   // one added or taken out: the others make room (steady.js)
     function add(person = {}) {
-      const box = el('fieldset'),
-        name = input(box, '作者姓名', person.name || ''),
+      const box = el('fieldset');
+      box.dataset.key = 'person-' + forms.length;
+      const name = input(box, '作者姓名', person.name || ''),
         flags = Object.entries(options.icmje).map(([k, v]) => [k, check(box, v, person.icmje?.[k])]);
       const roles = options.roles.map((r) => [r, check(box, r, person.roles?.includes(r))]);
       const remove = el('button', '移除此人');

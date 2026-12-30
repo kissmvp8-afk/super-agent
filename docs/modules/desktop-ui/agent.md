@@ -123,7 +123,11 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 | 重画不算出现 | `Settle` 会跳过原地重画的入场。刚打开的浮层先填内容时叫一声 `Settle.anew(box)`，里面的才算新来的 |
 | 循环 | 只给这会儿真在做的事。等你处理的提示呼吸三次就停 |
 
-淡出中的旧东西是一份副本：`.is-leaving`（灵动岛是 `.is-ghost`），`inert`、`aria-hidden`、没有 id，一百来毫秒后自己拿掉。测试按类名数个数时写 `:not(.is-leaving)`，或从 id 往下找。
+淡出中的旧东西是一份副本：`.is-leaving`（灵动岛是 `.is-ghost`），`inert`、`aria-hidden`、没有 id，一百来毫秒后自己拿掉。副本还带 `.is-still`（里面不再入场、不再循环），滚到哪儿就停在哪儿。因为副本没有 id，长相别只写在 `#id` 上，写在类上。测试按类名数个数时写 `:not(.is-leaving)`，或从 id 往下找。
+
+重画的行要带 `data-id`（或 `data-key`）：没有名字就按次序配对，插进一行，后面的会互相穿过去。`<details>` 的展开走 `::details-content` 自己的过渡，`getAnimations()` 看不到它，steady 靠 `open` 属性认出来，所以别再给折叠另写高度动画。
+
+规划页打开、关上时，聊天和右侧各自在原处淡出（`was-aside`，app.js 的 `onLayout`），版面等它们淡完再换。长卷回放（request-scroll.js）里点进度条、按方向键、从头播放都是镜头走过去，拖动才直接跟手。浏览器小窗的栏（browser-bar.js）第二行是同一个位置：换状态时旧的淡出、新的淡入。
 
 负载页里面（server-load.js、server-load-canvas.js）：指标条、点阵和卡片的颜色都是慢慢调过去的，换档、断线、拿走一台都不闪空；情绪的循环走一到三遍就停，只有真忙的卡槽一直亮。
 

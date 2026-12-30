@@ -252,6 +252,7 @@
         if (!mid.has(e.from) || !mid.has(e.to)) continue;
         const x1 = e.from === 'lead' ? 26 : 63, x2 = e.from === 'lead' ? 37 : 74, m = (x1 + x2) / 2, y1 = mid.get(e.from), y2 = mid.get(e.to);
         const p = svg('path', { d: 'M' + x1 + ' ' + y1 + ' C' + m + ' ' + y1 + ' ' + m + ' ' + y2 + ' ' + x2 + ' ' + y2, class: 'wp-wire' + (e.from === picked || e.to === picked ? ' is-on' : ''), 'vector-effect': 'non-scaling-stroke' });
+        p.dataset.id = e.from + ' ' + e.to;   // the same line in the next drawing, not the next one in the list
         wires.append(p);
       }
       const cols = [[topo.lead], agents, topo.tools].map(list => { const c = el('div', 'wp-col'); c.append(...list.map((n, i) => card(n, i, list.length, list === agents ? rows : rowsOf(list.length, rows)))); return c; });
@@ -324,7 +325,14 @@
       if (side) body.querySelector('.wp-side').scrollTop = side;
       if (at) [...body.querySelectorAll('.wp-node')].find(b => b.dataset.id === at)?.focus({ preventScroll: true });
     }
-    function draw() { if (!topo) return; root.dataset.mode = mode; drawHead(); drawBody(); }
+    function draw() {
+      if (!topo) return;
+      if (root.dataset.mode && root.dataset.mode !== mode) {   // 拓扑 ↔ 证据链: the old one fades over the new one, laid out as it was
+        const old = window.Motion?.leave(body);
+        if (old) old.style.display = root.dataset.mode === 'map' ? 'grid' : 'block';
+      }
+      root.dataset.mode = mode; drawHead(); drawBody();
+    }
     // id: a node's own, or { floor, request, lane } for the first agent that fits (what another pane knows)
     function select(id, { silent = false } = {}) {
       if (id && typeof id === 'object') id = topo?.agents.find(a => ['floor', 'request', 'lane'].every(k => id[k] == null || a[k] === id[k]))?.id;

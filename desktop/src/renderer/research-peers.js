@@ -26,7 +26,7 @@
         for (const p of peers) {
           const b = el('button', 'sf-line-i is-' + p.state + (p.request === current ? ' on' : '') + (lead.has(p.request) ? ' is-lead' : ''));
           b.type = 'button';
-          b.dataset.request = p.request;
+          b.dataset.request = b.dataset.id = p.request;   // id: drawn anew it is known as the same one (redraw.js)
           b.setAttribute('role', 'tab');
           b.setAttribute('aria-selected', String(p.request === current));
           b.title = p.title + (p.words ? '\n' + p.words : '');
@@ -49,7 +49,8 @@
           parts.push(box, fold);
         }
         lines = now;
-        host.replaceChildren(...parts);
+        const put = () => host.replaceChildren(...parts);
+        if (window.Motion) window.Motion.flow(() => host.querySelectorAll('.sf-line-i'), put, { keyOf: n => n.dataset.request }); else put();   // a mark that comes makes its name wider: the others make room
         if (held) host.querySelector('[data-request="' + CSS.escape(held) + '"]')?.focus({ preventScroll: true });
       },
     };

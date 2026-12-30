@@ -175,7 +175,7 @@
     for (const n of [copy, ...copy.querySelectorAll(NAMES.map(x => '[' + x + ']').join(', '))]) for (const x of NAMES) n.removeAttribute(x);
     copy.inert = true;
     copy.setAttribute('aria-hidden', 'true');
-    copy.classList.add('is-leaving');
+    copy.classList.add('is-leaving', 'is-still');   // is-still (motion.css): nothing in it comes in or breathes again
     return copy;
   }
   // Something about to be taken out of the page: a still copy lies in its place, out of the layout, and fades. The page itself goes on at once.
@@ -183,7 +183,9 @@
     if (calm() || !node?.isConnected || !node.offsetWidth || !node.offsetParent) return null;
     const copy = still(node);
     Object.assign(copy.style, { position: 'absolute', left: node.offsetLeft + 'px', top: node.offsetTop + 'px', width: node.offsetWidth + 'px', height: node.offsetHeight + 'px', margin: 0, boxSizing: 'border-box', pointerEvents: 'none' });
+    const all = n => [n, ...n.querySelectorAll('*')], rolled = all(node).map((n, i) => [i, n.scrollLeft, n.scrollTop]).filter(([, x, y]) => x || y);
     node.after(copy);
+    if (rolled.length) { const its = all(copy); for (const [i, x, y] of rolled) its[i].scrollTo(x, y); }   // read halfway down, it goes halfway down
     const run = animate(copy, [{ opacity: getComputedStyle(node).opacity }, { opacity: 0 }], { duration, easing: 'out', fill: 'forwards' });
     run.finished.then(() => copy.remove(), () => copy.remove());
     return copy;
@@ -191,10 +193,10 @@
   // A list drawn anew (a row pinned, forgotten, added, another filter): a row that is still there glides to its new place, a new one fades in, one
   // that is gone fades where it stood. rows: a selector inside box; keyOf: which row is which across the redraw; also: what stands below and moves along.
   function list(box, rows, change, { keyOf = n => n.dataset.id || n.dataset.key || n.textContent, also = () => [], within = null } = {}) {
-    const get = () => [...box.querySelectorAll(rows)].filter(n => !n.closest('.is-leaving'));
+    const mine = new WeakSet(), get = () => [...box.querySelectorAll(rows)].filter(n => !n.closest('.is-leaving') && mine.add(n));   // asked of the box, so rows may begin with :scope
     if (calm() || !box?.isConnected || !box.offsetWidth) { change(); return; }
     const old = new Map(get().map(n => [keyOf(n), [n, n.getBoundingClientRect()]]));
-    flow(() => [...get(), ...also()], change, { keyOf: n => (n.matches(rows) ? keyOf(n) : n), axis: 'y', within });
+    flow(() => [...get(), ...also()], change, { keyOf: n => (mine.has(n) ? keyOf(n) : n), axis: 'y', within });
     if (!old.size) return;
     const kept = new Set(), late = [];
     for (const n of get()) { const k = keyOf(n); if (old.has(k)) kept.add(k); else late.push(n); }
