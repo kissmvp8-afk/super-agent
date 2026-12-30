@@ -63,6 +63,7 @@ function ai(value) {
 // every computer (and a changed role is a new one; outlines keep the copy they were approved with).
 function normalize(input) {
   if (!input || typeof input !== 'object') throw new RoleError('角色写得不对');
+  require('./paper-integrity').assertReference([input.name, input.prompt, input.summary, input.parts]);
   // The one-line description is optional for the user: left empty, it is the first line of the requirements.
   if ((input.summary === undefined || input.summary === null || (typeof input.summary === 'string' && !input.summary.trim()))
     && typeof input.prompt === 'string' && input.prompt.trim()) input = { ...input, summary: summaryFrom(input.prompt) };

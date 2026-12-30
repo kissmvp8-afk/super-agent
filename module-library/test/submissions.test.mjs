@@ -204,3 +204,19 @@ test('the directory tells a planning AI what each role and lesson is for, withou
   }
   assert.ok(c.issues({ ...info('module'), tags: ['a'] }, 'module').some(e => e.field === 'submission'));
 });
+
+test('PR markers must be objects and correspond exactly to added shared files', () => {
+  const file = sample('module'), good = c.prBody(file.filename, info('module'), ''), title = titled('module');
+  const orphan = c.block({ file: 'modules/m-0000000000000000.json', submission: info('module') });
+  assert.deepEqual(assess([file], good, true, title).errors, []);
+  for (const invalid of [null, [], 123, true, 'not a descriptor', {}, { file: 1 }]) {
+    const result = assess([file], good + '\n' + c.block(invalid), true, title);
+    assert.ok(result.errors.some(e => e.file === 'PR' && e.field === 'submission'), JSON.stringify(invalid));
+  }
+  assert.ok(assess([file], good + '\n' + orphan, true, title).errors.some(e => e.field === 'submission'));
+  assert.ok(assess([file], good + '\n' + good, true, title).errors.some(e => e.field === 'pr'));
+  const code = [{ filename: 'README.md', status: 'modified', raw: Buffer.alloc(0) }];
+  assert.ok(assess(code, orphan, false, '改文档').errors.some(e => e.field === 'submission'));
+  assert.ok(assess(code, c.block(null), false, '改文档').errors.some(e => e.field === 'submission'));
+  assert.deepEqual(assess(code, '普通维护说明', false, '改文档').errors, []);
+});

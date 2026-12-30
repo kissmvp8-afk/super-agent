@@ -136,7 +136,7 @@ test('autoEarlyStop and OOM self-heal back to change under easy/full autonomy, w
       send: async () => {},
       start: async () => ({ token: 'tok-123456', folder: dir, dir: '.super-agent-run/tok-123456' }),
       status: async () => statusResult,
-      cancel: async () => { cancelled = true; },
+      cancel: async () => { cancelled = true; return 'cancelled'; },
     };
     const fakeWs = {
       exists: () => true,

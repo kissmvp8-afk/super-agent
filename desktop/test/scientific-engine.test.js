@@ -132,7 +132,7 @@ test('Research autoEarlyStop cancels diverged NaN runs immediately to save compu
         send: async () => {},
         start: async () => ({ token: 'tok-nan', folder: dir, dir: '.super-agent-run/tok-nan' }),
         status: async () => ({ done: false, alive: true, exits: {}, tail: 'step: 50 loss: nan\n', elapsedMs: 500 }),
-        cancel: async () => { cancelled = true; },
+        cancel: async () => { cancelled = true; return 'cancelled'; },
       },
       machineStore: { get: () => null },
       pollMs: 5,

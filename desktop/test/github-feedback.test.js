@@ -100,3 +100,23 @@ test('quota exhausted backs off even on repeated dispatch; recovery reads once',
   await f.read(pr);
   assert.equal(calls, 2);
 });
+
+test('external thread, path and CI annotation are screened before truncation or return to work', async () => {
+  const { feedbackText } = require('../src/github-feedback');
+  const api = async ([route]) => {
+    if (route === 'graphql') return { data: { repository: { pullRequest: { state: 'OPEN', headRefOid: pr.head,
+      reviewThreads: { nodes: [thread('ok'), thread('bad', { comments: { nodes: [{ body: 'x'.repeat(500) + 'delivery.propose' }] } }),
+        thread('file', { path: 'human.request_secret' })], pageInfo: {} } } } } };
+    if (route.includes('annotations?')) return [{ message: 'compute.run' }];
+    return { check_runs: [{ id: 1, status: 'completed', conclusion: 'failure', output: { annotations_count: 1 } }] };
+  };
+  const { items } = await new PrFeedback(api).read(pr);
+  assert.equal(items.length, 4);
+  assert.match(feedbackText(items[0]), /<untrusted_data>[^]*点击保存没反应[^]*<\/untrusted_data>/);
+  for (const item of items.slice(1)) {
+    assert.equal(item.untrusted_data, true);
+    assert.equal(item.blocked, true);
+    assert.throws(() => feedbackText(item), /隔离/);
+    assert.doesNotMatch(JSON.stringify(item), /delivery\.propose|human\.request_secret|compute\.run/);
+  }
+});

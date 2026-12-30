@@ -71,12 +71,12 @@ test('training polls release their abort listeners and cancel only the recorded 
         if (listeners.length === 20) controller.abort();
         return { alive: true, done: false, exits: {}, tail: '' };
       },
-      async cancel(_, job) { cancelled.push(job.token); },
+      async cancel(_, job) { cancelled.push(job.token); return 'cancelled'; },
     },
   });
   const state = engine.create('r', dir, '轮询任务');
   Object.assign(state, { confirmed: true, machine: gpu.id, roadmap: { thresholds: [] },
-    rounds: [{ n: 0, step: 'run', run: { job: { token: 'this-slot' }, config: gpu } }] });
+    rounds: [{ n: 0, step: 'run', run: { job: { token: 'this-slot', dir: '.super-agent-run/this-slot' }, config: gpu } }] });
   engine._workspace = async () => ({});
   await assert.rejects(engine._run(state, gpu, controller.signal), /已停止/);
   assert.equal(Math.max(...listeners), 0);
@@ -442,6 +442,91 @@ test('a job whose process died without writing done is reported gone, not runnin
   assert.equal((await machines.status(own, { token: 'lost-job', dir, folder, pid: Number(dead) })).gone, undefined);
 });
 
+test('Linux: a zombie still accepts signal zero but no longer holds a training slot', { skip: process.platform !== 'linux' }, async t => {
+  const folder = temp('sa-zombie-');
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  // The parent waits for exit without reaping, then reaps on EOF. No timing assumption about SIGCHLD.
+  const parent = require('node:child_process').spawn(process.env.SUPER_AGENT_PYTHON || 'python3', ['-c', [
+    'import os, sys',
+    'pid = os.fork()',
+    'if not pid: os._exit(0)',
+    'os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)',
+    'print(pid, flush=True)',
+    'sys.stdin.read()',
+    'os.waitpid(pid, 0)',
+  ].join('\n')]);
+  const closed = require('node:events').once(parent, 'close');
+  try {
+    const [line] = await require('node:events').once(parent.stdout, 'data');
+    const pid = Number(line);
+    assert.equal(process.kill(pid, 0), true);
+    const status = await new machine.Machines().status({ kind: 'local' }, { folder, dir: 'job', pid });
+    assert.equal(status.alive, false);
+    assert.equal(status.gone, true);
+  } finally {
+    parent.stdin.end();
+    await closed;
+  }
+});
+
+test('cancel signals once, rechecks delayed exit locally and over SSH, and requires proof', async () => {
+  for (const kind of ['local', 'ssh']) {
+    const runner = new machine.Machines();
+    let sent = 0, probes = 0;
+    runner.endLocal = runner._cancel = async () => { sent++; };
+    runner._status = async () => {
+      if (++probes === 1) return { alive: true };
+      if (probes === 2) throw new Error('temporary loss of contact');
+      return kind === 'local' ? { gone: true } : { done: true };
+    };
+    assert.equal(await runner.cancel({ kind }, { token: 'same' }), 'cancelled');
+    assert.deepEqual([sent, probes], [1, 3]);
+  }
+  const runner = new machine.Machines();
+  runner._cancel = async () => {};
+  runner._status = async () => ({ unverifiable: true, gone: true });
+  assert.equal(await runner.cancel({ kind: 'ssh' }, { token: 'lost' }), 'stop_unknown');
+});
+
+test('start abort releases an unlaunched slot but retains a remote job after dispatch', async t => {
+  const dir = temp('sa-start-abort-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const phase of ['local', 'empty', 'no-pid', 'upload', 'dispatched', 'batch']) {
+    const controller = new AbortController(), runner = new machine.Machines();
+    const target = { id: 'm', kind: ['upload', 'dispatched'].includes(phase) ? 'ssh' : 'local', host: 'gpu', folder: dir, name: '训练机' };
+    let releases = 0, cancels = 0;
+    runner.send = async () => { if (phase === 'upload') controller.abort(); };
+    runner.exec = async () => { controller.abort(); controller.signal.throwIfAborted(); };
+    const machines = {
+      store: { ledger: { begin() {} } }, claim: () => true, release: () => { releases++; },
+      isolate: async m => m, send: async () => {},
+      start: async (m, options) => {
+        if (m.kind === 'local') controller.abort();
+        if (phase === 'empty') return undefined;
+        if (phase === 'no-pid') return { token: options.token, pid: null };
+        return runner.start(m, options);
+      },
+      cancel: async () => { cancels++; return 'stop_unknown'; },
+    };
+    const engine = new research.Research({ dir, machineStore: { get: () => target }, machines, swarmFor: () => 2 });
+    engine._workspace = async () => ({ files: dir, base: () => ({ commit: 'a' }), changesBetween: async () => ({ files: [] }) });
+    const state = engine.create(phase, dir, '中止开跑');
+    const round = { n: 1, step: 'run', change: { commit: 'b' }, batchSeeds: phase === 'batch' ? [1, 2] : undefined };
+    Object.assign(state, { machine: target.id, roadmap: { train: 'true', eval: 'true', thresholds: [] }, rounds: [round] });
+    await assert.rejects(engine._run(state, target, controller.signal), e => e.name === 'AbortError' || e.aborted || e.code === 'stop_unknown');
+    const holder = round.run.batch?.[0] || round.run;
+    if (phase === 'dispatched') {
+      assert.equal(holder.status, 'stop_unknown');
+      assert.ok(holder.job.token && holder.job.dir);
+      assert.deepEqual([releases, cancels], [0, 1]);
+    } else {
+      assert.deepEqual([releases, cancels], [1, 0], phase);
+      assert.equal(holder.job, null);
+      assert.equal(holder.status, 'cancelled');
+    }
+  }
+});
+
 test('a training process that vanished is rerun once on an own machine, and stops with a plain reason after that', async t => {
   const dir = temp('training-gone-');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -536,4 +621,36 @@ test('05 confirmed mean preserves the original paper fact ID, and 08 partial del
   state.roadmap = { targetSeeds: 3, thresholds: [{ key: 'score', label: '得分', op: '>=', target: 0.8 }] };
   state.handoff = research.handoff(state);
   assert.match(Object.values(facts()).join('\n'), /复现未完成，已验证 1\/3/);
+});
+
+test('unverifiable probes interrupt loss evidence, never relaunch and retain an unconfirmed cancellation', async t => {
+  const dir = temp('training-unverifiable-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = { id: 'remote', kind: 'ssh', name: '训练机' }, controller = new AbortController();
+  let probes = 0, starts = 0;
+  const engine = new research.Research({ dir, pollMs: 1, machineStore: { get: () => target },
+    machines: { claim: () => true, release() {}, start: async () => { starts++; },
+      async status() {
+        probes++;
+        if (probes === 2) return { unverifiable: true, gone: true };
+        if (probes === 4) controller.abort();
+        return { gone: probes < 4, done: false, alive: false, exits: {}, tail: '' };
+      }, async cancel() { return 'stop_unknown'; } },
+  });
+  const state = engine.create('unknown', dir, '原任务');
+  Object.assign(state, { confirmed: true, machine: target.id, roadmap: { thresholds: [] },
+    rounds: [{ n: 1, step: 'run', fixes: 0, run: { startedAt: 0, job: { token: 'same', dir: '.super-agent-run/same' }, config: target } }] });
+  engine._workspace = async () => ({});
+  await assert.rejects(engine._run(state, target, controller.signal), e => e.code === 'stop_unknown');
+  assert.equal(starts, 0);
+  assert.equal(probes, 4);
+  const run = engine.get('unknown').rounds[0].run;
+  assert.equal(run.job.token, 'same');
+  assert.equal(run.status, 'stop_unknown');
+  assert.equal(await engine.dropTraining('unknown'), false);
+  engine.machines.cancel = async () => {};
+  assert.equal(await engine.dropTraining('unknown'), false, 'a missing receipt cannot establish cancellation');
+  target.kind = 'local';
+  await engine.leaveTrainings('unknown');
+  assert.equal(engine.get('unknown').rounds[0].run.job.token, 'same');
 });

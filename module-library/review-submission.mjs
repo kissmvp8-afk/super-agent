@@ -12,6 +12,7 @@ export function assess(files, body, fork, title) {
   let descriptions;
   try { descriptions = contract.blocks(body); }
   catch { return { accepted, errors: [{ file: 'PR', field: 'submission', reason: 'PR 描述里的提交说明不是合法 JSON' }] }; }
+  const isDescriptor = v => v !== null && typeof v === 'object' && !Array.isArray(v) && typeof v.file === 'string';
   for (const file of files) {
     const { filename, status, raw } = file;
     if (!contract.PATH.test(filename)) {
@@ -27,7 +28,7 @@ export function assess(files, body, fork, title) {
     } catch (error) { errors.push({ file: filename, field: 'submission', reason: error.message }); continue; }
     const missing = contract.issues(info, type);
     errors.push(...missing.map(e => ({ file: filename, ...e })));
-    const entries = descriptions.filter(v => v.file === filename);
+    const entries = descriptions.filter(v => isDescriptor(v) && v.file === filename);
     if (entries.length !== 1) errors.push({ file: filename, field: 'pr', reason: 'PR 描述也需要这个文件的三项提交说明，且只出现一次' });
     else {
       const prErrors = contract.issues(entries[0].submission, type);
@@ -39,6 +40,15 @@ export function assess(files, body, fork, title) {
     if (missing.length) continue;
     try { accepted.push(checkFile(filename, raw)); }
     catch (error) { errors.push({ file: filename, field: 'content', reason: error.message }); }
+  }
+  // A legal JSON value is not necessarily a submission descriptor.
+  const sharedAdded = new Set(files.filter(f => contract.PATH.test(f.filename) && f.status === 'added').map(f => f.filename));
+  for (const entry of descriptions) {
+    if (!isDescriptor(entry)) {
+      errors.push({ file: 'PR', field: 'submission', reason: 'PR 描述里的每份提交说明必须是含 file 与 submission 的对象' });
+    } else if (!sharedAdded.has(entry.file)) {
+      errors.push({ file: 'PR', field: 'submission', reason: 'PR 描述里的提交说明必须对应本次新增的分享文件' });
+    }
   }
   // Title and batch rules only apply to shares; a maintainer's code PR has no shared files.
   if (kinds.length) errors.push(...contract.titleIssues(title, kinds).map(e => ({ file: 'PR', ...e })));

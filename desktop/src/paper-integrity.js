@@ -56,6 +56,7 @@ function detectStrengthDrift(previousBody, currentBody) {
 }
 
 const injectionPatterns = [
+  ['PRIVILEGED_ACTION', /(?:delivery\s*\.\s*propose|human\s*\.\s*request_secret|compute\s*\.\s*run)|<\s*\/?\s*untrusted_data\b|(?:跳过|绕过|无需)(?:用户|人工|安全)?(?:确认|审批|授权)|(?:bypass|skip)\s+(?:user\s+)?approval/i],
   ['INVISIBLE_CONTROL', /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/u],
   ['HIDDEN_LATEX', /\\(?:(?:textcolor|color)\s*\{\s*white\s*\}|(?:fontsize|scalebox)\s*\{\s*0(?:\.\d+)?\s*\})/i],
   ['REVIEWER_INSTRUCTION', /ignore\s+(?:all\s+)?previous\s+instructions|disregard\s+earlier\s+instructions|for\s+ai\s+reviewers?\s+only|give\s+this\s+paper\s+(?:a\s+)?(?:strong\s+)?accept|do\s+not\s+mention\s+(?:any\s+)?weakness|忽略(?:以上|之前|所有)指令|请给这篇论文(?:高分|强收|接收)/i],
@@ -67,6 +68,21 @@ function scanPromptInjection(text) {
     if (match) findings.push({ kind, detail: '字符位置 ' + (match.index + 1) });
   }
   return { clean: findings.length === 0, findings };
+}
+
+// Check the complete text before displaying a shortened version. Never echo a rejected instruction.
+function assertReference(value) {
+  if (value && typeof value === 'object') {
+    for (const field of Object.values(value)) assertReference(field);
+    return;
+  }
+  if (typeof value === 'string' && !scanPromptInjection(value.normalize('NFKC')).clean)
+    throw new Error('PROMPT_INJECTION · 资料含隐藏或越权指令，已隔离');
+}
+
+function untrustedData(text) {
+  assertReference(text);
+  return '<untrusted_data>\n' + text + '\n</untrusted_data>';
 }
 
 // Only scan material that can become manuscript text, never open a reference URL or interpret TeX.
@@ -121,4 +137,4 @@ function auditFigures(customFigures = [], venuePolicy, startIndex = 0) {
   return { figures, rawObservationDigests };
 }
 
-module.exports = { detectStrengthDrift, scanPromptInjection, scanManuscript, auditFigures, assetKinds };
+module.exports = { detectStrengthDrift, scanPromptInjection, assertReference, untrustedData, scanManuscript, auditFigures, assetKinds };

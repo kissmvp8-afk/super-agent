@@ -139,8 +139,8 @@ function measured(rule, d) {
   }
 }
 class Experts {
-  constructor(file, { defaultVault = () => null } = {}) {
-    Object.assign(this, { file, defaultVault });
+  constructor(file, { defaultVault = () => null, catalog } = {}) {
+    Object.assign(this, { file, defaultVault, catalog });
     this.preparing = new Map();
     this.data = { profiles: {}, ledger: {}, dismissed: {}, drafts: {}, known: {}, vault: null };
     try {
@@ -257,6 +257,7 @@ class Experts {
         (p.triggers.length && !p.triggers.some((t) => mentions(goal, t)))
       )
         continue;
+      if (p.origin?.role) this.catalog?.()?.projectRole?.({ id: p.origin.role }, folder);
       const ledger = (this.data.ledger[id] ??= { uses: {}, blocks: {}, learned: [], pending: {} });
       if (!ledger.uses[scope]) {
         ledger.uses[scope] = hash(folder);
@@ -371,7 +372,7 @@ class Experts {
       '\n大堂专家的开工要求。复核时自定义清单须逐项返回 expertChecks 数组，每项为 {id,pass,note}。' +
       shown
         .map(
-          ({ p, checks, knowledge }) =>
+          ({ p, checks, knowledge }) => require('./paper-integrity').untrustedData(
             '\n【' +
             p.name +
             '】\n' +
@@ -383,7 +384,7 @@ class Experts {
               .map((k) => k.text)
               .join('\n') +
             '\n' +
-            this.tasteFor(p, folder, req, goal),
+            this.tasteFor(p, folder, req, goal)),
         )
         .join('')
     );

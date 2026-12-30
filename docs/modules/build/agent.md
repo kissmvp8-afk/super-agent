@@ -26,6 +26,8 @@
 | 「接手已有仓库」「建 PR」「处理 PR 意见」 | [github-actions.js](../../../desktop/src/github-actions.js) 注册 `github:take`、`github:deliver`、`github:merge`。[github.js](../../../desktop/src/github.js) 的 `refresh` 根据远端基线与交付提交计算 [targetDigest](../../../desktop/src/target-digest.js)。`merge` 再次核对批准时的 PR 与摘要，并向 GitHub 提交获批的 `sha`。[PrFeedback.collect](../../../desktop/src/github-feedback.js) 读取评审意见。已有代码、分支、测试的盘点另走 [project-inventory.scan](../../../desktop/src/project-inventory.js) → [Takeover.preview / confirm / context](../../../desktop/src/takeover.js)。用户确认过的盘点才作为后续规划背景。 |
 | “已有的测试能不能跑”“怎么没把权重复制进去” | [inventory-tests.js](../../../desktop/src/inventory-tests.js) 的 `inspect` 在接手时检查测试；[project-assets.js](../../../desktop/src/project-assets.js) 的 `assetPath / largeProjectFile` 同时供盘点和工作副本使用。 |
 
+[PrFeedback.collect](../../../desktop/src/github-feedback.js) 在截断前检查评论、路径和 CI 注解。隔离项不能交回修改，确认交回时重新加载并通过 feedbackText 标记外部数据。见 [github-feedback.test.js](../../../desktop/test/github-feedback.test.js)。
+
 ## 状态归属与排查
 
 页面点了「开工」却没有模块动起来时，可按这条链定位：

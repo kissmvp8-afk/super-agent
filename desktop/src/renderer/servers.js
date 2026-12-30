@@ -63,7 +63,7 @@ window.createServersPanel = function ({ body, api, el, button, plainError }) {
       const share = j.startedAt && j.hours ? Math.min(1, (Date.now() - j.startedAt) / (j.hours * 3600000)) : 0;
       row.style.setProperty('--share', share);
       what.title = j.project + (j.startedAt ? '，最多 ' + j.hours + ' 小时' : '');
-      row.append(el('i', 'sv-bar'), what, el('small', '', j.project + ' · ' + (j.state === 'queued' ? '排队' : since(j.startedAt))), button('停掉', 'link', () => act(() => api.stopServerJob(j.id), row)));
+      row.append(el('i', 'sv-bar'), what, el('small', '', j.project + ' · ' + (j.state === 'queued' ? '排队' : j.state === 'stop_unknown' ? '未确认停止，可能仍计费' : j.state === 'unverifiable' ? '无法核实运行状态' : since(j.startedAt))), button('停掉', 'link', () => act(() => api.stopServerJob(j.id), row)));
       box.append(row);
     }
     const grants = view.grants.filter(g => g.machine === m.id);

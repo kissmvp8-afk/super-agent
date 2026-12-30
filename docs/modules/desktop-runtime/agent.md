@@ -38,3 +38,7 @@ node --test desktop/test/architecture.test.js desktop/test/diagnostics.test.js
 
 ### 飞书审批
 [feishu-bridge.js](../../../desktop/src/feishu-bridge.js) 直接装入随应用打包的 `integrations/feishu/channel.ts`。先在本机配置 lark-cli 的机器人消息和事件权限，保持一个监听进程，填入本人的 Open ID 才启用，清空即停。只发分类、文件数和选项，不发文件清单。十分钟内匹配答复人、消息和未决问题。主进程 `chat-ask.js` 与 `permits.js` 拒绝飞书答复删除、越界写、付费、密钥及不可逆操作，授权不累积学习。验证 `node --test integrations/feishu/channel.test.ts` 和 `cd desktop && node --test test/feishu-bridge.test.js test/architecture.test.js`。
+
+### 取消与失联
+
+[stop-work.js](../../../desktop/src/stop-work.js) 通过 [HeldWork](../../../desktop/src/held-work.js) 先记下用户取消，再等待停止证据。[quit-work.js](../../../desktop/src/quit-work.js) 的 pickUp 排除仍被用户叫停的任务。[ServerTools.poll](../../../desktop/src/server-tools.js) 遇到失联保留原任务和占用，标记 unverifiable。停止结果无法确认时显示 stop_unknown，收到退出证据后才记 cancelled。定向测试见 [stop-work](../../../desktop/test/stop-work.test.js)、[server-tools](../../../desktop/test/server-tools.test.js) 和 [research](../../../desktop/test/research.test.js)。

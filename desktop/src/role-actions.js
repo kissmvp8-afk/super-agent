@@ -131,7 +131,7 @@ function register({
   handle('roles:adopt', async id => {
     if (typeof id !== 'string' || !customRoles.ROLE_ID.test(id)) throw new Error('refused');
     let role;
-    try { role = await catalog.getRole(id); } catch (error) { throw new Error(error.message); }
+    try { role = await catalog.getRole(id, settings.project); } catch (error) { throw new Error(error.message); }
     if (!role) throw new Error('公共库里没有这个角色了');
     try {
       roleStore.save(role);

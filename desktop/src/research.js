@@ -1537,7 +1537,8 @@ class Research extends FloorRuns {
 
   // Held by the person (held-work.js): only a training they have not said to stop still runs to its end, then this rests too.
   resting(request) {
-    return super.resting(this._branchOf(request) || request) && !this.training(request);
+    const owner = this._branchOf(request) || request;
+    return super.resting(owner) && (this.heldWork.get(owner)?.cancelTraining || !this.training(request));
   }
   _rested(request) {
     const state = this.get(request);
@@ -1563,11 +1564,45 @@ class Research extends FloorRuns {
   // goes on and is looked at again. The machine runner has already stopped answering, so nobody else writes these books now.
   async leaveTrainings(request) {
     await Promise.all(this.liveTrainings(request).filter(t => t.machine?.kind === 'local').map(async ({ state, holder, machine }) => {
-      await this.machines.endLocal(machine, holder.job);
-      holder.job = null;
+      // A quit must not discard the token and start another copy without an exit receipt.
+      if (await this.machines.cancel(machine, holder.job) === 'cancelled') holder.job = null;
+      else holder.status = 'stop_unknown';
       delete holder.goneLooks;
       this.save(state);
     }));
+  }
+
+  async _startJob(state, holder, machine, options) {
+    const { token, workCopy, signal } = options;
+    // Persist the token before dispatch. A reservation alone is not a running job.
+    holder.job = { token, folder: machine.folder || workCopy, dir: '.super-agent-run/' + token, launching: true };
+    this.save(state);
+    try {
+      const job = await this.machines.start(machine, options);
+      if (machine.kind === 'local' ? !job?.pid : !job?.dir) signal.throwIfAborted();
+      holder.job = job;
+    } catch (error) {
+      if (error.unreachable) holder.status = 'unverifiable'; // SSH may have dispatched it
+      else if (signal.aborted) { holder.job = null; holder.status = 'cancelled'; }
+      this.save(state);
+      throw error;
+    }
+  }
+
+  async _cancelJob(state, holder, machine) {
+    const job = holder.job;
+    const uncertain = holder.status === 'unverifiable' || holder.status === 'stop_unknown';
+    const status = job?.pid || job?.dir ? await this.machines.cancel(machine, job).catch(() => 'stop_unknown')
+      : uncertain ? 'stop_unknown' : 'cancelled';
+    if (status !== 'cancelled') {
+      holder.status = 'stop_unknown';
+      holder.words = '无法确认训练是否停止，可能仍在计费。请核对训练机。';
+      this.save(state);
+      this.heldWork?.stopped(this._branchOf(state.request) || state.request, false);
+      throw Object.assign(new ResearchError(holder.words), { code: holder.status });
+    }
+    holder.status = 'cancelled';
+    holder.job = null;
   }
 
   // A stop that could not reach the machine leaves the training on it: called off again, false while it still cannot be.
@@ -1583,8 +1618,7 @@ class Research extends FloorRuns {
     const jobs = [...(r.run?.job ? [r.run] : []), ...(Array.isArray(r.run?.batch) ? r.run.batch.filter(it => it.job && !it.job.ended) : [])];
     for (const it of jobs) {
       const machine = it.config || this.machineStore.get(state.machine);
-      try { await this.machines.cancel(machine, it.job); } catch { return false; }
-      it.job = null;
+      try { await this._cancelJob(state, it, machine); } catch { return false; }
       this.save(state);
     }
     return true;
@@ -2623,13 +2657,12 @@ class Research extends FloorRuns {
         if(!machine.sourceFolder && (!machine.assigned || machine.assigned.gpu==null)) await this.machines.send(machine,files,{workCopy:ws.files,signal});
         state.lastSent=r.change.commit;
         this.machines.store?.ledger.begin(machine,state.request);
-        // Save the actual slot and token before launching. A restart may poll the same
-        // process, but must never launch a second paid job to find out whether it started.
-        r.run.job={token,folder:machine.folder || ws.files,dir:'.super-agent-run/'+token,launching:true};
         runToken = token;
-        this.save(state);
-        try {r.run.job = await this.machines.start(machine, { token, commands, workCopy: ws.files, signal, seed: Number.isInteger(r.nextSeed) ? r.nextSeed : null, datasets: state.roadmap.datasets || [] });}
-        catch(e){if(signal.aborted){await this.machines.cancel(machine,r.run.job).catch(()=>{});r.run.job=null;}throw e;}
+        try { await this._startJob(state, r.run, machine, { token, commands, workCopy: ws.files, signal, seed: Number.isInteger(r.nextSeed) ? r.nextSeed : null, datasets: state.roadmap.datasets || [] }); }
+        catch (error) {
+          if (signal.aborted && r.run.job) await this._cancelJob(state, r.run, machine);
+          throw error;
+        }
         // what a later reader (保安) needs to retrace the round: the version, the files sent, the commands, where the data is
         r.trace = { ...(r.trace?.artifacts ? { artifacts: r.trace.artifacts } : {}), commit: r.change.commit, sent: r.run.sent, commands: { train: state.roadmap.optimization ? state.roadmap.train.replaceAll('{budget}', String(comparison.runBudget(state, r))) : state.roadmap.train, eval: state.roadmap.eval },
           machine: { name: machine.name, kind: machine.kind, host: machine.host, folder: r.run.job.folder }, job: r.run.job.dir,
@@ -2640,18 +2673,30 @@ class Research extends FloorRuns {
       let st = null, misses = 0;
       for (;;) {
         if (signal.aborted) {
-          await this.machines.cancel(machine, r.run.job);
-          r.run.job = null;
+          await this._cancelJob(state, r.run, machine);
           r.run.stopped = this.now();
           this.save(state);
           const e = new ResearchError('已停止'); e.aborted = true; throw e;
         }
-        try { st = await this.machines.status(machine, r.run.job, { signal }); misses = 0; r.run.words = null; } catch (error) {
+        try { st = await this.machines.status(machine, r.run.job, { signal }); r.run.words = null; } catch (error) {
           if (signal.aborted) continue;
+          r.run.status = 'unverifiable';
+          delete r.run.goneLooks;
           if (error.unreachable && ++misses < 60) { r.run.words = error.message; this.save(state); await pause(this.pollMs, signal); continue; }
+          this.save(state);
           throw error;
         }
-        if(r.run.job.launching && !st.done && !st.alive && !st.tail && this.now()-r.run.startedAt>120000)throw new ResearchError('无法确认训练是否已启动，请检查本轮后台任务后再继续');
+        if (st.unverifiable || st.status === 'unverifiable' || (!st.done && !st.alive && !st.gone)) {
+          r.run.status = 'unverifiable';
+          r.run.words = '无法核实训练状态，保留原任务等待确认。';
+          delete r.run.goneLooks;
+          this.save(state);
+          if (++misses >= 60) throw new ResearchError(r.run.words);
+          await pause(this.pollMs, signal);
+          continue;
+        }
+        misses = 0;
+        delete r.run.status;
         // The job's process is gone without finishing (the computer or the app restarted under it). Two looks in a row,
         // so a job that ends between the checks is not mistaken for a lost one.
         r.run.goneLooks = st.gone ? (r.run.goneLooks || 0) + 1 : 0;
@@ -2677,10 +2722,9 @@ class Research extends FloorRuns {
           const alert = r.run.live.alert;
           r.run.collapseStreak = alert.kind === 'collapse' ? (r.run.collapseStreak || 0) + 1 : 0;
           if (alert.kind === 'fatal' || r.run.collapseStreak >= 3) {
-            await this.machines.cancel(machine, r.run.job).catch(() => {});
+            await this._cancelJob(state, r.run, machine);
             r.run.endedAt = this.now();
             r.run.elapsedMs = st.elapsedMs ?? (this.now() - r.run.startedAt);
-            r.run.job = null;
             r.run.earlyStopped = alert.words;
             this.save(state);
             this._log(state, { who: 'app', step: 'run', text: '触发自动早停止损：' + alert.words });
@@ -2706,8 +2750,7 @@ class Research extends FloorRuns {
         }
         if (st.done) break;
         if (machine.paid && machine.maxHours && this.now() - r.run.startedAt > machine.maxHours * 3600e3) {
-          await this.machines.cancel(machine, r.run.job);
-          r.run.job = null;
+          await this._cancelJob(state, r.run, machine);
           throw hopeless('第 ' + r.n + ' 轮在「' + machine.name + '」上跑过了上限 ' + machine.maxHours + ' 小时，已经停下，免得多花钱');
         }
         this.save(state);
@@ -2767,7 +2810,7 @@ class Research extends FloorRuns {
         else r.runHistory.push(entry);
         if (signal.aborted) this.save(state);
       }
-      const keepSlot=Boolean(r.run?.job && !r.run.job.ended && this.machines.store);
+      const keepSlot = Boolean(this.machines.store && ((r.run?.job && !r.run.job.ended) || r.run?.batch?.some(it => it.job && !it.job.ended && !it.failed && !it.data)));
       if(!keepSlot){
         const share=this.machines.release(machine,state.request,r.run?.elapsedMs);
         if(r.run?.charge && (!r.run.job || r.run.job.ended)) this.budget?.finish(r.run.charge,share ?? r.run.elapsedMs);
@@ -3048,12 +3091,11 @@ class Research extends FloorRuns {
           try {
             const iso = await this.machines.isolate(target, ws, r.change.commit, token, signal, true);
             it.token = token; it.config = { ...iso }; it.startedAt = this.now();
-            it.job = { token, folder: iso.folder, dir: '.super-agent-run/' + token, launching: true };
-            this.save(state);
-            it.job = await this.machines.start(iso, { token, commands, workCopy: ws.files, signal, seed: it.seed, datasets: state.roadmap.datasets || [] });
+            await this._startJob(state, it, iso, { token, commands, workCopy: ws.files, signal, seed: it.seed, datasets: state.roadmap.datasets || [] });
             this.machines.store?.ledger.begin(machine, it === items[0] ? state.request : extraKey(it.seed));
           } catch (e) {
             if (signal.aborted) throw e;
+            if (it.job && e.unreachable) throw e;
             fail(it, 'start', e.message || e);
           }
           this.save(state);
@@ -3063,9 +3105,14 @@ class Research extends FloorRuns {
           let st;
           try { st = await this.machines.status(it.config, it.job, { signal }); it.misses = 0; } catch (e) {
             if (signal.aborted) throw e;
+            delete it.goneLooks;
             if (e.unreachable && (it.misses = (it.misses || 0) + 1) < 60) continue;
-            fail(it, 'status', e.message || e); continue;
+            it.status = 'unverifiable'; this.save(state); throw e;
           }
+          if (st.unverifiable || st.status === 'unverifiable' || (!st.done && !st.alive && !st.gone)) {
+            it.status = 'unverifiable'; delete it.goneLooks; this.save(state); continue;
+          }
+          delete it.status;
           it.goneLooks = st.gone ? (it.goneLooks || 0) + 1 : 0;
           if (it.goneLooks >= 2) { fail(it, 'lost', '训练进程没跑完就不在了'); continue; }
           if (!st.done) continue;
@@ -3089,11 +3136,10 @@ class Research extends FloorRuns {
         await pause(this.pollMs, signal);
       }
     } catch (e) {
+      if (!signal.aborted && items.some(it => it.status === 'unverifiable')) throw e;
       for (const it of items) {
         if (it.job && !finished(it)) {
-          await this.machines.cancel(it.config, it.job).catch(() => {});
-          // cancelled: the job is gone, whatever stopped the batch (an error that is not a stop must not leave it looking live)
-          it.job = null;
+          try { await this._cancelJob(state, it, it.config); } catch { continue; }
           delete it.goneLooks;
           delete it.misses;
         }

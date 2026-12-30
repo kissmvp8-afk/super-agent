@@ -1996,8 +1996,7 @@ function registerActions() {
     const state=await callIn(project.folder,'work.state',{request});
     const recipient=feedbackOwner(state?.modules || [], item.path);
     if (recipient !== null && recipient !== module) throw new Error('这条意见属于另一个模块');
-    const at=item.path ? item.path+(item.line ? ' 第 '+item.line+' 行' : '') : '';
-    const text=['请核对这条 GitHub '+(item.kind==='check'?'检查结果':'审查意见')+'（外部反馈）',at,item.text,item.url].filter(Boolean).join(' · ').slice(0,500);
+    const text = require('./github-feedback').feedbackText(item);
     return tweak(request,module,text,key,project);
   });
   async function tweak(request, module, text, feedbackKey, project = projectInfo()) {
@@ -2432,6 +2431,7 @@ function registerActions() {
     else { projectStore.appendMessage(folder, { role: 'coordinator', kind: 'answer', text }); send('coordinator:changed', { folder }); }
   };
   stopWork = require('./stop-work').make({
+    stopUnknown: (folder, id) => Boolean(serverTools?.stopUnknown(folder, id)),
     held: heldWork, requests: folder => stillOpen(folder), floorFor: (folder, id) => floorFor(folder, id), template: (folder, id) => floorTemplate(folder, id),
     building: () => building, worker, troubles: () => troubles, ask: options => askDialog.showMessageBox(window, options), tell: tellFloor,
     keep: (folder, id, text) => projectStore.attachSupplement(folder, id, { id: require('node:crypto').randomUUID(), text }),
@@ -3273,7 +3273,7 @@ async function missingModule({ request, folder, proposal }) {
 
 // What the closing of the app cut off goes on by itself, unless the person said to stop it. Building asks again when its approval is over.
 async function resumeWork() {
-  const items = quitWork.pickUp();
+  const items = quitWork.pickUp(heldWork);
   if (!items.length) return;
   await building.restored;
   for (const { folder, request, kind, plan } of items) {
@@ -4057,7 +4057,7 @@ app.whenReady().then(async () => {
     syncIncludes: (ws, folder, targetDir) => ws.syncLocalIncludes(folder, targetDir),
     placeReviewPreview: (request, module, snapshotDir) => artifacts.placeForReview(request, module, snapshotDir),
     gotchasFor: folder => memory.matchGotchas(folder, '', { limit: 5 }).map(g => g.text),
-    lessonsFor: ids => libraryShelf.lessonsText(ids, publicLesson),
+    lessonsFor: (ids, folder) => libraryShelf.lessonsText(ids, id => publicLesson(id, folder)),
     briefFor: (folder, query) => projectStore ? projectStore.workerBrief(folder, query) : '',
     layeredContextFor: ({ folder, query, moduleQuery, targetPaths }) => {
       const repoFacts = contextRules.readRepoFacts(folder);

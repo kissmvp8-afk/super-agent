@@ -18,7 +18,7 @@ const names = list => list.slice(0, 4).map(r => '「' + cut(r.text) + '」').joi
 // troubles() -> trouble-actions api; goOnBuild(folder,id) -> starts an approved request again; ask(options) -> showMessageBox;
 // keep(folder, id, text): a sentence kept as the request's supplement; tell(folder, floor, text): a line said later; changed(folder)
 function make({ held, requests, floorFor, template, building, worker, planning, office, troubles = () => null, goOnBuild, ask, tell, keep = () => {}, changed = () => {},
-  settleMs = SETTLE_MS, pollMs = 100, againMs = 10000, wait = ms => new Promise(done => setTimeout(done, ms)) }) {
+  stopUnknown = () => false, settleMs = SETTLE_MS, pollMs = 100, againMs = 10000, wait = ms => new Promise(done => setTimeout(done, ms)) }) {
   const trained = (folder, id) => template(folder, id) === 'research' && Boolean(building().research.training?.(id));
 
   // something is being done for it right now
@@ -44,7 +44,7 @@ function make({ held, requests, floorFor, template, building, worker, planning, 
   function halt(folder, id, { training }) {
     const b = building(), kind = template(folder, id), runs = planning.of(folder, id);
     const keep = !training && trained(folder, id);
-    held.hold(id, { folder, plan: runs.map(c => c.args).find(a => a && ['draft', 'revise', 'refine'].includes(a.kind)) || null });
+    held.hold(id, { folder, cancelTraining: training === true, plan: runs.map(c => c.args).find(a => a && ['draft', 'revise', 'refine'].includes(a.kind)) || null });
     troubles()?.cancel(id);
     for (const c of runs) c.abort();
     if (keep) { b.research.stopAround?.(id); return true; }
@@ -54,10 +54,12 @@ function make({ held, requests, floorFor, template, building, worker, planning, 
     office.halt(folder, id);
     return false;
   }
-  const going = (folder, id) => live(folder, id) || trained(folder, id);   // told to stop, training and all
+  const going = (folder, id) => live(folder, id) || trained(folder, id) || stopUnknown(folder, id);   // told to stop, training and all
   async function settle(folder, list, ms) {
     for (let left = ms; left > 0 && list.some(r => going(folder, r.id)); left -= pollMs) await wait(pollMs);
-    return list.filter(r => going(folder, r.id));
+    const late = list.filter(r => going(folder, r.id));
+    for (const r of list) held.stopped(r.id, !late.includes(r));
+    return late;
   }
   // what did not stop in time: said again once it has
   async function follow(folder, floor, late) {
@@ -68,9 +70,9 @@ function make({ held, requests, floorFor, template, building, worker, planning, 
     }
     const mine = late.filter(r => held.has(r.id) && !still.includes(r));
     if (mine.length) tell(folder, floor, names(mine) + '停住了。');
-    const far = still.filter(r => trained(folder, r.id)), near = still.filter(r => !far.includes(r));
+    const far = still.filter(r => trained(folder, r.id) || stopUnknown(folder, r.id)), near = still.filter(r => !far.includes(r));
     if (far.length) tell(folder, floor, names(far) + '的训练机一直连不上，训练可能还在跑、还在计费。请到训练机的网页上停，或者连上以后跟我说「停止训练」。');
-    if (near.length) tell(folder, floor, names(near) + '叫停了 10 分钟还没停住。关掉软件再打开，它就不会接着跑。');
+    if (near.length) tell(folder, floor, names(near) + '叫停了 10 分钟，仍无法确认是否停止。请检查运行状态，软件不会自动重开。');
     changed(folder);
   }
   async function askTraining(folder, floor, list) {
@@ -119,7 +121,7 @@ function make({ held, requests, floorFor, template, building, worker, planning, 
     if (done.length) lines.push('已停下：' + names(done) + '。做好的都留着，没写完的那一步作废；说「继续」就从那一步接着做。');
     if (late.length) lines.push((done.length ? '' : '还没停住：') + names(late) + (done.length ? '还没停住' : '') + '，我还在叫停，停住了告诉你。');
     if (training.length) lines.push(names(training) + '有训练在跑，要不要停，在输入框上方那张卡上选；不选就让它跑完，跑完停在那里。');
-    return { did: true, text: lines.join('\n') };
+    return { did: true, status: late.length ? 'stop_unknown' : training.length ? 'finishing' : 'cancelled', text: lines.join('\n') };
   }
 
   // stopped without 「停下」 having been said (its own 暂停 button, a step that was waiting): /resume and 「继续」 take it up too

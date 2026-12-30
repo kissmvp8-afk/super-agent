@@ -190,7 +190,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
 
   const topics = topicManager({ floors, backend, startFloor, attachRefs, notify: folder => send('floors:changed', { folder }) });
-  const experts = new Experts(path.join(dataDir,'experts.json'), {defaultVault:() => (settings.everyProject || settings.projects || []).map(vaultOf).find(Boolean) || null});
+  const experts = new Experts(path.join(dataDir,'experts.json'), {catalog: expertServices.catalog, defaultVault:() => (settings.everyProject || settings.projects || []).map(vaultOf).find(Boolean) || null});
   const migratePlanners = () => require('./idea-actions').migratePlanRoles(experts,expertServices.planningRoles?.() || []);
   migratePlanners();
   const paperRoot = path.join(dataDir,'papers');
@@ -3155,7 +3155,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   handle('research:confirm', guard(async (request, patch) => { goAhead(request); research.confirm(req(request), patch || {}); research.resume(request); return research.view(request); }));
   handle('research:ethics', guard(async (request, input) => { answerEthics(req(request), input || {}); return research.view(request); }));
   handle('research:start', guard(async request => { goAhead(request); research.goOn(req(request)); return research.view(request); }));
-  handle('research:stop', guard(async request => { const st=research.get(req(request)); if(st) { stopSynthesis(st.folder,request); heldWork?.hold(request, { folder: st.folder }); } research.stop(request); return research.view(request); }));
+  handle('research:stop', guard(async request => { const st=research.get(req(request)); if(st) { stopSynthesis(st.folder,request); heldWork?.hold(request, { folder: st.folder, cancelTraining: true }); } research.stop(request); return research.view(request); }));
   handle('research:record', guard(async (request, input) => { research.record(req(request), input && typeof input === 'object' ? input : {}); goAhead(request); research.resume(request); return research.view(request); }));
   handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); goAhead(request); research.resume(request); return research.view(request); }));
   handle('research:approve-run', guard(async (request, version, options = null) => {

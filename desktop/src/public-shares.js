@@ -5,6 +5,8 @@ const { writeStateJson } = require('./state-json');
 const share = require('./share');
 const { blockingKinds } = require('./redaction');
 const contract = require('./public-submission');
+const { inspectAsset } = require('./library');
+const { untrustedData } = require('./paper-integrity');
 
 const DONE = ['merged', 'closed'];
 const AUTO_FIXES = 2;
@@ -21,6 +23,7 @@ class PublicShares {
   // A one-line lesson from project memory is written out by the AI in Yu-Gong's four sections before anything else; a lesson that
   // is already in that shape (a repair after the gate's feedback) keeps its text and only gets its submission notes again.
   async prepare(type, content, errors = []) {
+    inspectAsset(content);
     if (type === 'lesson' && contract.lessonIssues(content).length) {
       const lesson = await this.expandLesson(content);
       return { ...(await this.prepare('lesson', lesson, errors)), lesson };
@@ -35,8 +38,8 @@ class PublicShares {
         + (type === 'lesson' ? 'tags 是 2 到 ' + contract.TAG_LIMITS.count + ' 个别人搜这条经验时会用的词（每个不超过 ' + contract.TAG_LIMITS.length + ' 字，不重复），公共库里做规划的 AI 靠它们找到这条经验。' : '')
         + '不要放私人信息、路径、账号或密钥。',
       errors.length ? 'explanation 用一句大白话说明检查指出缺什么、已怎样补齐；只修提交说明，不改分享内容。' : 'explanation 用一句话概括分享内容。',
-      '材料：' + JSON.stringify(material).slice(0, 30000),
-      '固定检查结果：' + JSON.stringify(errors),
+      '材料：' + untrustedData(JSON.stringify(material).slice(0, 30000)),
+      '固定检查结果：' + untrustedData(JSON.stringify(errors)),
     ].join('\n\n'));
     const match = output.match(/<<<SUBMISSION_JSON\s*([\s\S]*?)\s*SUBMISSION_JSON>>>/);
     if (!match) throw new Error('AI 没有返回完整的分享说明，请重试');
@@ -52,7 +55,7 @@ class PublicShares {
       '返回 <<<LESSON_JSON 与 LESSON_JSON>>> 包住的 JSON：{title,trigger,pitfalls,practice,verify}，每项都是非空字符串。title 是一句话主题（不超过 40 字，不带 #）；'
         + 'trigger 是触发场景：什么情况下会碰到；pitfalls 是常见误区，用「- 」开头逐条列出；practice 是正确做法，用「1. 」这样编号逐步写；verify 是验证标准：怎么检查确实做对了，用「- 」逐条列出。',
       '脱敏要求：不写账号、密钥、令牌或密码，不写私人路径和内网地址，不写真实姓名、邮箱、电话，不写受试者信息，不写未发表的原始数据或业务数据，也不写项目名称；需要举例时用通用的示例。',
-      '经验：' + JSON.stringify(String(text).slice(0, 4000)),
+      '经验：' + untrustedData(JSON.stringify(String(text).slice(0, 4000))),
     ].join('\n\n'));
     const match = output.match(/<<<LESSON_JSON\s*([\s\S]*?)\s*LESSON_JSON>>>/);
     if (!match) throw new Error('AI 没有把经验写成固定的四节，请重试');
@@ -74,6 +77,8 @@ class PublicShares {
   // via: undefined (GitHub's program when signed in, otherwise the anonymous inbox), 'github' or 'inbox' (an expert's later versions
   // go the same way as its first).
   async upload(type, content, submission, via) {
+    inspectAsset(content);
+    inspectAsset(submission);
     share.checkedSubmission(submission, type);
     const receipt = await this.transport.upload(type, content, submission, via);
     this.records.push({ ...receipt, type, content, state: 'checking', message: '已提交，等待固定检查', repair: null, checked: null });

@@ -661,6 +661,7 @@
         const row=el('div','actions'), pick=document.createElement('select');
         row.append(el('span','note',(item.kind === 'check' ? '检查未通过 · ' : '审查意见 · ')+item.text+
           (item.path ? '（'+item.path+(item.line ? ' 第 '+item.line+' 行' : '')+'）' : '')));
+        if (item.blocked) { host.append(row); continue; }
         if (item.module === null) {
           pick.setAttribute('aria-label','交给哪个模块'); pick.add(new Option('选负责的模块',''));
           w.modules.forEach(m=>pick.add(new Option(m.name,m.index))); row.append(pick);

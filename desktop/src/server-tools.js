@@ -27,12 +27,12 @@ const RUN_MAX_MINUTES = 20;         // a command run while the AI waits; longer 
 const JOB_MAX_HOURS = 24 * 7;
 const ASK_MS = 8 * MINUTE;          // how long a call waits for the person; the question itself stays up
 const PICK_MS = 20 * 1000;           // a question about how to go on: the AI soon puts the step down instead of holding its place
-const LOST_MS = 12 * HOUR;          // a job on a machine that cannot be reached for this long is given up on
 const TURNS_MAX = 20;               // how often one step may be put down and taken up again
 const UPLOAD_MAX_FILES = 3000, UPLOAD_MAX_BYTES = 300 * 1024 * 1024, DOWNLOAD_MAX_BYTES = 200 * 1024 * 1024;
 const SKIP = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv']);
 const WANTS = /服务器|训练机|远程(?:机|主机|电脑|训练|运行|部署)|显卡|GPU|CUDA|\bssh\b|AutoDL|Slurm|算力|云主机/i;
-const ACTIVE = new Set(['queued', 'starting', 'running']);
+const OBSERVE = new Set(['running', 'unverifiable', 'stop_unknown']);
+const ACTIVE = new Set(['queued', 'starting', ...OBSERVE]);
 
 const q = v => "'" + String(v).replace(/'/g, "'\\''") + "'";
 const psq = v => "'" + String(v).replace(/'/g, "''") + "'";
@@ -248,6 +248,9 @@ class ServerTools {
   }
 
   // ---- waiting ----------------------------------------------------------------------------------------------------------------
+  stopUnknown(folder, request) {
+    return this.data.jobs.some(j => j.folder === folder && j.request === request && j.state === 'stop_unknown');
+  }
   waitingJobs(scope) { return this.data.jobs.filter(j => j.scope === scope && ACTIVE.has(j.state) && !j.service); }
   pending(scope) { return this.waitingJobs(scope).length > 0 || [...this.asks.values()].some(a => a.scope === scope); }
   // What ended or was answered since the AI last heard, each said once.
@@ -269,12 +272,14 @@ class ServerTools {
         if (signal?.aborted || approvalSignal?.aborted || this.closing) {
           // 停: what it started is stopped too, so nothing goes on using the card. The app closing leaves it running; it is picked up next time.
           if (!this.closing && signal?.reason !== 'closed' && approvalSignal?.reason !== 'closed') for (const j of this.waitingJobs(scope)) await this.stopJob(j).catch(() => {});
+          if (this.waitingJobs(scope).some(j => j.state === 'stop_unknown'))
+            throw Object.assign(new Error('无法确认服务器上的任务是否停止，可能仍在计费'), { aborted: true, code: 'stop_unknown' });
           throw Object.assign(new Error('已停下'), { aborted: true, stopped: true });
         }
         const [job] = this.waitingJobs(scope);
         const state = job ? { machine: job.machineName, name: job.name, since: job.startedAt || job.at, queued: job.state === 'queued' } : { ask: true };
         onServerState?.(state);
-        const words = job ? '在「' + job.machineName + '」上' + (job.state === 'queued' ? '排队：' : '跑：') + job.name : '等你回答一个问题';
+        const words = job?.state === 'stop_unknown' ? '无法确认是否停止，可能仍在计费' : job?.state === 'unverifiable' ? '暂时无法核实任务状态' : job ? '在「' + job.machineName + '」上' + (job.state === 'queued' ? '排队：' : '跑：') + job.name : '等你回答一个问题';
         if (words !== told) onProgress?.('（' + (told = words) + '，完了自动接着做）\n'); else onProgress?.('');
         await new Promise(resolve => {
           const done = () => { clearTimeout(timer); this.events.off('changed', done); signal?.removeEventListener('abort', done); approvalSignal?.removeEventListener('abort', done); resolve(); };
@@ -300,7 +305,7 @@ class ServerTools {
     if (tool === 'server_job_status' || tool === 'server_job_stop') {
       const job = this.data.jobs.find(j => j.id === args.job && j.scope === run.scope);
       if (!job) throw new Error('没有这个任务编号');
-      if (tool === 'server_job_stop') { if (ACTIVE.has(job.state)) await this.stopJob(job); job.told = true; } else if (job.state === 'running') await this.poll(job);
+      if (tool === 'server_job_stop') { if (ACTIVE.has(job.state)) await this.stopJob(job); job.told = true; } else if (OBSERVE.has(job.state)) await this.poll(job);
       return { text: this.jobWords(job) };
     }
     const m = this.machine(args.machine);
@@ -476,7 +481,8 @@ class ServerTools {
   // ---- background jobs --------------------------------------------------------------------------------------------------------
   jobWords(j, tail = 3000) {
     const state = { queued: '在排队，前面的跑完就开始', starting: '正在启动', running: '还在跑' + (j.unreachable ? '（暂时连不上服务器）' : ''), done: j.exit === 0 ? '跑完了' : '结束了，退出码 ' + j.exit,
-      expired: '到了时间上限，已停下', stopped: '已停掉', lost: '中断了（服务器可能重启过或一直连不上）', failed: '没能启动' }[j.state];
+      unverifiable: '暂时无法核实，保留原任务，不会重开', stop_unknown: '无法确认已停止，可能仍在运行和计费，请核对服务器',
+      expired: '到了时间上限，已停下', cancelled: '已取消', stopped: '已停掉', lost: '进程已退出，未正常完成', failed: '没能启动' }[j.state];
     return '- 任务 ' + j.id + '「' + j.name + '」在「' + j.machineName + '」：' + state + (j.startedAt ? '，用时 ' + Math.max(0, Math.round(((j.endedAt || this.now()) - j.startedAt) / MINUTE)) + ' 分钟' : '')
       + '\n  命令：' + clip(j.command, 400) + (j.error ? '\n  ' + j.error : '') + (j.tail ? '\n  日志末尾：\n' + noKeys(j.tail).slice(-tail) : '');
   }
@@ -486,7 +492,7 @@ class ServerTools {
     const h = Math.min(Number(hours) || 0, JOB_MAX_HOURS, m.paid ? m.maxHours : Infinity);
     if (!(h > 0)) throw new Error('请写最多跑几小时');
     const same = this.data.jobs.find(j => j.scope === run.scope && ACTIVE.has(j.state) && j.machine === m.id && j.command === line);
-    if (same) return '同样的任务已经在跑，不用再启动。\n' + this.jobWords(same);
+    if (same) return '同样的任务已登记，不会重复启动。\n' + this.jobWords(same);
     if (this.data.jobs.filter(j => j.scope === run.scope && ACTIVE.has(j.state)).length >= 12) throw new Error('后台任务太多了，先等前面的结束');
     const home = this.home(run, m);
     await this.guard(run, m, line, home);
@@ -528,9 +534,14 @@ class ServerTools {
     try {
       const command = m.os === 'windows' ? job.command : '"$(command -v bash || echo sh)" -lc ' + q(job.command);
       job.job = { ...job.job, ...(await this.machines.start(config, { token, commands: [{ name: 'train', command }] })) };
+      if (job.state !== 'starting') return; // cancelled while start was awaiting the remote reply
       job.state = 'running';
       this.changed(job);
-    } catch (error) { this.end(job, 'failed', { error: clip(error.message, 400) }); }
+    } catch (error) {
+      if (job.state !== 'starting') return;
+      if (error.unreachable) { job.state = 'unverifiable'; this.changed(job); }
+      else this.end(job, 'failed', { error: clip(error.message, 400) });
+    }
   }
   end(job, state, more = {}) {
     Object.assign(job, { state, endedAt: this.now(), unreachable: false }, more);
@@ -542,11 +553,21 @@ class ServerTools {
     this.changed(job);
   }
   async poll(job) {
-    if (job.busy || job.state !== 'running') return;
+    if (job.busy || !OBSERVE.has(job.state)) return;
     Object.defineProperty(job, 'busy', { value: true, configurable: true, enumerable: false });
     try {
       const s = await this.machines.status(job.config, job.job);
-      if (job.state !== 'running') return;
+      if (!OBSERVE.has(job.state)) return;
+      if (job.state === 'stop_unknown') {
+        if (!s.unverifiable && s.status !== 'unverifiable' && (s.done || s.gone)) this.end(job, job.stopReason || 'cancelled');
+        return;
+      }
+      if (s.unverifiable || s.status === 'unverifiable' || (!s.done && !s.gone && !s.alive)) {
+        this.unverified(job);
+        return;
+      }
+      if (job.state === 'unverifiable') { job.state = 'running'; this.changed(job); }
+      if (!s.gone) delete job.missing;
       const waiting = s.slurmState === 'pending';
       Object.assign(job, { seenAt: this.now(), unreachable: false, tail: s.tail || job.tail });
       if (waiting) job.startedAt = this.now();
@@ -554,16 +575,26 @@ class ServerTools {
       if (s.done) this.end(job, s.expired ? 'expired' : s.leaseError ? 'lost' : 'done', { exit: s.oom ? 1 : s.exits.train ?? null });
       else if (s.gone && job.missing) this.end(job, 'lost');
       else if (s.gone) job.missing = true;   // looked just as it was ending: once more
-      else if (!waiting && this.now() - job.startedAt > job.hours * HOUR + 5 * MINUTE) { await this.machines.cancel(job.config, job.job); this.end(job, 'expired'); }
-    } catch (error) {
-      job.unreachable = true;
-      if (this.now() - (job.seenAt || job.startedAt) > LOST_MS) this.end(job, 'lost', { error: clip(error.message, 300) });
+      else if (!waiting && this.now() - job.startedAt > job.hours * HOUR + 5 * MINUTE) await this.stopJob(job, 'expired');
+    } catch {
+      if (OBSERVE.has(job.state)) this.unverified(job);
     } finally { delete job.busy; }
   }
-  async stopJob(job) {
+  unverified(job) {
+    delete job.missing;
+    job.unreachable = true;
+    if (job.state === 'running') { job.state = 'unverifiable'; this.changed(job); }
+  }
+  async stopJob(job, reason = 'cancelled') {
     if (!ACTIVE.has(job.state)) return;
-    if (job.job && job.config) await this.machines.cancel(job.config, job.job);
-    if (ACTIVE.has(job.state)) this.end(job, 'stopped');
+    if (job.state === 'queued') return this.end(job, reason);
+    // Record the intent before awaiting SSH. A restart can only probe this same token.
+    job.state = 'stop_unknown';
+    job.stopReason = reason;
+    this.changed(job);
+    if (!job.job || !job.config) return;
+    const status = await this.machines.cancel(job.config, job.job).catch(() => 'stop_unknown');
+    if (job.state === 'stop_unknown' && status === 'cancelled') this.end(job, reason);
   }
   _later(ms = this.pollMs) {
     if (this.timer || this.closing) return;
