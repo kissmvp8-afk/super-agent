@@ -177,3 +177,18 @@ test('the computer and the phone get the same card, and the phone\'s answer mean
   const plain = ({ id: _, at: __, ...card }) => card;
   assert.deepEqual(s.cards.map(plain), d.cards.map(plain));   // phone.test.js: what goes over the line to it
 });
+
+test('ask_user: the choice made, or what the person said instead, is kept; their own words are not counted as 照推荐', async t => {
+  const d = desk(t), ask = { question: '导出成哪种表格？', options: ['Excel', 'CSV', 'PDF', '图片'], recommended: 1, why: '大多数人能打开' };
+  const text = await d.step(ask, card => [card.free, '两种都要'], { tool: 'ask_user' });
+  assert.match(text, /自己说：「两种都要」/);
+  const [kept] = d.log.list('/p/shop');
+  assert.equal(kept.said, '两种都要');
+  assert.notEqual(kept.chosen, kept.rec);
+  assert.deepEqual(kept.options.slice(0, 4), ask.options, 'the choices that were given stay readable');
+  await d.step({ ...ask, question: '用哪种字体？' }, () => [1, null, 'phone'], { tool: 'ask_user' });
+  assert.equal(d.log.list('/p/shop')[0].chosen, 1);
+  const free = desk(t, { handsOff: () => true });
+  assert.match(await free.step(ask, () => assert.fail('asked'), { tool: 'ask_user' }), /推荐的「Excel」/);
+  assert.equal(free.cards.length, 0, 'nothing was put to the person');
+});

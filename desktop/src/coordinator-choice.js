@@ -79,4 +79,10 @@ function words(choice, index) {
   return '关于「' + choice.question + '」，我选「' + o.label + '」' + (o.consequence ? '（' + o.consequence + '）' : '') + '。';
 }
 
-module.exports = { clean, pick, waiting, words, defaultSay, MAX_OPTIONS };
+// None of the options: the person's own words (own-words.js), with the question they answer when the message had one of its own.
+function ownWords(messages, id, text) {
+  const m = (messages || []).find(x => x.id === id && x.role === 'coordinator' && x.choice);
+  return m ? '关于「' + m.choice.question + '」，给的选项我都不选，按我说的做：' + text : text;
+}
+
+module.exports = { clean, pick, waiting, words, ownWords, defaultSay, MAX_OPTIONS };

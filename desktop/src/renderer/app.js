@@ -3918,7 +3918,9 @@
       projectQueue.push({ text, files: [], draftKey: null, floor, folder: state.project.folder, ...(choiceOf ? { choiceOf } : {}) });
       scrollChatScroll(true);
     };
+    const own = () => ownSaid.get(m.id) || null;
     const chosen = () => {
+      if (own()) return null;
       if (Number.isInteger(m.choiceAnswered)) return m.choiceAnswered;
       if (choicesSent.has(m.id)) return choicesSent.get(m.id);
       const said = saidAfter(m, floor), at = ways.findIndex(w => said.includes(w));
@@ -3927,6 +3929,7 @@
     return { guessed: m.guessed || [], grew: followAnswer, chosen,
       choose: i => { if (chosen() !== null || !ways[i]) return; if (!f && m.choice) choicesSent.set(m.id, i); push(ways[i], !f && m.choice ? m.id : null); },
       say: text => push(text),
+      own, reply: text => { if (chosen() === null && !own() && state.project) replyInOwnWords(m.id, text, floor); },
       draft: text => addChatDraft(text, f || null, document.activeElement),
       picked: lead => saidAfter(m, floor).find(t => t.startsWith(lead))?.slice(lead.length) ?? null,
       pills: node => window.ThreadLinks?.pillsIn(node, [...requestsById.values()], openById),
@@ -4067,6 +4070,7 @@
       const row = el('div', 'talk-queued-note');
       row.append(el('span', null, '等上一句答完就接着处理'), link('撤回', () => {
         const back = projectQueue.drop(entry.id);
+        if (back) reopenCard(back);
         if (back && !ui.input.value.trim()) { ui.input.value = back.text; ui.input.dispatchEvent(new Event('input')); ui.input.focus(); }
         if (back?.files?.length) projectFiles.restore(back.files, back.draftKey);
       }));
@@ -4093,13 +4097,35 @@
     target.focus();
     target.setSelectionRange(target.value.length, target.value.length);
   }
+  // 「以上都不满意，我自己说」 (own-words.js): sent like anything typed, to the one who asked; the card remembers it was answered that way.
+  const ownSaid = new Map();   // message id -> the person's own words
+  try { for (const [id, text] of JSON.parse(localStorage.getItem('chat.own') || '[]')) ownSaid.set(id, text); } catch { /* only which old cards are settled */ }
+  function keepOwn(id, text) {
+    ownSaid.delete(id);
+    if (text) ownSaid.set(id, text);
+    while (ownSaid.size > 200) ownSaid.delete(ownSaid.keys().next().value);
+    try { localStorage.setItem('chat.own', JSON.stringify([...ownSaid])); } catch { /* only a convenience */ }
+  }
+  function replyInOwnWords(id, text, floor) {
+    keepOwn(id, text);
+    projectQueue.push({ text, files: [], draftKey: null, floor, folder: state.project.folder, ownOf: id });
+    renderProjectHub();
+    scrollChatScroll(true);
+  }
+  // The words were not sent after all: the card they answered can be answered again.
+  function reopenCard(item) {
+    if (item.choiceOf) choicesSent.delete(item.choiceOf);
+    if (item.ownOf) keepOwn(item.ownOf, null);
+    if (item.choiceOf || item.ownOf) { renderProjectHub(); window.AnswerView.refresh(); }
+  }
   function choiceCard(m) {
-    const c = m.choice;
-    const chosen = Number.isInteger(m.choiceAnswered) ? m.choiceAnswered : (choicesSent.has(m.id) ? choicesSent.get(m.id) : null);
+    const c = m.choice, own = ownSaid.get(m.id) || null;
+    const chosen = own ? null : Number.isInteger(m.choiceAnswered) ? m.choiceAnswered : (choicesSent.has(m.id) ? choicesSent.get(m.id) : null);
     return window.Room.card({ id: 'choice:' + m.id, question: c.question, why: c.why, options: c.options,
-      recommended: Number.isInteger(c.recommended) ? c.recommended : null, chosen, busy: !state.project,
+      recommended: Number.isInteger(c.recommended) ? c.recommended : null, chosen, busy: !state.project, ...(own ? { doneText: '已回复 · ' + own } : {}),
+      onCustom: text => { if (chosen === null && !own && state.project) replyInOwnWords(m.id, text, null); },
       onChoose: i => {
-        if (chosen !== null || !state.project || !c.options[i]) return;
+        if (chosen !== null || own || !state.project || !c.options[i]) return;
         choicesSent.set(m.id, i);
         renderProjectHub();
         scrollChatScroll(true);
@@ -4109,6 +4135,7 @@
   async function sendToCoordinator(item) {
     const { text, files, draftKey, floor, folder } = item;
     if (state.project?.folder !== folder) {   // the project was switched while this waited: give the words back, send nothing
+      reopenCard(item);
       if (!ui.input.value.trim()) { ui.input.value = text; ui.input.dispatchEvent(new Event('input')); }
       if (files?.length) projectFiles.restore(files, draftKey);
       return;
@@ -4124,7 +4151,7 @@
     const thinking = setTimeout(() => { ui.error.textContent = ''; doingBox.hidden = false; }, 400);
     try {
       const c = projectIdea?.scope === projectsCache.find(p=>p.folder === state.project?.folder)?.cityId ? projectIdea : null;
-      const res = await api.sendCoordinator(text, files?.length ? files : null, floor,c && {id:c.id,version:c.version});
+      const res = await api.sendCoordinator(text, files?.length ? files : null, floor,c && {id:c.id,version:c.version}, item.ownOf || null);
       const said = res.floorReply || res.reply;   // the answer itself takes the typed bubble's place, however it was worded in the end
       if (projectDraft && said?.id && !window.AnswerView.get('msg:' + said.id)) for (const p of ['', '@side']) window.AnswerView.rename('drafting' + p, 'msg:' + said.id + p);
       dropDraft();
@@ -4144,7 +4171,7 @@
       if (res.action?.auto) runAssistantAction(res.action, res.reply);
     } catch (error) {
       // not sent: the words go back into the box (unless the person is already typing something else) with what went wrong
-      if (item.choiceOf) { choicesSent.delete(item.choiceOf); renderProjectHub(); }   // the card can be pressed again
+      reopenCard(item);
       if (!ui.input.value.trim()) {
         if (text !== FILES_ONLY_QUESTION) ui.input.value = text;
         ui.input.dispatchEvent(new Event('input'));

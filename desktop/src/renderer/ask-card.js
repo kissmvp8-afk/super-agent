@@ -15,6 +15,7 @@
   let busy = false;
   let error = '';
   let own = null;       // 都不对 was pressed: the person's own words so far (null: it was not)
+  let asked = false;    // the line for it was opened from the desktop's capsule, once (chat-ask.js write)
   let raf = 0;
 
   const dock = document.createElement('section');
@@ -49,8 +50,10 @@
       return;
     }
     const fresh = it.id !== shownId;
-    if (fresh) { open = Boolean(it.example); error = ''; busy = false; own = null; }   // an example is read whole: 例子、结果、适用条件
+    if (fresh) { open = Boolean(it.example); error = ''; busy = false; own = null; asked = false; }   // an example is read whole: 例子、结果、适用条件
     shownId = it.id;
+    const write = Boolean(it.write) && !asked;
+    if (write) { asked = true; own ??= ''; }
     dock.hidden = false;
     dock.classList.remove('is-leaving');
     dock.dataset.level = it.level;
@@ -81,7 +84,8 @@
     const row = el('div', 'ask-actions');
     // the way out sits on the left and quiet; the first other choice is the main one
     const order = [it.cancelId, ...it.buttons.map((_, i) => i).filter(i => i !== it.cancelId)];
-    const main = order[1] ?? -1;
+    // a question with choices of its own (lead-tools.js): the recommended one
+    const main = Number.isInteger(it.free) && it.defaultId !== it.cancelId && it.buttons[it.defaultId] ? it.defaultId : order[1] ?? -1;
     if (own !== null) row.append(...ownWords(it));
     else for (const i of order) {
       const b = el('button', 'ask-btn' + (order.length === 1 || i === main ? ' is-main' : i === it.cancelId ? ' is-quiet' : ''), it.buttons[i]);
@@ -94,6 +98,7 @@
     card.append(row);
     if (error) card.append(el('div', 'ask-error', error));
     dock.replaceChildren(card);
+    if (write) dock.querySelector('input')?.focus();
     startPlacing();
   }
 
@@ -106,7 +111,7 @@
     go.disabled = busy || !own.trim();
     back.addEventListener('click', () => { own = null; error = ''; render(); });
     say.addEventListener('input', () => { own = say.value; go.disabled = !own.trim(); });
-    say.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && !go.disabled) { e.preventDefault(); choose(it, it.free, go); } });
+    say.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); back.click(); } else if (e.key === 'Enter' && !e.isComposing && !go.disabled) { e.preventDefault(); choose(it, it.free, go); } });
     go.addEventListener('click', () => choose(it, it.free, go));
     return [back, say, go];
   }

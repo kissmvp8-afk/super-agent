@@ -579,7 +579,7 @@
     let here = null;   // where the steps just read stand
     const ctx = {
       ...V.talk(m, { grew: followChat, said: () => chat.slice(chat.indexOf(m) + 1).filter(x => x.role === 'me').map(x => x.text),
-        say: text => askAssistant(text, m.from && m.forwarded ? m.forwarded.project : null, true),
+        say: text => { if (thinking) { m.own = null; toast('还在回答上一句，稍等一下'); if (!ask.value.trim()) { ask.value = text; grow(); } return; } askAssistant(text, m.from && m.forwarded ? m.forwarded.project : null, true); },
         draft: text => { ask.value = text; grow(); ask.focus(); } }),
       floorSteps: ref => (here = mobileFloorSteps(ref, m)),
       runCard: (run, key) => runActions(run, key, here.project, here.floor, m),
@@ -1287,7 +1287,9 @@
         card.lastChild.append(say);
         row.append(back, go);
       } else for (const i of order) {
-        const b = button('ask-btn' + (i === order[1] || order.length === 1 ? ' is-main' : i === it.cancelId ? ' is-quiet' : ''), it.share && i === order[1] ? window.ShareCard.go(it.buttons[i], it.share, askTicks) : it.buttons[i], () => {
+        // a question with choices of its own (lead-tools.js): the recommended one is the main one, as on the computer
+        const main = Number.isInteger(it.free) && it.defaultId !== it.cancelId && it.buttons[it.defaultId] ? it.defaultId : order[1];
+        const b = button('ask-btn' + (i === main || order.length === 1 ? ' is-main' : i === it.cancelId ? ' is-quiet' : ''), it.share && i === order[1] ? window.ShareCard.go(it.buttons[i], it.share, askTicks) : it.buttons[i], () => {
           if (i !== it.free) return answer(i, it.share ? { picked: [...askTicks], always: askAlways } : {});
           askOwn = ''; drawAsks(); $('ask-dock').querySelector('textarea')?.focus();
         });

@@ -25,7 +25,7 @@ function view({ memory, experts, habitStore, modelChoices, decisionLog, permits,
     scenes: experts.learnedTastes(),
     said: habitStore.said(),
     choices: modelChoices.cells(names()),
-    decisions: recent.map(d => ({ folder: d.folder, project: place(d.folder), at: d.at, q: d.q, answer: d.options[d.chosen],
+    decisions: recent.map(d => ({ folder: d.folder, project: place(d.folder), at: d.at, q: d.q, answer: d.said || d.options[d.chosen],
       yes: Number.isInteger(d.no) ? d.chosen !== d.no : !SAYS_NO.test(d.options[d.chosen]) })).concat(copies.map(w => ({
         ...w, project: place(w.folder), q: '已分叉的历史决定', answer: '查看分支', copy: true }))),
     allows: permits.list().rules.map(r => ({ id: r.id, words: short(r.words), project: place(r.folder), uses: r.uses || 0 })),

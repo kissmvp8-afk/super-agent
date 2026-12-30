@@ -1316,7 +1316,7 @@ test('实例澄清: the phone gets the example of a card as the computer has it,
     t.actions.answerAsk = (id, index, picked, always, said) => ask.answer(id, index, 'phone', picked, always, said);
     const spec = exampleSpec(require('./example-shipping').SHIPPING);
     const back = ChatAsk.picker(ask.dialog.showMessageBox)({ ...exampleCard(spec, nextExample(spec)), recommended: 0, folder: '/Users/x/shop' });
-    const [card] = (await call('state')).json.asks, { at: _, defaultId: __, ...same } = shown[0];
+    const [card] = (await call('state')).json.asks, { at: _, ...same } = shown[0];
     assert.deepEqual(card, same);
     assert.doesNotMatch(JSON.stringify(card), /Users/, 'which folder asked stays on the computer');
     assert.equal((await call('ask-answer', { id: card.id, index: card.free, said: 'x'.repeat(501) })).status, 400);

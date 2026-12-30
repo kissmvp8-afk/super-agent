@@ -126,6 +126,7 @@ function register({ handle, send, getWindow, settings, asks = null, electron: { 
     const one = asked().find(a => a.id === id);
     if (!one) return { how: 'error', words: '这个问题已经答过或者不在了' };
     if (!Number.isInteger(option) || !(option in one.order)) throw new Error('refused');
+    if (asks.list().find(a => 'ask:' + a.id === id)?.free === one.order[option] && asks.write(id.slice(4))) { bringMain(); return { how: 'open', words: '' }; }   // their own words: written in the app
     try { asks.answer(id.slice(4), one.order[option], 'desk', one.picked); return { how: 'done', words: '' }; }
     catch (error) { return { how: 'error', words: words(error.message, 300) }; }
   }

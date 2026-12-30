@@ -106,6 +106,18 @@ test('AI 说是，就当场办；打开一页、「记住：」和 / 命令不�
   assert.deepEqual(plain.did, ['hands watch']);
 });
 
+test('选项都不满意、自己说的话是在回答那道题：带着原题交给总管，不拿里面的字眼去猜', async t => {
+  for (const [text] of GUESSED) {
+    const x = setup(t, { light: 'do' });
+    await x.turn(text, null, { answering: true });
+    assert.deepEqual([x.asked.length, x.did], [0, []], text);
+    assert.equal(x.prompts.length, 1, text);
+  }
+  const asked = { id: 'm1', role: 'coordinator', choice: { question: '先试还是直接推广？', options: [{ label: 'a' }, { label: 'b' }] } };
+  assert.equal(choice.ownWords([asked], 'm1', '先试十个客户，下周再看'), '关于「先试还是直接推广？」，给的选项我都不选，按我说的做：先试十个客户，下周再看');
+  assert.equal(choice.ownWords([asked], 'fork', '先补数据'), '先补数据');
+});
+
 test('连不上 AI：什么都不动，出一张卡，点了才办', async t => {
   const x = setup(t, { light: null, answer: null }), { reply } = await x.turn('刚才加一层写作层的时候卡住了');
   assert.deepEqual(x.did, []);

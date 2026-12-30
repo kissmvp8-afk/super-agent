@@ -320,9 +320,9 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   saveProjectPacing: patch => ipcRenderer.invoke('project:pacing-save', patch && typeof patch === 'object' ? patch : null),
   unsnoozeRequest: request => ipcRenderer.invoke('project:unsnooze', String(request || '')),
   setSwarm: (request, n) => ipcRenderer.invoke('swarm:set', String(request || ''), n === 'off' || n === 0 || n === false || n === null ? 0 : Number(n)),
-  sendCoordinator: (text, images, floor, ref = null) => ipcRenderer.invoke('coordinator:send', String(text || ''),
+  sendCoordinator: (text, images, floor, ref = null, answers = null) => ipcRenderer.invoke('coordinator:send', String(text || ''),
     Array.isArray(images) ? images.map(attachment) : null,
-    typeof floor === 'string' ? floor : null, ref),
+    typeof floor === 'string' ? floor : null, ref, typeof answers === 'string' ? answers : null),
   assistantAct: (message, pick = null) => ipcRenderer.invoke('assistant:act', String(message || ''), pick === null || pick === undefined ? null : Number(pick)),
   assistantPrep: (message, pick) => ipcRenderer.invoke('assistant:prep', String(message || ''), pick && typeof pick === 'object' ? {
     floors: Array.isArray(pick.floors) ? pick.floors.slice(0, 5).map(String) : [], hands: String(pick.hands || ''), dispatch: String(pick.dispatch || ''),

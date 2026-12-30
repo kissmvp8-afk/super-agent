@@ -58,7 +58,8 @@ function create({ file, now = () => Date.now(), onDrop = () => {} } = {}) {
     const example = exampleView(view.example), own = index === view.free ? clip(said, 500) : '';
     if (example) entry.example = { ...example, result: example.result || ([view.free, view.cancelId].includes(index) ? '' : clip(view.buttons[index], 18)) };
     if (own) entry.said = own;
-    if (index >= 4) entry.options[3] = clip(view.buttons[index], 18), entry.chosen = 3;
+    if (index >= 4) entry.chosen = entry.options.push(clip(view.buttons[index], 18)) - 1;   // past the four kept: beside them, so none of them reads as the answer
+    if (index === view.cancelId) entry.no = entry.chosen;
     put(folder, [entry, ...rows(folder)]);
     return entry;
   }
@@ -147,7 +148,7 @@ function create({ file, now = () => Date.now(), onDrop = () => {} } = {}) {
     const found = rows(folder).filter(r => r.at === at);
     if (found.length !== 1) throw Error('找不到唯一的历史决定');
     const r = found[0];
-    return { at, q: r.q, answer: r.options[r.chosen] };
+    return { at, q: r.q, answer: r.said || r.options[r.chosen] };
   }
 
   // 省心托管替人选的 human_as_tool：记下推荐项，标 source: 'autopilot'，交付卡可撤回。approval 不走这里。

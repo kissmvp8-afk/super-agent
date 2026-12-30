@@ -217,7 +217,7 @@
       } };
     },
 
-    // 岔路：名字 | 代价 | 选了会怎样 | 推荐：理由 | /命令。点哪条哪条亮，其余收走，等于替你说出来
+    // 岔路：名字 | 代价 | 选了会怎样 | 推荐：理由 | /命令。点哪条哪条亮，其余收走，等于替你说出来；都不满意就在底下自己说一句（own-words.js）
     fork(host, block, tools) {
       const box = make('div', 'an-ways'), art = svg('svg'), rows = [];
       if (block.title) host.append(make('div', 'an-title', block.title));
@@ -225,10 +225,16 @@
       art.append(svg('circle', { cx: 8, cy: 32, r: 6, class: 'an-root' }));
       const wire = () => { const w = art.clientWidth || 60; for (const r of rows) { const y = r.b.offsetTop + r.b.offsetHeight / 2; r.p.setAttribute('d', `M8 32C${w * .55} 32 ${w * .35} ${y} ${w - 4} ${y}`); } };
       new ResizeObserver(wire).observe(box);
-      let done = false;
+      let done = false, mine = null;   // mine: said in their own words a moment ago, where the page keeps no record of it
+      const own = window.OwnWords?.make({ send: text => { const c = tools.view.ctx; mine = c.own ? null : text; (c.reply || c.say)(text); sync(); } });
+      const told = make('div', 'an-own'); told.hidden = true;
+      if (own) { own.el.hidden = true; host.append(own.el, told); }
       function sync() {
-        const at = tools.view.ctx.chosen?.(), on = Number.isInteger(at), warm = rows.some(r => r.hover);
+        const at = tools.view.ctx.chosen?.(), said = Number.isInteger(at) ? null : tools.view.ctx.own?.() || mine, on = Number.isInteger(at) || Boolean(said), warm = rows.some(r => r.hover);
         box.classList.toggle('settled', on);
+        art.classList.toggle('off', Boolean(said));
+        told.hidden = !said; told.textContent = said ? '已回复 · ' + said : ''; told.title = said || '';
+        if (own) { if (on) own.close(); own.el.hidden = on || !done || !rows.length || !tools.view.ctx.say; }
         rows.forEach((r, i) => {
           r.b.disabled = on || !done || !tools.view.ctx.choose;
           r.b.classList.toggle('on', on && i === at); r.b.classList.toggle('off', on && i !== at);

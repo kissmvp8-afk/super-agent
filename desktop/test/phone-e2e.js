@@ -106,8 +106,8 @@ function fakeApp(root) {
     districtReport: async (named, list) => { await new Promise(r => setTimeout(r, 900)); return districtReport(list, state, id => (id === projectId(LEDGER) ? 12.4 : id === projectId(TOMATO) ? 6.2 : 0), named); },
     // the 小区总管's AI: a change to the ledger app is recognised as that project's
     guideIdea: async ({ text }) => {
-      if (/来得及|我选/.test(text)) {   // an answer that draws while it is written (answer-view.js), as doing.js passes it on
-        const body = /我选/.test(text) ? '好，**就这样**。' : ANSWER;
+      if (/来得及|我选|先把限幅/.test(text)) {   // an answer that draws while it is written (answer-view.js), as doing.js passes it on
+        const body = /我选|先把限幅/.test(text) ? '好，**就这样**。' : ANSWER;
         for (let i = 40; i < body.length; i += 40) { doing.current()?.draft(body.slice(0, i)); await new Promise(r => setTimeout(r, 90)); }
         return { reply: parts.words(body), body, choices: [], links: [] };
       }
@@ -302,6 +302,23 @@ async function main() {
       await answer.locator('.an-way').first().click();
       await page.locator('#chat .me', { hasText: '我选「收紧限幅再跑一轮」' }).waitFor();
       await page.locator('#chat .ai', { hasText: '好，就这样' }).waitFor();
+      // or neither of them, in the person's own words: the line opens under the ways, 取消 shuts it, and what is sent settles it
+      await page.fill('#ask', '今晚来得及跑完吗？');
+      await page.click('#send');
+      const ownLine = page.locator('#chat .own-words:visible').last();
+      await ownLine.locator('.own-words-open').tap();
+      await ownLine.locator('input').fill('先不');
+      await ownLine.locator('.own-words-back').tap();
+      await ownLine.locator('.own-words-open').tap();
+      await ownLine.locator('input').fill('先把限幅收到 0.8 再说');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing runs off the side');
+      assert.ok((await ownLine.locator('.own-words-go').boundingBox()).height >= 44, 'big enough for a thumb');
+      await snap('2ba-own-words');
+      await ownLine.locator('.own-words-go').tap();
+      await page.locator('#chat .an-own:visible', { hasText: '已回复 · 先把限幅收到 0.8 再说' }).waitFor();
+      await page.locator('#chat .me', { hasText: '先把限幅收到 0.8 再说' }).waitFor();
+      await page.locator('#chat .ai', { hasText: '好，就这样' }).nth(1).waitFor();
+      await snap('2bb-own-said');
       assert.deepEqual(errs, []);
 
       // 分享到愚公: the same card as on the computer; only what is ticked goes, what is held back cannot be ticked
