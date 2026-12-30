@@ -16,7 +16,7 @@
   gap: 0;
   background: var(--surface-1);
   border-right: 1px solid var(--line);
-  overflow: hidden;
+  overflow: clip;   /* not hidden: a focus given back to a row of the folded list would scroll the icons away */
 }
 .side-left > * { min-width: 0; }
 

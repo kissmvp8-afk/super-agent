@@ -442,7 +442,7 @@
     }
     return {
       update(next = {}) {
-        snap = { ...next, floors: (next.floors || []).filter(f => !f.virtual) };
+        snap = { ...next, floors: (next.floors || []).filter(f => !f.virtual || f.rooms?.length) };
         items = snap.floors.flatMap(f => (f.rooms || []).map(r => taskOf()(f, r)));
         const rank = { wait: 0, stuck: 1, doing: 2, pending: 3, paused: 4, todo: 5, done: 6 };
         if (!current()) { const first = [...items].sort((a, b) => rank[a.state] - rank[b.state])[0]; if (first) goTo(first.room.id); else request = null; }
@@ -473,7 +473,9 @@
         const key = id + '|' + (module ?? 'main');
         logs.set(key, ((replace ? '' : logs.get(key) || '') + text).slice(-8000));
         if (id !== request || view !== 'run') return;
-        const item = current(), i = item.steps.findIndex(s => s.state === 'doing' && (module == null || s.part === 'module:' + module)), s = item.steps[i];
+        const item = current();
+        if (!item) return;   // the project was changed this very moment
+        const i = item.steps.findIndex(s => s.state === 'doing' && (module == null || s.part === 'module:' + module)), s = item.steps[i];
         const at = s && [...body.querySelectorAll('[data-key]')].find(n => n.dataset.key === keyOf(s, i)), pre = at?.querySelector('.ap-log');
         if (pre) { pre.textContent = [...logOf(s, item, data.request === id ? data.work : null, nameOf), logs.get(key)].join('\n'); pre.scrollTop = pre.scrollHeight; }
         else if (at?.querySelector('.ap-more')) draw();   // its first line

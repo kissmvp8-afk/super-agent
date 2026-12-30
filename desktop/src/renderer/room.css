@@ -502,3 +502,6 @@ main.staged > .chat { background: var(--panel); }
   .mention-chip-badge { transition: scale var(--motion-base) var(--ease-spring); }
   #messages .message .plan button:hover { translate: 0 -1px; }
 }
+
+/* what only the 三框 chat shows (three-pane.css): 「谁 ─── 谁」 for a slip between floors, a capsule for what was decided */
+.hand, .decision-done { display: none; }

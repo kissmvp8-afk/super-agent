@@ -1,0 +1,81 @@
+/* 三框工作台（three-pane.js，UI-4，仅桌面）：上框工作流，左下成果与执行，右下聊天室。
+   纯中性灰阶、1px 发丝线。聊天室还是原来那个 #chat，这里只在 .is-three-pane 下换它的样子，聚焦模式和手机都不受影响。 */
+.view-tools { flex: none; display: inline-flex; align-items: center; gap: 8px; }
+.view-mode { flex: none; }
+.view-mode[hidden] { display: none; }
+.view-mode button { font: 400 var(--fs-xs)/1.5 var(--font-sans); cursor: pointer; white-space: nowrap; }
+.view-mode button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ---- 上 1 下 2 ---- */
+main.is-three-pane { box-sizing: border-box; display: grid; gap: 10px; padding: 10px; background: var(--bg);
+  grid-template-rows: minmax(0, calc((100% - 10px) * var(--tp-row, .38))) minmax(0, 1fr);
+  grid-template-columns: minmax(0, calc((100% - 10px) * var(--tp-col, .5))) minmax(0, 1fr); }
+.tp-host { min-width: 0; min-height: 0; }
+.tp-host[hidden], .tp-grip[hidden] { display: none; }
+#ws-workflow { grid-area: 1 / 1 / 2 / 3; }
+#ws-artifacts { grid-area: 2 / 1; }
+main.is-three-pane > #chat { grid-area: 2 / 2; }
+
+/* 看不见的分隔条，整道缝都能抓；悬停、拖动或键盘停在上面才现一根细线 */
+.tp-grip { position: absolute; z-index: 4; touch-action: none; outline: none; }
+.tp-grip::before { content: ''; position: absolute; inset: -3px; }
+.tp-grip::after { content: ''; position: absolute; background: color-mix(in srgb, var(--text) 32%, var(--bg)); opacity: 0; }
+.tp-grip.is-row { left: 10px; right: 10px; height: 4px; top: calc(13px + (100% - 30px) * var(--tp-row, .38)); cursor: row-resize; }
+.tp-grip.is-row::after { left: 0; right: 0; top: 1.5px; height: 1px; }
+.tp-grip.is-col { width: 4px; bottom: 10px; top: calc(20px + (100% - 30px) * var(--tp-row, .38)); left: calc(13px + (100% - 30px) * var(--tp-col, .5)); cursor: col-resize; }
+.tp-grip.is-col::after { top: 0; bottom: 0; left: 1.5px; width: 1px; }
+.tp-grip:is(:hover, :focus-visible)::after, .is-tp-dragging .tp-grip:active::after { opacity: 1; }
+main.is-tp-dragging { user-select: none; }
+
+/* ---- 右下：聊天室 ---- */
+main.is-three-pane > #chat { box-sizing: border-box; width: auto; max-width: none; min-width: 0; margin: 0; padding: 0 14px 12px; border: 1px solid var(--line); border-radius: var(--r-l);
+  background: var(--panel); font-family: var(--font-sans); --empty-lift: 0px; }
+.is-three-pane > #chat > .room-side { border-left: 0; border-radius: inherit; }
+.room-head { display: none; }
+.is-three-pane > #chat > .room-head { flex: none; box-sizing: border-box; height: 42px; display: flex; align-items: center; gap: 10px; margin: 0 -14px; padding: 0 14px; border-bottom: 1px solid var(--line); }
+.room-head-words { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-s); }
+.room-head-words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room-head-words b { font-weight: 600; }
+.room-head-words small { flex: none; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.room-faces { flex: none; display: flex; gap: 5px; }
+.room-face { box-sizing: border-box; width: 22px; height: 22px; display: grid; place-items: center; padding: 2px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface-1); }
+#room-pins > .wb-pins { padding: 8px 0 0; }
+.is-three-pane #chat-scroll { background-image: none; }
+.is-three-pane #project-hub { background: none; }
+.is-three-pane #scroll-bottom { position: relative; z-index: 1; margin: -38px 4px 8px; }   /* over the last line instead of a row of its own */
+
+/* 交接和幕后：居中一行「谁 ─── 谁」，下面一行小字；点开还是原来的全文 */
+.is-three-pane #project-hub :is(.room-handoff, .room-backstage) { padding-left: 0; }
+.is-three-pane #project-hub .room-handoff, .is-three-pane #project-hub .room-bs-line { display: block; padding: 4px 0; text-align: center; background: none; }
+.is-three-pane #project-hub :is(.room-handoff, .room-bs-line) > :not(.hand) { display: none; }
+.is-three-pane #project-hub .hand { display: grid; justify-items: center; gap: 2px; min-width: 0; }
+.hand-ends { max-width: 100%; display: flex; align-items: center; gap: 10px; font-size: var(--fs-xs); color: var(--ink-soft); }
+.hand-ends b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.hand-ends i { flex: none; width: 36px; height: 1px; background: color-mix(in srgb, var(--text) 28%, var(--panel)); }
+.hand > small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-2xs); color: var(--muted); }
+.is-three-pane #project-hub .room-bs-line:hover .hand-ends { color: var(--text); }
+
+/* 定过的事：卡片收成一句问题和一颗浅灰胶囊 */
+.is-three-pane .decision-card.room-card.done { gap: 6px; padding: 4px 0; border: 0; background: none; box-shadow: none; }
+.is-three-pane .decision-card.room-card.done > :not(.question, .decision-done) { display: none; }
+.is-three-pane .decision-card.room-card.done .question { font-size: var(--fs-s); font-weight: 400; color: var(--muted); }
+.is-three-pane .decision-done, .ask-done > span { display: block; justify-self: start; width: fit-content; max-width: 100%; box-sizing: border-box; padding: 3px 11px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--soft); color: var(--ink-soft);
+  font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-done { display: none; margin: 6px 0 0; }
+.is-three-pane .ask-done:not([hidden]) { display: flex; justify-content: flex-end; }
+
+/* 输入框：一行，写多了自己长高 */
+.is-three-pane #chat #composer { margin-top: 8px; padding: 4px 5px 4px 10px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface-1); }
+.is-three-pane #chat #composer .mention-chips { display: none; }
+.is-three-pane #chat #composer .composer-row { flex-direction: row; align-items: flex-end; gap: 6px; }
+.is-three-pane #chat #composer textarea { flex: 1; width: auto; min-width: 0; height: auto !important; min-height: 32px; max-height: 132px; padding: 5px 0; field-sizing: content; overflow-y: auto !important; font-size: var(--fs-s); line-height: 1.7; scrollbar-width: thin; }
+.is-three-pane #chat #composer .composer-tools { flex: none; gap: 2px; }
+.is-three-pane #chat #composer > .composer-row .composer-tools [data-insert="@"] { display: block; }
+.is-three-pane #chat #composer .composer-tools :is(.chat-file-add, .composer-tool) { width: 26px; height: 26px; padding: 0; border-radius: var(--r-s); box-shadow: none; }
+.is-three-pane #chat #composer .composer-tool span, .is-three-pane #chat .composer-hint { display: none; }
+.is-three-pane #chat #composer :is(#send, .composer-stop) { width: 28px; height: 28px; }
+.is-three-pane #chat .composer-aux:not(:has(.ring.low)) { display: none; }   /* 额度快用完才占一行，平时看灵动岛和设置 */
+
+@media (prefers-reduced-motion: no-preference) {
+  .tp-grip::after { transition: opacity var(--motion-fast) var(--ease); }
+}
