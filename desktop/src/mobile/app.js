@@ -381,6 +381,7 @@
   chatLine.open('phone');
   function drawChat() {
     const on = chat.length > 0 || thinking;
+    if (on && !$('chat-empty').hidden) Motion.leave($('chat-empty'));   // the first words: the greeting fades where it stood
     $('chat-empty').hidden = on;
     const hour = new Date().getHours();
     $('hello').textContent = hour < 5 ? '夜深了' : hour < 11 ? '早上好' : hour < 13 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
@@ -819,8 +820,9 @@
     const draw = () => body.replaceChildren(...(cards.length ? cards.map(decisionCard) : [el('p', 'decide-none', '都处理完了，没有等你的事。')]));
     // one of them is settled while the sheet is up: the rest move up into its place, and the sheet's edge comes down with them
     const sheet = $('decide');
-    if (sheet.hidden || sheet.scrollTop > 0) { draw(); return; }
-    Motion.size(sheet, () => Motion.flow(() => body.querySelectorAll('.dcard'), draw, { keyOf: n => n.dataset.card, axis: 'y' }));
+    if (sheet.hidden) { draw(); return; }
+    const settle = () => Motion.list(body, '.dcard', draw, { keyOf: n => n.dataset.card });
+    if (sheet.scrollTop > 0) settle(); else Motion.size(sheet, settle);
   }
   // 出错图上的那一个按钮：电脑照它自己的办法重试
   async function mend(t, project) {
@@ -1255,8 +1257,15 @@
       document.querySelector('.bottom').prepend(dock);
     }
     const it = asks[0];
-    dock.hidden = !it;
-    if (!it) { dock.replaceChildren(); return; }
+    const had = dock.hidden ? null : dock.firstElementChild, same = Boolean(it) && dock.dataset.id === it.id;
+    if (!it) {
+      if (had && !calm()) {   // answered: it sinks back into the box. Measured from below, where the box stands
+        const low = dock.parentElement.clientHeight - dock.offsetTop - dock.offsetHeight, copy = Motion.leave(dock, { duration: 'exit' });
+        if (copy) { Object.assign(copy.style, { top: 'auto', bottom: low + 'px' }); Motion.animate(copy, [{ transform: 'none' }, { transform: 'translateY(8px) scale(.985)' }], { duration: 'exit', easing: 'in', fill: 'forwards' }); }
+      }
+      dock.hidden = true; dock.replaceChildren(); return;
+    }
+    dock.hidden = false;
     if (dock.dataset.id !== it.id) { askShownAt = Date.now(); askOpen = Boolean(it.example); askOwn = null; askBusy = false; askAlways = false; askTicks = new Set((it.share?.items || []).flatMap((x, i) => (x.held ? [] : [i]))); }
     if (told && askOwn !== null && dock.dataset.id === it.id && dock.contains(document.activeElement)) return;   // they are writing: the line under their fingers stays
     dock.dataset.id = it.id;
@@ -1309,7 +1318,9 @@
       }
       card.append(row);
     } else card.append(el('div', 'ask-note', '这台手机没有开工权限，请到电脑上点。'));
-    dock.replaceChildren(card);
+    if (!had || !same) { dock.replaceChildren(card); return; }
+    card.classList.add('is-same');   // the same question drawn again: it does not rise a second time, only its top edge moves
+    Motion.size(had, () => dock.replaceChildren(card), () => card);
   }
 
   // ---- 灵动岛（2026-12-22 用户「电脑上灵动岛有的，手机上也要有」）-------------------------------------------------------------
