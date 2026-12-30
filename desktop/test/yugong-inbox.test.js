@@ -13,7 +13,7 @@ const share = require('../src/share');
 const lib = require('../src/library');
 const contract = require('../src/public-submission');
 const { Experts } = require('../src/experts');
-const { ExpertLibrary, pack } = require('../src/expert-public');
+const { ExpertLibrary, pack, unpack } = require('../src/expert-public');
 
 const ENV = { SUPER_AGENT_INBOX: 'https://inbox.example.workers.dev', SUPER_AGENT_INBOX_BOT: 'yugong-inbox[bot]' };
 const info = type => ({ type, problem: '避免重复提交', reproduction: '使用相同输入提交两次，检查只生成一份结果。' });
@@ -208,6 +208,28 @@ test('the GitHub App key is read as GitHub hands it out (PKCS#1) and as PKCS#8',
   const pkcs8 = privateKey.export({ type: 'pkcs8', format: 'der' });
   assert.deepEqual(Buffer.from(worker.pkcs8(privateKey.export({ type: 'pkcs1', format: 'pem' }))), pkcs8);
   assert.deepEqual(Buffer.from(worker.pkcs8(privateKey.export({ type: 'pkcs8', format: 'pem' }))), pkcs8);
+});
+
+test('phone-like digits are exempt only in validated expert IDs on publish and read', t => {
+  const experts = new Experts(path.join(dir(t), 'experts.json'));
+  const p = { ...experts.get('reward-design'), knowledge: [], tastes: [], used: 1, blocked: 0 };
+  const phone = '13912345678', id = 'ab' + phone + 'cde';
+  const metadata = { series: id, version: 2, author: 'anon-' + id, root: 'r-' + id };
+  const role = pack(p, metadata);
+  const { origin } = unpack(role);
+  assert.deepEqual(origin, { ...metadata, role: role.id });
+  for (const author of [phone, 'anon-' + phone, 'anon-' + id + 'x']) {
+    assert.throws(() => pack(p, { ...metadata, author }), /私人信息/);
+    assert.throws(() => unpack({ ...role, summary: role.summary.replace(metadata.author, author) }), /私人信息/);
+  }
+  assert.throws(() => pack(p, { ...metadata, series: phone }), /作者或版本/);
+  assert.throws(() => unpack({ ...role, summary: role.summary + ' ' + phone }), /找不到/);
+  for (const text of [phone, id, metadata.author, metadata.root]) {
+    assert.throws(() => pack({ ...p, name: text }, metadata), /私人信息/);
+    assert.throws(() => pack({ ...p, knowledge: [{ text }] }, metadata), /私人信息/);
+    assert.throws(() => unpack({ ...role, name: text }), /私人信息/);
+    assert.throws(() => unpack({ ...role, prompt: role.prompt.replace('"knowledge":[]', '"knowledge":["' + text + '"]') }), /私人信息/);
+  }
 });
 
 test('an anonymous expert is published under its key, and only a PR opened by the inbox counts as its first version', async (t) => {
