@@ -183,6 +183,17 @@ function fastAllowed(text, agents = []) {
   const input = String(text || '').trim();
   return input.length > 0 && input.length <= 200 && !NOT_SMALL.test(input) && !HIGH_STAKES.test(input) && !namedEmployee(input, agents);
 }
+// 1A pilot: medium requests (one paragraph, not high-stakes) may use the same fast lane as a small change.
+function mediumChange(text) {
+  const input = String(text || '').trim();
+  if (smallChange(input)) return true;
+  return input.length >= 4 && input.length <= 200 && !HIGH_STAKES.test(input) && !/[\r\n]/.test(input);
+}
+function mediumAllowed(text, agents = []) {
+  const input = String(text || '').trim();
+  if (fastAllowed(input, agents)) return true;
+  return input.length > 0 && input.length <= 400 && !HIGH_STAKES.test(input) && !namedEmployee(input, agents);
+}
 function namedEmployee(words, agents) {
   // A name inside the new button text is content, not a staffing instruction.
   const text = String(words || '').replace(/(?:标题|文案|文字|提示语|占位符)\s*(?:改成|改为|换成)\s*(?:「[^」]*」|“[^”]*”|"[^"]*")/g, '').toLowerCase();
@@ -703,6 +714,8 @@ module.exports = {
   yesToRemember,
   smallChange,
   fastAllowed,
+  mediumChange,
+  mediumAllowed,
   namedEmployee,
   COORD_START,
   COORD_END,

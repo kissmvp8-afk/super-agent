@@ -32,6 +32,11 @@ const RUN_DIR = '.super-agent-reuse/library';
 const safe = fn => { try { return fn() || []; } catch { return []; } };
 
 const { assertReference, untrustedData } = require('./paper-integrity');
+const { rankLessons, taskTerms } = require('./experience');
+
+const SEARCH_BYTES = 8 * 1024;   // one library_search / project.read_context reply
+const SEARCH_K = 12;
+const BM25_K1 = 1.2, BM25_B = 0.75;
 function safeRows(rows) {
   return rows.filter(row => {
     try { assertReference(row); return true; } catch { return false; }
@@ -44,7 +49,7 @@ function gather({ localLibrary, catalog, team = [] }) {
     .map(m => ({ id: m.id, name: m.name, summary: m.summary || '', tags: m.tags || [], sha256: m.sha256, source: m.source === 'local' ? 'local' : 'public' }));
   // a role that can only plan is left out: planning is already under way when the shelf is read (outline_plans.SUGGEST_STEPS)
   const roles = safe(() => catalog.roles()).filter(r => !mine.has(r.id) && r.steps.some(x => x !== 'plan')).slice(0, MAX_ENTRIES)
-    .map(r => ({ id: r.id, name: r.name, description: r.description || '', tags: r.tags || [], templates: r.templates || [], steps: r.steps }));
+    .map(r => ({ id: r.id, name: r.name, description: r.description || r.summary || '', tags: r.tags || [], templates: r.templates || [], steps: r.steps, sha256: r.sha256 }));
   const lessons = safe(() => catalog.lessons()).slice(0, MAX_ENTRIES)
     .map(l => ({ id: l.id, name: l.name, summary: l.summary || '', when: l.when || '', tags: l.tags || [], sha256: l.sha256 }));
   return { modules: safeRows(modules), roles: safeRows(roles), lessons: safeRows(lessons) };
@@ -163,4 +168,80 @@ async function lessonsText(ids, getLesson) {
     + parts.join('\n\n---\n\n') + (missing.length ? '\n\n（另有 ' + missing.length + ' 条经验暂时下载不了，已略过）' : '');
 }
 
-module.exports = { DIR, RUN_DIR, MAX_ENTRIES, NAMES_LIMIT, MAX_LESSONS, gather, forPlanner, stage, namesList, shares, forRun, runDir, runWords, lessonsText };
+// Reviewer-only roles (steps are review and/or check, never write/act/plan) stay out of the writing session.
+function roleKind(role) {
+  const steps = Array.isArray(role?.steps) ? role.steps : [];
+  const writes = steps.some(s => s === 'write' || s === 'act' || s === 'plan');
+  const reviews = steps.some(s => s === 'review' || s === 'check');
+  return reviews && !writes ? 'reviewer' : 'consult';
+}
+
+function tokensOf(text) { return [...taskTerms(text)]; }
+
+function fieldText(kind, entry, body) {
+  if (kind === 'roles') return { title: entry.name || '', summary: entry.description || '', tags: (entry.tags || []).join(' '), body: body || '' };
+  if (kind === 'lessons') return { title: entry.name || '', summary: [entry.summary, entry.when].filter(Boolean).join(' '), tags: (entry.tags || []).join(' '), body: body || '' };
+  return { title: entry.name || '', summary: entry.summary || '', tags: (entry.tags || []).join(' '), body: body || '' };
+}
+
+function bm25(tf, df, N, dl, avgdl) {
+  const idf = Math.log(1 + (N - df + 0.5) / (df + 0.5));
+  return idf * (tf * (BM25_K1 + 1)) / (tf + BM25_K1 * (1 - BM25_B + BM25_B * (avgdl ? dl / avgdl : 1)));
+}
+
+// Local deterministic hybrid retrieval over the slim shelf (jsonl rows), never the 1.15 MB index.json.
+// Lessons with empty tags still match on title, summary, when and cached body.
+function hybridSearch(shelf, query, { bodyOf = () => '', limit = SEARCH_K, bytes = SEARCH_BYTES, session = 'write' } = {}) {
+  const q = tokensOf(query);
+  if (!q.length) return { hits: [], text: '', bytes: 0 };
+  const rows = [];
+  const push = (kind, entry) => {
+    if (kind === 'roles' && session === 'write' && roleKind(entry) === 'reviewer') return;
+    if (kind === 'roles' && session === 'review' && roleKind(entry) !== 'reviewer') return;
+    const fields = fieldText(kind, entry, bodyOf(kind, entry) || '');
+    const bag = [fields.title, fields.title, fields.title, fields.summary, fields.summary, fields.tags, fields.tags, fields.body].join(' ');
+    rows.push({ kind, entry, fields, tokens: tokensOf(bag), bag });
+  };
+  for (const e of shelf.modules || []) push('modules', e);
+  for (const e of shelf.lessons || []) push('lessons', e);
+  for (const e of shelf.roles || []) push('roles', e);
+  const N = rows.length || 1;
+  const df = new Map();
+  for (const term of q) df.set(term, rows.filter(r => r.tokens.includes(term) || r.bag.toLowerCase().includes(term)).length);
+  const avgdl = rows.reduce((n, r) => n + r.tokens.length, 0) / N;
+  const scored = [];
+  for (const row of rows) {
+    let score = 0;
+    const hay = row.bag.toLowerCase();
+    for (const term of q) {
+      const tf = row.tokens.filter(t => t === term).length + (hay.includes(term) ? 1 : 0);
+      if (!tf) continue;
+      score += bm25(tf, df.get(term) || 0, N, row.tokens.length, avgdl);
+      if ((row.fields.tags || '').toLowerCase().includes(term)) score += 1.5;
+      if ((row.fields.title || '').toLowerCase().includes(term)) score += 2;
+    }
+    if (score > 0) scored.push({ ...row, score });
+  }
+  // rankLessons covers empty-tag lessons by overlapping task terms; merge its order as a stable boost.
+  const lessonBoost = new Map(rankLessons((shelf.lessons || []).map(l => ({
+    text: [l.name, l.summary, l.when, ...(l.tags || []), bodyOf('lessons', l) || ''].join(' '),
+    trigger: l.when || '', module: l.name, at: 0, count: 1, id: l.id,
+  })), { query, limit: SEARCH_K, chars: 1e9 }).map((item, i) => [item.id, SEARCH_K - i]));
+  for (const row of scored) if (row.kind === 'lessons' && lessonBoost.has(row.entry.id)) row.score += lessonBoost.get(row.entry.id) * 0.05;
+  scored.sort((a, b) => b.score - a.score || String(a.entry.id).localeCompare(String(b.entry.id)));
+  const top = scored.slice(0, limit);
+  const lines = [];
+  let used = 0;
+  for (const row of top) {
+    const kindWord = row.kind === 'lessons' ? '经验' : row.kind === 'roles' ? (roleKind(row.entry) === 'reviewer' ? '审稿专家' : '公共角色') : (row.entry.source === 'local' ? '用户的模块' : '公共模块');
+    const summary = String(row.kind === 'roles' ? row.entry.description : row.entry.summary || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    const line = '- ' + row.entry.id + ' ' + row.entry.name + '（' + kindWord + '）：' + summary;
+    const extra = Buffer.byteLength(line + '\n', 'utf8');
+    if (used + extra > bytes) break;
+    lines.push(line);
+    used += extra;
+  }
+  return { hits: top.slice(0, lines.length).map(r => ({ kind: r.kind, id: r.entry.id, name: r.entry.name, score: r.score })), text: lines.join('\n'), bytes: used };
+}
+
+module.exports = { DIR, RUN_DIR, MAX_ENTRIES, NAMES_LIMIT, MAX_LESSONS, SEARCH_BYTES, SEARCH_K, gather, forPlanner, stage, namesList, shares, forRun, runDir, runWords, lessonsText, roleKind, hybridSearch };

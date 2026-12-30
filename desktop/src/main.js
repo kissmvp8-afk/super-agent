@@ -4228,8 +4228,12 @@ app.whenReady().then(async () => {
     },
   });
   worker.sessions = new AiSessions(path.join(app.getPath('userData'), 'ai-sessions.json'));   // the same AI goes on in its own session
+  worker.leadTiers = () => require('./difficulty').modelTiers(agents(), providers.modelFor, settings.dispatchMode);
+  worker.flowStats = flowStats;
   worker.leadTools = new (require('./lead-tools').LeadTools)({ on: () => settings.devTools, handsOff: () => settings.handsOff !== 'watch',
-    shelf: () => libraryTexts.shelf(), text: (kind, entry) => libraryTexts.read(kind, entry), log: decisionLog });
+    allowed: step => projectStore.leadPilot(step.folder, step.request) === true,
+    shelf: () => libraryTexts.shelf(), text: (kind, entry) => libraryTexts.read(kind, entry),
+    role: (id, project) => catalog.getRole(id, project), log: decisionLog });
   registerActions();
   patrol = new Patrol(path.join(app.getPath('userData'), 'patrol.json'), {
     read: async () => {

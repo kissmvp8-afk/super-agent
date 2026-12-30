@@ -460,6 +460,7 @@ function create(services) {
       const { stageRefs, stageContext, ...run } = options;
       options = { ...run, stageRefs: dir => (stageRefs?.(dir) || '') + (stageContext?.(dir, id) || '') +
         (library ? services.libraryTexts.stageRun(dir, run) : '') };
+      if (run.leadBand) options = { ...options, leadBand: run.leadBand };
     }
     const activity = options.activity && { ...options.activity, provider: id, lastActivity: null, liveAction: null, updatedAt: null };
     // Catalog permissions first, then this run's reasoning effort
