@@ -10,10 +10,10 @@
     '.eo-body, .eo-list, .eo-card-body, .fl-intake, .fl-intake-group',                                   // 专家公寓、立项
     '.ap-body, .ap-rows, .ap-more, .wbd, .wp-side',                                                     // 右侧的工作流和成果
     '.projects-list, .recents-list',
-    '#outline-body, #module-detail, #decisions, #work-team, #role-detail, #helper-list, #custom-role-form, #custom-roles-step, .dw-body',   // 任务页、帮手
+    '#team-card, .office-wrap, #outline-body, #module-detail, #decisions, #work-team, #role-detail, #helper-list, #custom-role-form, #custom-roles-step, .dw-body',   // 任务页、帮手
     '.mem-inner, .mem-main, .mem-summary',                                                               // 记忆
     '.rn-sheet, .rn-box'].join(', ');                                                                    // 并行过程卡
-  const ROWS = '.project-bar, .ref-strip', TALK = '.hub-stream';   // ROWS: one beside another, the same thing sideways. TALK: talk-in.js moves the bubbles when the room is drawn again; here only a card in it that opens or shuts
+  const ROWS = '.project-bar, .ref-strip', TALK = '.hub-stream, #chat-scroll';   // ROWS: one beside another, the same thing sideways. TALK: talk-in.js moves the bubbles when the room is drawn again; here only a card in it that opens or shuts
   const WATCHED = [COLUMNS, ROWS, TALK].join(', '), SMALL = 14, PASSAGE = 40;   // an answer being written grows by lines: left alone
   const STATE = /^(is-|has-|entering|changed|arriv|open$|on$|done$|fresh|busy|still|settled|folded)/;   // what a block is in at the moment, not which one it is
   const on = new Map();   // column → what stood where when it was last painted
@@ -33,7 +33,7 @@
   // The page may also be scrolled by the change itself (it got shorter than where it was scrolled to, or the browser keeps in place what is being
   // read). The outermost column in a scrolled box counts that in; the ones inside it are carried along.
   const scrollerOf = box => { for (let n = box; n; n = n.parentElement) if (/auto|scroll/.test(getComputedStyle(n).overflowY)) return n; return null; };
-  const outermost = (box, scroller) => { const up = box === scroller ? null : box.parentElement?.closest(COLUMNS + ', ' + TALK); return !up || !scroller?.contains(up); };
+  const outermost = (box, scroller) => { const up = box === scroller ? null : box.parentElement?.closest(COLUMNS + ', .hub-stream'); return !up || !scroller?.contains(up); };
   // its height is on its way already
   const growing = n => n.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect && (/^(height|(min|max)-height|block-size|grid-template-rows|margin|padding)/.test(a.transitionProperty || '') || (a.id === 'spring' && a.effect.getKeyframes()[0]?.height)));
 
@@ -96,6 +96,7 @@
       far = Math.max(far, Math.abs(dy), dh);
       move.push([b.n, dy, dh, 0, key]);
     }
+    if (box.id === 'chat-scroll' && [...past.values()].some(a => a.n.id === 'project-hub' && Math.abs(a.h - a.n.offsetHeight) > 1)) return;   // the talk itself has grown: it has its own way
     if (talk && (fresh.length || kept.size < was.at.size || [...past.keys()].some(n => n.getAnimations().some(a => /^talk-/.test(a.id))))) return;
     // drawn anew where it stood, in another state (the best round so far): the same one, not one gone and one new
     for (let i = fresh.length; i--;) {
@@ -140,6 +141,10 @@
   find(document.documentElement);
   new MutationObserver(list => { for (const m of list) for (const n of m.addedNodes) find(n); }).observe(document.documentElement, { subtree: true, childList: true });
   // scrolled by the person, or by a jump to a part: that is no change of the page. One that has just got shorter was scrolled by that, and is looked at in a moment
-  document.addEventListener('scroll', e => { if (e.target.nodeType === 1) for (const it of on.values()) if (it.was && it.scroller === e.target && it.was.tall === e.target.scrollHeight) it.was.scroll = e.target.scrollTop; }, { capture: true, passive: true });
+  document.addEventListener('scroll', e => { if (e.target.nodeType === 1) for (const it of on.values()) {
+    if (!it.was || it.scroller !== e.target) continue;
+    if (it.was.tall === e.target.scrollHeight) { it.was.scroll = e.target.scrollTop; continue; }
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (it.was) { it.was.scroll = e.target.scrollTop; it.was.tall = e.target.scrollHeight; } }));   // something else in the page grew: from now on this is where it stands
+  } }, { capture: true, passive: true });
   window.Steady = { watching: () => on.size };
 })();
