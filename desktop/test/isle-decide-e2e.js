@@ -59,7 +59,7 @@ async function run(browser, scheme) {
   await page.waitForFunction(() => window.Isle && w.on.onFloorsChanged);
   await page.waitForFunction(() => performance.now() > 5200);   // what already waited when the app opened is not news
 
-  const ask1 = page.locator('#isle-ask'), pick = text => ask1.locator('.isle-opt', { hasText: text });
+  const ask1 = page.locator('#isle-ask'), pick = text => ask1.locator('.isle-opt:not(.is-leaving *)', { hasText: text });
   const open = async () => {
     await page.waitForFunction(() => !document.getElementById('isle-ask').hidden || (!document.getElementById('attention-button').hidden && !document.getElementById('isle').classList.contains('has-ask')));
     if (await ask1.isHidden()) { await page.locator('#attention-button').click(); await page.locator('#attention-list .attention-item').first().click(); }
@@ -94,11 +94,11 @@ async function run(browser, scheme) {
   await tell(accept);
   await open();
   await pick('不通过').click();
-  await ask1.locator('.isle-reason', { hasText: '返回' }).click();
+  await ask1.locator('.isle-reason:not(.is-leaving *)', { hasText: '返回' }).click();
   await pick('不通过').click();
-  await ask1.locator('.isle-reason', { hasText: '样子不好看' }).waitFor();
+  await ask1.locator('.isle-reason:not(.is-leaving *)', { hasText: '样子不好看' }).waitFor();
   await shot(page, '2-why', TOP);
-  await ask1.locator('.isle-reason', { hasText: '样子不好看' }).click();
+  await ask1.locator('.isle-reason:not(.is-leaving *)', { hasText: '样子不好看' }).click();
   await ask1.waitFor({ state: 'hidden' });
   const sent = (await calls())[0];
   assert.deepEqual([sent.act.do, sent.act.card, sent.act.choice, sent.reason, sent.project], ['answer', 3, 1, '样子不好看', 'b']);
@@ -111,7 +111,7 @@ async function run(browser, scheme) {
   await pick('放进项目').click();
   await ask1.waitFor({ state: 'hidden' });
   assert.equal((await calls())[0].act.do, 'apply');
-  assert.notEqual(await page.locator('.isle-flash-text').innerText(), '放进项目', 'nothing is done yet');
+  assert.notEqual(await page.locator('#isle .isle-flash-text').innerText(), '放进项目', 'nothing is done yet');
   await page.evaluate(() => { w.how = 'done'; });
 
   // the desktop is told all of it, and a tap there is carried out here with its reason
@@ -218,7 +218,7 @@ async function run(browser, scheme) {
   await show({ rest: '托管 · 我盯着' });
   await desk.locator('#isle-ask').waitFor({ state: 'hidden' });
   await desk.evaluate(() => say({ text: '放进「城市热岛调研」了，5 个文件', tone: 'ok', keep: true }));
-  await desk.locator('.isle-flash-text', { hasText: '5 个文件' }).waitFor();
+  await desk.locator('#isle .isle-flash-text', { hasText: '5 个文件' }).waitFor();
   await shot(desk, '7-desk-said', { x: 0, y: 0, width: 560, height: 60 });
   assert.deepEqual(errors, []);
   await context.close();

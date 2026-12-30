@@ -253,6 +253,9 @@ async function main() {
     await shot('4a-自己说');
     await line.press('Escape');
     await own.locator('.own-words-open').waitFor();
+    await page.locator('#project-hub .decision-card:visible').last().evaluate(n => { n.dataset.old = '1'; });
+    await app.evaluate(({ BrowserWindow }, folder) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('floors:changed', { folder }); }, first);
+    await page.waitForFunction(() => !document.querySelector('#project-hub [data-old]'));   // the room is drawn again right after: the button keeps the focus
     assert.equal(await page.locator('#project-hub .decision-card:visible', { has: page.locator('.own-words') }).locator('.decision-option').count(), 2, 'Esc leaves the choices as they were');
     assert.equal(await page.evaluate(() => document.activeElement.className), 'own-words-open');
     await own.locator('.own-words-open').click();
