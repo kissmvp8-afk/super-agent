@@ -63,6 +63,7 @@
       return slot;
     }
     const made = row({ ...spec, onOpen: () => { if (id) writing.set(id, made); }, onClose: () => writing.delete(id) });
+    if (id) made.el.dataset.ownOf = id;
     return made.el;
   }
   const drop = id => { writing.get(id)?.close(); };
@@ -72,6 +73,11 @@
       const now = writing.get(slot.dataset.own);
       if (now && now.el.parentNode !== slot) put(slot, now.el);
     }
+    // the quiet button of a card that is drawn again (Esc just gave it the focus): the new one takes the focus over
+    const at = document.activeElement?.closest?.('.own-words[data-own-of]');
+    if (!at || !old.some(o => o.contains(at)) || !document.activeElement.matches('.own-words-open')) return;
+    const next = [...host.querySelectorAll('.own-words[data-own-of]')].find(n => n.dataset.ownOf === at.dataset.ownOf && !old.some(o => o.contains(n)));
+    next?.querySelector('.own-words-open').focus({ preventScroll: true });
   }
 
   const api = { make: row, keep, drop, place, LABEL };
