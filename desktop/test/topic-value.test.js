@@ -120,7 +120,7 @@ test('a lead that says worth still waits for the person when the collision check
   const { register } = require('../src/floor-actions');
   const b = register({ dataDir: dir, handle() {}, projectInfo: () => ({ folder }), backend: () => ({ request: async () => [] }),
     fetcher: async () => ({ ok: false, status: 503, json: async () => ({}) }),
-    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], surveyPapers: 12, notesVault: () => null },
+    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], notesVault: () => null },
     agents: () => ['codex', 'claude'].map(id => ({ id })), critic: p => p === 'codex' ? 'claude' : 'codex',
     secretOf: () => null, notify() {}, send() {}, expertServices: { offline: () => false },
     runAI: async (provider, prompt) => {
@@ -173,7 +173,7 @@ test('a survey that failed after the verdict was written resumes from it: no new
   const { register } = require('../src/floor-actions');
   const b = register({ dataDir: dir, handle() {}, projectInfo: () => ({ folder }), backend: () => ({ request: async () => [] }),
     fetcher: async () => ({ ok: false, status: 503, json: async () => ({}) }),
-    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], surveyPapers: 1, notesVault: () => null },
+    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], notesVault: () => null },
     agents: () => ['codex', 'claude'].map(id => ({ id })), critic: p => p === 'codex' ? 'claude' : 'codex',
     secretOf: () => null, notify() {}, send() {}, expertServices: { offline: () => false },
     runAI: async (provider, prompt) => {

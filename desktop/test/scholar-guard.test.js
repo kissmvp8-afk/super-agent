@@ -87,7 +87,7 @@ test('设置 shows a stopped Scholar unticked with its reason, and ticking it ag
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scholar-guard-'));
   const handlers = new Map();
   const g = new ScholarGuard({ file: path.join(dir, 'guard.json') });
-  const settings = { roles: {}, projects: [], notesVault: () => null, surveyPapers: 20, surveyDepth: 'standard', surveyEngine: 'gemini',
+  const settings = { roles: {}, projects: [], notesVault: () => null, surveyDepth: 'standard', surveyEngine: 'gemini',
     scholarSearch: true, setScholarSearch(on) { this.scholarSearch = on; } };
   require('../src/floor-actions').register({
     dataDir: dir, projectInfo: () => null, handle: (name, action) => handlers.set(name, action),

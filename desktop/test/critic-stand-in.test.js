@@ -63,10 +63,11 @@ async function survey(t, ids, reply) {
   const b = require('../src/floor-actions').register({
     dataDir: dir, handle() {}, projectInfo: () => ({ folder }), backend: () => ({ request: async () => [] }),
     fetcher: async () => ({ ok: false, status: 503, json: async () => ({}) }),
-    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], surveyPapers: 12, notesVault: () => null },
+    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], notesVault: () => null },
     agents: () => ids.map(id => ({ id })), critic: p => ids.find(id => id !== p),
     secretOf: () => null, notify() {}, send() {}, expertServices: { offline: () => false },
     runAI: async (provider, prompt, options) => {
+      if (prompt.includes('SURVEY_SCOPE_JSON')) return { output: marked('SURVEY_SCOPE_JSON', { depth: 'quick', papers: 12, reason: '窄' }) };
       if (prompt.includes('SURVEY_PLAN_JSON')) return { output: marked('SURVEY_PLAN_JSON', { action: 'search', reason: '查', kind: 'academic', queries: ['wet floor braking'], counterQueries: [],
         webQueries: [], platformQueries: { code: [], model: [], dataset: [], pitfall: [] }, indexes: ['openalex'], platforms: [], since: 2023, limit: 4, snowball: false }) };
       const kind = prompt.includes('COLLISION_JSON') ? 'collision' : prompt.includes('FIELD_JSON') ? 'lead' : 'critic';

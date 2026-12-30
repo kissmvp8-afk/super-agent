@@ -302,8 +302,8 @@ test('floor-actions wires three-tier relay, realistic metered exposure check, pi
       projects: [],
       notesVault: () => null,
       modelStore: {},
-      surveyPapers: 8,
-      surveyDepth: 'normal',
+     
+      surveyDepth: 'standard',
       surveyEngine: 'default',
       scholarSearch: false,
       value: {},

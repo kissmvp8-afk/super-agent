@@ -32,8 +32,9 @@ const DESKTOP = path.resolve(__dirname, '..');
     await app.evaluate(({ app: a, shell }, at) => { a.setPath('downloads', at); shell.showItemInFolder = () => {}; }, home);
     const page = await app.firstWindow();
     page.on('pageerror', e => errors.push(e.message));
-    page.setDefaultTimeout(20000);
+    page.setDefaultTimeout(60000);   // the pictures are taken one after another, a page may take 12 s to load: a busy CI machine needs more than 20 s
     if (!film) await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('#projects-list li').first().waitFor();   // the button is on the page before its script is: an earlier click does nothing
     const snap = async name => { if (shots) { await page.waitForTimeout(900); await page.screenshot({ path: path.join(shots, (dark ? 'dark-' : 'light-') + name + '.png') }); } };
     const pause = ms => (film ? page.waitForTimeout(ms) : null);
 

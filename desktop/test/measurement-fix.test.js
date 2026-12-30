@@ -106,7 +106,7 @@ test('the survey asks the lead once, repairs the one sentence with the light AI 
   const { register } = require('../src/floor-actions');
   b = register({ dataDir: dir, handle() {}, projectInfo: () => ({ folder }), backend: () => ({ request: async () => [] }),
     fetcher: async () => ({ ok: false, status: 503, json: async () => ({}) }),
-    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], surveyPapers: 1, notesVault: () => null },
+    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], notesVault: () => null },
     agents: () => ['codex', 'claude'].map(id => ({ id })), critic: p => p === 'codex' ? 'claude' : 'codex',
     secretOf: () => null, notify() {}, send() {}, expertServices: { offline: () => false },
     runAI: async (provider, prompt) => {

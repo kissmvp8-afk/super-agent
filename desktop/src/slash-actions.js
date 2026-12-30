@@ -253,9 +253,10 @@ function make(deps) {
     const requests = await all(folder);
     const { floor, req, doc } = pickSurvey(floors, requests, folder, ctx.floor);
     if (sub === 'depth') {
-      const mode = /^(quick|standard|deep)$/i.exec(rest)?.[1]?.toLowerCase();
-      if (!mode) return answer(folder, ctx.raw, '调研深度请写 quick、standard 或 deep，比如「/survey depth deep」。', {}, ctx.floor);
-      settings.setSurveyDepth(mode);   // settings.js: the same choice as 设置 → 调研深度, for every survey from now on
+      const mode = /^(auto|quick|standard|deep)$/i.exec(rest)?.[1]?.toLowerCase();
+      if (!mode) return answer(folder, ctx.raw, '调研深度请写 auto、quick、standard 或 deep，比如「/survey depth deep」；auto 是交给 AI 按任务定。', {}, ctx.floor);
+      settings.setSurveyDepth(mode);   // settings.js: for every survey from now on, until 「auto」 gives it back to the AI
+      if (mode === 'auto') return answer(folder, ctx.raw, '好，以后每次调研查多深、读几篇，都由 AI 按任务定。', {}, ctx.floor);
       return answer(folder, ctx.raw, '调研深度已切换为 ' + mode + '（' + ({ quick: '快速初筛', standard: '标准多库检索', deep: '深度全文精读与持续追踪' }[mode]) + '）。', {}, ctx.floor);
     }
     if (sub === 'cite') {

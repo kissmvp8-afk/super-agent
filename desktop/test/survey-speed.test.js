@@ -142,7 +142,7 @@ test('the survey reads the first papers at once and fills the batch from what ca
   const { register } = require('../src/floor-actions');
   const b = register({ dataDir: dir, handle() {}, projectInfo: () => ({ folder }), backend: () => ({ request: async () => [] }),
     fetcher: async () => ({ ok: false, status: 503, json: async () => ({}) }),
-    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], surveyPapers: 30, notesVault: () => null },
+    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], notesVault: () => null },
     agents: () => ['codex', 'claude'].map(id => ({ id })), critic: () => 'claude', secretOf: () => null, notify() {}, send() {}, expertServices: { offline: () => false },
     searchWithAIs: async () => null,
     runAI: async (_, prompt) => {

@@ -8,7 +8,7 @@
 
 | 仓库 | 可见性 | 内容 |
 | --- | --- | --- |
-| `kissmvp8-afk/super-agent` | 私有 | 全部源码：Python 后端 + Electron 桌面端 + 安卓壳 + 服务器端机器人（历史） |
+| `kissmvp8-afk/super-agent` | 私有 | 全部源码：Python 后端 + Electron 桌面端 + 安卓壳；没有打包的服务器端机器人原型已归档到 `archive/server-prototypes/` |
 | `kissmvp8-afk/super-agent-releases` | 公开 | 只有 `README.md`（中文介绍、下载安装、更新记录）、`CHANGELOG-GUIDE.md`（写更新记录的规矩）、`assets/icon.png`。没有代码、没有 workflow；安装包和 `.sha256` 挂在它的 GitHub Releases 上（tag 形如 `desktop-v0.5.1`、`android-v0.5.0`），每次发版都要在 README 顶部补一条更新记录。**2.0 起不再往这里发**：安装包发在 super-agent 本仓库的 Releases，软件内更新也查本仓库 |
 
 其他相关仓库：公共模块库 `kissmvp8-afk/Yu-Gong`（地址写死在 `desktop/src/library.js` 的 `PUBLIC`；模板在本仓库 `module-library/`）。
@@ -29,7 +29,7 @@
 | 聊天室记录与迁移 | 私有 rooms 中的一份时间线、2000 条热记录与分块归档，旧消息 ID 保留，支持历史翻页 | `room-log.js`、`renderer/room-records.js`；[迁移、回滚与入口](docs/modules/room-log/agent.md) |
 | 设计稿存档 / 版本墙 | 私有图片按版本与方案存档，图钉与聊天互跳，墙和消息共用选择 | `design-archive.js`、`design-actions.js`、`design-chat.js`、`renderer/design-wall.js`、`renderer/stage.js`；见 `docs/modules/design/agent.md` |
 | 作品 | 左栏「作品」（2026-12-22，对标 Claude 的 Artifacts）：各项目交付的东西摆成多宝格，点开就地用，说一句就改，公开成一条链接（用户自己的 GitHub Pages，点头才传）或存成一个文件；手机底部也有一颗钮，能打开用 | `works.js`、`works-site.js`、`works-share.js`、`renderer/works-page.js`、`renderer/work-face.js`、`mobile/works.js`；见 `docs/modules/works/agent.md` |
-| 白板 | **2026-12-23 起是看进度的唯一地方**（用户「现场和白板的功能貌似重复了」，选「只留白板」「小人搬进白板」）：聊天右边的「现场」（整栋楼侧栏、右缘细条、它的步骤清单）已删，像素小人站在正在做的那一间里动（`board-section.js` `figure`），蜂群「− N路 +」在步骤树顶上（`floor-steps.js` `swarmCard`），接力开工、课题和接手表单、例行任务在对话末尾（`floors.js`，`#floors-slot`）。2026-12-17 起是右下角圆按钮（`#board-fab`；输入框伸到它那一竖条时收到顶栏「排行榜」左边，`renderer/board-dock.js`，2026-12-23）点开的悬浮窗，从按钮里圆形展开、弹簧落定，标题栏可拖；画成蛛网（`board.js` 的 `webLayout`：项目在中心、各层一圈、步骤在外圈按顺序串起来，背后是网），钉的卡片在网右边；侧栏不再有白板页。两种样貌：古楼（`board-section.js`）和蛛网，点步骤弹出图形化详情（`renderer/board-detail.js`），点层打开步骤树（`step-flow.js`），聊天里 📌 钉上去的卡片可以自由拖动，滚轮缩放、拖空白平移，按项目记在 localStorage；更早的导图、书目录、泳道排法 2026-12-26 已删。加层加模块时自然生长 | `renderer/board.js/.css`（类名用 `wb-` 前缀，`.board*` 是大纲白板的）、`app.js` 的 `openBoard`/`renderBoard`/`pinToBoard` |
+| 白板 | **2026-12-23 起是看进度的唯一地方**（用户「现场和白板的功能貌似重复了」，选「只留白板」「小人搬进白板」）：聊天右边的「现场」（整栋楼侧栏、右缘细条、它的步骤清单）已删，像素小人站在正在做的那一间里动（`board-section.js` `figure`），蜂群「− N路 +」在步骤树顶上（`floor-steps.js` `swarmCard`），接力开工、课题和接手表单、例行任务在对话末尾（`floors.js`，`#floors-slot`）。2026-12-17 起是右下角圆按钮（`#board-fab`；输入框伸到它那一竖条时收到顶栏「负载」左边，`renderer/board-dock.js`，2026-12-23）点开的悬浮窗，从按钮里圆形展开、弹簧落定，标题栏可拖；画成蛛网（`board.js` 的 `webLayout`：项目在中心、各层一圈、步骤在外圈按顺序串起来，背后是网），钉的卡片在网右边；侧栏不再有白板页。两种样貌：古楼（`board-section.js`）和蛛网，点步骤弹出图形化详情（`renderer/board-detail.js`），点层打开步骤树（`step-flow.js`），聊天里 📌 钉上去的卡片可以自由拖动，滚轮缩放、拖空白平移，按项目记在 localStorage；更早的导图、书目录、泳道排法 2026-12-26 已删。加层加模块时自然生长 | `renderer/board.js/.css`（类名用 `wb-` 前缀，`.board*` 是大纲白板的）、`app.js` 的 `openBoard`/`renderBoard`/`pinToBoard` |
 | 步骤树 | 蛛网白板本身就是总图（2026-12-17 用户「总图和蛛网图是不是重复了」「合吧」，单独的总图页已删）；点蛛网上的层名，这一层的步骤树从那颗胶囊里像灵动岛一样长出来（`board.js` 的 `morph`：clip-path 从胶囊圆角框弹簧展开到整块白板），× 或 Esc 缩回胶囊；顶上分段控件在各层之间切换，苹果风，图上能读出的不配字。蜂群：连着的几路收成一个框，上一步分出去、下一步并回来（框顶 ⬢、一路一颗珠、在跑/共几路、协/执/检头像）；蛛网里一层的几路从一个蜂群结（`.wb-hub`，在跑时实心靛蓝）分出去，背后一片靛蓝扇形地盘（边 `zone`）罩住那几路，每路卡片靛蓝描边加「⬢n」角标。多级蜂群（2026-12-18）：拆得更细的一步（step.tree：章→小节、一轮→因素→方向）在跑时往外再长一圈更小的胶囊（kind sub + twig，扇形 zone z1/z2 一级比一级淡），收着时是一串小珠（`.wb-tree-beads`），点珠或箭头开合（board.fold 的 `tree:`+key），最好的那支金色；一层几个蜂群（swarmList 里不在看的那些也画）各自一个结和扇形，①② 打头。层间递单（`app.js` 的 `handoffsOf` → 每层的 `handoffs`）：蛛网里沿各层那一圈一条点线航道，上面一道光尾带着一颗信使珠从问的那层滑到办的那层再淡掉，等你点头的橙色；鼠标停在线上浮出玻璃小卡：哪层→哪层、每一单是什么（要数据/查文献/跑实验/核对）、说了什么、为什么、办到哪了。这一层每一步一张卡、线连着走，卡上画谁做（头像）、哪个模型、思考强度（四根柱）、查它的那位、结果条、用时；研究层前几轮在前、下一轮几个方向虚线分叉（推荐的酒红），开发层模块互相等画虚线弧。白板卡片和步骤详情也带同一个头像·模型·强度。决定账本（2026-12-18）：你拍过的板一颗小菱形（实心蓝 = 照推荐，橙边空心 = 没照推荐，黑 = 你自己的主意），层胶囊上是这一层的（开发层验收卡 = `local_work.py` list_progress 的 `decided` → `floor-steps.js` `decisionsOf`；研究层每轮选的方向），项目中心是聊天里答过的请你定夺（`decision-log.js`，chat-ask `onAnswer` 记、`floors:list` 的 `asked`）；步骤树里验收卡按模块挂在那张卡下面。蜂群在跑时有呼吸灯。花费环（2026-12-18）：层胶囊、项目中心、步骤树顶上各一个「活动」式圆环，一家 AI 一段（按 token，程序没报就按次数），旁边总 token；数据 `usage.js` forRequest → `main.js` aiSpentOf（请求 view 的 `spentAI`）→ `floor-steps.js` `spentOf`（`cost`），画法 `step-flow.js` `costRing`。蛛网升级（2026-12-18）：远近两种看法（缩到 62% 以下层/结/项目在屏幕上保持大小、步骤缩成状态色圆点，`board.js` `zoomLook`、`--inv`、`.wb[data-zoom=far]`）；聚焦一层（悬停亮这一层其余淡下虚化，点扇区空白飞过去锁定，Esc/回到全部飞回，`lightFloor`/`lockFloor`/`sliceAt`，webLayout 给 `slices` 和每条线的 `fl`）；柔光斑地盘、玻璃卡、舞台光。复核往返：开发层模块 round>1、调研/写作被退回的稿（reviewHistory）带 `loop`（writer/checker/rounds），卡上画 写的 ⇄ 查的 两张脸 + 上下两道弧（退回那道橙）+ 一轮一颗珠，正在查时一颗光点绕圈（`step-flow.js` `loopOf`） | `renderer/step-flow.js/.css`、`board.js` 的 `openFlow`/`paintFlow`；数据在 `floor-steps.js`（`runOf`、`pastRounds`、步骤的 `run`/`check`/`next`/`after`/`spent`），研究层每一步的模型/强度存在 `research.js` 的 `round.runs`，开发层的在 `local_work.py` `_module_details`（`write_run`/`check_run`/`took`/`after`）；页面经 `app.js` 的 `boardSteps` 转过去；测试 `test/step-flow.test.js`、`tests/test_step_targets.py` |
 | 手机 / 图文汇报 | **2026-12-22 改版**（用户「字体太大、太挤」）：正文 16px 常规，底部一行（圆钮换页 + 输入框），「等你」在右上角，回答不套灰卡，汇报一行一个项目，全页只留陶土色一种强调色，白板是一个项目一棵树、蜂群从枝上分出几路（`mobile/tree.js`，不再用 board.js），与后文不同处以此为准。2026-12-18 起手机只剩「聊天」和「白板」两页：聊天是小区总管（问进度答图、说要改什么直接交给那个项目的总管 `phone.js` `surely`/`handTo`、等你拿主意的决定卡片），白板是一个项目一张蛛网、左右滑换；小区总管的进度图块电脑首页和手机共用（数字由程序从简报/看板/花费账数，AI 不碰） | `desktop/src/mobile/app.js/.css/index.html`、`district-blocks.js`（图块）、`renderer/report-blocks.js/.css`（画图块）、`renderer/board-feed.js`（白板喂数据，电脑手机共用）、`phone.js` 的 `board` 动作 → `main.js` `boardFor`；手机照 2026-12-19 用户给的 Claude App 截图：近黑底灰卡大字、暖棕色气泡、顶上玻璃圆钮、底部胶囊输入框和胶囊导航（聊天/白板）+「等你」圆钮，「已发送给 某项目 ›」一行，发消息从输入框飞成气泡（`sendFlight`）（电脑仍古典风）；总管的工作步骤一步一行打勾（`renderer/work-steps.js`，两端共用）；弹层后页退、拖关、白板跟手换项目（`mobile/app.js` 的 `sheetIn`/`back`/`tracker`/`rubber`）；测试 `test/phone-lite.test.js`、`test/phone-e2e.js` |
 | 直接和某层对话 | @ 某层时由这层拍板的 AI 回答，省 token | `floor-talk.js`、`floor-mail.js`、`floor-orders.js`、`floor-runs.js` |
@@ -54,13 +54,10 @@
 ## 三、目录与职责
 
 ```
-super_agent/        Python 包（只用标准库为主）。两部分：
-                    · 桌面端后端：local_backend.py（stdio JSON lines，无端口）、local_channel.py、local_planner.py、
-                      outline_plans.py、local_work.py（工作账本 work.*）、local_score.py、professional.py、step_templates.py、
-                      model_reply.py、templates/
-                    · 服务器端三机器人（Hermes 收命令 / Athena 规划 / Heracles 附件）与资源审核：hermes_*、athena_*、
-                      planning_*、lark_*、hub_*、resource_*、asset_*… 生产规划处于 HOLD，桌面端不依赖它们
-                    · 详见 super_agent/README.md（按功能分组列出每个模块）
+super_agent/        Python 包（只用标准库为主），只剩桌面端后端：local_backend.py（stdio JSON lines，无端口）、local_channel.py、
+                    local_planner.py、outline_plans.py、local_work.py（工作账本 work.*）、flow_stats.py、local_score.py、professional.py、
+                    step_templates.py、model_reply.py、templates/；planning_hold.py、command_inbox.py、asset_quarantine.py、stable_lock.py
+                    也随安装包走，别归档（清单在 desktop/package.json 的 extraResources）。详见 super_agent/README.md
 desktop/            Electron 桌面端（package.json：Node >=24，Electron 45，node-pty 1.1.0，版本号在这里）
   src/main.js       主进程（~4600 行）：窗口、全部 IPC handle（约 130 个，按 `// ----` 分段）、接线
   src/preload.js    页面唯一可用 API `window.superAgent`；main.js 再校验一次
@@ -73,9 +70,9 @@ desktop/            Electron 桌面端（package.json：Node >=24，Electron 45�
   build/            打包脚本：fetch-runtimes.js（Windows 自带 Python/Node/Git，runtimes.json 固定 sha256）、build-mac.sh、
                     fix-node-pty.js（postinstall）、build-icons.js、resources/（图标）
   test/             node:test 单测（*.test.js）+ 窗口 e2e（*-e2e.js、e2e.js，Playwright 驱动，fake-ai.js / fake-gh.js 假程序）
-tests/              Python unittest（约 120 个 test_*.py）+ 少量 .mjs 夹具
+tests/              Python unittest（桌面端后端、CI 与发布工具；服务器原型的旧测试在 archive/ 里）
 tools/              CLI 工具：run_ci_tests.py（CI 入口）、build_release.py（发布候选包）等，见 tools/README.md
-runtimes/           服务器端部署的扁平模块：heracles（附件接收）、resource_review（资源审核卡片）
+archive/server-prototypes/  2026-12-30 归档的服务器端原型（三机器人、资源审核，连同旧测试、工具和运行时），桌面端不用，见其 README
 docs/               设计文档。桌面端看 desktop*.md、mobile.md、install-for-agents.md；服务器端看 planning-*、hold-proof 等
 ci/                 expected_skips.json（允许的测试跳过清单）+ README
 requirements/       ci.in / ci.txt（hash 锁定）
@@ -92,7 +89,6 @@ Python（仓库根目录，Python 3.10+）：
     python3 -m unittest discover -s tests -v        # 全部
     python3 tools/run_ci_tests.py                   # 按 CI 方式跑，跳过的测试必须在 ci/expected_skips.json 里
     python3 -m unittest tests.test_local_backend tests.test_outline_plans tests.test_local_work   # 只测桌面端后端（约 100 个，2 秒）
-    python3 -m super_agent --help
 
 桌面端（`cd desktop`，**Node 24+**）：
 
@@ -116,14 +112,14 @@ Python（仓库根目录，Python 3.10+）：
 - macOS：`desktop/build/build-mac.sh`（只能在 Mac；需 Xcode CLT、Node 24、Go），产物 `SuperAgent-<版本>-mac-<arch>.zip`（ditto 压的 .app）+ `.zip.sha256`，不做 dmg，未签名；`--package-only` 跳过 npm ci/测试。`app-update.js` 在 Mac 上认这个 zip（有 dmg 也认，zip 优先），校验后解压出 .app。CI 里 macOS 只跑测试，不打包；还没发过 mac 版。
 - 安卓：`desktop/android/build.sh`，需固定的 keystore（不在仓库里，每版必须同一个），升版改 `AndroidManifest.xml` 的 `versionCode`/`versionName`。
 - 所有 `uses:` 必须钉 40 位 commit SHA（`tests/test_run_ci_tests.py` 会检查）。
-- 现状（2026-12-03）：GitHub 账单/花费上限问题导致 2026-11-25 起所有 job 0 秒失败，不是代码问题；发版前要先解决。
+- 检查从 2026-12-19 起恢复正常（之前是账单停摆）。删掉或改名一个 e2e 文件时，记得同步改 `ci.yml` 里跑它的那一步。
 
 ## 六、常见坑
 
 - **Node 必须 24+**：`desktop/package.json` 的 engines 是 `>=24`；CI 的 Python 测试也需要 Node 24 的 `node:sqlite`（`tests/upstream_hub_answer_provenance.mjs`）。云端容器默认可能是 Node 22，跑桌面端前先确认版本。
 - **node-pty 编译/权限**：`allowScripts` 按名字和版本放行 `node-pty@1.1.0` 的安装脚本；升级 node-pty 要同步改 `allowScripts`。Mac 上 prebuild 的 `spawn-helper` 没有执行位，`fix-node-pty.js`（postinstall）会补；打包时 `asarUnpack` 了 node-pty，electron-builder 会重编译。
 - **主进程模块不许循环 require**：`desktop/test/architecture.test.js` 会检查 `src/*.js` 之间的 `require('./x')` 环（包括懒加载）。新功能尽量拆到独立文件，由 `main.js` 调 `register()` 接入（参考 `floor-actions.js`）。
-- **Python 模块必须写进 README**：`tests/test_module_readmes.py` 要求 `super_agent/`、`runtimes/*`、`tools/` 下每个 `.py` 都在该目录 README 里用反引号点名，且 README 有 Responsibility / Entry points / Switches / Tests 四节。
+- **Python 模块必须写进 README**：`tests/test_module_readmes.py` 要求 `super_agent/`、`tools/` 下每个 `.py` 都在该目录 README 里用反引号点名，且 README 有 Responsibility / Entry points / Switches / Tests 四节。
 - **CI 跳过清单是双向检查**：新增跳过要写进 `ci/expected_skips.json`，跳过消失了也要删条目，否则 CI 失败。
 - **页面没有 Node**：renderer 是沙箱页面，只能调 `preload.js` 暴露的方法；新增 IPC 要同时改 `preload.js` 和 `main.js`（以及手机端要用的话 `phone.js` 的白名单动作）。
 - **安全底线不要动**：开工只能由真人批准：权限卡片（`chat-ask.js`，2026-12-16 起替代原生弹窗）由主进程生成、一次性 id、只认紧跟真人点击/按键（webContents `input-event`）的回答，页面脚本答不了；桌面灵动岛上的那一问同样只认落在它自己窗口里的真人点击，红线点一下就算（2026-12-25 用户选的）；红线在本人的手机上也能点（2026-12-26 用户「红线手机上也要能点」），成员的手机和飞书不能；新加要人点头的地方用传进来的 `dialog`（即 `askDialog`），不要直接 `require('electron').dialog`；AI 只在临时目录/工作副本里干活，写入项目文件夹要二次确认；API Key 只在 `secrets.js`（系统钥匙串），永不回传页面；`github.js` 不 force-push。
@@ -144,7 +140,9 @@ Python（仓库根目录，Python 3.10+）：
 * `desktop/src/{permit,role,github,preview}-actions.js`：从 `main.js` 拆出的领域 IPC；渲染端对应 `permits-drawer.js`、`phone-drawer.js`、`quick-palette.js`、`code-viewer.js`。
 * CI / 发布流水线已含 macOS 打包任务（签名与公证待证书）。
 * `desktop/src/renderer/classic.css`（2026-12-14，古典端庄大气）：最后加载的一层：居中卷首 + 金线菱形饰、罗马数字项目栏、宋体大数字、揭幕动效；配色在 `tokens.css`（白天象牙/酒红/黄铜，夜里黑/金，2026-12-22 起深色里底一律黑、任何元素都不用蓝，脚本里的固定色写成 `var(--ai-…/--art-…, 白天色)`，`test/dark-black.test.js` 查，`--gold`）。标题字体是自带的霞鹜新致宋（`fonts.css` 的 "SA Retro Song"，原样 .ttf，IPA 字体许可，只有一种粗细，所以关掉了假粗体）。
-* 圆环菜单（2026-12-28，用户发录屏「把这个做到里面」，同日「圆环去重」）：按住左栏底部的胶囊「快捷圆环」（左栏收起时在顶栏），或按 ⌘J / Ctrl+J，八格铺开（等你、白板、搜索、额度、手机、服务器、团队、浏览器），拖到哪格松手就去哪，外圈是更细的去处。`desktop/src/renderer/tool-wheel.js/.css` 只管转盘，`wheel-tools.js` 说八格是什么、数字从哪来。两条规矩：左栏和顶栏一步能到的不进圆环；只有「去哪儿」，不放花钱、发送、删除、开工。测试 `test/tool-wheel.test.js`、`test/tool-wheel-e2e.js`。
+* 左栏改成两层、设置瘦身（2026-12-30，PR 514，界面重构四步里的第一步）：左边一条图标窄条（⌘K 搜索、工作台、待处理、作品、Memory、设置），旁边一栏列表（负载、专家公寓、项目、最近任务），样式 `desktop/src/renderer/side-rail.css`，配色中性灰。圆环菜单（⌘J）已删，全局跳转都归 ⌘K（`quick-palette.js`、`app.js` 的 `buildPaletteItems`）。设置里撤掉了调研深度、阅读篇数、规划由谁做和专业模式的开关；盲审、反例、开发插件在 高级 → 安全与验证。详见 `docs/modules/desktop-ui/agent.md`。
+* 演进施工（2026-12-29 起，总单 issue 493）：基线 `docs/evolution-baseline.md`，逐项验收 `docs/evolution-dod.md`，先复用现有模块再动手。已合入的主要新文件：`target-digest.js`（批准的版本才写回）、`counterexample.js`（验收时自动找反例）、`parallel-worlds.js`（从旧决定分叉再挑着合回）、`project-export.js`（导出整个项目）、`skill-eval.js`（避坑经验对照评测）、`lead-tools.js`（主会话试点，默认关）、`flow-stats.js`（流程记数）。
+* 调研查多深、读几篇由 AI 按任务定（2026-12-30，用户「篇数改由 AI 按任务定」）：`floor-actions.js` 的 `scopeOf` 每份调研请便宜模型定一次，记在文稿 `scope`；用户用「/survey depth」固定的一档优先，`auto` 交还给 AI。测试 `test/survey-scope.test.js`。
 * 大纲页的转轮（2026-12-22，用户三版样张里选「转轮」，先只做开发层）：定大纲、写、查、看成品四个滚轮，下面一个模块一行，点一行只改那块。`renderer/stage-dials.js/.css`（画和拨）、`outline-dials.js`（`view` 算数、`apply` 落地：写和查进大纲 `dispatch`，定大纲、看成品和思考强度进 `request-tuning.js`；开工后大纲不变，改记成那个模块自己的 `/model`，从下一步生效）。写和查总是两家，撞了就自动让开；整段指定过的模型，后来加的模块跟着走（`follow`），开工后软件自己补上的也列在转轮里（`grown`）。测试 `test/outline-dials.test.js`。
 * 「/」命令（2026-12-14）：命令表 `desktop/src/slash-commands.js`（页面、手机、主进程共用），菜单 `renderer/room.js` 的 `slashPicker`；要真动手的 action 类（/model /effort /plan /research /review /rerun /status /stop /remember）在 `slash-actions.js`，一条需求的临时模型/强度/只出方案记在 `request-tuning.js`，跑 AI 时由 `main.js` 的 `tunedRun` 套上（只改说的那一环）。2026-12-15 起可细到具体步骤：「/model 模块2 opus」「/effort 第3章 检查 high」「/model 改配置 sol」「/swarm 3 分章」（`request-tuning.js` 的 `parts`、`swarm.js` 的 `scope`），步骤清单开工后一个模块一行，白板是导图，每一步带具体内容（改了什么、参数、审出什么）；详见 `docs/modules/floors/agent.md`。2026-12-18 起不打 /swarm 也行：直接跟总管说「第三章分头写」「研究层开 4 路多方案」「蜂群都停了吧」，`swarm-intent.js` 先关键词粗筛、再问轻量 AI（不在时关键词兜底），路数或哪条需求说不清就出选择卡（`assistant:act` 的 `swarm`），开停复用 `main.js` 的 `swarmMark`/`swarmOff`。
 * 全界面升级（2026-12-22，用户「记住是所有UI」）：首页天际线铺满、牌打在街上（`home-sky.js` `place`，聊天时缩成顶上一条）；需求页五折、研究页一轮一折（`fold-book.js`、`work-lanes.js`），点头盖篆书印画诺/检讫/落成（`seal.js`）；设置、AI 助手、手机、授权合成一间控制室（`control-room.js`，不再有抽屉）；白板默认是楼阁剖面图（`board-section.js`，蛛网可切换，配色跟主界面）；全软件一套勾选框/开关/下拉框（`controls.css`）；中等窗口左栏收成书脊。
@@ -186,7 +184,7 @@ Python（仓库根目录，Python 3.10+）：
 * 层与层轻量互问（2026-12-26，issue 452 只做这一块，用户四题已定）：调研、研究、写作层干活时能直接问别的层一句，由那边的 AI 翻完整记录作答，做完的层也能答；不重开、不跑实验、不联网、不问用户。`desktop/src/floor-ask.js`：给某一步的 `runAI` 带上 `asks: {}` 就能问；便宜的先答、难的转负责人；等不等、查不到怎么办都由提问的 AI 定；软件只核对答案里的原句和数字真在记录里。论文里答到的设定值由 `paper.js` `addAsked` 变成 `{{F编号}}`。显示在白板连线、「幕后」和聊天一行（`backstage.js` 的 `ask`）。原来按关键词挑句子的 `question` 也走这里；开发层还没接。测试 `test/floor-ask.test.js`。
 * 同一层几件同时做都看得见（2026-12-26，需求单 453，用户选「一个方向一排」「切换加一张对照图」「所有层，电脑和手机都改」）：以前每层只挑一件画。`desktop/src/floor-lines.js` 给每层的 `lines`，白板剖面一件一排（点开是它的房间，最多先露四排），蛛网一件一颗，步骤树能换着看，手机一件一行；研究页顶上 `renderer/research-peers.js` 点名字换方向，成绩画在一张能收起的对照图里。能不能比、谁领先只看 `renderer/line-compare.js`：指标、单位、方向都一样才比。测试 `test/floor-lines.test.js`、`test/lines-e2e.js`。
 * 「新消息」线（2026-12-26，用户看 Claude App 的「New」线，选「加线，打开就停在线上」）：`desktop/src/renderer/new-line.js`，首页、项目聊天室、手机聊天共用，看到哪儿记在本机 `chat.seen`（电脑和手机各记各的）。窗口在最前面而且滚到底才算看过；看过后线留到下次打开。你自己的话和幕后不算。没动过滚动时一直停在线上（没有线就停在底，页面排版晚一步稳定也跟着），所以让聊天室滚动的新代码要用 `scrollChatScroll(instant, true)` 或 `roomLine.rest()`，跳去某一句之前先 `roomLine.release()`。测试 `test/new-line.test.js`、`test/new-line-e2e.js`。
-* 入口收拢、重复零件合一（2026-12-26，用户四条需求单）：跨项目的模型体验在顶栏「排行榜 → 研究实测」，不在单条任务里；设置里不再列喜好和派活改动，只留去「Memory」和「排行榜」的入口；「规划由谁做」和常用角色都在 设置 → 团队；「本项目避坑」在 Memory 的项目一栏。只有一份的零件：`renderer/machine-form.js`（加一台机器）、`renderer/material-supply.js`（补充资料）、`tool-words.js`（工具中文名）、`Mascots.person`（像素小人），别再各写一份。配对一律说「设置 → 手机」。测试 `test/shared-parts.test.js`。
+* 入口收拢、重复零件合一（2026-12-26，用户四条需求单）：跨项目的模型体验在「排行榜 → 研究实测」（2026-12-30 起入口在 设置 → 花销，⌘K 也到），不在单条任务里；设置里不再列喜好和派活改动，只留去「Memory」和「排行榜」的入口；常用角色在 设置 → 团队（「规划由谁做」岗位表 2026-12-30 已撤，由 AI 定）；「本项目避坑」在 Memory 的项目一栏。只有一份的零件：`renderer/machine-form.js`（加一台机器）、`renderer/material-supply.js`（补充资料）、`tool-words.js`（工具中文名）、`Mascots.person`（像素小人），别再各写一份。配对一律说「设置 → 手机」。测试 `test/shared-parts.test.js`。
 * 退出就停干净，下次打开自动接着做（2026-12-27，用户「软件退出时就不要在后台工作了」，三张卡选定）：有活在做时关窗先问一句（现在就关、做完这一步再关、先不关），`desktop/src/quit-work.js`。每次 AI 运行都过 `Gate`（`core/ai-runner.js` 的 `runAI`），关上以后各层不再得到回答，账本停在最后一次存下的地方；AI 程序由 `planner.js` 的 `leave` 连同它起的东西一起结束。这台电脑上的训练一起停、下次重跑这一轮，服务器上的继续。要接着做的记在 `<userData>/quit-work.json`，`main.js` 的 `resumeWork` 用一次，说过「停下」的不动，开工批准过期的不自动接。新加会自己起程序的代码，要接进 `endPrograms`。测试 `test/quit-work.test.js`、`test/quit-e2e.js`。
 * 过程卡会流式写、研究层画出内容（2026-12-28，用户「没有做到流式输出，而且研究层显示的太简略了」）：AI 正在写的话和每个动作由 `desktop/src/live-words.js` 逐字送到卡上（`work:words`），训练曲线、每轮成绩、审查意见、下一轮方向由 `run-figures.js` 给、`renderer/run-card.js` 画。AI 写多长都不拦，卡片只管露几行：正在写的固定四行（手机三行），写完收成一句，点开看全文。新加几路同时跑的活记得带 `part` 或 `lane`。测试 `test/live-words.test.js`、`test/run-card-live-e2e.js`。
 * 总管听到就真的办（2026-12-27，用户「收到命令却不执行」，选「替你答好，最后点一下开跑」）：路线图在等用户时，对话里的话由 `desktop/src/roadmap-gate.js` 照 AI 写的 `gate` 办：答数据来源、走完伦理判断、按话重拟路线图，结果接在回答后面，没办成就照实说；必须有批件的仍问，开跑永远由用户点。「直接开始」不再当成改派活习惯。灵动岛「按这份路线开始」带上默认训练机（`research.js` `startDefaults`）。AI 说「我去转」而软件没做的地方都要补一句实话，别只留 AI 的话。测试 `test/roadmap-gate.test.js`。

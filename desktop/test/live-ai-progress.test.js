@@ -120,7 +120,7 @@ test('fieldReview emits structured real-time live sub-steps and basis across tre
       }
       return { ok: false, status: 503, json: async () => ({}) };
     },
-    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], surveyPapers: 12, notesVault: () => null },
+    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], notesVault: () => null },
     agents: () => ['codex', 'claude'].map(id => ({ id })),
     critic: p => (p === 'codex' ? 'claude' : 'codex'),
     secretOf: () => null, notify() {}, send() {},

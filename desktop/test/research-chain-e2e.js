@@ -54,8 +54,7 @@ async function main() {
       connected: { claude: true, codex: true },
       scholarSearch: false,
       surveyEngine: 'papers',
-      surveyDepth: 'quick',
-      surveyPapers: 12,
+      surveyDepthSaid: 'quick',
       roles: {
         plan: 'claude',
         research: { provider: 'claude', model: 'opus' },

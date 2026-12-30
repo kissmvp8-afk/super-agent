@@ -1611,7 +1611,7 @@
       const route = projectRoute(p);
       const count = st.waits || route.total || (p.items || []).length;
       const says = () => {
-        open.title = [p.folder, route.where || doingWords].filter(Boolean).join('\n');
+        open.title = [p.folder, route.where, doingWords].filter(Boolean).join('\n');
         open.setAttribute('aria-label', p.name + '，' + doingWords);
       };
       if (st.ring) {
