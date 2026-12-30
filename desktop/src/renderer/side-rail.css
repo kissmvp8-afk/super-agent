@@ -244,9 +244,15 @@
   align-items: center;
   justify-content: space-between;
   padding: 2px 4px 4px 8px;
+  font-family: var(--font-sans);
   font-size: var(--fs-xs);
   font-weight: 500;
+  letter-spacing: 0;
   color: var(--muted);
+}
+.side-pane .project-group-head span {
+  font-family: var(--font-sans);
+  letter-spacing: 0;
 }
 .side-pane .side-label .icon-btn {
   width: 22px;
@@ -361,6 +367,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--font-sans);
+  font-size: var(--fs-s);
+  font-weight: inherit;
+  letter-spacing: 0;
 }
 .side-pane .project-num {
   flex: none;
@@ -519,6 +529,30 @@
   width: 14px;
   height: 14px;
   stroke-width: 1.6;
+}
+.team-more {
+  display: inline-block;
+}
+.team-more > summary {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: var(--r-s);
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+}
+.team-more > summary:hover,
+.team-more[open] > summary {
+  color: var(--text);
+  background: var(--soft);
+}
+.team-more-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0 2px;
 }
 
 @media (prefers-reduced-motion: no-preference) {

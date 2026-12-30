@@ -49,9 +49,17 @@ test('the entries that moved are where they are said to be', () => {
     assert.ok(adv.indexOf('id="' + id + '"') > 0 && adv.indexOf('id="' + id + '"') < adv.indexOf('</details>'), id + ' is folded into 高级 → 安全与验证');
   }
   const team = html.slice(html.indexOf('id="custom-roles-step"'));
-  const teamEnd = team.indexOf('</section>');
-  assert.match(team.slice(0, teamEnd), /id="expert-apartment"/, '团队 keeps single 专家公寓 entry');
-  assert.doesNotMatch(team.slice(0, teamEnd), /id="(team-import|custom-role-starters|custom-role-new|custom-role-public|roles-step)"/);
+  const teamBody = team.slice(0, team.indexOf('</section>'));
+  assert.match(teamBody, /id="expert-apartment"/, '团队 keeps primary 专家公寓 entry');
+  assert.doesNotMatch(teamBody, /id="(custom-role-public|roles-step)"/);
+  const teamMoreStart = teamBody.indexOf('<details class="team-more">');
+  const teamMoreEnd = teamBody.indexOf('</details>', teamMoreStart);
+  assert.ok(teamMoreStart > 0 && teamMoreEnd > teamMoreStart, '团队 folds secondary actions into default-collapsed details.team-more');
+  const teamMore = teamBody.slice(teamMoreStart, teamMoreEnd);
+  for (const id of ['team-import', 'custom-role-new', 'custom-role-starters']) {
+    assert.match(teamMore, new RegExp('id="' + id + '"'), id + ' is reachable inside details.team-more');
+  }
+  assert.doesNotMatch(teamBody.slice(0, teamMoreStart), /id="(team-import|custom-role-new|custom-role-starters)"/, 'secondary team actions are not top-level beside 专家公寓');
   assert.doesNotMatch(read('renderer/memory-page.js'), /function allows\(/, 'Memory removes duplicate 点头 section');
   assert.doesNotMatch(read('renderer/app.js'), /starterChips/);
   for (const name of ['mobile/index.html', 'mobile/app.js', 'phone.js']) assert.doesNotMatch(read(name), /「用手机连接」/, name);

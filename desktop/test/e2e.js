@@ -504,8 +504,10 @@ read answer
     const station = step => page.locator('.station[data-step="' + step + '"]');
     await station('write').getByText('内置要求').waitFor();
     assert.equal(await page.locator('.station[data-step="act"]').count(), 0);   // the extra jobs show only once a role is there
-    assert.equal(await page.locator('#custom-role-actions button').count(), 1, 'team actions merged into single 专家公寓 entry');
-    await page.locator('#custom-role-actions #expert-apartment').waitFor();
+    assert.equal(await page.locator('#custom-role-actions > button').count(), 1, 'team primary action is single 专家公寓 entry');
+    await page.locator('#custom-role-actions > #expert-apartment').waitFor();
+    assert.equal(await page.locator('#custom-role-actions details.team-more').getAttribute('open'), null, 'secondary team actions stay folded by default');
+    assert.equal(await page.locator('#custom-role-actions details.team-more button').count(), 3, 'secondary team actions remain reachable inside details.team-more');
     await page.evaluate(role => window.superAgent.saveRole(role, null), FRONT);
     await page.evaluate(role => window.superAgent.saveRole(role, null), ARCHITECT);
     await page.locator('#settings-close').click();   // reopening the drawer shows the roles saved through the call
@@ -1148,15 +1150,32 @@ read answer
     await page.waitForFunction(async () => { const said = JSON.stringify(await window.superAgent.memoryPage()); return said.includes('蓝色系') && said.includes('手机上也要好用'); });
     assert.equal(await page.locator('#memory-line, .composer-aux .memory-chip').count(), 0);
     await shot('9d-memory.png');
-    // The two-layer left sidebar (UI-1): 48px icon rail stays visible when the 220px list pane folds away on wide windows.
+    // The two-layer left sidebar (UI-1): 48px icon rail stays visible when the 220px list pane folds away on wide/middling windows.
     if (width >= 1000) {
       assert.equal(await page.locator('#left-close').isVisible(), false);
+      if (await page.locator('#side-pane').isVisible()) {
+        // Wide window (or no right stage): list pane starts open; toggle collapses to icon rail, then reopens.
+        await page.locator('#left-toggle').click();
+        await page.locator('#side-pane').waitFor({ state: 'hidden' });
+        assert.equal(await page.locator('#side-left .side-rail').isVisible(), true, 'icon rail stays visible when list pane collapses');
+        await page.locator('#left-toggle').click();
+        await page.locator('#side-pane').waitFor();
+      } else {
+        // Middling window (1000–1279px) with right stage open (.slim): starts collapsed to icon rail; toggle pins open, collapses again, then reopens.
+        assert.equal(await page.locator('#side-left .side-rail').isVisible(), true, 'icon rail stays visible in slim mode');
+        await page.locator('#left-toggle').click();
+        await page.locator('#side-pane').waitFor();
+        await page.locator('#left-toggle').click();
+        await page.locator('#side-pane').waitFor({ state: 'hidden' });
+        assert.equal(await page.locator('#side-left .side-rail').isVisible(), true, 'icon rail stays visible after collapsing slim pane');
+        await page.locator('#left-toggle').click();
+        await page.locator('#side-pane').waitFor();
+      }
+    } else {
+      assert.equal(await page.locator('#side-left').isVisible(), false, 'a narrow window keeps the page: the panel comes when asked');
       await page.locator('#left-toggle').click();
-      await page.locator('#side-pane').waitFor({ state: 'hidden' });   // list pane folds away, leaving the icon rail
-      assert.equal(await page.locator('#side-left .side-rail').isVisible(), true, 'icon rail stays visible when list pane collapses');
-    } else assert.equal(await page.locator('#side-left').isVisible(), false, 'a narrow window keeps the page: the panel comes when asked');
-    await page.locator('#left-toggle').click();
-    await page.locator('#side-pane').waitFor();
+      await page.locator('#side-pane').waitFor();
+    }
     const projectRow = page.locator('.project-row.on', { hasText: '记账小工具' });
     await projectRow.locator('.project-dot').waitFor({ state: 'attached' });
     assert.equal(await projectRow.locator('.project-open').getAttribute('aria-current'), 'page');
