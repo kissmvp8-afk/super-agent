@@ -18,6 +18,11 @@ function scan(text) {
   if (!result || result.redactions.length || blockingKinds(text).length)
     throw new Error('内容里有密钥或私人信息，请处理后再分享');
 }
+// meta() validates the entire summary. Only a non-anonymous login is free text:
+// the series and first-role hashes can contain a phone-shaped run of digits.
+function scanCard(name, metadata, prompt) {
+  scan([name, isAnon(metadata.author) ? '' : metadata.author, prompt].join('\n'));
+}
 function pack(p, metadata) {
   const { series, version, author, root = 'first' } = metadata;
   const fields = {
@@ -30,16 +35,17 @@ function pack(p, metadata) {
     blocked: p.blocked,
   };
   const summary = '专家公寓 · ' + series + ' · v' + version + ' · @' + author + ' · ' + root;
-  if (!meta(summary)) throw new Error('公共专家的作者或版本有误');
+  const m = meta(summary);
+  if (!m) throw new Error('公共专家的作者或版本有误');
   const prompt = prefix + JSON.stringify(fields);
-  scan([p.name, summary, prompt].join('\n'));
+  scanCard(p.name, m, prompt);
   if (prompt.length > 4000) throw new Error('选中的条目过多，请减少一些再提交');
   return roleFile({ name: p.name, summary, prompt, steps: ['plan', 'write', 'review'], ai: null });
 }
 function unpack(role) {
   const m = meta(role?.summary);
   if (!m || !role.prompt.startsWith(prefix)) throw new Error('找不到这份专家卡片');
-  scan([role.name, role.summary, role.prompt].join('\n'));
+  scanCard(role.name, m, role.prompt);
   const data = JSON.parse(role.prompt.slice(prefix.length));
   if (!Array.isArray(data.knowledge) || ![data.used, data.blocked].every((n) => Number.isSafeInteger(n) && n >= 0))
     throw new Error('公共专家履历有误');
