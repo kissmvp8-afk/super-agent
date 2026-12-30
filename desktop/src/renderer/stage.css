@@ -221,10 +221,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 @keyframes stage-slide { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
 @keyframes stage-march { to { stroke-dashoffset: -16; } }
 @keyframes stage-halo { 0% { transform: scale(1); opacity: .8; } 100% { transform: scale(2.4); opacity: 0; } }
-@keyframes stage-spin { to { transform: rotate(360deg); } }
 @keyframes stage-blink { 50% { opacity: 0; } }
-@keyframes stage-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
-@keyframes stage-down { 0% { top: 24px; opacity: 0; } 20% { opacity: .7; } 100% { top: calc(100% - 64px); opacity: 0; } }
 @keyframes stage-beacon { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } 100% { box-shadow: 0 0 0 9px transparent; } }
 
 /* a main area narrower than about 980px (a laptop with the projects panel open): the lines become a row of chips above the chart,

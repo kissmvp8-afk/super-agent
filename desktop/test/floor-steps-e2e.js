@@ -114,49 +114,44 @@ async function main() {
 
     // 1. The survey floor: drafted (ticked), being reviewed (turning), the hand-over still to come (dashed).
     await pick('survey');
-    // (2026-12-17 用户：白板做成蛛网样式的悬浮窗) the 白板 floats: the round button at the bottom right brings it up and takes it down
-    const map = page.locator('#board-full .stage-map');
+    // the 白板 floats: the round button at the bottom right brings it up and takes it down. (2026-12-30 UI-3) the 工作流 pane is above, the
+    // 成果 pane of the picked one below; 剖面, 蛛网 and 蜂群协作 are gone
+    const flow = page.locator('#board-workflow .wp-pane'), work = page.locator('#board-artifacts .ap-pane');
     const openMap = async () => { if (await page.locator('#board-full').isHidden()) { await page.locator('#board-fab').click(); await page.waitForTimeout(700); } };
     const closeMap = async () => { if (await page.locator('#board-full').isVisible()) { await page.locator('#board-fab').click(); await page.locator('#board-full').waitFor({ state: 'hidden' }); } };
     await openMap();
+    assert.equal(await page.locator('#board-web, #board-notes, #board-team, #board-full .wb-map').count(), 0);
     const STATES = ['done', 'doing', 'wait', 'stuck', 'todo'];
-    const leavesOf = async template => {
-      const node = await map.locator('.wb-node.k-floor.t-' + template).first().getAttribute('data-node');
-      return map.locator('.wb-node.k-leaf[data-node^="l:' + node.slice(2) + ':"]');
-    };
-    let leaves = await leavesOf('survey');
-    await leaves.filter({ hasText: '独立复核' }).and(map.locator('.wb-node.doing')).waitFor();
-    // offline: the deep research and the papers are skipped, and the map says so (deep-research.js, field-papers.js)
-    assert.deepEqual(await leaves.evaluateAll((ns, S) => ns.map(n => S.find(x => n.classList.contains(x))), STATES), ['done', 'done', 'done', 'doing', 'todo']);
-    assert.match(await leaves.first().innerText(), /离线模式/);
-    // (2026-12-23 用户选「像素小人搬进白板」) the AI at work stands in the room of the step it is on, moving
-    await leaves.filter({ hasText: '独立复核' }).locator('.tw-fig.active .mascot').waitFor({ state: 'attached' });
-    // (2026-12-03) one sentence over the plan: the floor's 详情 leads with it; a step's 详情 brings its request into view in the chat
-    // (2026-12-17) a floor opens its 步骤树 over the 白板: its segment picked on top, one card per step, the check turning;
-    // (2026-12-17) the 总图 went into the web: the sheet grows out of the floor's pill, its segments are the floors only
-    await map.locator('.wb-node.k-floor.t-survey').click();
-    await map.locator('.sf-sheet .sf-seg-i.on[aria-selected="true"]', { hasText: '调研' }).waitFor();
-    await map.locator('.sf-sheet .sf-card.s-doing', { hasText: '独立复核' }).waitFor();
-    assert.equal(await map.locator('.sf-sheet .sf-lay > .sf-card').count(), 5, 'every step, in order');
-    assert.equal(await map.locator('.sf-sheet .sf-seg-i', { hasText: '总图' }).count(), 0, 'no separate 总图: the web is the overview');
-    await map.locator('.sf-sheet .sf-card.s-doing', { hasText: '独立复核' }).click();
-    await map.locator('.sf-sheet .sf-sheet-step').waitFor();
-    await map.locator('.sf-sheet .sf-back').click();
-    await map.locator('.sf-sheet').waitFor({ state: 'detached' });
-    await leaves.filter({ hasText: '独立复核' }).click();
-    assert.equal(await page.locator('#request-list').evaluate(n => n.open), false);
-    await map.locator('.wb-detail .wb-detail-go.is-request').click();
-    await page.locator('#messages li.message.fs-flash').waitFor();
+    const agent = floor => flow.locator('.wp-node.is-agent', { hasText: floor });
+    await agent('调研').first().waitFor();
+    assert.deepEqual(await flow.locator('.wp-names span').evaluateAll(all => all.map(n => n.firstChild.textContent)), ['Lead', 'Agents', 'Tools']);
+    const steps = work.locator('.ap-row');
+    await work.locator('.ap-row.s-doing', { hasText: '独立复核' }).waitFor();
+    // offline: the deep research and the papers are skipped, and the steps say so (deep-research.js, field-papers.js)
+    assert.deepEqual(await steps.evaluateAll((ns, S) => ns.map(n => S.find(x => n.classList.contains('s-' + x))), STATES), ['done', 'done', 'done', 'doing', 'todo']);
+    assert.match(await steps.first().innerText(), /离线模式/);
+    assert.deepEqual(await work.locator('.ap-bar i').evaluateAll(all => all.map(i => i.className)), ['s-done', 's-done', 's-done', 's-doing', 's-todo']);
+    // a node picked above: the inspector says who calls it, and the row it is on is lit below
+    await agent('调研').first().click();
+    await flow.locator('.wp-side .wp-link', { hasText: '项目总管' }).waitFor();
+    await work.locator('.ap-row.s-doing.is-target').waitFor();
+    // a step that is done unfolds in place, and folds again
+    await steps.nth(2).locator('.ap-line').click();
+    await steps.nth(2).locator('.ap-more').waitFor();
+    await steps.nth(2).locator('.ap-line').click();
+    await steps.nth(2).locator('.ap-more').waitFor({ state: 'detached' });
     await shot('1-调研层在做');
+    await closeMap();
 
     // 2. The research floor once the survey is in: the roadmap drafted, waiting for you, the rounds to come.
     fs.rmSync(slow, { force: true });
     await pick('research');
     await openMap();
-    await map.locator('.wb-node.k-floor.t-research').waitFor({ timeout: 60000 });
-    leaves = await leavesOf('research');
-    await leaves.filter({ hasText: '你确认路线图' }).and(map.locator('.wb-node.wait')).waitFor({ timeout: 60000 });
-    assert.equal(await leaves.and(map.locator('.wb-node.done')).count(), 1);
+    await agent('研究').first().waitFor({ timeout: 60000 });
+    await flow.locator('.wp-node.is-agent.s-wait').first().click({ timeout: 60000 });
+    await work.locator('.ap-row.s-wait', { hasText: '你确认路线图' }).waitFor({ timeout: 60000 });
+    assert.equal(await work.locator('.ap-row.s-done').count(), 1);
+    await work.locator('.ap-need .ap-act', { hasText: '去处理' }).waitFor();
     await closeMap();
 
     // 3. Talking to the floor itself: its own AI answers in the floor's conversation, not the project 总管.
@@ -170,7 +165,7 @@ async function main() {
     assert.equal(await answer.locator('.room-ava').innerText(), '2F', 'the floor speaks with its own face');
     await page.locator('#project-hub .hub-msg.user.to-floor', { hasText: '现在进展到哪了？' }).locator('.room-at', { hasText: '@2F研究层' }).waitFor();
     assert.match(await page.locator('#input').inputValue(), /^@2F研究层 $/, 'the next sentence goes to the same floor');
-    // (2026-12-11) 白板: 📌 on the floor's answer pins it; the round button opens the board over the window, zooms, Esc closes
+    // (2026-12-11) 白板: 📌 on the floor's answer pins it; the round button opens the board over the window, with what is pinned under the panes; Esc closes
     await answer.hover();
     // (2026-12-24) 复制 / 钉到白板 are icons: no words on them, a spoken name, and the name says so once it is pinned
     assert.equal((await answer.locator('.msg-acts').innerText()).trim(), '', 'icons, not words');
@@ -186,39 +181,29 @@ async function main() {
     assert.ok(fabBox.y + fabBox.height <= barBox.y + barBox.height + 1 && sendBox.y > barBox.y + barBox.height, 'the 白板 button is in the top bar, clear of the send button: ' + JSON.stringify({ fabBox, sendBox, barBox }));
     await page.setViewportSize({ width: 1120, height: 860 });
     await page.locator('#board-fab').click();   // (2026-12-17) the floating 白板 grows out of its round button
-    const boardCard = page.locator('#board-full .wb-card:not(.is-live)', { hasText: '实验路线图拟好了' });
-    await boardCard.waitFor();
+    const pinned = page.locator('#board-pins .wb-pin', { hasText: '实验路线图拟好了' });
+    await pinned.waitFor();
     await page.waitForTimeout(600);   // let it finish opening
-    assert.equal(await page.locator('#board-full .wb-card').count(), 1, 'only what was pinned: 进度 and 谁在干活 are on the map itself');
-    // (2026-12-15) finished floors stay on the map, so the pinned card can start beyond the window's edge: see everything first
-    await page.locator('#board-fit').click();
-    const before = await boardCard.boundingBox();
-    await page.mouse.move(before.x + 40, before.y + 12); await page.mouse.down();
-    await page.mouse.move(before.x + 240, before.y + 92, { steps: 6 }); await page.mouse.up();
-    const after = await boardCard.boundingBox();
-    assert.ok(after.x - before.x > 150 && after.y - before.y > 50, 'the card moved with the mouse');
-    await page.locator('#board-zoom').click();
-    await page.locator('#board-in').click();
-    assert.equal(await page.locator('#board-zoom').innerText(), '120%');
-    await page.waitForFunction(() => /"s":1\.2/.test(Object.entries(localStorage).filter(([k]) => k.startsWith('side.board.')).map(([, v]) => v).join()), null, { timeout: 3000 });
-    await page.locator('#board-team').click();
-    const team = page.locator('#board-collaboration');
-    await team.locator('.co-steps .co-wait', { hasText: '确认路线图' }).waitFor();
-    assert.equal(await team.locator('.co-row').count(), 3);
-    await shot('4-蜂群协作');
-    await team.locator('.co-filter', { hasText: '需处理' }).click();
-    assert.equal(await team.locator('.co-row').count(), 1);
-    const positive = team.getByRole('button', { name: '满意', exact: true });
+    assert.equal(await page.locator('#board-pins .wb-pin').count(), 1);
+    await pinned.locator('.wb-pin-open').click();   // back to the message it came from
+    await page.locator('#board-full').waitFor({ state: 'hidden' });
+    await answer.and(page.locator('.room-flash')).waitFor();
+    await openMap();
+    assert.equal(await flow.locator('.wp-node.is-lead').count(), 1);
+    await flow.locator('.wp-more').click();   // the finished survey is folded away until asked for
+    await agent('调研').first().click();
+    await work.locator('.ap-pill.s-done').waitFor();
+    await agent('研究').first().click();
+    await shot('4-工作流和成果');
+    const more = work.locator('.ap-fold', { hasText: '分工、会审与交接' });
+    await more.locator('summary').first().click();
+    const positive = more.getByRole('button', { name: '满意', exact: true });
     await positive.click();
-    await team.locator('.co-vote[aria-pressed=true]').waitFor();
-    assert.equal(await team.getByRole('button', { name: '模型体验', exact: true }).count(), 0, 'on 排行榜 now');
-    await team.getByRole('button', { name: '执行回放', exact: true }).click();
-    await team.locator('.sw-lane').first().waitFor();
-    await team.getByRole('button', { name: '任务关系', exact: true }).click();
+    await work.locator('.co-vote[aria-pressed=true]').waitFor();
     await positive.click();
-    await team.locator('.co-vote[aria-pressed=true]').waitFor({ state: 'detached' });
+    await work.locator('.co-vote[aria-pressed=true]').waitFor({ state: 'detached' });
     await positive.click();
-    await team.locator('.co-vote[aria-pressed=true]').waitFor();
+    await work.locator('.co-vote[aria-pressed=true]').waitFor();
     // the vote counts in 排行榜 → 研究实测, which adds up every project
     await page.locator('#rank-open').evaluate(b => b.click());   // the floating 白板 may lie over it
     const field = page.locator('#rank-sheet');
@@ -228,9 +213,11 @@ async function main() {
     await page.keyboard.press('Escape');
     await field.waitFor({ state: 'hidden' });
     await positive.click();
-    await team.locator('.co-vote[aria-pressed=true]').waitFor({ state: 'detached' });
-    await page.locator('#board-notes').click();
-    assert.equal(await page.locator('#board-zoom').innerText(), '120%');
+    await work.locator('.co-vote[aria-pressed=true]').waitFor({ state: 'detached' });
+    await work.locator('.ap-tabs button', { hasText: '回放' }).click();
+    await work.locator('.sw-lane').first().waitFor();
+    await work.locator('.sw-tabs').getByRole('button', { name: '任务关系' }).click();
+    await work.locator('.ap-tabs button', { hasText: '执行' }).click();
     await page.keyboard.press('Escape');
     await page.locator('#board-full').waitFor({ state: 'hidden' });
     const layout = await page.evaluate(() => {

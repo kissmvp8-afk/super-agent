@@ -1086,7 +1086,8 @@
     draw();
   }
 
-  function create({ who, open, onPick, onDrop, notify }) {
+  // tabs: which of the four figures this place shows, the first one first (artifacts-pane.js 回放, workflow-pane.js 证据链)
+  function create({ who, open, onPick, onDrop, notify, tabs = Object.keys(labels) }) {
     let state = {};
     function stop() {
       clearInterval(state.timer);
@@ -1114,7 +1115,7 @@
       state.resume = state.playing;
       if (state.id === item.room.id && state.host === parent && parent.firstChild) return state.renew(item, floors);
       stop();
-      if (state.id !== item.room.id) state = { id: item.room.id, tab: 'stream', stop, pills: state.pills || {} };
+      if (state.id !== item.room.id) state = { id: item.room.id, tab: tabs[0], stop, pills: state.pills || {} };
       state.pills ||= {};
       const panel = html('div', 'sw');
       parent.replaceChildren(panel);
@@ -1125,24 +1126,25 @@
         if ((state.tab === 'stream' || state.tab === 'map') && state.figure?.(item)) { body.classList.remove('sw-enter'); return; }
         draw();
       };
-      const tabs = segmented(Object.entries(labels).map(([id, label]) => [id, label, id]), state.tab, id => {
+      const bar = tabs.length > 1 && segmented(tabs.map(id => [id, labels[id], id]), state.tab, id => {
         state.tab = id;
         draw(true);
       }, state.pills, 'tab', 'sw-tabs');
       const body = html('div', 'sw-body');
-      panel.append(tabs, body);
+      panel.append(...(bar ? [bar] : []), body);
       function draw(enter = false) {
         stop();
         const active = body.contains(document.activeElement) && document.activeElement.getAttribute('aria-label');
         const scenery = state.tab + '|' + item.room.id;
         const fresh = enter || state.seen !== scenery;
         state.seen = scenery;
+        const unfolded = fresh ? [] : [...body.querySelectorAll('details')].map(d => d.open);
         body.replaceChildren();
         body.classList.toggle('sw-enter', fresh && !calm());
         state.figure = state.tab === 'stream' ? stream(body, item) : state.tab === 'map' ? map(body, item, state, who) : null;
-        parent.parentElement.classList.toggle('co-stream-active', state.tab === 'stream' && Boolean(state.figure));
         if (state.tab === 'replay') replay(body, item, state, who);
         if (state.tab === 'claims') claims(body, item, state, draw, open, floors);
+        if (unfolded.length) body.querySelectorAll('details').forEach((d, i) => { if (unfolded[i]) d.open = true; });
         for (const wrap of body.querySelectorAll('.sw-scroll')) {
           if (wrap.scrollWidth > wrap.clientWidth + 2) {
             wrap.after(html('p', 'sw-note', '左右滑动查看全图'));

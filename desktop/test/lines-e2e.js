@@ -1,6 +1,6 @@
 'use strict';
 // 同一层同时做着几件（需求单 453）：真的数据链（neighborhood.js → board-feed.js）在真浏览器里画出来。
-//   电脑白板：一个方向一排，点一排展开它的房间，最多先露四排；步骤树能换方向。
+//   电脑白板：一个方向一位执行员，做完的收着；点哪位，下面的成果与执行就换到哪一件。
 //   研究页：点名字换方向，同一指标画在一张图里，指标不同的不进图，图能收起。
 //   手机：一件一行，点哪件开哪件的步骤树；字不压到别的枝上。
 // SHOTS=<folder> 另存截图（浅色、深色）。
@@ -41,29 +41,26 @@ async function open(browser, scheme, size, page, scripts, html) {
 }
 
 async function desktop(browser, scheme) {
-  const { p, errors, shot } = await open(browser, scheme, { width: 1280, height: 820 }, 'renderer', ['motion.js', 'ai-face.js', 'line-compare.js', 'board-feed.js', 'step-flow.js', 'board-detail.js', 'board-section.js', 'board.js', 'research-peers.js'],
-    '<div id="board-full" style="position:relative;height:820px"><div id="h" style="height:820px"></div></div>');
-  await p.evaluate(floors => { window.live = { root: { name: '刹车控制' }, floors: window.BoardFeed.live(floors) };
-    window.board = window.Board.mount(document.getElementById('h'), { look: 'tower' }); window.board.update('p', window.live); }, brief.floors);
-  await p.waitForTimeout(900);
-  const rows = p.locator('.r-line');
-  assert.equal(await rows.count(), 4, '先露四排');
-  assert.match(await rows.first().innerText(), /速度前馈[\s\S]*0\.54 m/);
-  assert.equal(await p.locator('.r-line.is-lead').count(), 1);
-  await rows.nth(1).click();
-  await p.waitForTimeout(700);
-  assert.equal(await rows.nth(1).getAttribute('aria-expanded'), 'true');
-  assert.ok(await p.locator('.wb-node.k-leaf').count() > 0, '点开一排看得到它的房间');
-  await p.locator('.r-lines').click();
-  await p.waitForTimeout(700);
-  assert.equal(await rows.count(), 5, '点「还有」全部露出来');
-  await p.locator('.wb-node.k-floor', { hasText: '研究层' }).click();
-  await p.waitForTimeout(700);
-  assert.equal(await p.locator('.sf-line-i').count(), 5);
-  await p.locator('.sf-line-i', { hasText: '学习控制' }).click();
-  await p.waitForTimeout(500);
-  assert.match(await p.locator('.sf-line-i.on').innerText(), /学习控制/);
-  await shot('步骤树-换方向');
+  const { p, errors, shot } = await open(browser, scheme, { width: 1280, height: 820 }, 'renderer', ['icons.js', 'motion.js', 'ai-face.js', 'collaboration.js', 'artifacts-pane.js', 'workflow-pane.js'],
+    '<div style="display:grid;grid-template-rows:400px 400px;gap:10px"><div id="w" style="min-height:0"></div><div id="a" style="min-height:0"></div></div>');
+  await p.addScriptTag({ path: path.join(SRC, 'tool-words.js') });
+  // the rooms of the same floors, as floors:list(true) names them
+  const floors = [{ id: 'f1', name: '调研层', template: 'survey', state: 'done', tickets: [], rooms: [{ id: 's1', text: '查综述', done: true }] },
+    { id: 'f2', name: '研究层', template: 'research', state: 'active', tickets: [], rooms: ids.map((id, i) => ({ id, text: names[i], direction: names[i], running: i > 0, ...(i === 0 ? { need: { kind: 'pivot', words: '定下一步' } } : {}) })) }];
+  await p.evaluate(floors => {
+    window.artifacts = window.ArtifactsPane.mount(document.getElementById('a'), {});
+    window.workflow = window.WorkflowPane.mount(document.getElementById('w'), { onSelectNode: t => window.artifacts.focusTarget(t) });
+    const snap = { project: { name: '刹车控制' }, floors }; window.workflow.update(snap); window.artifacts.update(snap);
+  }, floors);
+  const agents = p.locator('.wp-node.is-agent');
+  assert.equal(await agents.count(), 5, '一个方向一位，做完的调研收着');
+  assert.equal(await p.locator('.wp-node.is-agent.is-on').getAttribute('data-id'), 'q0|main', '先看等你的那一件');
+  await p.locator('.wp-more').click();
+  assert.equal(await agents.count(), 6, '点「已完成」全部露出来');
+  await p.locator('.wp-node[data-id="q2|main"]').click();
+  assert.match(await p.locator('.wp-task').innerText(), /研究层 · 学习控制/);
+  assert.match(await p.locator('.ap-title').innerText(), /学习控制/, '下面跟着换到这一件');
+  await shot('白板-换方向');
   await p.close();
   assert.deepEqual(errors, []);
 }

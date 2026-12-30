@@ -11,7 +11,6 @@ const paperWork = require('../src/paper-work');
 const { floorSteps } = require('../src/floor-steps');
 const slash = require('../src/slash-commands');
 const { SwarmStore, splitWords } = require('../src/swarm');
-const Board = require('../src/renderer/board');
 
 const marked = (body) => '<<<TREE_JSON\n' + JSON.stringify(body) + '\nTREE_JSON>>>';
 
@@ -123,14 +122,11 @@ test('writing: a chapter split into small sections, drafted side by side within 
   assert.ok(c.reviewer && c.proofIdentity);
   assert.equal(t.s.paper.sections[0].tree.none, true, 'a chapter the 协调者 left whole is written whole');
   assert.equal(t.log.some(e => e.step === '2-split'), false, 'a summary chapter is never split');
-  // the board's steps carry the tree; folded by default once done
+  // the board's steps carry the tree
   const steps = floorSteps({ template: 'writing', rooms: [{ id: 'w1', text: '写论文', document: t.s }] });
   const st = steps.steps.find(x => x.name === '写「实验」');
   assert.deepEqual(st.tree.map(n => [n.label, n.state]), [['实验的提出', 'done'], ['实验目的', 'done'], ['实验的进行', 'done'], ['实验结果', 'done']]);
   assert.deepEqual(st.tree[2].children.map(n => n.label), ['准备', '操作']);
-  const folded = Board.webLayout([{ id: 'w', name: '写作层', steps: { steps: [st] } }]).nodes;
-  assert.equal(folded.find(n => n.step === st).treeOpen, false, 'done: folded');
-  assert.equal(folded.some(n => n.twig), false);
   fs.rmSync(t.dir, { recursive: true, force: true });
 });
 
@@ -231,9 +227,6 @@ test('integration: research splits a round by factors, runs at most /swarm N at 
   assert.equal(temp.state, 'doing');
   assert.deepEqual(temp.tree.map(d => [d.label, d.state, d.detail]), [['升温', 'doing', ''], ['降温', 'todo', '排队中']]);
   assert.equal(live.steps.find(x => x.name === '试「奖励函数」').state, 'stuck');
-  const drawn = fold => Board.webLayout([{ id: 'f', name: '研究层', steps: { steps: [temp] } }], {}, { fold }).nodes.filter(n => n.twig).map(n => n.node.label);
-  assert.deepEqual(drawn({}), ['升温', '降温'], 'a branch with work going on opens by itself');
-  assert.deepEqual(drawn({ 'tree:f:f|试「温度」': false }), [], 'and folds by hand');
 });
 
 

@@ -569,28 +569,11 @@ test('Escape inside send-back input and expanded review card stops propagation w
   view.stop();
 });
 
-test('the board uses the cards of the home page and the island, answered the same way', () => {
+test('the board has no queue of its own for what waits for you: the island and the left rail have it', () => {
   const app = read('renderer/app.js'), html = read('renderer/index.html');
   assert.ok(html.indexOf('src="collab-stream.js"') > 0 && html.indexOf('src="collab-stream.js"') < html.indexOf('src="swarm-figures.js"'));
   assert.match(app, /boardFull\?\.addEventListener\('keydown',\s*e => \{ if \(e\.key === 'Escape' && !e\.defaultPrevented\)/);
-  const from = app.indexOf('  function teamCards('), to = app.indexOf('  async function loadTeam(');
-  const make = new Function('projectsCache', 'state', 'district', 'heldWorks', 'decideHome', 'closeBoard',
-    app.slice(from, to) + '\nreturn { teamCards, pickTeamCard };');
-  const card = (id, request, project = 'city') => ({ id, request, project });
-  const district = {
-    here: [card('a', 'r1'), card('b', 'r2'), card('merged', 'r3'), card('ticket', null), card('money', null)],
-    cards: [card('elsewhere', 'r1', 'other')],
-    items: [{ id: 'a', floor: 'f1' }, { id: 'b', floor: 'f1' }, { id: 'merged', floor: 'f1', requests: ['r3', 'r1'] }, { id: 'ticket', floor: 'f1' }, { id: 'money' }],
-  };
-  let how = 'done', closed = 0;
-  const { teamCards, pickTeamCard } = make([{ folder: '/p', cityId: 'city' }], { project: { folder: '/p' } }, district,
-    () => [{ request: 'r2', name: '第二件' }], async () => how, () => { closed++; });
-  assert.deepEqual(teamCards('f1', 'r1').map(c => c.id), ['a', 'merged', 'ticket']);
-  assert.deepEqual(teamCards('f2', 'r9').map(c => c.id), []);
-  assert.deepEqual(teamCards('f1', 'r2').map(c => c.id), ['b', 'ticket', 'held:r2']);
-  assert.deepEqual(teamCards('f1', 'r2').at(-1).options[0].act, { do: 'go-on' });
-  return pickTeamCard(roadCard, 0).then(() => { assert.equal(closed, 0); how = 'open'; return pickTeamCard(roadCard, 1); })
-    .then(() => assert.equal(closed, 1, 'the page it opens is not left under the board'));
+  assert.doesNotMatch(app, /teamCards|onPick: pickTeamCard/);
 });
 
 test('formatClock rejects epoch 0 and non-positive timestamps so undated events display —', () => {

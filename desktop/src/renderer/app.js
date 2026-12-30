@@ -564,11 +564,10 @@
         grip.classList.remove('is-dragging'); main.classList.remove('is-resizing-side');
         grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
         if (w) try { localStorage.setItem(KEY, String(w)); } catch { /* private mode */ }
-        stageBoard?.fit();
       };
       grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
     });
-    grip.addEventListener('dblclick', () => { apply(0); try { localStorage.removeItem(KEY); } catch { /* private mode */ } stageBoard?.fit(); });
+    grip.addEventListener('dblclick', () => { apply(0); try { localStorage.removeItem(KEY); } catch { /* private mode */ } });
     stage.append(grip);
   }
   function designContext() {
@@ -1636,7 +1635,7 @@
       district = result.district;
       removedProjects = result.removed || [];
       if (projectHubView.projectHub?.messages?.some(x => x.needs)) renderProjectHub();   // a card answered elsewhere folds
-      renderProjects(result.projects); ui.projectsError.textContent = ''; window.WorksPage.refresh(); teamView?.refresh();
+      renderProjects(result.projects); ui.projectsError.textContent = ''; window.WorksPage.refresh();
       if (!initialAutoOpened && !state.project && projectsCache.length) {
         const first = projectsCache.find(p => !p.brief?.folderMissing);
         if (first) { initialAutoOpened = true; goTo(first.folder); }
@@ -1742,8 +1741,8 @@
 
   // 「看看研究层办公室」 and the team card's floor names: who works on that floor is on the board
   function openFloorBoard(id) {
-    openBoard();
-    requestAnimationFrame(() => stageBoard?.openFloor(id));
+    teamPick = { floor: id };
+    if (boardFull.hidden) openBoard(); else void loadTeam();
   }
 
   // The floors of the open project; with more than one floor, the requests shown are those of the picked floor.
@@ -1845,13 +1844,13 @@
       return b;
     }));
   }
-  // ---- 白板（2026-12-11 用户：做一个入口，一点开可以自由放大；2026-12-23「只留白板」，现场侧栏已去掉）：右下角圆按钮点开（board.js） ----
-  // (2026-12-16 用户：「主区和白板是不是重复了」) one 白板, with the pinned cards beside its drawing.
-  const boardFull = $('board-full');
-  // (2026-12-17 用户：「白板……可以不做成侧栏，做成一个悬浮窗一类的，点击就会浮现，当然需要一个动画过渡」) the 白板 floats: a round button
-  // (#board-fab) brings it up as a window over the chat, growing out of the button on a spring (a circle opening out of it, the
-  // window settling from a little smaller); a second click, Esc or its × takes it back into the button, quicker. Its bar drags it.
-  const boardFab = $('board-fab');
+  // ---- 白板（右下角圆按钮点开的悬浮窗）：上面是工作流面板（workflow-pane.js），下面是成果与执行面板（artifacts-pane.js），两块联动 ----
+  // (2026-12-17 用户：「做成一个悬浮窗一类的，点击就会浮现，当然需要一个动画过渡」) a round button (#board-fab) brings it up as a window over the
+  // chat, growing out of the button; a second click, Esc or its × takes it back, quicker. Its bar drags it.
+  // (2026-12-30 UI-3) 剖面、蛛网、蜂群协作 three drawings of the same work became these two panes; UI-4 mounts the same two in its frames.
+  const boardFull = $('board-full'), boardFab = $('board-fab');
+  // where the 白板 opens from and pinned cards fly to: the round button
+  const boardEntry = () => (boardFab && !boardFab.hidden && boardFab.getClientRects().length ? boardFab : null);
   function fabSet(open) { if (boardFab) { boardFab.classList.toggle('is-open', open); boardFab.setAttribute('aria-expanded', String(open)); } }
   function morph(open) {
     const from = boardEntry()?.getBoundingClientRect(), box = boardFull.getBoundingClientRect();
@@ -1866,92 +1865,76 @@
   }
   function openBoard() {
     if (!boardFull || !state.project) return;
-    if (!boardFull.hidden) { stageBoard?.focus(); return; }
-    const host = stageMapHost();
-    if (host.parentNode !== $('board-slot')) $('board-slot').replaceChildren(host);
+    if (!boardFull.hidden) { workflow?.focus(); return; }
+    if (teamFolder !== state.project.folder) teamFolder = null;   // another project's panes are put up anew, not a reason to shut
     boardFull.hidden = false;
     fabSet(true);
-    setBoardMode(false);
     renderBoard();
-    // (15th CartPole run) minutes after the writing floor delivered, the board still read 「17 / 20 步做完」 until a chat line reloaded
-    // the floors: a change that came while a request's page was open (or from home) was never loaded. Opening the board loads them again.
+    teamLink = null;
+    void loadTeam();
+    // a change that came while a request's page was open (or from home) was never loaded: opening the board loads the floors again
     if (!atHome) void loadFloors();
-    requestAnimationFrame(() => stageBoard?.fit());
     morph(true);
-    stageBoard?.focus();
+    boardFull.focus({ preventScroll: true });
   }
-  let teamView, teamFolder, showTeam = false, teamTimer, teamSeq = 0, teamBusy = 0, teamAgain = false;
-  function setBoardMode(team) {
-    showTeam = team;
-    $('board-team').setAttribute('aria-pressed', String(team));
-    const look = stageBoard?.look || boardLook();
-    $('board-notes').setAttribute('aria-pressed', String(!team && look !== 'web'));
-    $('board-web').setAttribute('aria-pressed', String(!team && look === 'web'));
-    $('board-slot').hidden = team;
-    $('board-collaboration').hidden = !team;
-    $('board-hint').textContent = team ? '点任务查看步骤、分工和交接' : '';
-    boardFull.classList.toggle('show-team', team);
-    if (team) void loadTeam();
-    else { teamView?.stop(); teamSeq++; }
+  function closeBoard() {
+    if (!boardFull || boardFull.hidden) return;
+    const done = () => { shutBoard(); boardEntry()?.focus({ preventScroll: true }); };
+    fabSet(false);
+    const a = morph(false);
+    if (a) a.onfinish = done; else done();
   }
-  $('board-team')?.addEventListener('click', () => setBoardMode(true));
-  // 剖面 or 蛛网 (2026-12-22): two drawings of the same floors, the last one picked is kept
-  const boardLook = () => { try { return localStorage.getItem('board.look') === 'web' ? 'web' : 'tower'; } catch { return 'tower'; } };
-  function setBoardLook(look) {
-    try { localStorage.setItem('board.look', look); } catch { /* private mode */ }
-    const turned = showTeam && stageBoard?.look !== look;   // drawn while it could not be seen: fitted once it can (your own zoom stays)
-    stageBoard?.setLook(look);
-    setBoardMode(false);
-    if (turned) requestAnimationFrame(() => stageBoard?.fit());
-  }
-  $('board-notes')?.addEventListener('click', () => setBoardLook('tower'));
-  $('board-web')?.addEventListener('click', () => setBoardLook('web'));
-  // What waits for the person on one task of the 蜂群协作 board: the same cards as the home page and the island (pending-cards.js), answered the same way
-  function teamCards(floor, request) {
-    const city = projectsCache.find(p => p.folder === state.project?.folder)?.cityId;
-    if (!city) return [];
-    const mine = (district.here || []).filter(c => {
-      if (c.project !== city) return false;
-      const it = district.items.find(x => x.id === c.id);
-      return c.request ? c.request === request || it?.requests?.includes(request) : Boolean(it?.floor) && it.floor === floor;
+  function shutBoard() { teamSeq++; artifacts?.stop(); fabSet(false); boardFull.hidden = true; }
+
+  let workflow = null, artifacts = null, teamFolder = null, teamFloors = [], teamLink = null, teamTimer = null, teamSeq = 0, teamBusy = 0, teamAgain = false, teamPick = null;
+  function mountPanes() {
+    workflow?.destroy(); artifacts?.destroy();
+    artifacts = window.ArtifactsPane.mount($('board-artifacts'), {
+      nameOf, plainError, notify: showToast, onOpen: leaveBoardFor, token: f => window.Room.floorToken(f),
+      load: (kind, id) => ({ work: api.workState, document: api.floorDocument, research: api.researchView, story: api.readStory, flow: api.readFlow })[kind](id),
+      // 「给这一步换模型」: the chat box gets 「@层 /model 模块2 」 and the command picker goes on from there
+      onCommand: text => { closeBoard(); ui.input.value = text; ui.input.focus(); ui.input.setSelectionRange(text.length, text.length); ui.input.dispatchEvent(new Event('input', { bubbles: true })); },
+      openCode: (id, m, p) => outlineWorkView.openCode(m, p, id),
+      preview: (id, module) => api.previewLaunch(id, module),
+      revoke: (id, module, found) => api.revokeCounterexample(id, module, found),
+      exportFlow: async id => { const { saved } = await api.exportFlow(id); if (saved) showToast('流程报告已存为 ' + saved); },
+      document: (id, action, input) => api.floorDocument(id, action, input),
+      explore: (id, version) => api.researchChoose(id, { exploration: version }),
+      replay: (id, title, options) => outlineWorkView.openScroll(id, title, options),
+      spell: spellFacts, needsReview: docNeedsReview,
+      rate: async (id, key, vote) => { await api.rateResearch(id, key, vote); await loadTeam(); },
+      onDrop: async (id, lane) => { await api.dropLane(id, lane); await loadTeam(); },
     });
-    const stopped = heldWorks().filter(x => x.request === request).map(x => ({ id: 'held:' + request, kind: 'held', request, project: city, question: '这件停着，要接着做吗？', where: x.name,
-      options: [{ label: '继续', consequence: '从停下的地方接着做。', act: { do: 'go-on' } }], recommended: 0, why: '' }));
-    return [...mine, ...stopped];
-  }
-  async function pickTeamCard(c, i, reason) {
-    const how = await decideHome(c, i, reason);
-    if (how === 'open') closeBoard();
-    return how;
-  }
-  async function loadTeam() {
-    const folder = state.project?.folder, seq = ++teamSeq;
-    if (!folder || !showTeam) return;
-    const host = $('board-collaboration');
-    if (teamFolder !== folder) {
-      teamView?.stop();
-      teamFolder = folder;
-      teamView = null;
-      host.replaceChildren(el('p', 'co-meta', '正在读取任务分工…'));
-    }
-    if (!teamView) teamView = window.Collaboration.mount(host, {
-      nameOf, open: id => { closeBoard(); void openById(id); },
-      cards: teamCards, onPick: pickTeamCard, notify: showToast,
-      onDrop: async (request, lane) => { await api.dropLane(request, lane); await loadTeam(); },
-      rate: async (request, key, vote) => {
-        try { await api.rateResearch(request, key, vote); }
-        catch (error) { showToast(plainError(error)); }
-        await loadTeam();
+    workflow = window.WorkflowPane.mount($('board-workflow'), {
+      nameOf, onSelectNode: target => artifacts.focusTarget(target), onOpen: target => leaveBoardFor(target.request), onOpenEvidence: ({ request }) => leaveBoardFor(request),
+      // 「− N路 +」 and 「单路」 for a swarm that still runs
+      controls: node => {
+        if (node.id === 'lead') return window.ArtifactsPane.decisions(floorsData.asked);   // 请你定夺 answered in the chat
+        const plan = node.request && teamFloors.find(f => f.id === node.floor)?.steps;
+        return plan?.request === node.request && plan.swarmView ? window.FloorSteps.swarmCard(plan.swarmView, { name: plan.title || '', request: node.request, onSet: setSwarmCount }) : null;
       },
     });
+  }
+  function leaveBoardFor(request) { closeBoard(); if (request) void openById(request); }
+  async function loadTeam() {
+    const folder = state.project?.folder, seq = ++teamSeq;
+    if (!folder || boardFull.hidden) return;
+    const fresh = teamFolder !== folder;
+    if (fresh) { teamFolder = folder; teamLink = null; mountPanes(); }
     teamBusy++;
     try {
-      const result = await api.listFloors(true);
+      teamLink ||= api.githubProject().catch(() => null);
+      const [result, machines, github] = await Promise.all([api.listFloors(true), api.listMachines().catch(() => []), teamLink]);
       if (seq !== teamSeq || folder !== state.project?.folder) return;
-      teamView.update(folder, result.floors, backstage.folder === folder ? backstage.threads : [], state.personalRouting);
-      $('board-hint').textContent = '点任务查看步骤、分工和交接';
+      teamFloors = result.floors;
+      const prs = Object.fromEntries([...requestsById.values()].filter(r => r.pr).map(r => [r.id, r.pr]));
+      workflow.update({ project: { name: state.project.name }, floors: teamFloors, machines: machines || [], github, prs });
+      artifacts.update({ floors: teamFloors, prs, threads: backstage.folder === folder ? backstage.threads : [], automatic: state.personalRouting });
+      if (teamPick && workflow.selectNode(teamPick)) teamPick = null;
+      else if (fresh) artifacts.focusTarget(workflow.selected);
+      $('board-hint').textContent = '';
     } catch (error) {
-      if (seq === teamSeq) $('board-hint').textContent = '未能刷新，点「蜂群协作」重试';
+      if (seq === teamSeq) $('board-hint').textContent = '未能刷新：' + plainError(error);
     } finally {
       teamBusy--;
       if (!teamBusy && teamAgain) { teamAgain = false; teamSoon(); }
@@ -1960,32 +1943,18 @@
   // What changed while a reading is under way is read right after it. A second reading beside it would throw the first one away, and
   // with changes coming faster than a reading takes, none was ever shown (2026-12-24).
   function teamSoon() {
-    if (!showTeam || boardFull.hidden || teamTimer) return;
+    if (boardFull.hidden || teamTimer) return;
     if (teamBusy) { teamAgain = true; return; }
-    teamTimer = setTimeout(() => { teamTimer = null; if (!boardFull.hidden) void loadTeam(); }, 250);
+    teamTimer = setTimeout(() => { teamTimer = null; void loadTeam(); }, 250);
   }
   // 「board:changed」 says an AI was sent out or came back; a floor's own step (a search lane handed in, reading, judging) comes as
   // 「floors:changed」 or 「research:changed」, a module's as a work event
   const teamChanged = message => { if (!message?.folder || message.folder === state.project?.folder) teamSoon(); };
   api.onBoardChanged?.(teamChanged);
+  api.onWorkEvent?.(m => { if (m.kind === 'progress') artifacts?.output(m.request, m.text, { module: m.module }); });
+  api.onResearchOutput?.(m => { if (m?.chunk) artifacts?.output(m.request, m.chunk, { replace: true }); });
   api.onAiDoing?.(window.DoingRing.hear);
   api.aiDoing?.().then(list => list?.forEach(window.DoingRing.hear), () => {});   // a page that opens while something is being done
-  function closeBoard() {
-    if (!boardFull || boardFull.hidden) return;
-    showTeam = false;
-    teamView?.stop();
-    teamSeq++;
-    fabSet(false);
-    const done = () => {
-      boardFull.hidden = true;
-      stageBoard?.shut();
-      stageMapNode?.remove();
-      renderBoard();
-      boardEntry()?.focus({ preventScroll: true });
-    };
-    const a = morph(false);
-    if (a) a.onfinish = done; else done();
-  }
   if (boardFab) window.BoardDock?.mount({ button: boardFab, beside: $('load-open'), boxes: [$('composer')], watch: [$('home'), $('chat')] });
   boardFab?.addEventListener('click', () => (boardFull && !boardFull.hidden ? closeBoard() : openBoard()));
   // drag the window by its bar (not by its buttons); it stays inside the window
@@ -2002,61 +1971,33 @@
     bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', up); bar.addEventListener('pointercancel', up);
   });
   $('board-close')?.addEventListener('click', closeBoard);
-  $('board-in')?.addEventListener('click', () => stageBoard?.zoomBy(1.2));
-  $('board-out')?.addEventListener('click', () => stageBoard?.zoomBy(1 / 1.2));
-  $('board-zoom')?.addEventListener('click', () => stageBoard?.zoomTo(1));
-  $('board-fit')?.addEventListener('click', () => stageBoard?.fit());
   boardFull?.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); closeBoard(); } });
-  // the one board and what holds it: put into the window's slot while the window is open
-  let stageBoard = null, stageMapNode = null;
-  function stageMapHost() {
-    if (!stageMapNode) {
-      stageMapNode = el('div', 'stage-map');
-      stageBoard = window.Board.mount(stageMapNode, { look: boardLook(), onRequest: showRequest, onSwarm: setSwarmCount,
-        onZoom: z => { const b = $('board-zoom'); if (b) b.textContent = Math.round(z * 100) + '%'; },
-        // a pinned card's 「在聊天里看」: the board (if over the window) closes and the chat scrolls to the message
-        onOpen: item => {
-          closeBoard();
-          const n = item.ref && ui.projectHub.querySelector('[data-id="' + CSS.escape(item.ref) + '"]');
-          if (!n) { showToast('聊天里已经找不到这一条了'); return; }
-          n.scrollIntoView({ block: 'center', behavior: window.Motion?.calm() ? 'auto' : 'smooth' });
-          n.classList.remove('room-flash'); void n.offsetWidth; n.classList.add('room-flash');
-        },
-        // 详情「给这一步换模型」: the chat box gets 「@层 /model 模块2 」 and the command picker goes on from there
-        onCommand: text => { closeBoard(); ui.input.value = text; ui.input.focus(); ui.input.setSelectionRange(text.length, text.length); ui.input.dispatchEvent(new Event('input', { bubbles: true })); } });
-    }
-    return stageMapNode;
-  }
-  // a step's request in the chat (the 白板 详情「在聊天里看」, what a click on the old step checklist did); not drawn there: its own view
-  function showRequest(request) {
-    if (stageMapNode && boardFull && !boardFull.hidden) closeBoard();
-    if (ui.messages.querySelector('[data-id="' + CSS.escape(request) + '"]')) $('request-list').open = true;
-    if (!window.FloorSteps?.jump?.(request, stageMapNode || document.createElement('div'))) void openById(request);
-  }
-  // where the 白板 opens from and pinned cards fly to: the round button
-  const boardEntry = () => { const f = $('board-fab'); return f && !f.hidden && f.getClientRects().length ? f : null; };
-  // what the board is fed: one copy for the computer and the phone (renderer/board-feed.js)
-  function boardFloors() {
-    const floors = (floorsData.floors || []).filter(f => !f.virtual);
-    return { floors, live: window.BoardFeed.live(floors, { tone: floorNavTone, swarmBadge: sv => window.FloorSteps?.swarmBadge?.(sv) || '', token: f => window.Room?.floorToken?.(f) || '' }) };
+  // the button that was pressed may have been drawn anew: the key then comes from the page itself
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented && e.target === document.body && boardFull && !boardFull.hidden) closeBoard(); });
+  // the cards pinned from the chat, in a row under the panes (board-pins.js); a click goes back to that message
+  let boardPins = null;
+  function pinsRow() {
+    boardPins ||= window.BoardPins.mount($('board-pins'), { store: localStorage, onChange: renderBoard, onOpen: item => {
+      closeBoard();
+      const n = item.ref && ui.projectHub.querySelector('[data-id="' + CSS.escape(item.ref) + '"]');
+      if (!n) { showToast('聊天里已经找不到这一条了'); return; }
+      n.scrollIntoView({ block: 'center', behavior: window.Motion?.calm() ? 'auto' : 'smooth' });
+      n.classList.remove('room-flash'); void n.offsetWidth; n.classList.add('room-flash');
+    } });
+    return boardPins;
   }
   function renderBoard() {
-    if ((!state.project || (showTeam && teamFolder !== state.project.folder)) && boardFull && !boardFull.hidden) { showTeam = false; teamView?.stop(); teamSeq++; fabSet(false); boardFull.hidden = true; stageMapNode?.remove(); }
-    if (boardFab && !state.project) boardFab.hidden = true;
-    if (!window.Board || !state.project) return;
-    stageMapHost();
-    // each floor's step list (floor-steps.js), modules / chapters / research steps, their tags and the swarm
-    stageBoard.update(state.project.folder, { floors: boardFloors().live, root: { name: state.project.name || '', ...(Array.isArray(floorsData.asked) && floorsData.asked.length ? { decisions: floorsData.asked } : {}) } });
-    if (boardFab) boardFab.hidden = !boardFloors().live.some(f => f.steps);   // the round button: once some floor has steps to draw
-    const count = $('board-fab-count'), pinned = stageBoard.pins.length;
+    if (!boardFull) return;
+    if (!boardFull.hidden && (!state.project || (teamFolder && teamFolder !== state.project.folder))) shutBoard();
+    if (!state.project) { if (boardFab) boardFab.hidden = true; return; }
+    pinsRow().update(state.project.folder);
+    if (boardFab) boardFab.hidden = !(floorsData.floors || []).some(f => !f.virtual && f.steps);   // the round button: once some floor has steps
+    const count = $('board-fab-count'), pinned = boardPins.pins.length;
     if (count) { count.hidden = !pinned; count.textContent = String(pinned); }
   }
   // 钉到白板: a small card flies from the message to the 白板 button and lands there
   function pinToBoard(node, item) {
-    if (!stageBoard) renderBoard();
-    if (!stageBoard) return;
-    stageBoard.pin(item);
-    renderBoard();
+    pinsRow().pin(item);
     const tab = boardEntry(), from = node.getBoundingClientRect(), to = tab?.getBoundingClientRect();
     if (tab && to && to.width && !window.Motion?.calm()) {
       const ghost = el('div', 'pin-ghost', item.text.slice(0, 40));
@@ -2074,7 +2015,7 @@
     const b = window.IconButton('pin', '钉到白板', e => { e.stopPropagation(); pinToBoard(node, item()); mark(); }, 'room-pin msg-act');
     // filled and upright while the card is on the 白板; asked again as you come near, because it can be taken down over there
     function mark() {
-      const on = Boolean(stageBoard?.has('msg:' + node.dataset.id));
+      const on = Boolean(boardPins?.has('msg:' + node.dataset.id));
       b.classList.toggle('done', on);
       b.title = on ? '已钉在白板上' : '钉到白板';
       b.setAttribute('aria-label', b.title);
@@ -2910,20 +2851,8 @@
           const body = el('div', 'doc-section-body');
           if (c.existing && !c.body) body.append(el('p', 'note', '接手前已有初稿 · ' + c.existing.path));
           if (c.body) body.append(el('p', 'document-text', spellFacts(c.body, d.paper.evidence, c.factStyle)));
-          const audit = d.paper.finalEval;
-          const sample = audit?.rows?.find(r => r.id === audit.pending && r.index === idx);
-          if (sample && d.status === 'waiting' && idx === d.paper.index && !sample.human) {
-            row.open = true;
-            const box = el('div', 'doc-proof');
-            const verdict = { supported: '支持', unsupported: '不支持', uncertain: '存疑' }[sample.verdict];
-            box.append(el('p', 'doc-proof-issue', '封存前抽检 · ' + verdict + ' · ' + sample.text));
-            box.append(el('p', 'note', sample.where.join('、') || '未定位到页、表或图，请核对原始材料'));
-            for (const excerpt of sample.excerpts) box.append(el('p', 'note', excerpt));
-            const answer = supported => () => ({ sample: sample.id, identity: audit.identity, supported });
-            box.append(docAct('原文支持', 'primary', 'confirm-evidence', answer(true)),
-              docAct('依据不足，退回修订', 'link', 'confirm-evidence', answer(false)));
-            body.append(box);
-          }
+          const sample = window.ArtifactsPane.sampleBox(d, idx, docAct);   // 封存前抽检
+          if (sample) { row.open = true; body.append(sample); }
           if (needsReview) {
             row.open = true;
             const proof = el('div', 'doc-proof');

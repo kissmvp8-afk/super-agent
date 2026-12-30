@@ -1,12 +1,11 @@
 'use strict';
-// 同一层同时做着几件，每一件都交给白板（需求单 453）：floor-lines.js、renderer/line-compare.js、renderer/board-feed.js、board-section.js。
+// 同一层同时做着几件，每一件都交给白板（需求单 453）：floor-lines.js、renderer/line-compare.js、renderer/board-feed.js、workflow-pane.js。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { floorLines, scoreOf } = require('../src/floor-lines');
 const compare = require('../src/renderer/line-compare');
 const feed = require('../src/renderer/board-feed');
-const { layout } = require('../src/renderer/board-section');
-const { webLayout } = require('../src/renderer/board');
+const { topology } = require('../src/renderer/workflow-pane');
 
 const score = (best, x = {}) => ({ key: 'd', label: '距离', unit: 'm', op: '<=', target: .5, best, points: [{ n: 0, v: .8 }, { n: 1, v: best }], ...x });
 const steps = (...states) => ({ steps: states.map((state, i) => ({ name: '第' + (i + 1) + '步', state })) });
@@ -51,27 +50,6 @@ test('names at the line ends never lie on each other and stay inside', () => {
 const floorOf = states => ({ id: 'r', level: 1, name: '研究层', template: 'research', state: 'active', rooms: [], tickets: [], steps: { request: 'q0', ...steps('done', 'doing') },
   lines: states.map((state, i) => ({ request: 'q' + i, title: '方向' + i, state, words: '', steps: { request: 'q' + i, ...steps('done', 'doing') } })) });
 
-test('the section draws a row for each, four at first, those that need you before those that wait their turn', () => {
-  const [f] = feed.live([floorOf(['todo', 'paused', 'doing', 'doing', 'stuck', 'wait'])]);
-  const rows = lay => lay.nodes.filter(n => n.kind === 'line').map(n => n.line.request);
-  assert.deepEqual(rows(layout([f], {})), ['q2', 'q3', 'q4', 'q5']);
-  assert.equal(layout([f], {}).nodes.find(n => n.kind === 'lines').more.rest, 2);
-  assert.equal(rows(layout([f], {}, { fold: { 'lines:r': true } })).length, 6);
-  // opened: its rooms are under its own row, with ids of their own even when another line's steps are named alike
-  const lay = layout([f], {}, { fold: { 'line:r|q2': true, 'line:r|q3': true } }), rooms = lay.nodes.filter(n => n.kind === 'leaf');
-  assert.equal(rooms.length, 4);
-  assert.equal(new Set(lay.nodes.map(n => n.id)).size, lay.nodes.length);
-  assert.equal(new Set(lay.nodes.map(n => n.key)).size, lay.nodes.length);
-  const boxes = lay.nodes.filter(n => ['line', 'leaf'].includes(n.kind)).map(n => [n.x, n.y - n.h / 2, n.x + n.w, n.y + n.h / 2]);
-  for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) assert.ok(a[2] <= b[0] + .5 || b[2] <= a[0] + .5 || a[3] <= b[1] + .5 || b[3] <= a[1] + .5, a + ' / ' + b);
-});
-
-test('the web has a leaf for each, its steps folded until opened', () => {
-  const [f] = feed.live([floorOf(['doing', 'wait'])]), lay = webLayout([f], {});
-  assert.deepEqual(lay.nodes.filter(n => n.kind === 'leaf').map(n => n.step.line), ['q0', 'q1']);
-  assert.equal(lay.nodes.filter(n => n.kind === 'sub').length, 0);
-});
-
 test('the step tree of one of them is that one\'s own; a floor with one thing on it is left alone', () => {
   const [f] = feed.live([floorOf(['doing', 'wait'])]);
   assert.equal(feed.lineFloor(f, feed.lineOf(f, 'q1')).steps.request, 'q1');
@@ -80,4 +58,10 @@ test('the step tree of one of them is that one\'s own; a floor with one thing on
   const [one] = feed.live([{ ...floorOf([]), lines: undefined }]);
   assert.equal(one.lines, undefined);
   assert.equal(feed.asSteps(one), one);
+});
+
+test('the workflow pane has someone for each of them', () => {
+  const rooms = ['doing', 'wait'].map((state, i) => ({ id: 'q' + i, text: '方向' + i, running: state === 'doing', ...(state === 'wait' ? { need: { words: '等你' } } : {}), collaboration: {} }));
+  const t = topology({ floors: [{ ...floorOf(['doing', 'wait']), rooms }] });
+  assert.deepEqual(t.agents.map(a => [a.request, a.state]), [['q1', 'wait'], ['q0', 'working']]);
 });

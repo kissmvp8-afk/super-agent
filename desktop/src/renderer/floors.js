@@ -1,5 +1,5 @@
 // What a project's floors need a form or an answer for, in the chat room under the conversation (2026-12-23 用户选「只留白板」: the 现场
-// panel that drew the building beside the chat is gone; the floors, their steps and who works on them are on the 白板, board.js).
+// panel that drew the building beside the chat is gone; the floors, their steps and who works on them are on the 白板, workflow-pane.js, artifacts-pane.js).
 // Here stay only the forms the project assistant opens (研究课题、接手已有进度), a floor ready to take over from the one below
 // (一键接力), a 补单 opened from 待你处理, and the @'ed ops floor's routine. With none of these it takes no room.
 //

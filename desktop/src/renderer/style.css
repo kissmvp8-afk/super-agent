@@ -338,7 +338,7 @@ body { background: var(--bg); letter-spacing: .1px; }
 .part-what { color: var(--text); font-size: var(--fs-s); }
 .part-where { grid-column: 1 / -1; color: var(--muted); font-size: var(--fs-xs); font-family: ui-monospace, Menlo, Consolas, monospace; }
 .parts.planned li { display: flex; gap: 12px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
-.code-view { position: fixed; inset: 0; background: rgba(30, 26, 22, .45); display: flex; align-items: center; justify-content: center; z-index: 20; }
+.code-view { position: fixed; inset: 0; background: rgba(30, 26, 22, .45); display: flex; align-items: center; justify-content: center; z-index: 90; }
 .code-panel { width: min(1000px, 94vw); height: min(720px, 90vh); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-s);
   display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 12px 40px rgba(30, 26, 22, .25); }
 .code-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
