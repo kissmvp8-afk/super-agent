@@ -144,4 +144,14 @@ for (const miss of [false,true]) test(miss
   assert.deepEqual(blind,['距离为 8m','距离为 8m','时间为 12s','时间为 12s']);
   assert.equal(s.paper.incremental.checked,2);
   assert.equal(s.paper.finalEval.seal,undefined);
+  const run = structuredClone(s.paper.run);
+  const audit = s.paper.finalEval;
+  s.status = 'waiting';
+  while (audit.pending) work.confirmEvidence(s, { sample:audit.pending, identity:audit.identity, supported:true });
+  s.status = 'running';
+  await work.advance(engine,s,new AbortController().signal);
+  assert.equal(s.status,'done');
+  assert.deepEqual(s.paper.run,run);
+  assert.deepEqual(local,['0-review']);
+  assert.ok(audit.seal);
 });

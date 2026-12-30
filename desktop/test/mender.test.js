@@ -149,3 +149,14 @@ test('signed out, or a model it cannot use: another connected AI takes over, nev
   await assert.rejects(go('Claude 需要重新登录', ['deepseek']), /重新登录/);
   await assert.rejects(go('Claude 连不上，网络好像断了', ['codex']), /网络/);
 });
+
+test('waiting for a human claim sample does not start diagnosis or retry', () => {
+  const audit = { pending: 'a', rows: [{ id: 'a', index: 0 }] };
+  const document = { folder: '/p', request: 'r1', status: 'waiting', step: 'publish',
+    error: '请逐项核对论断与原始依据，再封存终评', paper: { index: 0, finalEval: audit } };
+  const w = world({ document });
+  assert.equal(w.report(), false);
+  assert.ok(!w.view());
+  assert.deepEqual(w.asked, []);
+  assert.deepEqual(w.calls, []);
+});
