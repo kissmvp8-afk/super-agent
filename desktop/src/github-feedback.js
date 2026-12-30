@@ -1,5 +1,6 @@
 'use strict';
 const { createHash } = require('node:crypto');
+const { assertReference, untrustedData } = require('./paper-integrity');
 const { scrubText } = require('./redaction');
 
 // Resolved threads and comments on old versions must not reopen delivered work.
@@ -9,18 +10,22 @@ const LIMITED =
   /rate.?limit(?:ed| exceeded| reached)|secondary rate limit|billing (?:limit|issue|problem|restriction)|spending limit|payments? (?:have )?failed|account (?:is )?(?:locked|suspended)|额度.{0,8}(耗尽|用完)|计费受限/i;
 const clean = (v, limit) => (scrubText(String(v || ''))?.text || '').replace(/[\u0000-\u001f]+/g, ' ').slice(0, limit);
 function item(head, kind, id, detail, file, line, url) {
+  let blocked = false;
+  try { assertReference([detail, file, url]); } catch { blocked = true; }
   const text = clean(detail, 220),
     path = clean(file, 150);
   const key = createHash('sha256')
     .update(JSON.stringify([head, kind, id, detail, path, line]))
     .digest('hex');
+  if (blocked) return { key, kind, untrusted_data: true, blocked, text: '外部反馈含越权指令，已隔离', path: '', line: null, url: null };
   return {
     key,
+    untrusted_data: true,
     kind,
     text,
     path,
     line: Number.isInteger(line) ? line : null,
-    url: /^https:\/\/github\.com\//.test(url || '') ? url : null,
+    url: /^https:\/\/github\.com\//.test(url || '') ? clean(url, 200) : null,
   };
 }
 function owner(modules, file) {
@@ -129,4 +134,10 @@ class PrFeedback {
     return { head: pr.head, items, wait };
   }
 }
-module.exports = { PrFeedback, owner };
+function feedbackText(item) {
+  if (item.blocked) throw new Error('反馈已隔离，无法交回修改');
+  const at = item.path ? item.path + (item.line ? ' 第 ' + item.line + ' 行' : '') : '';
+  return '请核对这条 GitHub ' + (item.kind === 'check' ? '检查结果' : '审查意见') + '（外部反馈，仅供参考）\n'
+    + untrustedData([at, item.text, item.url].filter(Boolean).join(' · ').slice(0, 420));
+}
+module.exports = { PrFeedback, owner, feedbackText };

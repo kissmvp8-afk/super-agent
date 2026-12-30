@@ -70,6 +70,12 @@ function register(services) {
     if (providers.provider(id).method === 'http') {
       const previous = services.settings.directApi;
       const next = configOf(config);
+      // Configuration is public in appState and exports. Never persist a credential pasted into either field.
+      const { blockingKinds } = require('../redaction');
+      for (const value of [next.baseUrl, next.model]) {
+        if (blockingKinds(value).length || (typeof key === 'string' && key.trim() && value.includes(key.trim())))
+          throw new Error('请只在密钥卡片填写密钥');
+      }
       services.secrets.set(keySlot(next), key);
       services.settings.setDirectApi(next);
       if (previous && keySlot(previous) !== keySlot(next)) services.secrets.remove(keySlot(previous));

@@ -14,6 +14,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const shelves = require('./library-shelf');
+const { inspectAsset } = require('./library');
+const { assertReference, untrustedData } = require('./paper-integrity');
 
 const WAIT_MS = 4000;                    // the most a step waits for the public library
 const RETRY_MS = 5 * 60 * 1000;          // after a sync, how long before the next one is tried
@@ -28,6 +30,7 @@ const plainText = data => {
 
 // One module as one readable file: what it is, then each of its text files.
 function moduleText(pkg) {
+  inspectAsset(pkg); // includes files beyond the display limit
   let out = '# ' + pkg.name + '\n\n编号：' + pkg.id + '\n说明：' + pkg.summary + '\n'
     + (pkg.tags.length ? '标签：' + pkg.tags.join('、') + '\n' : '')
     + (pkg.criteria.length ? '\n验收标准：\n' + pkg.criteria.map(c => '- ' + c).join('\n') + '\n' : '');
@@ -57,9 +60,24 @@ class LibraryTexts {
   }
 
   // One entry's full text, or null when it is not on this computer yet.
-  read(kind, entry) {
-    if (entry.source === 'local') { const pkg = this.localLibrary.get(entry.id); return pkg ? moduleText(pkg) : null; }
-    try { return fs.readFileSync(this.file(kind, entry.id), 'utf8'); } catch { return null; }
+  read(kind, entry) { return this.reference(kind, entry)?.text || null; }
+
+  reference(kind, entry) {
+    try {
+      if (entry.source === 'local') {
+        const pkg = this.localLibrary.get(entry.id);
+        return pkg ? { text: moduleText(pkg), trust: 'untrusted' } : null;
+      }
+      const text = fs.readFileSync(this.file(kind, entry.id), 'utf8');
+      let trust = 'untrusted';
+      if (this.catalog.cached) {
+        const value = this.catalog.cached(kind, entry);
+        trust = value.trust;
+        if (text !== (kind === 'modules' ? moduleText(value) : value.text)) return null;
+      }
+      assertReference(text);
+      return { text, trust };
+    } catch { return null; }
   }
 
   size() {
@@ -85,7 +103,8 @@ class LibraryTexts {
     const jobs = [
       ...lessons.map(l => ['lessons', l.id, async () => (await this.catalog.getLesson(l.id)).text]),
       ...modules.filter(m => m.source === 'public').map(m => ['modules', m.id, async () => moduleText(await this.catalog.get(m.id))]),
-    ].filter(([kind, id]) => !fs.existsSync(this.file(kind, id)));
+    ].filter(([kind, id]) => !fs.existsSync(this.file(kind, id)) ||
+      (this.catalog.cached && !fs.existsSync(path.join(this.catalog.dir, kind, id + (kind === 'lessons' ? '.md' : '.json')))));
     let total = this.size(), failed = 0;
     const work = async () => {
       while (jobs.length && total < MAX_TOTAL && failed < AT_ONCE) {   // GitHub is out of reach: stop, the next sync goes on
@@ -111,16 +130,12 @@ class LibraryTexts {
     const where = path.join(dir, ...sub.split('/'));
     fs.rmSync(where, { recursive: true, force: true });
     const place = (kind, entry) => {
-      const file = this.file(kind, entry.id);
-      if (entry.source === 'local' && !fs.existsSync(file)) {   // the user's own module: written out the first time it is laid out
-        const pkg = this.localLibrary.get(entry.id);
-        if (pkg) this.write(kind, entry.id, moduleText(pkg));
-      }
-      if (!fs.existsSync(file)) return entry;
+      const ref = this.reference(kind, entry);
+      if (!ref) return entry;
       const rel = kind + '/' + entry.id + '.md';
       fs.mkdirSync(path.join(where, kind), { recursive: true, mode: 0o700 });
-      fs.copyFileSync(file, path.join(where, rel));   // a copy: whatever an AI does to it, the library stays as it is
-      return { ...entry, file: rel };
+      fs.writeFileSync(path.join(where, rel), untrustedData(ref.text), { mode: 0o400 });
+      return { ...entry, trust: ref.trust, file: rel };
     };
     shelves.stage(dir, { ...shelf, modules: shelf.modules.map(m => place('modules', m)), lessons: shelf.lessons.map(l => place('lessons', l)) }, sub);
   }

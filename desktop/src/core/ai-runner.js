@@ -75,8 +75,9 @@ function create(services) {
 
   // The roles offered to the planning AI for writing, checking and the extra jobs. A step fixed to an AI that is not connected now is
   // left to the planning AI for this outline (the copy the outline keeps says so); the page shows which (teamGaps).
-  function offeredRoles() {
-    return rolesWithTeam(services.roleStore.list().filter(r => r.steps.some(s => s !== 'plan'))).map(r => r.role);
+  const projectRole = (r, folder) => r && folder ? services.catalog.projectRole(r, folder) : r;
+  function offeredRoles(folder) {
+    return rolesWithTeam(services.roleStore.list().filter(r => r.steps.some(s => s !== 'plan')).map(r => projectRole(r, folder))).map(r => r.role);
   }
 
   // A role as it can be followed now: {role, gaps: [{step, provider}]}, every step whose AI is not connected handed to the app instead.
@@ -105,21 +106,21 @@ function create(services) {
   }
 
   // The role the user chose for planning, if it still exists and is meant for planning.
-  function planningRole() {
+  function planningRole(folder) {
     const chosen = services.settings && services.roleStore && services.settings.planRole ? services.roleStore.get(services.settings.planRole) : null;
-    return chosen && chosen.steps.includes('plan') ? chosen : null;
+    return chosen && chosen.steps.includes('plan') ? projectRole(chosen, folder) : null;
   }
 
   // The page sends an outline it changed; a module may now name a role the outline does not carry a copy of yet: the copy is the
   // user's current role (the outline then fixes that wording when it is approved).
-  function withRoleCopies(outline) {
+  function withRoleCopies(outline, folder) {
     const copies = Array.isArray(outline.roles) ? outline.roles.filter(r => r && typeof r === 'object') : [];
     for (const m of Array.isArray(outline.modules) ? outline.modules : []) {
       const given = m && m.roles && typeof m.roles === 'object' ? m.roles : {};
       for (const id of [given.write, given.review, ...(Array.isArray(given.extra) ? given.extra : [])]) {
         if (typeof id !== 'string' || copies.some(r => r.id === id)) continue;
         const role = services.roleStore.get(id);
-        if (role) copies.push(role);
+        if (role) copies.push(projectRole(role, folder));
       }
     }
     const next = { ...outline };
@@ -174,18 +175,15 @@ function create(services) {
     await services.libraryTexts.ready(12000);
     return services.libraryTexts.shelf();
   }
-  // A public lesson is named by its content, so once read and checked it never changes.
-  const lessonCache = new Map();
-  async function publicLesson(id) {
-    if (!lessonCache.has(id)) lessonCache.set(id, await services.catalog.getLesson(id));
-    return lessonCache.get(id);
+  function publicLesson(id, folder) {
+    return services.catalog.getLesson(id, folder);
   }
 
-  async function reusePackages(ids) {
+  async function reusePackages(ids, folder) {
     const out = [];
     for (const id of ids) {
       try {
-        const pkg = services.localLibrary.get(id) || await services.catalog.get(id);
+        const pkg = services.localLibrary.get(id) || await services.catalog.get(id, folder);
         if (pkg) out.push(pkg);
       } catch { /* a module that cannot be checked is not used */ }
     }

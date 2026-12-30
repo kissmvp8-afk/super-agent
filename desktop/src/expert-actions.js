@@ -36,7 +36,7 @@ function expertActions({ experts, services, runAI, who, secretOf, notify }) {
         '\n文档地址：' +
         url +
         '\n文档正文：\n' +
-        source,
+        require('./paper-integrity').untrustedData(source),
       { mode: 'plan', secret: secretOf(maker), purpose: '阅读官方文档 · ' + candidate.name },
     );
     const v = extract(result, 'EXPERT_JSON');
@@ -72,8 +72,8 @@ function expertActions({ experts, services, runAI, who, secretOf, notify }) {
     } else if (what === 'public') {
       const list = await publicLibrary.catalogue();
       return list.map((r) => ({ id: r.id, name: r.name, ...r.meta }));
-    } else if (what === 'import-preview') return publicLibrary.preview(input.id);
-    else if (what === 'adopt') await publicLibrary.adopt(input);
+    } else if (what === 'import-preview') return publicLibrary.preview(input.id, folder);
+    else if (what === 'adopt') await publicLibrary.adopt(input, folder);
     else if (what === 'share') {
       // one click: every knowledge line is made anonymous, the whole card is checked once more, then one card asks (expert-public.js upload)
       const p = experts.get(input.id);

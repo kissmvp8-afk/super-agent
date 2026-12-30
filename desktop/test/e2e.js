@@ -542,8 +542,8 @@ read answer
     const keychain = (await page.evaluate(() => window.superAgent.state())).keychain;
     if (keychain) {
       await row('deepseek').getByRole('button', { name: '填写 Key' }).click();
-      await row('deepseek').locator('input[type="password"]').fill('sk-e2e-not-a-real-key-123');
-      await row('deepseek').getByRole('button', { name: '保存' }).click();
+      await page.locator('#secret-card input[type="password"]').fill('sk-e2e-not-a-real-key-123');
+      await page.locator('#secret-card [type=submit]').click();
       await row('deepseek').locator('.pill', { hasText: '已连接' }).waitFor();
       await row('deepseek').getByRole('button', { name: '打开' }).click();
       await page.locator('.xterm-rows', { hasText: '收到 DeepSeek Key，长度 25' }).waitFor();

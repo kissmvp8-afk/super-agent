@@ -271,8 +271,9 @@ test('forkWait: stopping parent awaits child pause, remote cancel, and slot rele
   };
   machines.cancel = async (m, job) => {
     await new Promise(r => setTimeout(r, 60));
-    await origCancel(m, job).catch(() => {});
+    const status = await origCancel(m, job);
     cancelFinished = true;
+    return status;
   };
   const engine = new Research({
     dir: path.join(root, 'state'), who: () => ({ maker: 'claude', checker: 'codex' }),

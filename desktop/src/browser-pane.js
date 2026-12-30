@@ -11,6 +11,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { assertReference, untrustedData } = require('./paper-integrity');
+const { scrubText, blockingKinds } = require('./redaction');
 const { isGoogleBlock } = require('./scholar-guard');
 
 const PARTITION = 'persist:super-agent-browser';
@@ -64,7 +66,7 @@ function pageRead(limits) {
   };
   const clean = t => String(t || '').replace(/\s+/g, ' ').trim();
   const labelOf = el => clean(el.getAttribute('aria-label') || Array.from(el.labels || [], l => l.innerText).join(' ')
-    || el.placeholder || el.innerText || el.value || el.title || el.getAttribute('alt') || el.name || '').slice(0, 80);
+    || el.placeholder || el.innerText || (!['password', 'file'].includes(el.type) && el.value) || el.title || el.getAttribute('alt') || el.name || '').slice(0, 80);
   const roots = walkRoots(document);
   for (const r of roots) for (const old of r.querySelectorAll('[data-sa-n]')) old.removeAttribute('data-sa-n');
   let hasPassword = false;
@@ -116,7 +118,7 @@ function pageRead(limits) {
     else if (tag === 'input' && type === 'file') kind = '选文件（AI 不选）';
     else if (tag === 'input' && !['button', 'submit', 'reset', 'image'].includes(type)) kind = '输入框';
     let line = '[' + n + '] ' + kind + '「' + labelOf(el) + '」';
-    if (kind === '输入框' && tag !== 'textarea' && !el.isContentEditable && el.value) line += ' 现在是「' + clean(el.value).slice(0, 60) + '」';
+    if (kind === '输入框' && !['password', 'file'].includes(type) && tag !== 'textarea' && !el.isContentEditable && el.value) line += ' 现在是「' + clean(el.value).slice(0, 60) + '」';
     if (tag === 'select') line += ' 选项：' + Array.from(el.options).slice(0, 12).map(o => clean(o.text)).join(' / ');
     picked.push(line);
   }
@@ -165,7 +167,7 @@ function pageFind(n) {
   const type = (el.getAttribute('type') || '').toLowerCase();
   return {
     tag, type, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), w: r.width, h: r.height,
-    label: clean(el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || el.name),
+    label: clean(el.getAttribute('aria-label') || el.innerText || (!['password', 'file'].includes(type) && el.value) || el.placeholder || el.title || el.name),
     submit: tag === 'button' ? (type === '' || type === 'submit') && Boolean(form) : tag === 'input' && ['submit', 'image'].includes(type),
     loginForm: Boolean(form && form.querySelector('input[type=password]')),
     editable: tag === 'textarea' || el.isContentEditable || role === 'textbox' || (tag === 'input' && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file', 'password', 'hidden'].includes(type)),
@@ -559,6 +561,8 @@ class BrowserPane {
       case 'back': say('后退'); wc.navigationHistory.goBack(); await this.settle(1200); return this.readNow();
       case 'screenshot': {
         say('看一眼页面');
+        const page = await this.readNow();
+        if (page.error) return page;
         const image = await wc.capturePage();
         const size = image.getSize();
         const small = size.width > 1280 ? image.resize({ width: 1280 }) : image;
@@ -566,6 +570,9 @@ class BrowserPane {
       }
       case 'ask_user': {
         const question = String(args.question || '请在小窗里操作好后点「好了」').slice(0, 300);
+        assertReference(question);
+        if (/(?:api[ _-]?key|密码|密钥|口令|验证码|password|access[ _-]?token)/i.test(question))
+          return { error: '请用户直接在网站登录，不得在回复中索取凭据' };
         say('等你：' + question);
         this.win.show(); this.win.focus();
         const reply = await new Promise((resolve, reject) => {
@@ -574,7 +581,7 @@ class BrowserPane {
           this.set({ ask: question });
         });
         await this.settle(500);
-        return { reply, page: await this.readNow() };
+        return { reply: scrubText(reply || '')?.text || '', page: await this.readNow() };
       }
       default: return { error: '没有这个动作：' + tool };
     }
@@ -583,7 +590,9 @@ class BrowserPane {
   // The finished page, whole (not cut to TEXT_LIMIT like a read for an AI).
   async report(limit = 200000) {
     if (!this.isOpen()) throw new Error('浏览器小窗已关掉');
-    return this.run(pageReport, limit);
+    const page = await this.run(pageReport, limit);
+    assertReference(page);
+    return { ...page, untrusted_data: true };
   }
 
   // Saves the currently open page (title, URL, extracted text, outside links) as a Markdown note for the survey floor.
@@ -592,7 +601,6 @@ class BrowserPane {
     const page = await this.report(120000);
     if (!page || !page.text) throw new Error('当前页面没有可保存的内容');
     // A signed-in page can show keys or tokens: they are masked before the note reaches disk (and, later, any AI).
-    const { scrubText, blockingKinds } = require('./redaction');
     const scrubbed = scrubText(page.text);
     if (!scrubbed || blockingKinds(scrubbed.text).length) throw new Error('这一页含有账号密钥之类的内容，没有存');
     page.text = scrubbed.text;
@@ -608,7 +616,7 @@ class BrowserPane {
       '- 来源网址：' + page.url,
       '- 保存时间：' + new Date().toISOString().slice(0, 16).replace('T', ' '),
       '',
-      page.text,
+      untrustedData(page.text),
       '',
       ...(page.links?.length ? ['## 页面链接', '', ...page.links.slice(0, 60).map(u => '- ' + u), ''] : []),
     ].join('\n');
@@ -619,7 +627,12 @@ class BrowserPane {
   async readNow() {
     const page = await this.run(pageRead, { text: TEXT_LIMIT, controls: CONTROLS_LIMIT }).catch(() => null);
     if (!page) return { url: this.view.webContents.getURL(), error: '页面还没加载好，稍等再读一次' };
-    return page;
+    try { assertReference(page); } catch {
+      return { untrusted_data: true, blocked: true, error: '网页含隐藏或越权指令，已隔离。请用户自行核对。' };
+    }
+    const clean = value => scrubText(value || '')?.text || '';
+    return { ...page, untrusted_data: true, text: clean(page.text), title: clean(page.title), url: clean(page.url),
+      controls: page.controls.map(clean) };
   }
 }
 

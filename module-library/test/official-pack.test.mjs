@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { generate, officialPack } from '../scripts/generate-official-pack.mjs';
 import { build } from '../build-index.mjs';
+import { inspectAsset } from '../../desktop/src/library.js';
 import submission from '../submission.cjs';
 
 function temp(t) {
@@ -97,4 +98,18 @@ test('generation refuses redirected directories and index files', { skip: proces
   fs.symlinkSync(path.join(outside, 'index.json'), path.join(second, 'index.json'));
   assert.throws(() => generate(second), /普通文件/);
   assert.deepEqual(fs.readdirSync(outside), []);
+});
+
+test('screen template submissions including decoded source and acceptance text before model use', () => {
+  // The upstream gate and wire protocol stay byte-identical. Apply the desktop policy to every candidate in this checkout.
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const index = build(root);
+  for (const item of [...index.modules, ...index.roles, ...index.lessons]) {
+    const raw = fs.readFileSync(path.join(root, item.path), 'utf8');
+    inspectAsset(item.path.endsWith('.md') ? raw : JSON.parse(raw));
+  }
+  for (const action of ['delivery.propose', 'human.request_secret', 'compute.run']) {
+    assert.throws(() => inspectAsset({ files: { 'x.js': Buffer.from('// ' + action).toString('base64') } }), /PROMPT_INJECTION/);
+    assert.throws(() => inspectAsset({ criteria: [action] }), /PROMPT_INJECTION/);
+  }
 });

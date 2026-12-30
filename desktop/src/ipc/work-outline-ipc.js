@@ -132,7 +132,7 @@ function register(services) {
       tiers: services.settings.pinnedRoles.write ? {} : writerTiers(), effortOf: workEffortFor, table: services.modelChoices?.table(),
       presetOf: id => (providers.MODELS[id] ? providers.modelFor(id, 'normal') : null) });
   };
-  const editFrom = (folder, request, outline, version) => callIn(folder, 'outline.edit', { request, outline: withRoleCopies(outline), version,
+  const editFrom = (folder, request, outline, version) => callIn(folder, 'outline.edit', { request, outline: withRoleCopies(outline, folder), version,
     difficulty_limits: services.settings.difficultyLimits, tiers: services.settings.pinnedRoles.write ? {} : writerTiers() });
   outlineDials.register({ handle, folder: () => projectInfo().folder, state: outlineFor, edit: editFrom, look: dialsOf,
     entry: tuningOf, tune: (request, patch) => services.tuningStore.set(request, patch),
@@ -215,14 +215,14 @@ function register(services) {
     if (kind !== 'critique' && busy) throw new Error('这条需求正在规划中，请稍等');
     if (kind === 'critique' && planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
     if (kind === 'critique' && who !== undefined && who !== null && !connectedAgents().some(a => a.id === who)) throw new Error('这个 AI 还没连接');
-    const planRole = kind === 'critique' ? null : planningRole();
+    const planRole = kind === 'critique' ? null : planningRole(folder);
     const leadership=services.building.offices.job('algorithm');
     const planId=leadership.provider;
     const id = kind === 'critique' ? (who || critic(planId)) : planId;
     const key = kind === 'critique' ? request + '\u0000' + id : request;
     if (planning.has(key)) throw new Error(providers.provider(id).name + ' 正在挑毛病，请稍等');
     let named = null;
-    const lists = { agents: agents(), candidates: [], roles: offeredRoles(), rules: teamRules() };
+    const lists = { agents: agents(), candidates: [], roles: offeredRoles(folder), rules: teamRules() };
     const project = folder ? { folder } : projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
     lists.professional = modeFor(project.folder, request);

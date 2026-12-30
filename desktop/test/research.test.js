@@ -71,7 +71,7 @@ test('training polls release their abort listeners and cancel only the recorded 
         if (listeners.length === 20) controller.abort();
         return { alive: true, done: false, exits: {}, tail: '' };
       },
-      async cancel(_, job) { cancelled.push(job.token); },
+      async cancel(_, job) { cancelled.push(job.token); return 'cancelled'; },
     },
   });
   const state = engine.create('r', dir, '轮询任务');
@@ -536,4 +536,36 @@ test('05 confirmed mean preserves the original paper fact ID, and 08 partial del
   state.roadmap = { targetSeeds: 3, thresholds: [{ key: 'score', label: '得分', op: '>=', target: 0.8 }] };
   state.handoff = research.handoff(state);
   assert.match(Object.values(facts()).join('\n'), /复现未完成，已验证 1\/3/);
+});
+
+test('unverifiable probes interrupt loss evidence, never relaunch and retain an unconfirmed cancellation', async t => {
+  const dir = temp('training-unverifiable-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = { id: 'remote', kind: 'ssh', name: '训练机' }, controller = new AbortController();
+  let probes = 0, starts = 0;
+  const engine = new research.Research({ dir, pollMs: 1, machineStore: { get: () => target },
+    machines: { claim: () => true, release() {}, start: async () => { starts++; },
+      async status() {
+        probes++;
+        if (probes === 2) return { unverifiable: true, gone: true };
+        if (probes === 4) controller.abort();
+        return { gone: probes < 4, done: false, alive: false, exits: {}, tail: '' };
+      }, async cancel() { return 'stop_unknown'; } },
+  });
+  const state = engine.create('unknown', dir, '原任务');
+  Object.assign(state, { confirmed: true, machine: target.id, roadmap: { thresholds: [] },
+    rounds: [{ n: 1, step: 'run', fixes: 0, run: { startedAt: 0, job: { token: 'same' }, config: target } }] });
+  engine._workspace = async () => ({});
+  await assert.rejects(engine._run(state, target, controller.signal), e => e.code === 'stop_unknown');
+  assert.equal(starts, 0);
+  assert.equal(probes, 4);
+  const run = engine.get('unknown').rounds[0].run;
+  assert.equal(run.job.token, 'same');
+  assert.equal(run.status, 'stop_unknown');
+  assert.equal(await engine.dropTraining('unknown'), false);
+  engine.machines.cancel = async () => {};
+  assert.equal(await engine.dropTraining('unknown'), false, 'a missing receipt cannot establish cancellation');
+  target.kind = 'local';
+  await engine.leaveTrainings('unknown');
+  assert.equal(engine.get('unknown').rounds[0].run.job.token, 'same');
 });

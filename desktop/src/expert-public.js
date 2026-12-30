@@ -212,9 +212,14 @@ class ExpertLibrary {
     }
     return { number, marker, users };
   }
-  async preview(id) {
+  async preview(id, project, adopting = false) {
     const catalog = this.services.catalog();
-    const p = unpack(await catalog.getRole(id));
+    // A preview uses an existing pin but cannot freeze a new asset on the user's behalf.
+    const pinned = project && catalog.frozen?.(project, 'roles/' + id + '.json');
+    const role = pinned || await catalog.getRole(id, adopting ? project : undefined);
+    const p = unpack(role);
+    // An exact bundled digest authenticates the offline card. Never trust an author string by itself.
+    if (role.trust === 'official' && (pinned || this.services.offline?.())) return { ...p, adoptions: null };
     await this.pull(id, p.origin.author);
     if (p.origin.root !== id) {
       const first = unpack(await catalog.getRole(p.origin.root)).origin;
@@ -229,8 +234,8 @@ class ExpertLibrary {
     const stats = await this.stats(p.origin);
     return { ...p, adoptions: stats.users.size };
   }
-  async adopt(input) {
-    const p = await this.preview(input.id);
+  async adopt(input, project) {
+    const p = await this.preview(input.id, project, true);
     const rows = Array.isArray(input.knowledge) ? input.knowledge : [],
       tastes = Array.isArray(input.tastes) ? input.tastes : [];
     p.knowledge = p.knowledge.filter((_, i) => rows.includes(i));

@@ -108,7 +108,7 @@ test('closed while it runs: the task goes on, and the step hears of it next time
   const second = again.run('claude', '写代码', { ...options, signal: stop.signal }, start(again, 2));
   setTimeout(() => stop.abort(), 700);
   await assert.rejects(second, e => e.aborted === true);
-  assert.equal(again.data.jobs.at(-1).state, 'stopped');
+  assert.equal(again.data.jobs.at(-1).state, 'cancelled');
 });
 
 test('a question nobody has answered yet does not hold the AI: it is called back with the answer', posix, async t => {
@@ -221,4 +221,38 @@ test('a Windows machine that said nothing, or was cut off, is asked once more; o
   assert.deepEqual(await asked([{ code: 0, tail: '\r\n' }, { code: 0, tail: '' }]), [2, '']);
   assert.deepEqual(await asked([{ code: 255, tail: '' }]), [1, '']);
   assert.deepEqual(await asked([{ code: 255, tail: 'client_loop: send disconnect: Connection reset' }, { code: 0, tail: 'STARTED' }]), [2, 'STARTED']);
+});
+
+test('loss of contact and an unconfirmed stop retain the original token across restarts without launching', async t => {
+  const s = setup(t);
+  const job = { id: 'j1', state: 'running', scope: s.run().scope, machine: s.list[0].id, startedAt: 1, hours: 1,
+    config: s.list[0], job: { token: 'known' }, command: 'echo example', name: 'example', folder: s.cwd };
+  s.tools.data.jobs.push(job);
+  let starts = 0;
+  s.machines.start = async () => { starts++; };
+  s.machines.status = async () => { throw Error('offline'); };
+  await s.tools.poll(job);
+  assert.equal(job.state, 'unverifiable');
+  assert.equal(job.endedAt, undefined);
+  s.machines.exec = async () => ({ code: 255, tail: 'offline' });
+  await s.tools.stopJob(job);
+  assert.equal(job.state, 'stop_unknown');
+  assert.match(s.tools.jobWords(job), /无法确认已停止/);
+  s.tools.close();
+  const restored = new ServerTools(s.options);
+  t.after(() => restored.close());
+  const kept = restored.data.jobs[0];
+  await restored.launch(kept);
+  assert.equal(kept.job.token, 'known');
+  s.machines.status = async () => ({ alive: true });
+  await restored.poll(kept);
+  assert.equal(kept.state, 'stop_unknown');
+  s.machines.status = async () => ({ gone: true });
+  await restored.poll(kept);
+  assert.equal(kept.state, 'cancelled');
+  const reopened = new ServerTools(s.options);
+  t.after(() => reopened.close());
+  await reopened.launch(reopened.data.jobs[0]);
+  assert.equal(reopened.data.jobs[0].state, 'cancelled');
+  assert.equal(starts, 0);
 });

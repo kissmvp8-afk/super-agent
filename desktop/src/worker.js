@@ -679,7 +679,7 @@ class Worker {
           return { files, gate: await this.preflight({ request, module: step.module, trials: [], cwd: options.cwd, files, commit, folder, draft: true }).catch(() => null) };
         } });
         if (lead) options.lead = lead;
-        ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);   // read-only reference, never recorded
+        ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse, folder) : [], options.cwd);   // read-only reference, never recorded
         if (step.live) {   // the notice board and inbox, kept up to date while it works (refreshBoards)
           ws.placeBoard(options.cwd, step.live);
           (active.boards || (active.boards = new Map())).set(step.step, options.cwd);
@@ -726,7 +726,7 @@ class Worker {
       }
       // Lessons belong to the writer, never the blind reviewer.
       if (!reviewing && Array.isArray(step.lessons) && step.lessons.length && typeof this.lessonsFor === 'function') {
-        const add = await Promise.resolve(this.lessonsFor(step.lessons)).catch(() => '');
+        const add = await Promise.resolve(this.lessonsFor(step.lessons, folder)).catch(() => '');
         if (typeof add === 'string' && add) prompt += add;
       }
       if (options.resume) this.onEvent('progress', { request, module: step.module, kind: step.action, text: '（接着上一轮的 AI 会话，只发这一轮新的内容）\n' });
@@ -745,7 +745,7 @@ class Worker {
       };
       const restage = async () => {
         await ws.laneReset(step.module).catch(() => {});
-        ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);
+        ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse, folder) : [], options.cwd);
         if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, options.cwd);
         if (typeof this.stageRefs === 'function') this.stageRefs(request, options.cwd, step.prompt, step.module);   // the reset removed the reference images
       };

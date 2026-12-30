@@ -36,6 +36,10 @@ jobs:
           git --version
           python -c "import sqlite3; print('sqlite', sqlite3.sqlite_version)"
           python -m pip list --format=freeze
+      - name: Yu-Gong template and index
+        run: |
+          node --test module-library/test/*.test.mjs
+          node module-library/build-index.mjs --check
       - name: Python and Node tests
         run: python tools/run_ci_tests.py
 
@@ -71,6 +75,9 @@ jobs:
       - name: Window test (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/e2e.js
+      - name: Private API key card and offline credential scan (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/http-direct-e2e.js
       - name: Idea intake conversation (Linux; scripted AI, no account)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/idea-intake-e2e.js

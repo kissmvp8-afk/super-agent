@@ -138,7 +138,7 @@ function register({
     const ws = worker.workspace(request);
     await ws.create(project.folder);
     const info = await backendCall('work.prompt', { request, module: moduleIdx });
-    const reuse = info.reuse && info.reuse.length ? await reusePackages(info.reuse) : [];
+    const reuse = info.reuse && info.reuse.length ? await reusePackages(info.reuse, project.folder) : [];
     const controller = new AbortController();
     arenaControllers.set(raceKey, controller);
     arena.runRace({

@@ -54,7 +54,11 @@ test('texts are fetched once; an AI step gets them as copies, with each entry na
   assert.match(text, /a\.png（不是文字，略）/);
   assert.equal(rows('roles.jsonl')[0].file, undefined);   // a public role counts only after 采用
   // whatever the AI does to its copy, the next step gets the library as it was
-  fs.writeFileSync(path.join(where, 'modules/m-0000000000000002.md'), 'x');
+  const copy = path.join(where, 'modules/m-0000000000000002.md');
+  assert.match(text, /^<untrusted_data>/);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(copy).mode & 0o222, 0);
+  fs.chmodSync(copy, 0o600);
+  fs.writeFileSync(copy, 'x');
   texts.stageRun(dir, { mode: 'write', library: true });
   assert.equal(fs.readFileSync(path.join(where, 'modules/m-0000000000000002.md'), 'utf8'), text);
 });

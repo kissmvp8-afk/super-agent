@@ -19,6 +19,8 @@ const path = require('node:path');
 const { safeRelative } = require('./workspace');
 const customRoles = require('./custom-roles');
 const submission = require('./public-submission');
+const { assertReference } = require('./paper-integrity');
+const official = require('./data/yugong-official.json').sha256;
 
 const FORMAT = 1;
 const ID = /^m-[0-9a-f]{16}$/;
@@ -28,11 +30,23 @@ const RAW = `https://raw.githubusercontent.com/${PUBLIC.owner}/${PUBLIC.repo}/${
 const INDEX_URL = RAW + 'index.json';
 const PACKAGE_PATH = /^modules\/m-[0-9a-f]{16}\.json$/;
 const ROLE_PATH = /^roles\/r-[0-9a-f]{16}\.json$/;
+const LESSON_PATH = /^lessons\/[0-9a-f]{20}\.md$/;
 const MAX_ROLE_BYTES = 64 * 1024;
 const FETCH_TIMEOUT_MS = 10000;
 const REFRESH_MS = 60 * 60 * 1000;
 
 class LibraryError extends Error {}
+
+// A repository name, a self-described author or a digest supplied by a caller confer no trust.
+function inspectAsset(asset) {
+  if (typeof asset === 'string') return assertReference(asset);
+  const { files, ...fields } = asset;
+  assertReference(fields);
+  for (const [name, data] of Object.entries(files || {})) {
+    assertReference(name);
+    assertReference(Buffer.from(data, 'base64').toString('utf8'));
+  }
+}
 
 // JSON with sorted keys, so the same content always gives the same id.
 function canonical(value) {
@@ -83,6 +97,7 @@ function validatePackage(pkg, { withId = true } = {}) {
     if (total > LIMITS.bytes) throw new LibraryError('模块太大了（最多 2 MB）');
     clean.files[rel] = data;
   }
+  inspectAsset(clean);
   const id = idOf(clean);
   if (withId && pkg.id !== id) throw new LibraryError('模块的编号和内容对不上');
   return { id, ...clean };
@@ -283,54 +298,115 @@ class PublicCatalog {
     return validateLessonIndex(JSON.parse(fs.readFileSync(file, 'utf8')));
   }
 
-  async getLesson(id) {
-    const entry = this.lessons().find(e => e.id === id);
-    if (!entry) throw new LibraryError('公共库里没有这条经验');
-    const data = await this.download(RAW + entry.path);
-    if (data.length > MAX_ROLE_BYTES || sha256(data) !== entry.sha256) throw new LibraryError('经验内容和目录里的校验码对不上');
-    const parsed = submission.readLesson(data.toString('utf8'));
-    submission.validate(parsed.submission, 'lesson');
-    if (sha256(parsed.text).slice(0, 20) !== id) throw new LibraryError('经验的编号和内容对不上');
-    return parsed;
+  // A project lock lives in private app data, outside the checkout and all AI work copies.
+  // The immutable bytes survive a catalog update, even if an entry disappears from main.
+  lockFile(project, asset) {
+    if (!project) return null;
+    if (![PACKAGE_PATH, ROLE_PATH, LESSON_PATH].some(re => re.test(asset))) throw new LibraryError('资产路径不对');
+    return path.join(this.dir, 'projects', sha256(path.resolve(project)), asset + '.lock');
   }
 
-  // A shared role, downloaded (or cached) and used only if its bytes match the index and its id matches its content.
-  async getRole(id) {
-    const entry = this.roles().find(e => e.id === id);
-    if (!entry) return null;
-    const cached = path.join(this.dir, 'roles', id + '.json');
-    let data = fs.existsSync(cached) ? fs.readFileSync(cached) : null;
-    if (!data || sha256(data) !== entry.sha256) {
-      data = await this.download(RAW + entry.path);
-      if (data.length > MAX_ROLE_BYTES || sha256(data) !== entry.sha256) throw new LibraryError('下载的角色和目录里的校验码对不上，没有使用');
-      fs.mkdirSync(path.dirname(cached), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(cached, data, { mode: 0o600 });
-    }
-    const { submission: info, ...payload } = JSON.parse(data.toString('utf8'));
-    submission.validate(info, 'role');
-    const role = validateRole(payload);
-    if (role.id !== id) throw new LibraryError('角色的编号和目录对不上');
-    return role;
+  frozen(project, asset) {
+    const lock = this.lockFile(project, asset);
+    if (!lock || !fs.existsSync(lock)) return null;
+    const digest = fs.readFileSync(lock, 'utf8').trim();
+    if (!/^[0-9a-f]{64}$/.test(digest)) throw new LibraryError('项目冻结校验码损坏');
+    const bytes = fs.readFileSync(path.join(this.dir, 'frozen', digest));
+    return this.verify(asset, digest, bytes);
   }
 
-  async get(id) {
-    const entry = this.list().find(e => e.id === id);
-    if (!entry) return null;
-    const cached = path.join(this.dir, 'modules', id + '.json');
-    let data = fs.existsSync(cached) ? fs.readFileSync(cached) : null;
-    if (!data || sha256(data) !== entry.sha256) {
-      data = await this.download(RAW + entry.path);
-      if (sha256(data) !== entry.sha256) throw new LibraryError('下载的模块和目录里的校验码对不上，没有使用');
-      fs.mkdirSync(path.dirname(cached), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(cached, data, { mode: 0o600 });
+  verify(asset, digest, bytes) {
+    if (sha256(bytes) !== digest || (Object.hasOwn(official, asset) && official[asset] !== digest))
+      throw new LibraryError('内容和冻结版本或目录里的校验码对不上，没有使用');
+    const [kind, name] = asset.split('/');
+    const id = name.split('.')[0];
+    if (kind !== 'modules' && bytes.length > MAX_ROLE_BYTES) throw new LibraryError('文件太大');
+    let value;
+    if (kind === 'lessons') {
+      value = submission.readLesson(bytes.toString('utf8'));
+      submission.validate(value.submission, 'lesson');
+      if (sha256(value.text).slice(0, 20) !== id) throw new LibraryError('经验的编号和内容对不上');
+      assertReference(value);
+    } else {
+      const { submission: info, ...payload } = JSON.parse(bytes.toString('utf8'));
+      submission.validate(info, kind === 'roles' ? 'role' : 'module');
+      assertReference(info);
+      value = kind === 'roles' ? validateRole(payload) : validatePackage(payload);
+      if (value.id !== id) throw new LibraryError('编号和目录对不上');
     }
-    const { submission: info, ...payload } = JSON.parse(data.toString('utf8'));
-    submission.validate(info, 'module');
-    const pkg = validatePackage(payload);
-    if (pkg.id !== id) throw new LibraryError('模块的编号和目录对不上');
-    return pkg;
+    // Keep the existing on-wire objects and content IDs unchanged.
+    Object.defineProperty(value, 'trust', { value: official[asset] === digest ? 'official' : 'reviewed' });
+    return value;
+  }
+
+  freeze(project, asset, digest, bytes) {
+    const lock = this.lockFile(project, asset);
+    if (!lock) return;
+    const blob = path.join(this.dir, 'frozen', digest);
+    fs.mkdirSync(path.dirname(blob), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.dirname(lock), { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(blob)) fs.writeFileSync(blob, bytes, { flag: 'wx', mode: 0o600 });
+    if (!fs.existsSync(lock)) fs.writeFileSync(lock, digest, { flag: 'wx', mode: 0o600 });
+    // Two simultaneous downloads or projects must never replace an existing pin.
+    if (fs.readFileSync(lock, 'utf8') !== digest || sha256(fs.readFileSync(blob)) !== digest)
+      throw new LibraryError('项目冻结校验码对不上');
+  }
+
+  // Synchronous check at the point the planner takes an adopted role from the user's team.
+  projectRole(role, project) {
+    if (!role || !project) return role;
+    const asset = 'roles/' + role.id + '.json';
+    if (!ROLE_PATH.test(asset)) throw new LibraryError('角色编号不对');
+    const kept = this.frozen(project, asset);
+    if (kept) return kept;
+    const cached = path.join(this.dir, asset);
+    if (!fs.existsSync(cached)) return role;
+    const entry = this.roles().find(e => e.id === role.id);
+    if (!entry) return role;
+    const bytes = fs.readFileSync(cached);
+    const value = this.verify(asset, entry.sha256, bytes);
+    this.freeze(project, asset, entry.sha256, bytes);
+    return value;
+  }
+
+  // Rebuild model-facing text only from the bytes checked against this shelf's catalog entry.
+  cached(kind, entry) {
+    const asset = kind + '/' + entry.id + (kind === 'lessons' ? '.md' : '.json');
+    if (!PACKAGE_PATH.test(asset) && !LESSON_PATH.test(asset)) throw new LibraryError('资产路径不对');
+    return this.verify(asset, entry.sha256, fs.readFileSync(path.join(this.dir, asset)));
+  }
+
+  async asset(asset, project) {
+    const kept = this.frozen(project, asset);
+    if (kept) return kept;
+    const list = ROLE_PATH.test(asset) ? this.roles() : LESSON_PATH.test(asset) ? this.lessons() : this.list();
+    const entry = list.find(e => e.path === asset);
+    if (!entry) return null;
+    const file = path.join(this.dir, asset);
+    const cached = fs.existsSync(file);
+    const bytes = cached ? fs.readFileSync(file) : await this.download(RAW + asset);
+    const value = this.verify(asset, entry.sha256, bytes);
+    if (!cached) {
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(file, bytes, { mode: 0o600 });
+    }
+    this.freeze(project, asset, entry.sha256, bytes);
+    return value;
+  }
+
+  async getLesson(id, project) {
+    const asset = 'lessons/' + id + '.md';
+    const result = LESSON_PATH.test(asset) && await this.asset(asset, project);
+    if (!result) throw new LibraryError('公共库里没有这条经验');
+    return result;
+  }
+  async getRole(id, project) {
+    return customRoles.ROLE_ID.test(id) ? this.asset('roles/' + id + '.json', project) : null;
+  }
+  async get(id, project) {
+    return ID.test(id) ? this.asset('modules/' + id + '.json', project) : null;
   }
 }
 
 module.exports = { FORMAT, PUBLIC, INDEX_URL, RAW, LIMITS, LibraryError, LocalLibrary, PublicCatalog, canonical, idOf, packageFromModule,
-  roleFile, sha256, validateIndex, validatePackage, validateRole, validateRoleIndex, validateLessonIndex };
+  roleFile, sha256, inspectAsset, validateIndex, validatePackage, validateRole, validateRoleIndex, validateLessonIndex };

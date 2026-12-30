@@ -3,7 +3,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build, checkFile, moduleId, roleId } from '../build-index.mjs';
+import { build, checkFile } from '../build-index.mjs';
+import { idOf as moduleId } from '../../desktop/src/library.js';
+import { idOf as roleId } from '../../desktop/src/custom-roles.js';
 import submission from '../submission.cjs';
 import { modules } from './official-modules.mjs';
 
@@ -74,7 +76,7 @@ export function officialPack() {
     files.set(file, body);
   }
   for (const { reproduction, ...role } of roles) {
-    const id = roleId(role);
+    const id = roleId({ ...role, ai: null });
     add('roles/' + id + '.json', json({ format: 1, id, ai: null, ...role,
       submission: { type: 'role', problem: role.summary, reproduction } }));
   }

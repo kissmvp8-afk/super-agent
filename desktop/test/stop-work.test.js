@@ -47,7 +47,11 @@ test('held: nothing but the person starts it again, and a restart remembers', as
   await docs.start('d1');
   assert.equal(runs, 1);
   assert.equal(docs.get('d1').status, 'idle', 'its record does not say it is running');
-  assert.equal(new HeldWork(file).has('d1'), true);
+  const restarted = new HeldWork(file);
+  assert.equal(restarted.get('d1').status, 'cancelled');
+  const pending = path.join(root, 'quit-work.json');
+  fs.writeFileSync(pending, JSON.stringify({ items: [{ folder: '/p', request: 'd1', kind: 'floor' }, { folder: '/p', request: 'other', kind: 'floor' }] }));
+  assert.deepEqual(require('../src/quit-work').make({ file: pending }).pickUp(restarted).map(i => i.request), ['other']);
   assert.deepEqual(new HeldWork(file).list('/p'), ['d1']);
   held.release('d1');
   docs.start('d1');
@@ -168,8 +172,10 @@ test('stop: a training whose machine cannot be reached is not called stopped; it
   const res = await f.w.stop('/p', { training: true });
   assert.ok(!f.live.has('r1'));
   assert.match(res.text, /^还没停住：「事情r1」/);
+  assert.equal(res.status, 'stop_unknown');
   await until(() => f.said.length);
   assert.ok(f.log.includes('drop'));
+  assert.equal(new HeldWork(f.held.file).get('r1').status, 'cancelled');
   assert.match(f.said[0][1], /停住了/);
 });
 

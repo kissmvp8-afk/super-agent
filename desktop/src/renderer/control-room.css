@@ -205,3 +205,10 @@
 #pushward-step .pushward-actions { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px; font-size: var(--fs-s); }
 #pushward-step #pushward-note { margin: 6px 0 0; font-size: var(--fs-xs); line-height: 1.7; }
 #pushward-step #pushward-note:empty { display: none; }
+
+#secret-card { width: min(400px, 90vw); padding: 22px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-m); }
+#secret-card::backdrop { background: rgb(0 0 0 / 40%); }
+#secret-card h3 { margin: 0; }
+#secret-card p { overflow-wrap: anywhere; font-size: var(--fs-s); line-height: 1.5; }
+#secret-card input { box-sizing: border-box; width: 100%; margin: 6px 0; padding: 10px; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: var(--r-s); }
+#secret-card .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }

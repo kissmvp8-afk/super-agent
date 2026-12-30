@@ -103,7 +103,6 @@
   $('direct-start').addEventListener('click', () => { openHelpers(); configureDirect(); });
   $('direct-form').addEventListener('submit', async event => {
     event.preventDefault();
-    const submit = event.currentTarget.querySelector('button');
     const config = { protocol: directProtocol.value, baseUrl: $('direct-url').value.trim(), model: $('direct-model').value.trim() };
     const prices = {};
     for (const key of directPrices) {
@@ -111,19 +110,40 @@
       if (field.value !== '') prices[key] = field.valueAsNumber;
     }
     if (Object.keys(prices).length) config.prices = prices;
-    submit.disabled = true;
-    try {
-      const saving = api.saveKey('openai-compat', directKey.value, config);
-      directKey.value = '';
-      services.state = await saving;
-      directPanel.open = false;
-      providerEdits.delete('openai-compat');
-      if (!providerEdits.size) services.editing = false;
-      renderAll();
-      showToast('已启用 API 直连，首次调用时验证 Key');
-    } catch (error) { $('direct-message').textContent = plainError(error); }
-    finally { directKey.value = ''; submit.disabled = !services.state.keychain; }
+    secretCard('openai-compat', config.baseUrl || $('direct-url').placeholder, config);
   });
+
+  // Only a human gesture in Settings opens this dialog. No chat, draft or model tool receives its input.
+  function secretCard(id, target, config) {
+    const card = $('secret-card');
+    if (card.open || !services.state.keychain) return;
+    const form = card.querySelector('form'), save = form.querySelector('[type=submit]');
+    $('secret-target').textContent = '连接到 ' + target;
+    $('secret-error').textContent = directKey.value = '';
+    card.onclose = () => { directKey.value = ''; form.onsubmit = null; };
+    card.querySelector('[type=button]').onclick = () => card.close();
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (save.disabled) return;
+      save.disabled = true;
+      try {
+        const saving = api.saveKey(id, directKey.value, config);
+        directKey.value = '';
+        services.state = await saving;
+        if (config) {
+          directPanel.open = false;
+          providerEdits.delete(id);
+          if (!providerEdits.size) services.editing = false;
+        }
+        card.close();
+        renderAll();
+        showToast(config ? '已启用 API 直连，首次调用时验证 Key' : '已保存密钥');
+      } catch {
+        $('secret-error').textContent = '未能保存，请核对连接配置、密钥和系统钥匙串。';
+      } finally { directKey.value = ''; save.disabled = false; }
+    };
+    card.showModal();
+  }
 
   function statusOf(p) {
     if (p.method === 'http') return { installed: true, text: p.ready ? '已配置' : '待填写 Key', cls: p.ready ? 'ok' : 'wait' };
@@ -513,7 +533,7 @@
           actions.append(button('打开', 'primary', () => openTerminal(p, 'connect')),
             button('删除 Key', 'secondary', async () => { services.state = await api.removeKey(p.id); renderAll(); }));
         } else {
-          actions.append(button('填写 Key', 'primary', () => showKeyRow(li, p), !services.state.keychain));
+          actions.append(button('填写 Key', 'primary', () => secretCard(p.id, p.name), !services.state.keychain));
         }
       }
       li.append(who, el('span', 'pill ' + s.cls, s.text), actions);
@@ -523,30 +543,6 @@
       }
       return li;
     }));
-  }
-
-  function showKeyRow(li, p) {
-    if (li.querySelector('.key-row')) return;
-    const row = el('div', 'key-row');
-    const input = document.createElement('input');
-    input.type = 'password';
-    input.autocomplete = 'off';
-    input.spellcheck = false;
-    input.placeholder = '粘贴 ' + p.name + ' 的 API Key';
-    const message = el('div', 'note');
-    const save = button('保存', 'primary', async () => {
-      try {
-        services.state = await api.saveKey(p.id, input.value);
-        input.value = '';
-        renderAll();
-      } catch (error) {
-        input.value = '';
-        message.textContent = plainError(error);
-      }
-    });
-    row.append(input, save);
-    li.append(row, message);
-    input.focus();
   }
 
   // ---- ③ who does which job --------------------------------------------------------------------------------------------------

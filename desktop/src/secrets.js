@@ -44,7 +44,8 @@ class Secrets {
       throw new SecretError('这看起来不是一个完整的 Key，请重新复制粘贴');
     }
     const all = this._load();
-    all[id] = this.safe.encryptString(trimmed).toString('base64');
+    try { all[id] = this.safe.encryptString(trimmed).toString('base64'); }
+    catch { throw new SecretError('系统钥匙串无法加密密钥'); }
     this._save(all);
   }
 

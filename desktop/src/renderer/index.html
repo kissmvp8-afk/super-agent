@@ -388,7 +388,6 @@
           </select></label>
           <label>模型 ID<input id="direct-model" required maxlength="80" spellcheck="false"></label>
           <label class="wide">API 基础地址 · 留空使用官方地址<input id="direct-url" type="url" maxlength="512" spellcheck="false"></label>
-          <label class="wide">API Key · 修改配置需重新填写<input id="direct-key" type="password" autocomplete="new-password" required></label>
           <details class="wide">
             <summary>单价（元 / 百万 Token，可选）</summary>
             <div class="direct-prices">
@@ -400,7 +399,7 @@
           </details>
           <div class="wide muted">请确认地址可信。调用时会向该服务发送提示词、附件摘录和工具读取的文件内容。服务商按量收费，缺少单价或用量时按时长估算。连着别的 AI 时，软件不会自己把活派给它，只有你点名才用，比如把某个岗位、某个模块交给它，或发「/model api」。</div>
           <div id="direct-message" class="wide warning" role="alert"></div>
-          <button class="primary wide" type="submit">保存并启用</button>
+          <button class="primary wide" type="submit">下一步 · 填写密钥</button>
         </form>
       </details>
       <div id="choices-editor">
@@ -691,6 +690,16 @@
   </div>
 
 
+  <dialog id="secret-card" aria-labelledby="secret-title">
+    <form autocomplete="off">
+      <h3 id="secret-title">保存 API 密钥</h3>
+      <p id="secret-target"></p>
+      <p>仅用系统钥匙串加密保存。密钥只用于连接服务，不会发到聊天或提示词里。</p>
+      <label>API Key<input id="direct-key" type="password" autocomplete="new-password" spellcheck="false" required autofocus></label>
+      <div id="secret-error" role="alert" class="warning"></div>
+      <div class="actions"><button type="button" class="secondary">取消</button><button type="submit" class="primary">保存并启用</button></div>
+    </form>
+  </dialog>
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="motion.js"></script>

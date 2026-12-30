@@ -179,6 +179,17 @@ test('public transfer selects each rewritten item, records no private install an
   const peek = await incoming.preview(first);
   assert.equal(peek.adoptions, 0);
   assert.equal(peek.origin.author, 'Owner');
+  const pinned = new ExpertLibrary({}, {
+    catalog: () => ({
+      frozen: (folder, asset) => {
+        assert.equal(folder, '/project');
+        assert.equal(asset, 'roles/' + first + '.json');
+        return { ...role, trust: 'official' };
+      },
+    }),
+    api: () => assert.fail('a frozen official expert needs no GitHub lookup, even without an offline flag'),
+  });
+  assert.equal((await pinned.preview(first, '/project')).origin.role, first);
   const id = await incoming.adopt({ id: first, knowledge: [0], tastes: [] });
   assert.equal(posts, 0);
   assert.equal(reader.experts.get(id).used, 0);

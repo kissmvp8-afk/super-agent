@@ -116,11 +116,11 @@ function make({ file, gate, work, title, ask, closing = () => {}, finishBuild, b
   }
 
   // What the last closing cut off, once.
-  function pickUp() {
+  function pickUp(held) {
     let items = [];
     try { items = JSON.parse(fs.readFileSync(file, 'utf8')).items; } catch { return []; }
     fs.rmSync(file, { force: true });
-    return Array.isArray(items) ? items.filter(i => i && typeof i.folder === 'string' && typeof i.request === 'string') : [];
+    return Array.isArray(items) ? items.filter(i => i && typeof i.folder === 'string' && typeof i.request === 'string' && !held?.has(i.request)) : [];
   }
 
   return { hold, pickUp, get state() { return state; } };

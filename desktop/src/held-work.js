@@ -18,9 +18,16 @@ class HeldWork {
   has(request) { return typeof request === 'string' && Object.hasOwn(this.data, request); }
   get(request) { return this.has(request) ? this.data[request] : null; }
   list(folder) { return Object.keys(this.data).filter(id => this.data[id].folder === folder); }
-  hold(request, { folder, plan = null }) {
-    this.data[request] = { folder, at: this.now(), ...(plan || this.get(request)?.plan ? { plan: plan || this.data[request].plan } : {}) };
+  hold(request, { folder, plan = null, cancelTraining = false }) {
+    this.data[request] = { folder, at: this.now(), status: 'cancelled', ...(cancelTraining ? { cancelTraining } : {}), ...(plan || this.get(request)?.plan ? { plan: plan || this.data[request].plan } : {}) };
     this._save(folder, request);
+  }
+  stopped(request, confirmed) {
+    const held = this.get(request);
+    const status = confirmed ? 'cancelled' : 'stop_unknown';
+    if (!held || held.status === status) return;
+    held.status = status;
+    this._save(held.folder, request);
   }
   release(request) {
     const was = this.get(request);

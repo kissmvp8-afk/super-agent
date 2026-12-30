@@ -39,6 +39,12 @@ node --test desktop/test/experience.test.js desktop/test/district-maintenance.te
 python3 -m unittest tests.test_knowledge tests.test_knowledge_layout
 ```
 
+## 公共库内容校验
+
+- [PublicCatalog](../../../desktop/src/library.js) 的 getRole、get 和 getLesson 按原始字节核对 SHA-256 与内容编号。官方包按[内置摘要](../../../desktop/src/data/yugong-official.json)认定，其他从 Yu-Gong 主线校验通过的内容归为社区已审。用户采用或项目实际复用时，项目目录的哈希决定独立的锁文件，原文保存在用户数据的 catalog/frozen。读取冻结项时禁止联网覆盖，变更版本需要新的资产编号。
+- [LibraryTexts](../../../desktop/src/library-texts.js) 在暂存前复核缓存与源码。目录描述、临时文件和外链均按未审资料只读处理。[scanPromptInjection](../../../desktop/src/paper-integrity.js) 扫描解码后的源码、验收标准、角色与经验。模型收到的外部材料标有 untrusted_data，不能授权交付、索取密钥或开跑计算。公共角色仍需点击采用。
+- [模板](../../../module-library/)的审稿、索引脚本和投稿测试来自 Yu-Gong 主线 c5b90d56。保留本仓官方样例，用本仓投稿入口和模板测试额外筛查注入。运行 `node --test module-library/test/*.test.mjs` 和 `node module-library/build-index.mjs --check`。项目锁与断网验证见 [library.test.js](../../../desktop/test/library.test.js)。
+
 ## 社区体验
 [Inbox.config](../../../desktop/src/yugong-inbox.js) 依次使用环境变量 SUPER_AGENT_INBOX 与 SUPER_AGENT_INBOX_BOT、用户数据目录 yugong.json、[内置配置](../../../desktop/src/data/yugong-defaults.json)、关闭。每层都要同时配置 url 与 bot，错误配置停用。白板的[模型体验](../../../desktop/src/renderer/swarm-figures.js) 手动刷新或确认分享。独立签名、去重与 3 来源门槛见 [Worker](../../../relay/yugong-inbox/experience.js)，部署见[说明](../../../relay/yugong-inbox/README.md)。[汇总缓存](../../../desktop/src/model-samples.js) 只供比较，60 天过期，不进入个人评分与派活。运行 [community-leaderboard.test.js](../../../desktop/test/community-leaderboard.test.js) 和 [构建检查](../../../module-library/build-leaderboard.mjs) 的 --check。
 

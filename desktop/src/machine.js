@@ -508,7 +508,7 @@ class Machines {
       if (pid) await new Promise(done => this.spawnFn('taskkill', ['/T', '/F', '/PID', String(pid)], { windowsHide: true, stdio: 'ignore' }).once('close', done).once('error', done));
       return;
     }
-    await this.cancel(machine, job);
+    await this._cancel(machine, job);
     if (!(pid > 1)) return;
     const lives = () => { try { process.kill(-pid, 0); return true; } catch { return false; } };
     for (const end = Date.now() + grace; lives() && Date.now() < end;) await new Promise(done => setTimeout(done, 50));
@@ -676,6 +676,7 @@ class Machines {
     const go = () => this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, begin)], { signal });
     const r = machine.os === 'windows' ? await heard(go) : await go();   // a second begin.ps1 finds the job running and leaves it be
     if (/^NOT_STARTED/m.test(r.tail)) throw new MachineError('这台 Windows 没让后台任务开跑：请在那台电脑上登录这个账号（锁屏可以），或换成管理员账号再试。' + (r.tail.match(/^NOT_STARTED (.*)$/m)?.[1] || '').trim().slice(0, 200));
+    if (r.code === 255) throw Object.assign(new MachineError('启动回执丢失，请核对训练机'), { unreachable: true });
     if (r.code !== 0) throw new MachineError('没能在训练机上开跑：' + sshWords(r.tail) + (r.tail.trim() ? '' : '（退出码 ' + r.code + '）'));
     return { token, folder: machine.folder, dir };
   }
@@ -697,7 +698,7 @@ class Machines {
       if (fs.existsSync(path.join(d, 'lease-error'))) lines.push('LEASE_ERROR');
       if (fs.existsSync(path.join(d, 'elapsed'))) lines.push('ELAPSED ' + fs.readFileSync(path.join(d, 'elapsed'), 'utf8').trim());
       if (Number.isInteger(job.pid) && job.pid > 1) {
-        try { process.kill(job.pid, 0); lines.push('ALIVE'); } catch (e) { if (e.code === 'EPERM') lines.push('ALIVE'); else lines.push('GONE'); }
+        try { process.kill(job.pid, 0); lines.push('ALIVE'); } catch (e) { if (e.code === 'EPERM') lines.push('ALIVE'); else if (e.code === 'ESRCH') lines.push('GONE'); }
       }
       for (const n of ['eval', 'train']) {
         const f = path.join(d, n + '.log');
@@ -719,7 +720,7 @@ class Machines {
         ? // not running any more: its done mark tells whether it finished; without one it was cut off (a restart). A finished job's task is taken away.
           powershell("$d='.super-agent-run\\" + job.token + "'; if (Test-Path \"$d\\alive\") { try { [IO.File]::Open((Resolve-Path \"$d\\alive\").ProviderPath,'Open','ReadWrite','None').Close(); 'GONE' } catch { 'ALIVE' } }; "
           + "if (Test-Path \"$d\\done\") { try { " + SCHEDULER + "$root.DeleteTask('SuperAgent-" + job.token + "', 0) } catch {} }; . \"$d\\status.ps1\"")
-        : slurmCheck + 'p=$(cat ' + job.dir + '/pid 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo ALIVE; ' + (slurmCheck ? '' : 'elif [ -n "$p" ]; then echo GONE; ') + 'fi; sh ' + job.dir + '/status.sh';
+        : slurmCheck + 'p=$(cat ' + job.dir + '/pid 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo ALIVE; ' + (slurmCheck ? '' : 'elif [ -n "$p" ] && LC_ALL=C kill -0 "$p" 2>&1 | grep -qi "no such process"; then echo GONE; ') + 'fi; sh ' + job.dir + '/status.sh';
       const ask = () => this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, look)], { signal });
       const r = machine.os === 'windows' ? await heard(ask) : await ask();
       if (r.code !== 0) { const e = new MachineError('暂时连不上训练机：' + sshWords(r.tail)); e.unreachable = true; throw e; }
@@ -740,6 +741,17 @@ class Machines {
 
   // Stop a job's processes (the user pressed 停, or a paid run went past its cap).
   async cancel(machine, job) {
+    // Sending a signal (even with a successful ssh exit) is not confirmation of termination.
+    try {
+      if (machine.kind === 'local') await this.endLocal(machine, job);
+      else await this._cancel(machine, job);
+      const status = await this._status(machine, job);
+      if (status.done || status.gone) return 'cancelled';
+    } catch { /* the caller retains the token, slot and budget until there is proof */ }
+    return 'stop_unknown';
+  }
+
+  async _cancel(machine, job) {
     if (machine.kind === 'local') {
       const dir = path.join(job.folder, ...job.dir.split('/'));
       if (fs.existsSync(dir)) fs.writeFileSync(path.join(dir, 'cancelled'), '');
@@ -758,7 +770,8 @@ class Machines {
         powershell("New-Item -Type File '.super-agent-run\\" + job.token + "\\cancelled' -Force -ErrorAction SilentlyContinue | Out-Null; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*" + job.token + "\\run.cmd*' -or $_.CommandLine -like '*" + job.token + "\\lease.ps1*' } | ForEach-Object { taskkill /T /F /PID $_.ProcessId }; "
           + "try { " + SCHEDULER + "$root.GetTask('SuperAgent-" + job.token + "').Stop(0); $root.DeleteTask('SuperAgent-" + job.token + "', 0) } catch {}")
       : slurmCancel + 'touch ' + job.dir + '/cancelled; p=$(cat ' + job.dir + '/pid 2>/dev/null); [ -n "$p" ] && (kill -TERM -- -$p 2>/dev/null || (pkill -TERM -P $p; kill -TERM $p)); true';
-    await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, end)]).catch(() => {});
+    const result = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, end)]);
+    if (result.code !== 0) throw new MachineError('无法确认服务器上的进程是否已停止');
   }
 
   // Can we reach it, and is disk / GPU / Python ready before spending time or rental fees? {ok, words, health}

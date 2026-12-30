@@ -94,11 +94,13 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 
 **过程卡里实时写出来的话**（2026-12-28，用户选「AI 写的话加每个动作」）　主进程的 [live-words.js](../../../desktop/src/live-words.js) 每 120 毫秒把新长出来的几个字和动作从频道 `work:words` 送来，`RunCard.hear` 直接写进正在做的那一步，不等整张卡重算；训练输出走 `RunCard.trace`，曲线当场长。写多长都不拦，只管露多少：正在写的话固定四行高（手机三行），旧的往上滚，点一下在自己的框里看全文；写完收成第一句；结论和审查意见最多两行；动作只露最近五条。新加长内容照这个办，别去限制 AI 写多长。测试 `test/live-words.test.js`、`test/run-card-live-e2e.js`（三千多字，量卡片高度不变）。
 
+浏览器小窗的 [BrowserPane.readNow / report](../../../desktop/src/browser-pane.js) 会检查正文、标题与控件。模型工具只接收隔离后的网页资料。[浏览器实测](../../../desktop/test/browser-pane-e2e.js) 含本地恶意页面、密码框和不可逆动作确认。
+
 ## 免安装接入
 
-没有已启用且已配置的助手时，首页显示「已有 API Key？」。点击后直接展开「设置 → AI 班底」中的配置表单，已有用户也可在这里修改。入口见 [index.html](../../../desktop/src/renderer/index.html) 的 `direct-start` 和 [app.js](../../../desktop/src/renderer/app.js) 的 `configureDirect`。选择协议，填写模型 ID 与 Key，使用官方地址时可留空基础地址。兼容服务填写包括版本号的基础路径，例如 `https://example.org/v1`。请先核对服务商和地址。
+没有已启用且已配置的助手时，首页显示「已有 API Key？」。点击后直接展开「设置 → AI 班底」中的配置表单，已有用户也可在这里修改。入口见 [index.html](../../../desktop/src/renderer/index.html) 的 `direct-start` 和 [helpers-drawer.js](../../../desktop/src/renderer/helpers-drawer.js) 的 `configureDirect`。选择协议并填写模型 ID，使用官方地址时可留空基础地址。提交后在独立的 `secretCard` 中核对目标并输入 Key。命令行提供商也使用这张卡。兼容服务填写包括版本号的基础路径，例如 `https://example.org/v1`。请先核对服务商和地址。
 
-保存会启用一个 `openai-compat` 助手并补齐空缺岗位。修改需重新输入 Key，首次调用才验证凭据。切换协议、提交和关闭控制室时清空密码框。[preload.js](../../../desktop/src/preload.js) 复用 `saveKey` 和 `removeKey`，页面不接收已保存的 Key。用 `cd desktop && node test/http-direct-e2e.js` 运行[本地回环验收](../../../desktop/test/http-direct-e2e.js)，覆盖首连、首轮对话、账单及删除 Key。
+保存会启用一个 `openai-compat` 助手并补齐空缺岗位。修改需重新输入 Key，首次调用才验证凭据。切换协议、提交和关闭控制室时清空密码框。[preload.js](../../../desktop/src/preload.js) 复用 `saveKey` 和 `removeKey`，页面不接收已保存的 Key。用 `cd desktop && node test/http-direct-e2e.js` 运行[本地回环验收](../../../desktop/test/http-direct-e2e.js)，覆盖取消清空、首连、首轮对话、账单、删除 Key、请求正文和用户数据目录明文扫描。
 
 ### 三个视图的入口
 `desktop/src/renderer/index.html` 在 app.js 之前装载 `helpers-drawer.js`、`outline-work-view.js`、`project-hub-view.js`。各自的 mount 接收页面服务，跨视图回调在触发时取当前值。验证 `cd desktop && node --test test/renderer-modules.test.js test/live-steps-ui.test.js`。

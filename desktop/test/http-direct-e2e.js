@@ -16,6 +16,7 @@ async function check() {
   const server = http.createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
+    assert.doesNotMatch(raw, /fake-test-key|discarded-test-key/);
     requests.push({ url: req.url, key: req.headers.authorization, model: JSON.parse(raw).model });
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     res.end('data: ' + JSON.stringify({ choices: [{ delta: { content: '直连回复成功' }, finish_reason: 'stop' }],
@@ -43,11 +44,16 @@ async function check() {
     await page.locator('#direct-protocol').selectOption('chat');
     await page.locator('#direct-model').fill('local-model');
     await page.locator('#direct-url').fill(baseUrl);
-    await page.locator('#direct-key').fill('fake-test-key');
     await page.locator('#direct-form summary').click();
     await page.locator('#direct-input').fill('10');
     await page.locator('#direct-output').fill('20');
     await page.locator('#direct-form button').click();
+    await page.locator('#secret-card #direct-key').fill('discarded-test-key');
+    await page.locator('#secret-card [type=button]').click();
+    await page.waitForFunction(() => document.getElementById('direct-key').value === '');
+    await page.locator('#direct-form button').click();
+    await page.locator('#secret-card #direct-key').fill('fake-test-key');
+    await page.locator('#secret-card [type=submit]').click();
     await page.locator('#helper-list .ready[data-id="openai-compat"]').waitFor();
     assert.equal(await page.locator('#direct-key').inputValue(), '');
     const state = await page.evaluate(() => window.superAgent.state());
@@ -61,6 +67,18 @@ async function check() {
     assert.deepEqual(requests[0], { url: '/v1/chat/completions', key: 'Bearer fake-test-key', model: 'local-model' });
     const runs = JSON.parse(fs.readFileSync(path.join(data, 'usage.json'), 'utf8'));
     assert.equal(runs.find(r => r.provider === 'openai-compat').tokenCost, 0.002);
+    const report = require('../src/flow-stats').create({ file: path.join(data, 'flow-stats.json') }).report(
+      cwd, 'offline-card', { started: 1, finished: Date.now() / 1000 }, new (require('../src/usage').Usage)(path.join(data, 'usage.json')));
+    assert.ok(report);
+    fs.writeFileSync(path.join(data, 'report.json'), JSON.stringify(report));
+    // Inspect every app record (including chat, usage/logs and SQLite WALs), and the JSON returned for export.
+    for (const name of fs.readdirSync(data, { recursive: true })) {
+      const file = path.join(data, name);
+      if (!fs.lstatSync(file).isFile()) continue;
+      const bytes = fs.readFileSync(file);
+      for (const key of ['fake-test-key', 'discarded-test-key']) for (const encoding of ['utf8', 'utf16le'])
+        assert.equal(bytes.includes(Buffer.from(key, encoding)), false, name);
+    }
     await page.evaluate(() => window.superAgent.removeKey('openai-compat'));
     assert.equal(await page.evaluate(async () => (await window.superAgent.state()).providers.find(p => p.method === 'http').ready), false);
     assert.deepEqual(errors, []);
