@@ -66,12 +66,7 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
    page (never pushing it) under the pointer or the keyboard */
 .side-left.slim { --spine: 58px; position: relative; z-index: 8; }
 .side-left.slim:not([hidden]):is(.tucked, :not(:hover, :has(:focus-visible))) { width: var(--spine); }
-.side-left.slim :is(.project-name, .project-state, .project-count, .project-route, .project-sub, .project-group-head, .side-label, #left-close) {
   transition: opacity var(--motion-base) var(--ease); }
-.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) :is(.project-name, .project-state, .project-count, .project-route, .project-sub, .project-group-head, .side-label, #left-close) { opacity: 0; }
-.side-left.slim .nav-item { transition: var(--t-feedback), color var(--motion-base) var(--ease); }
-.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) .nav-item { color: transparent; }
-.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) .project-row.on .project-open { box-shadow: none; }
 .side-left.slim:is(:hover, :has(:focus-visible)):not([hidden], .tucked) { margin-right: calc(var(--spine) - var(--side-w)); background: var(--panel); box-shadow: var(--shadow-3); }
 .side-left.slim:not([hidden]) { transition: width var(--motion-slow) var(--ease) var(--motion-fast), margin-right var(--motion-slow) var(--ease) var(--motion-fast),
   background-color var(--motion-base) var(--ease) var(--motion-fast), box-shadow var(--motion-base) var(--ease) var(--motion-fast); }
@@ -231,11 +226,6 @@ details[open]::details-content { height: auto; opacity: 1; }
 /* the send arrow wakes up once there is something to send */
 @keyframes send-ready { from { scale: .78; opacity: .6; } }
 :is(.assistant-send, #send):not(:disabled) { animation: send-ready var(--motion-base) var(--ease-spring); }
-/* the clay bar beside the page you are on grows out of its middle when you arrive */
-@keyframes bar-in { from { scale: 1 .2; opacity: 0; } }
-.nav-item.on::before, .project-row.on .project-open::before { animation: bar-in var(--motion-base) var(--ease-out) both; }
-/* a new project in the left panel slides in from the edge (a redraw of the list is not an arrival: settle.js) */
-.project-row { animation: arrive-right var(--motion-base) var(--ease-out) both; }
 /* the quick switcher's first rows fall into place under the search box (a new search does not replay them: settle.js) */
 .palette:not([hidden]) .palette-panel > * { animation: arrive-soft var(--motion-base) var(--ease-out) both; animation-delay: calc(var(--stagger) * 2); }
 .palette:not([hidden]) .palette-panel > :first-child { animation: none; }

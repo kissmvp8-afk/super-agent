@@ -1,0 +1,101 @@
+/* 左侧栏（side-list.js，2026-12-28 用户：「AI味太重了」「字体和色彩改一改，动效也要加上，可以看看Claude的桌面端是怎么设计的」，三版里选「甲 目录」）。
+   字：系统黑体，只有常规和中等两种粗细，轻重靠字号和墨色。色：中性底、墨色字，只有「等你」用陶土色。
+   用户选了先只换左侧栏：下面把全软件的颜色变量在这一栏里换掉，栏外一个都不动。 */
+.side-left {
+  --side: #f5f4f1; --text: #1f1e1c; --ink-soft: #6f6b65; --muted: #7a756e; --off: #908b84; --line: rgba(31, 30, 28, .13); --track: rgba(31, 30, 28, .13);
+  --pick: rgba(31, 30, 28, .085); --hover: rgba(31, 30, 28, .045);
+  --accent: #b5532f; --gold: var(--ink-soft); --soft: #eae8e4; --panel: var(--side); --focus: var(--ink-soft);
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-serif: var(--font-sans);
+  position: relative; gap: 0; padding: 12px 10px; border: 0; box-shadow: inset -.5px 0 0 var(--line); background: var(--side); color: var(--text);
+  font-family: var(--font-sans); font-size: var(--fs-side); -webkit-font-smoothing: antialiased; }
+@media (prefers-color-scheme: dark) {
+  .side-left { --side: #141413; --text: #f3f2f0; --ink-soft: #a5a19b; --muted: #97928b; --off: #85817b; --line: rgba(255, 255, 255, .13); --track: rgba(255, 255, 255, .17);
+    --pick: rgba(255, 255, 255, .115); --hover: rgba(255, 255, 255, .06); --accent: #e08a66; --soft: #262524; }
+}
+.side-left > * { min-width: calc(var(--side-w) - 20px); }    /* the text keeps its width while the panel opens, closes or folds */
+
+/* the two pale grounds, under everything else in the panel */
+.side-left > .pl-glide { position: absolute; left: 0; top: 0; min-width: 0; border-radius: var(--r-s); pointer-events: none; opacity: 0; }
+.pl-glide.on { background: var(--pick); }
+.pl-glide.over { background: var(--hover); }
+.side-left > :is(.side-head, .projects-list, .side-foot) { position: relative; }
+
+/* ———— the words above and under the list ———— */
+.side-left .side-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+:is(.nav-item, .side-add) { position: relative; padding: 6px 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--ink-soft); font: 400 var(--fs-side)/1.45 var(--font-sans); text-align: left; }
+:is(.nav-item, .side-add):hover { color: var(--text); }
+.nav-item.on { color: var(--text); font-weight: 500; }
+.side-add { margin-left: auto; }
+.side-add:hover { background: var(--hover); }
+.side-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 0; padding-top: 8px; }
+.side-foot .tw-pill { flex: 1 0 100%; justify-content: center; height: 38px; padding: 0 12px; background: var(--hover); box-shadow: inset 0 0 0 .5px var(--line); font-weight: 500; }
+.side-foot .tw-pill:hover { background: var(--pick); }
+.side-foot .tw-pill-icon, .side-foot .tw-pill-icon svg { width: 17px; height: 17px; }
+.side-foot .tw-pill-key { margin: 0; padding: 0; box-shadow: none; line-height: 1; }
+
+/* ———— the projects ———— */
+.side-left > .projects-list { display: block; flex: 1 1 auto; min-height: 0; margin: 0; padding: 14px 0 8px; list-style: none; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
+.projects-list::-webkit-scrollbar { display: none; }
+.project-row { position: relative; transform-origin: 0 0; }
+.project-open { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--text); font: 400 var(--fs-side)/1.45 var(--font-sans); text-align: left; }
+.side-left :is(.project-open, .nav-item, .side-add, .project-group-head):focus-visible { outline: 2px solid var(--ink-soft); outline-offset: -2px; box-shadow: none; }
+.project-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.project-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.k-ask .project-name { font-size: var(--fs-side-ask); line-height: 1.3; letter-spacing: -.01em; }
+.k-work .project-name { font-size: var(--fs-m); }
+.pl-line { position: relative; display: block; overflow: hidden; color: var(--ink-soft); font-size: var(--fs-s); }
+.pl-line > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.k-ask .pl-line { color: var(--accent); }
+.project-ring { height: 18px; }
+.side-left .dr-ring { color: var(--ink-soft); }
+.side-left .dr-arc { border-color: var(--text) transparent transparent; }
+
+/* the rest: names one after another, like words in a sentence */
+.pl-gap { height: 12px; }
+.project-row.k-rest { --pl-spare: 14; display: inline-block; max-width: 100%; margin-right: calc(var(--pl-spare) * -1px); vertical-align: top; }
+.k-rest .project-open { padding: 4px calc(10px + var(--pl-spare) * 1px) 4px 10px; }
+.k-rest .project-name { font-weight: 400; color: var(--ink-soft); }
+.k-rest:is(.on, :hover) .project-name { color: var(--text); }
+.k-rest:is(:hover, .menu-open) { z-index: 1; }
+.k-rest :is(.pl-line, .pl-more) { display: none; }
+.project-row.missing .project-name { color: var(--off); }
+.project-row .error { display: block; padding: 0 10px 6px; }
+.pl-tell { min-height: 30px; padding: 5px 10px; color: var(--muted); font-size: var(--fs-xs); opacity: 0; translate: 0 -3px; }
+.pl-tell.in { opacity: 1; translate: 0 0; }
+
+/* how far each floor has got: only while the pointer rests on the project */
+.pl-more { display: grid; grid-template-rows: 0fr; opacity: 0; }
+.pl-more-in { display: block; min-height: 0; overflow: hidden; }
+.peek .pl-more { grid-template-rows: 1fr; opacity: 1; }
+.pl-floors { display: flex; gap: 4px; padding-top: 9px; }
+.pl-floors:empty { display: none; }
+.pl-floor { flex: 1; min-width: 0; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.3; }
+.pl-floor > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-floor > i { display: block; height: 3px; margin-bottom: 5px; border-radius: 2px; background: var(--track); overflow: hidden; }
+.pl-floor > i::before { content: ''; display: block; height: 100%; border-radius: 2px; background: var(--ink-soft); transform-origin: 0 0; transform: scaleX(0); }
+.peek .pl-floor > i::before { transform: scaleX(var(--share)); }
+.pl-floor.at { color: var(--text); }
+.k-ask .pl-floor.at > i::before { background: var(--accent); }
+.pl-sum { display: block; padding: 3px 0 2px; color: var(--ink-soft); font-size: var(--fs-xs); }
+
+/* folded to a spine (motion.css .slim): of every name the first character stays where it stands, the rest goes; one project a line */
+.side-left.slim .project-row.k-rest { display: block; margin-right: 0; }
+.side-left.slim .side-foot { flex-direction: column; gap: 2px; }
+.side-left.slim :is(.pl-rest, .pl-line, .pl-more, .project-ring, .pl-tell, .side-add, #left-close, .projects-empty) { transition: opacity var(--motion-base) var(--ease); }
+.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) :is(.pl-rest, .pl-line, .pl-more, .project-ring, .pl-tell, .side-add, #left-close, .projects-empty) { opacity: 0; }
+.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) .pl-more { grid-template-rows: 0fr; }
+
+.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) .k-ask .pl-first { color: var(--accent); }    /* waiting for you still shows */
+.side-left.slim .pl-first { transition: color var(--motion-base) var(--ease); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pl-glide { transition: opacity var(--motion-fast) var(--ease); }
+  .pl-tell { transition: opacity var(--motion-fast) var(--ease), translate var(--motion-slow) var(--ease-glide); }
+  .side-left:not(.slim) .pl-more { transition: grid-template-rows var(--motion-slow) var(--ease-glide), opacity var(--motion-fast) var(--ease); }
+  .side-left.slim .pl-more { transition: grid-template-rows var(--motion-slow) var(--ease-glide), opacity var(--motion-base) var(--ease); }
+  .pl-floor > i::before { transition: transform calc(var(--motion-slow) * 1.75) var(--ease-glide) calc(var(--n) * 2 * var(--stagger) + var(--stagger)); }
+  .project-ring { transition: translate var(--motion-base) var(--ease-glide); }
+  .side-foot .tw-pill-icon { transition: rotate calc(var(--motion-slow) * 1.75) var(--ease-glide); }
+  .side-foot .tw-pill:hover .tw-pill-icon { rotate: 90deg; }
+}

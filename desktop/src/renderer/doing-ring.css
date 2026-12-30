@@ -2,7 +2,6 @@
    几十个一起转也不占主线程；系统要求减少动态效果时弧停在右上，图标直接换。 */
 .doing-ring { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 20px; }
 .doing-ring[hidden] { display: none; }
-.project-top .project-state.doing-ring { flex-direction: row; padding: 0; margin-block: -1px; background: none; color: inherit; line-height: 1; }
 .dr-faces { display: inline-flex; align-items: center; }
 .dr-faces:empty { display: none; }
 .dr-face { width: 15px; height: 15px; border-radius: 50%; }

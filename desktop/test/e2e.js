@@ -1095,7 +1095,7 @@ read answer
     await page.waitForFunction(async () => { const said = JSON.stringify(await window.superAgent.memoryPage()); return said.includes('蓝色系') && said.includes('手机上也要好用'); });
     assert.equal(await page.locator('#memory-line, .composer-aux .memory-chip').count(), 0);
     await shot('9d-memory.png');
-    // The left panel only finds the way: 首页, each project in one line (a dot for how it stands), the app's own things at its foot.
+    // The left panel only finds the way: 首页, each project by its name, the app's own things at its foot.
     if (width >= 1000) {
       assert.equal(await page.locator('#left-close').isVisible(), false);
       await page.locator('#left-toggle').click();
@@ -1103,7 +1103,7 @@ read answer
     } else assert.equal(await page.locator('#side-left').isVisible(), false, 'a narrow window keeps the page: the panel comes when asked');
     await page.locator('#left-toggle').click();
     const projectRow = page.locator('.project-row.on', { hasText: '记账小工具' });
-    await projectRow.locator('.project-dot').waitFor();
+    await projectRow.locator('.project-name').waitFor();
     assert.equal(await projectRow.locator('.project-open').getAttribute('aria-current'), 'page');
     await page.locator('#side-left .side-foot').getByRole('button', { name: '设置' }).waitFor();
     assert.equal(await page.locator('#side-left #helpers-button').count(), 0, 'AI 助手 is inside 设置 now');
@@ -1112,8 +1112,7 @@ read answer
     // What was made, from its request in the conversation: the project folder and the work copy.
     const finishedItem = page.locator('.message', { hasText: words });
     await finishedItem.locator('.plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
-    // Workbench UX: with only a few projects the panel has no search box; the quick switcher opens from the keyboard (Ctrl/Cmd+K)
-    assert.equal(await page.locator('#projects-search').isVisible(), false, 'no search box for a few projects');
+    // the panel has no search box: the quick switcher opens from the keyboard (Ctrl/Cmd+K)
     assert.equal(await page.locator('#palette-button, #theme-button, #projects-filters').count(), 0, 'no extra buttons');
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
     await page.locator('#palette').waitFor();

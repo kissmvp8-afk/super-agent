@@ -33,7 +33,6 @@
     customForm: $('custom-role-form'), customNew: $('custom-role-new'), customError: $('custom-role-error'), customPublic: $('custom-role-public'),
     publicRoles: $('public-roles'), teamImport: $('team-import'), teamBox: $('team-box'),
     projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
-    projectsSearch: $('projects-search'),
     sideLeft: $('side-left'), leftToggle: $('left-toggle'), leftClose: $('left-close'),
     floorNote: $('floor-note'),
     decisions: $('decisions'),
@@ -180,8 +179,6 @@
   let projectsLoaded = false;
   let projectsSig = '';
   let messagesSig = '', checklistFolder = null, waitingHere = new Set();
-  let projectQuery = '';
-  const SEARCH_FROM = 6;     // more projects than this: the projects panel shows its search box
   const retryDrafts = new Map();   // 'req|mod' -> { note, handoff }
   const talkDraft = { to: 'all', text: '', reply: null };
   let workLogBuffer = '';
@@ -661,7 +658,7 @@
     if (changed) $('isle-project-list').open = narrow.matches || !left;
     // 圆环菜单's capsule stands in the panel, or in the top bar while the panel is folded or away
     const wheelAt = left && !narrow.matches && !ui.sideLeft.classList.contains('slim') ? document.querySelector('.side-foot') : document.querySelector('.bar .spacer');
-    if (wheelAt.matches('.spacer')) wheelAt.before($('tool-wheel')); else if ($('tool-wheel').parentNode !== wheelAt) wheelAt.prepend($('tool-wheel'));
+    if (wheelAt.matches('.spacer')) wheelAt.before($('tool-wheel')); else if ($('tool-wheel').parentNode !== wheelAt) wheelAt.append($('tool-wheel'));
     renderEmptyQuick();
   }
   const toggleLeft = () => {
@@ -1466,7 +1463,6 @@
   }
   // a project's floors as stops on a line (2026-12-13, the left panel as a departure board): done, being worked on / waiting for you,
   // or not reached yet; the colour is the floor the project is on now; where = that floor and what it is doing
-  const ROUTE_COLOR = { survey: 'var(--wait)', research: 'var(--accent)', writing: 'var(--pool-1)', build: 'var(--pool-3)', ops: 'var(--pool-4)' };
   function projectRoute(p) {
     // (6th CartPole run) the empty placeholder floor of a project with nothing in it read 「开发层 · 还没开始」 before the project card was confirmed
     const floors = [...(p.brief?.floors || [])].filter(f => f && !(f.virtual && !(f.rooms || []).length)).sort((a, b) => (a.level || 0) - (b.level || 0));
@@ -1474,7 +1470,7 @@
       const rooms = f.rooms || [];
       const need = rooms.some(r => r.need), running = rooms.some(r => r.running || r.retrying || r.fetching);
       const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : need ? 'ask' : running ? 'now' : rooms.some(r => r.done) ? 'now' : 'todo';
-      return { name: (f.level ? f.level + 'F ' : '') + f.name, template: f.template || 'build', state, rooms, floor: f };
+      return { name: f.name, share: state === 'done' ? 1 : rooms.length ? rooms.filter(r => r.done).length / rooms.length : 0, state, rooms, floor: f };
     });
     const at = stops.find(x => x.state === 'ask') || stops.find(x => x.state === 'now') || [...stops].reverse().find(x => x.state === 'done') || stops[0];
     const total = stops.reduce((n, x) => n + x.rooms.length, 0), done = stops.reduce((n, x) => n + x.rooms.filter(r => r.done).length, 0);
@@ -1482,7 +1478,7 @@
     const progress = !stops.length ? 0 : stops.every(x => x.state === 'done') ? 1
       : stops.length === 1 ? (total ? done / total : 0) : (reached + (at && at.rooms.length ? at.rooms.filter(r => r.done).length / at.rooms.length : 0)) / (stops.length - 1);
     const words = !at ? '' : at.state === 'done' ? '交付了' : at.state === 'ask' ? '等你' : at.rooms.filter(r => r.running).length > 1 ? at.rooms.filter(r => r.running).length + ' 件在跑' : at.rooms.some(r => r.running) ? '在干活' : window.BoardFeed.standing(at.floor) || '还没开始';
-    return { stops: stops.map(({ name, template, state }) => ({ name, template, state })), color: ROUTE_COLOR[at?.template] || 'var(--ink-soft)',
+    return { stops: stops.map(({ name, share, state }) => ({ name, share, state })),
       progress: Math.max(0, Math.min(1, progress)), where: at ? at.floor.name + ' · ' + words : '', total, done };
   }
   // 预计交付 (2026-12-13): main.js works it out from how long finished work took (renderer/delivery-eta.js); nothing when there is
@@ -1492,134 +1488,37 @@
     return window.DeliveryEta.label(p.brief.eta);
   }
   let removedProjects = [], removedShown = false;   // taken off the list (project-shelf.js), folded away under it
-  const folded = new Set((rememberedText('projects.folded', '') || '').split(',').filter(Boolean));
+  // the left panel (side-list.js): who waits for you, who is at work, and the others by name; what each of them says there
+  const sideList = window.SideList.mount(ui.sideLeft, ui.projectsList, { open: folder => goTo(folder),
+    dress: (li, p) => window.ProjectShelf.dress(li, p, { remove: (folder, stop) => api.removeProject(folder, stop) }) });
+  const SIDE_ORDER = ['ask', 'work', 'rest'];
+  function sideView(p) {
+    const st = projectStanding(p), route = projectRoute(p), eta = projectEta(p), on = Boolean(p.current && !atHome);
+    const kind = SIDE_ORDER.includes(st.kind) ? st.kind : 'rest';
+    const asked = kind === 'ask' && (district.cards || []).find(c => c.project === p.cityId)?.question;
+    const line = asked ? asked + (st.waits > 1 ? '（还有 ' + (st.waits - 1) + ' 件）' : '') : kind === 'work' && st.ring === 'work' && route.where ? route.where : st.words;
+    return { folder: p.folder, name: p.name, kind, on, missing: Boolean(p.brief?.folderMissing), error: p.error || '', line, say: st.words, note: eta?.title || '',
+      ring: st.ring || null, floors: route.stops, done: route.done, total: route.total, when: eta?.text || '' };
+  }
   function renderProjects(projects, force = false) {
     projectsCache = projects || [];
     drawSky(projectsCache, district);
     ideaCount();
     projectsLoaded = true;
-    // The search box only appears once there are enough projects to need it; with a few, the panel stays plain.
-    const many = projectsCache.length > SEARCH_FROM;
-    if (ui.projectsSearch) {
-      ui.projectsSearch.closest('.projects-tools').hidden = !many;
-      if (!many && projectQuery) { projectQuery = ''; ui.projectsSearch.value = ''; }
-    }
     renderAttention();
     if (atHome || !state.project) renderNudge();
-    const q = projectQuery.trim().toLowerCase();
-    const sig = String(atHome) + '|' + q + '|' + JSON.stringify(projectsCache.map(p => [p.folder, p.name, p.current, p.error || '', projectStanding(p), projectRoute(p), projectEta(p)])) + '|' + JSON.stringify([removedShown, removedProjects.map(p => [p.folder, p.missing])]);
+    const views = projectsCache.map(sideView);
+    const sig = JSON.stringify([views, removedShown, removedProjects.map(p => [p.folder, p.name, p.missing])]);
     if (!force && sig === projectsSig) return;
     projectsSig = sig;
-    const rows = [];
-    // (2026-12-01) like a Mac sidebar: the projects fall into 等你处理 / 在做 / 其他, each a section that folds; headings only show when
-    // there is more than one kind, so a short list stays one plain list
-    const GROUPS = [['ask', '等你处理'], ['work', '在做'], ['rest', '其他']];
-    const groupOf = p => { const k = projectStanding(p).kind; return k === 'ask' ? 'ask' : k === 'work' ? 'work' : 'rest'; };
-    const shown = projectsCache.filter(p => !q || p.name.toLowerCase().includes(q) || p.folder.toLowerCase().includes(q));
-    const grouped = new Set(shown.map(groupOf)).size > 1;
-    const ordered = grouped ? GROUPS.flatMap(([g]) => shown.filter(p => groupOf(p) === g)) : shown;
-    let lastGroup = null;
-    for (const p of ordered) {
-      const g = groupOf(p);
-      if (grouped && g !== lastGroup) {
-        lastGroup = g;
-        const n = ordered.filter(x => groupOf(x) === g).length;
-        const head = el('li', 'project-group');
-        const fold = el('button', 'project-group-head');
-        fold.type = 'button';
-        const closed = folded.has(g);
-        fold.setAttribute('aria-expanded', String(!closed));
-        fold.append(el('span', null, GROUPS.find(x => x[0] === g)[1] + ' · ' + n), el('span', 'project-group-chev', '›'));
-        fold.addEventListener('click', () => {
-          if (folded.has(g)) folded.delete(g); else folded.add(g);
-          rememberText('projects.folded', [...folded].join(','));
-          renderProjects(projectsCache, true);
-        });
-        head.append(fold);
-        rows.push(head);
-      }
-      if (grouped && folded.has(g) && !(p.current && !atHome)) continue;
-      const st = projectStanding(p);
-      const li = el('li', 'project-row' + (p.current && !atHome ? ' on' : ''));
-      li.dataset.folder = p.folder;
-      const open = el('button', 'project-open');
-      open.type = 'button';
-      open.disabled = Boolean(p.brief?.folderMissing);
-      if (p.current && !atHome) open.setAttribute('aria-current', 'page');
-      const dot = el('span', 'project-dot ' + st.kind);
-      dot.setAttribute('aria-hidden', 'true');
-      const top = el('span', 'project-top');
-      top.append(dot, el('span', 'project-name', p.name));
-      // (2026-12-28) working is a turning ring with what the AI is doing in it (doing-ring.js), where three little bars rose and fell
-      // since 2026-12-14; its words go on the row, which is what the pointer and a screen reader meet
-      let doingWords = st.words, etaWords = '';
-      const says = () => {
-        open.title = [p.folder, doingWords, etaWords].filter(Boolean).join('\n');
-        open.setAttribute('aria-label', p.name + '，' + doingWords);
-      };
-      if (st.ring) {
-        const ring = window.DoingRing.make({ folder: p.folder, state: st.ring, onWords: words => { doingWords = st.kind === 'work' ? words : st.words + '，' + words; says(); } });
-        ring.classList.add('project-state');
-        if (st.kind === 'work') ring.classList.add('work', 'project-busy');
-        top.append(ring);
-      }
-      if (st.waits) top.append(el('span', 'project-count', String(st.waits)));
-      if (st.kind === 'done' && !st.ring) top.append(el('span', 'project-state done', '已交付'));
-      open.append(top);
-      // (2026-12-13, 出发大屏) under the name, the project's line: one stop per floor, the travelled part coloured, the stop being
-      // worked on breathing; and one quiet line saying where it is
-      const route = projectRoute(p);
-      if (route.stops.length) {
-        const line = el('span', 'project-route');
-        line.setAttribute('aria-hidden', 'true');
-        open.style.setProperty('--route-c', route.color);   // the line and the 预计 tag share it
-        const fill = el('span', 'project-route-fill');
-        fill.style.width = Math.round(route.progress * 100) + '%';
-        line.append(el('span', 'project-route-rail'), fill, ...route.stops.map((stop, i) => {
-          const n = el('span', 'project-stop ' + stop.state + ' t-' + stop.template);
-          n.style.left = (route.stops.length === 1 ? Math.round(route.progress * 100) : i / (route.stops.length - 1) * 100) + '%';
-          n.title = stop.name;
-          return n;
-        }));
-        const sub = el('span', 'project-sub');
-        const right = el('span', 'project-sub-right');
-        if (route.total) right.append(el('span', 'project-sub-count', route.done + ' / ' + route.total));
-        const eta = projectEta(p);
-        if (eta) {
-          const at = el('span', 'project-eta' + (p.brief.eta.paused ? ' paused' : ''), eta.text);
-          at.title = eta.title;
-          right.append(at);
-          etaWords = eta.title;
-        }
-        sub.append(el('span', 'project-sub-where', route.where), right);
-        open.append(line, sub);
-        li.classList.add('has-route');
-      }
-      says();
-      open.addEventListener('click', () => goTo(p.folder));
-      li.append(open);
-      if (!top.querySelector('.project-state, .project-count')) li.classList.add('bare');
-      window.ProjectShelf.dress(li, p, { remove: (folder, stop) => api.removeProject(folder, stop) });
-      if (p.error) li.append(el('span', 'error', p.error));
-      rows.push(li);
-    }
-    const listed = rows.length;
-    if (removedProjects.length && !q) rows.push(...window.ProjectShelf.section(removedProjects, { open: removedShown, restore: putBack,
-      toggle: () => { removedShown = !removedShown; renderProjects(projectsCache, true); ui.projectsList.querySelector('.shelf-group .project-group-head')?.focus({ preventScroll: true }); } }));
-    ui.projectsList.replaceChildren(...rows);
-    if (projectsCache.length === 0) {
-      ui.projectsEmpty.textContent = '还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。';
-      show(ui.projectsEmpty, true);
-    } else if (listed === 0) {
-      ui.projectsEmpty.textContent = '没有匹配的项目，换个关键词试试。';
-      show(ui.projectsEmpty, true);
-    } else {
-      show(ui.projectsEmpty, false);
-    }
+    const tail = removedProjects.length ? window.ProjectShelf.section(removedProjects, { open: removedShown, restore: putBack,
+      toggle: () => { removedShown = !removedShown; renderProjects(projectsCache, true); ui.projectsList.querySelector('.shelf-group .project-group-head')?.focus({ preventScroll: true }); } }) : [];
+    sideList.draw(SIDE_ORDER.flatMap(kind => views.filter(v => v.kind === kind)), tail);
+    show(ui.projectsEmpty, !projectsCache.length);
   }
 
   // 从列表移除、放回来 (project-shelf.js): whichever way it was done (the menu, a sentence, the phone, a hand-over), the same news arrives here
-  const rowOf = folder => [...ui.projectsList.querySelectorAll('.project-row')].find(li => li.dataset.folder === folder);
+  const rowOf = folder => sideList.row(folder);
   async function putBack(folder) {
     try { await api.restoreProject(folder); return true; }
     catch (error) { showToast({ text: plainError(error), tone: 'warn' }); await loadProjects(); return false; }
@@ -1642,20 +1541,6 @@
     lastSeen.delete(what.folder);   // goHome kept a copy of the page it left
   });
 
-  if (ui.projectsSearch) {
-    ui.projectsSearch.addEventListener('input', () => {
-      projectQuery = ui.projectsSearch.value;
-      renderProjects(projectsCache, true);
-    });
-    ui.projectsSearch.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || !ui.projectsSearch.value) return;
-      event.preventDefault();
-      event.stopPropagation();
-      ui.projectsSearch.value = '';
-      projectQuery = '';
-      renderProjects(projectsCache, true);
-    });
-  }
   let projectRead = 0;
   async function loadProjects({ after = null } = {}) {
     const seq = ++projectRead;

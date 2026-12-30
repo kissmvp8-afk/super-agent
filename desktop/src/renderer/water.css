@@ -72,7 +72,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .side { background: var(--glass); gap: var(--sp-3); padding: 16px 16px 24px; overflow-x: hidden; }
 .side-left { --side-w: 280px; width: var(--side-w); border-right: 1px solid var(--line); }
 @media (max-width: 1100px) { .side-left { --side-w: 248px; } }
-.side > * { min-width: calc(var(--side-w) - 32px); }    /* the text keeps its width while the panel opens or closes */
 
 /* the projects */
 
@@ -551,10 +550,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .chip.attention.all-seen { color: var(--ink-soft); font-weight: 500; border-color: var(--line); background: var(--glass-strong); }
 
 /* Sidebar search (shown once there are many projects) */
-.projects-tools { display: flex; flex-direction: column; gap: 6px; }
-.projects-search { width: 100%; box-sizing: border-box; font: inherit; font-size: var(--fs-s); padding: 6px 10px;
-  border: 1px solid var(--line); border-radius: var(--r-s); background: var(--panel); color: var(--text); }
-.projects-search::placeholder { color: var(--off); }
 .project-item-alert { font-size: var(--fs-2xs); color: var(--accent); font-weight: 550; }
 
 /* Live readable activity feed & elapsed timer inside #work-status */
@@ -745,31 +740,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .hands-wrap[hidden] { display: none; }
 
 /* ---- the left panel finds the way: 首页, the projects, and the few things for the whole app at the foot ---- */
-.side-left { gap: var(--sp-1); padding: 12px 10px 12px; overflow-y: hidden; }
-.side-left .side-head { gap: 4px; }
-.nav-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: var(--r-s); background: transparent;
-  color: var(--ink-soft); font-size: var(--fs-s); text-align: left; }
-.nav-item:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); color: var(--text); }
-.nav-item.on { background: var(--soft); color: var(--text); font-weight: 600; }
-.nav-icon { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.nav-item.on .nav-icon, .nav-item:hover .nav-icon { stroke: var(--ink-soft); }
-.side-label { display: flex; align-items: center; justify-content: space-between; padding: 14px 6px 2px 10px; font-size: var(--fs-xs); color: var(--muted); }
-.side-label .icon-btn { padding: 0 6px; font-size: var(--fs-m); }
-.side-left > .projects-list { gap: 1px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
-.side-left > .projects-list:empty { flex: 0 0 auto; overflow: visible; }
-.project-open { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px 10px; border: 0; border-radius: var(--r-s); background: transparent;
-  color: var(--ink-soft); font-size: var(--fs-s); text-align: left; }
-.project-open:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); color: var(--text); }
-.project-row.on .project-open { background: var(--soft); color: var(--text); font-weight: 600; }
-.project-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.project-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--off); }
-.project-dot.ask { background: var(--accent); }
-.project-dot.work, .project-dot.todo { background: var(--todo-line); }
-.project-dot.done { background: var(--ok); }
-.project-count { flex: none; min-width: 18px; padding: 0 6px; border-radius: var(--r-pill); font-size: var(--fs-2xs); font-weight: 600; text-align: center;
-  color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .projects-empty { font-size: var(--fs-s); line-height: 1.7; padding: 4px 10px; margin: 0; }
-.side-foot { margin-top: auto; padding-top: var(--sp-2); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
 
 /* ---- the first page: a conversation with the project assistant ---- */
 .home { flex: 1; display: flex; flex-direction: column; width: 100%; max-width: 760px; margin: 0 auto; padding: 0 24px 22px; min-height: 0;
@@ -962,12 +933,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   box-shadow: none;
   opacity: .75;
 }
-/* subtle active clay bar on left navigation rail */
-.nav-item, .project-open { position: relative; }
-.nav-item.on::before, .project-row.on .project-open::before {
-  content: ""; position: absolute; left: 2px; top: 7px; bottom: 7px; width: 3px; border-radius: 3px;
-  background: var(--accent);
-}
 .card.delivery {
   border-color: color-mix(in srgb, var(--ok) 32%, var(--line));
   box-shadow: var(--rim), var(--shadow-2);
@@ -1004,15 +969,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .composer-aux { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 0; padding: 0 10px 6px; }
 .composer-aux:not(:has(> :not([hidden]))) { display: none; }
 .composer-aux .quota-rings { margin-left: auto; flex: none; }
-
-/* Project sections in the left panel (2026-12-01): small quiet headings, as in a Mac sidebar; a click folds the section */
-.project-group { list-style: none; margin-top: 10px; }
-.project-group:first-child { margin-top: 2px; }
-.project-group-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 10px; border: 0; background: none; cursor: pointer;
-  font: inherit; font-size: var(--fs-xs); font-weight: 600; color: var(--off); text-align: left; border-radius: var(--r-xs); }
-.project-group-head:hover { color: var(--muted); }
-.project-group-chev { display: inline-block; transform: rotate(90deg); transition: transform var(--motion-base) var(--ease); opacity: .7; }
-.project-group-head[aria-expanded="false"] .project-group-chev { transform: none; }
 
 /* The header (2026-12-01): the window already says Super Agent; the page's name is enough, in the same type as the rest */
 .bar .brand { display: none; }
@@ -1095,51 +1051,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   pointer-events: none; white-space: nowrap; padding: 10px 18px; border: 1px solid var(--accent);
   border-radius: var(--r-l); background: var(--panel); color: var(--accent); box-shadow: var(--shadow-1); }
 .reading-files { cursor: progress; }
-
-/* ---- 2026-12-13 出发大屏（学 Flighty 和机场大屏：一班一行）：左栏每个项目一行，名字下面一条小线路，每层一站，走过的涂色，
-   正在干活或等你的那站在呼吸；再下面一行小字说它在哪层、在干什么。左栏平时稍淡一点，鼠标进来才变实（学 Linear：导航让位给内容）。 */
-.project-row.has-route .project-open { flex-direction: column; align-items: stretch; gap: 0; padding: 9px 10px 9px; border-radius: var(--r-s); }
-.project-top { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.project-state { flex: none; padding: 0 7px; border-radius: var(--r-pill); font-size: var(--fs-2xs); font-weight: 600; line-height: 18px; }
-.project-state.work { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
-.project-state.done { color: var(--muted); background: var(--soft); }
-.project-count { background: var(--accent); color: var(--accent-text); }
-.project-route { position: relative; display: block; height: 12px; margin: 8px 6px 0 18px; }
-.project-route-rail, .project-route-fill { position: absolute; left: 0; top: 5px; height: 2px; border-radius: 2px; }
-.project-route-rail { right: 0; background: var(--line); }
-.project-route-fill { background: var(--route-c); transition: width var(--motion-slow) var(--ease); }
-.project-stop { position: absolute; top: 1px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--panel); box-shadow: inset 0 0 0 2px var(--line); }
-.project-stop.done { background: var(--floor-c, var(--route-c)); box-shadow: none; }
-.project-stop.now, .project-stop.ask { background: var(--panel); box-shadow: inset 0 0 0 2px var(--floor-c, var(--route-c)), 0 0 0 3px color-mix(in srgb, var(--floor-c, var(--route-c)) 18%, transparent); }
-.project-stop.ask { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
-.project-stop.t-survey { --floor-c: var(--wait); } .project-stop.t-research { --floor-c: var(--accent); } .project-stop.t-writing { --floor-c: var(--pool-1); }
-.project-stop.t-build { --floor-c: var(--pool-3); } .project-stop.t-ops { --floor-c: var(--pool-4); }
-.project-sub { display: flex; justify-content: space-between; gap: 8px; margin: 4px 0 0 18px; font-size: var(--fs-2xs); font-weight: 400; color: var(--muted); }
-.project-sub-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft); }
-.project-sub-right { flex: none; display: inline-flex; align-items: center; gap: 6px; }
-.project-sub-count { flex: none; font-variant-numeric: tabular-nums; }
-/* 预计交付: a quiet tag after the count, the arrival time of a departure board */
-.project-eta { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--r-pill); line-height: 16px;
-  color: var(--ink-soft); background: color-mix(in srgb, var(--route-c, var(--line)) 10%, transparent); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.project-eta::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--route-c, var(--muted)); opacity: .8; }
-.project-eta.paused { color: var(--muted); background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 90%, transparent); }
-.project-eta.paused::before { background: var(--wait); }
-.project-row.on .project-open {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--gold) 5%, var(--panel)), var(--panel));
-  box-shadow: var(--rim), inset 3px 0 0 var(--accent), inset 0 0 0 1px color-mix(in srgb, var(--gold) 36%, var(--line)), var(--shadow-1);
-}
-.side-left .projects-list .project-row:not(.on) { opacity: .82; transition: opacity var(--motion-fast) var(--ease), translate var(--motion-fast) var(--ease); }
-.side-left:hover .projects-list .project-row:not(.on) { opacity: 1; }
-.side-left .projects-list .project-row:not(.on) .project-open:hover {
-  background: color-mix(in srgb, var(--panel) 72%, var(--soft));
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--gold) 55%, transparent);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .project-stop.now::after, .project-stop.ask::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 1.5px solid var(--floor-c, var(--route-c));
-    animation: route-breathe var(--motion-tide) var(--ease-flow) infinite; }
-  .project-stop.ask::after { border-color: var(--accent); }
-}
-@keyframes route-breathe { 0% { opacity: .7; scale: .8; } 100% { opacity: 0; scale: 1.4; } }
 
 /* ---- 2026-12-13 设置变控制室 ----
    学 Bevel（数字旁边直接一句建议）、(Not Boring) Camera（实体拨轮）、Things 3（克制）：花钱是一块半圆表盘，派活偏好是一颗能拨的旋钮，
