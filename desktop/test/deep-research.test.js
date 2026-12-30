@@ -23,14 +23,14 @@ test('upgrading research preferences preserves the chosen service and never opts
     fs.writeFileSync(file, JSON.stringify({ surveyEngine: old, surveyDepth: 'quick', scholarSearch: false }));
     const settings = new Settings(file);
     assert.equal(settings.surveyEngine, expected);
-    assert.equal(settings.surveyDepth, 'quick');
+    assert.equal(settings.surveyDepth, null, 'the old page choice no longer counts');
     assert.equal(settings.scholarSearch, false);
-    settings.setSurveyPapers(12);
+    settings.setScholarSearch(false);
     assert.equal(new Settings(file).surveyEngine, expected);
   }
   fs.writeFileSync(file, JSON.stringify({ surveyDepth: 'off' }));
   const legacy = new Settings(file);
-  assert.equal(legacy.surveyDepth, 'quick');
+  assert.equal(legacy.surveyEngine, 'papers-only', 'turned off stays off');
   assert.throws(() => legacy.setSurveyEngine('unknown'), /调研服务/);
   legacy.setSurveyEngine('papers-only');
   assert.equal(new Settings(file).surveyEngine, 'papers-only');

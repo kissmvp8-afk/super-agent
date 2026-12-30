@@ -13,6 +13,26 @@ const METHODS = [
   '用户只处理目标取舍、授权和费用等确实需要他决定的事。查资料、整理证据和调整检索由 AI 完成；不能编造数字、出处或把未知写成已证实。',
 ].join('\n');
 
+// How deep one survey goes and how much it may read (2026-12-30, the user: 「篇数改由 AI 按任务定」). Asked once, of a cheap model, before
+// anything is searched. The tiers' own numbers (deep-research.js) stand in when no usable answer comes: a survey never stops here.
+const MOST_PAPERS = 100;   // against a runaway answer only
+function scopePrompt(goal, tiers) {
+  return ['为一次调研定深浅和阅读量。只判断需要查多深，不要开始调研，也不用联网。调研目标：' + goal,
+    'quick：查事实、参数、出处或列清单，读到就能回答，直接检索文献。standard：要比较几种做法或摸清一个方向。deep：要判断创新性或价值、证据可能互相矛盾，或会决定后面的实验怎么做。',
+    'papers 是整次调研最多读几篇（首批约 10 篇，之后按缺口补查）。参考：' + Object.values(tiers).map(t => t.id + ' ' + t.paperLimit).join('，') + '；按课题自己定，窄的少读，争议多、方向宽的多读。',
+    '用户在目标里说了快慢、深浅或篇数的，照用户说的定。',
+    '只返回 <<<SURVEY_SCOPE_JSON 和 SURVEY_SCOPE_JSON>>> 之间的 JSON：{"depth":"quick|standard|deep","papers":30,"reason":"一句话理由"}'].join('\n');
+}
+function parseScope(text, tiers) {
+  const match = String(text || '').match(/<<<SURVEY_SCOPE_JSON\s*([\s\S]*?)\s*SURVEY_SCOPE_JSON>>>/);
+  if (!match) throw Error('没有交回调研深浅');
+  const raw = JSON.parse(match[1]);
+  if (!Object.hasOwn(tiers, raw?.depth)) throw Error('调研深浅不对');
+  const n = Math.trunc(Number(raw.papers));
+  const reason = typeof raw.reason === 'string' ? String(scrubText(raw.reason)?.text || '').replace(/\s+/g, ' ').trim().slice(0, 160) : '';
+  return { depth: raw.depth, papers: n >= 1 ? Math.min(n, MOST_PAPERS) : tiers[raw.depth].paperLimit, reason };
+}
+
 function planPrompt(goal, { indexes, platforms, web, remaining, critic = null, needsSources = false, history = [] }) {
   return [METHODS, '你是研究负责人，为本次查证选择下一步。目标：' + goal,
     '可调用论文库：' + JSON.stringify(indexes), '可调用平台：' + platforms.join('、'),
@@ -118,4 +138,4 @@ function fallbackPlan({ queries, indexes, platforms, remaining, since, snowball 
     indexes: [...indexes], platforms: [...platforms], since, limit: Math.max(1, Math.min(remaining, 12)), snowball };
 }
 
-module.exports = { METHODS, planPrompt, parsePlan, planKey, followups, fallbackPlan };
+module.exports = { METHODS, scopePrompt, parseScope, planPrompt, parsePlan, planKey, followups, fallbackPlan };

@@ -77,7 +77,7 @@ test('the survey settings keep the GitHub and PatentsView keys in the keychain, 
   const app = require('../src/floor-actions').register({
     dataDir: dir, handle: (k, fn) => handlers.set(k, fn), projectInfo: () => ({ folder }), credentials, fetcher,
     githubToken: async () => signedIn,
-    settings: { roles: {}, projects: [], notesVault: () => null, surveyPapers: 8, surveyDepth: 'standard', surveyEngine: 'papers-only', scholarSearch: false },
+    settings: { roles: {}, projects: [], notesVault: () => null, surveyDepth: 'standard', surveyEngine: 'papers-only', scholarSearch: false },
     agents: () => [], send() {}, notify() {},
   });
   const papers = (...args) => handlers.get('papers:settings')(...args);

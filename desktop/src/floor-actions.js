@@ -1323,6 +1323,23 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   // 并行过程卡上「先放下」一路（run-card.js）：只停这一家的联网搜索，别的几路照做
   const laneDrops = new Map();   // request + that lane's name -> AbortController of its search
   const laneDrop = (request, name) => { const c = new AbortController(); laneDrops.set(request + ' ' + name, c); return c.signal; };
+  // 这次调研查多深、最多读几篇：由 AI 按任务定一次，记在文稿上，重试不再问；用户用 /survey depth 说过的照用户的（2026-12-30）
+  const scopeOf = async (s, signal) => {
+    const tiers = require('./deep-research').DEPTH_TIERS, { scopePrompt, parseScope } = require('./research-guidance');
+    const said = settings.surveyDepth;
+    if (said && tiers[said]) return { depth: said, papers: tiers[said].paperLimit, reason: '你用 /survey depth 定的' };
+    if (s.scope?.goal === s.goal) return s.scope;   // another angle is another survey
+    let scope;
+    try {
+      scope = parseScope(await offices.call({ ...offices.job('runner') }, scopePrompt(s.goal, tiers), s.folder, s.request, '定调研深浅', signal, 'read'), tiers);
+    } catch {
+      signal?.throwIfAborted();
+      return { depth: 'standard', papers: tiers.standard.paperLimit, reason: '' };   // no usable answer: the usual depth, asked again next time
+    }
+    s.scope = { ...scope, goal: s.goal };
+    documents.save(s);
+    return s.scope;
+  };
   const documents = new Documents({
     tokensOf: (request, since) => tokensOf?.(request, since) || 0,
     dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf, handsOff: () => settings.handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor,
@@ -1403,8 +1420,9 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     deepResearch: (researchInDepth || memberExtensionFolder) ? async (s, signal, onStage) => {
       if (expertServices.offline?.()) return { by: null, offline: true, tried: [] };   // 离线模式: nothing goes out
       const dr = require('./deep-research');
-      if (dr.DEPTH_TIERS[settings.surveyDepth]?.useDeepResearch === false) return { by: null, quick: true };
       if (settings.surveyEngine === 'papers-only') return { by: null, papersOnly: true };
+      const scope = await scopeOf(s, signal);
+      if (dr.DEPTH_TIERS[scope.depth].useDeepResearch === false) return { by: null, quick: true };
       const question = dr.questionFor(s.goal, (floors.stairs(s.folder, floors.floorOf(s.folder, s.request)?.id) || ''));
       // The member engine waits for a paired browser extension. When this computer was never paired, waiting would only pop a
       // 「请连接扩展」 todo in the middle of the survey (fifth CartPole run): carry on with AI web search and the paper libraries.
@@ -1412,7 +1430,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const unpaired = settings.surveyEngine === 'gemini-member' && (Boolean(s.memberAway) || !member.status().paired);
       if (settings.surveyEngine === 'gemini-member' && !unpaired) {
         const safeQuestion = require('./redaction').lessonText(question, 4000);
-        return member.begin(s, safeQuestion, settings.surveyDepth === 'deep' ? 'deep' : 'normal');
+        return member.begin(s, safeQuestion, scope.depth === 'deep' ? 'deep' : 'normal');
       }
       const skipped = unpaired ? [{ by: 'gemini-member', error: s.memberAway || '这台电脑没连接 Gemini 会员浏览器扩展，这次改用 AI 联网检索和论文库' }] : [];
       if (!researchInDepth) return { by: null, tried: skipped };
@@ -1444,6 +1462,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const runner = offices.job('runner');
       const light = (prompt, name = '读资料') => offices.call(runner, prompt, s.folder, s.request, name, signal, 'read');   // 「精读」环节：/model 精读 haiku、/effort 精读 low 管的就是这一步
       const inquiry = require('./research-guidance');
+      const scope = await scopeOf(s, signal);
       const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
       const indexes = fp.indexesFor({ keyOf, academic, scholar: scholarForRun(signal, () => documents.stop(s.request)) });
       // GitHub / PatentsView keys from the settings (GitHub falls back to the signed-in account); none → anonymous as before.
@@ -1537,23 +1556,23 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const projectContext = [projectMemoryFor(s.folder, s.goal), currentFloor ? briefFor(s.folder, currentFloor) : '', takeover.context(s.folder, 'survey')].filter(Boolean).join('\n').slice(0, 2000);
       // 上一次停在判断这一步：同样的目标和设置就接着用查到的材料和已经写好的判断（survey-checkpoint.js）
       const checkpoint = require('./survey-checkpoint').open(dataDir, s.request,
-        { goal: s.goal, framing: s.framing || null, deep: deep?.text || '', projectContext, papers: settings.surveyPapers });
+        { goal: s.goal, framing: s.framing || null, deep: deep?.text || '', projectContext, papers: scope.papers });
       const gather = async () => {
         const findTrail = [
           { id: 'plan', label: '安排查证路线', state: 'doing' },
           { id: 'search', label: '并行检索论文库、平台与联网来源', state: 'todo' },
         ];
         const planLead = safeLeadName();
-        const planBasis = '依据：根据选题目标挑选学术库、平台与检索词' + (s.framing ? '，并结合已登记构题反查' : '');
+        const planBasis = '依据：根据选题目标挑选学术库、平台与检索词' + (s.framing ? '，并结合已登记构题反查' : '') + '；这次最多读 ' + scope.papers + ' 篇' + (scope.reason ? '（' + scope.reason + '）' : '');
         findTrail[0].basis = planBasis;
         if (planLead) findTrail[0].who = planLead;
         onStage({ stage: 'find', live: { step: '安排查证路线', basis: planBasis, ...(planLead ? { who: planLead } : {}), updatedAt: Date.now(), trail: cloneTrail(findTrail) } });
-        const searchPlan = await propose({ remaining: settings.surveyPapers }).catch(error => {
+        const searchPlan = await propose({ remaining: scope.papers }).catch(error => {
           signal.throwIfAborted();
           const { topicQueries } = require('./topic-keywords');
           const plan = inquiry.fallbackPlan({ queries: topicQueries([s.goal, floors.floorOf(s.folder, s.request)?.goal].join(' '), path.basename(s.folder)),
             indexes: Object.keys(indexes), platforms: surveySources.classifyTopic(s.goal).recommendedPlatforms,
-            remaining: settings.surveyPapers, since: new Date().getFullYear() - 3 });
+            remaining: scope.papers, since: new Date().getFullYear() - 3 });
           if (!plan) throw error;
           return plan;
         });
@@ -1576,7 +1595,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const seedPapers = surveySources.personalSeeds(s.folder);
         // 边找边读 (2026-12-23, the person's choice): what the libraries return first is read at once; slower libraries and the AI web
         // search join the second half of the batch. Once that first half is read they get LATE_WAIT more, then the survey goes on.
-        const target = Math.min(settings.surveyPapers, Math.max(fp.FIRST_BATCH, Math.min(searchPlan.limit, 12)));
+        const target = Math.min(scope.papers, Math.max(fp.FIRST_BATCH, Math.min(searchPlan.limit, 12)));
         const late = new AbortController();
         setTimeout(() => late.abort(), WEB_WAIT).unref?.();
         const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ cutoff: late.signal, folder: s.folder, request: s.request, goal: s.goal, queries: searchPlan.webQueries, angles: searchPlan.angles, signal,
@@ -1914,7 +1933,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       onStage({ inquiry: { history } });
       const first = await assess(history);
       const followed = await inquiry.followups({ current: first, history,
-        remaining: Math.max(0, settings.surveyPapers - Math.max(1, read)), propose, signal, assess,
+        remaining: Math.max(0, scope.papers - Math.max(1, read)), propose, signal, assess,
         save: history => onStage({ inquiry: { history } }),
         collect: async plan => {
           const missingQ = [...(plan.queries || []), ...(plan.webQueries || [])];
@@ -2313,9 +2332,9 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     return require('./scholar-guard').limitPerRun((q, n, from) => searchScholar(q, n, from, signal, stopFloor));
   }
 
-  // 调研层读论文的设置: how many papers, Google Scholar (browser window) on/off, the optional keys of CORE / IEEE / Springer.
+  // 调研层读论文的设置: Google Scholar (browser window) on/off, the optional keys of CORE / IEEE / Springer.
   // A key goes to the system keychain (secrets.js) and never back to the page.
-  const papersView = () => ({ member: member.status(), count: settings.surveyPapers, depth: settings.surveyDepth, engine: settings.surveyEngine, counts: require('./settings').SURVEY_PAPERS, scholar: settings.scholarSearch && !scholarGuard?.()?.stoppedReason(), scholarStopped: settings.scholarSearch ? scholarGuard?.()?.stoppedReason() || null : null,
+  const papersView = () => ({ member: member.status(), depth: settings.surveyDepth, engine: settings.surveyEngine, scholar: settings.scholarSearch && !scholarGuard?.()?.stoppedReason(), scholarStopped: settings.scholarSearch ? scholarGuard?.()?.stoppedReason() || null : null,
     academic:academic.listStatus(), keys: Object.fromEntries([...require('./field-papers').KEY_IDS, ...require('./survey-sources').PLATFORM_KEY_IDS].map(id => [id, credentials?.has('papers-' + id) === true])), keychain: credentials?.available?.() !== false });
   handle('papers:settings', guard(async (action, value, key) => {
     const ids = [...require('./field-papers').KEY_IDS, ...require('./survey-sources').PLATFORM_KEY_IDS];
@@ -2329,7 +2348,6 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if (!memberExtensionFolder) throw new Error('找不到随桌面版安装的浏览器扩展');
       await openArtifact(memberExtensionFolder);
     } else if (action === 'member-disconnect') await member.disconnect();
-    else if (action === 'count') settings.setSurveyPapers(Number(value));
     else if (action === 'depth') settings.setSurveyDepth(value);
     else if (action === 'engine') settings.setSurveyEngine(value);
     else if (action === 'scholar') { settings.setScholarSearch(value === true); if (value === true) scholarGuard?.()?.resume(); }

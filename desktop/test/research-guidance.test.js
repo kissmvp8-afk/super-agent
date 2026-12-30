@@ -149,7 +149,7 @@ test('the real survey entry uses the chosen sources, follows two new gaps, and p
   const CRITIC_VALUE = Object.fromEntries(['novelty', 'significance', 'feasibility', 'scoop'].map(k => [k, { score: 4, reason: '同意' }]));
   const b = register({ dataDir: dir, handle() {}, projectInfo: () => ({ folder }), backend: () => ({ request: async () => [] }),
     fetcher: async () => ({ ok: false, status: 503, json: async () => ({}) }),
-    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], surveyPapers: 12, notesVault: () => null },
+    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], notesVault: () => null },
     agents: () => ['codex', 'antigravity', 'claude'].map(id => ({ id })), critic: p => p === 'antigravity' ? 'claude' : 'antigravity',
     secretOf: () => null, notify() {}, send() {}, expertServices: { offline: () => false },
     runAI: async (provider, prompt) => {

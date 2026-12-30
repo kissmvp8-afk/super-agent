@@ -294,13 +294,14 @@
         { value: 'new', title: 'new · 新建调研', note: '接主题，交给调研层检索与精读', on: true },
         { value: 'frame', title: 'frame · 看构题框架', note: '这份调研的选题压测（PICO / SPIDER …）', send: true },
         { value: 'cite', title: 'cite · 补文献单', note: '接问题或链接，向调研层发起补查' },
-        { value: 'depth', title: 'depth · 检索深度', note: '切换 quick / standard / deep' },
+        { value: 'depth', title: 'depth · 检索深度', note: '默认由 AI 按任务定，也可指定 quick / standard / deep' },
         { value: 'gemini', title: 'gemini · 会员深度研究', note: '重试、跳过或查看 Gemini 扩展状态' },
       ],
       second: {
         depth: { title: '设置调研深度', items: [
+          { value: 'auto', title: 'auto · AI 按任务定', note: '深浅和阅读篇数每次由 AI 判断（默认）', send: true, on: true },
           { value: 'quick', title: 'quick · 快速', note: '少篇快查，适合初筛', send: true },
-          { value: 'standard', title: 'standard · 标准', note: '常规多库检索与精读', send: true, on: true },
+          { value: 'standard', title: 'standard · 标准', note: '常规多库检索与精读', send: true },
           { value: 'deep', title: 'deep · 深度', note: '广检索 + 全文精读 + 持续追踪', send: true },
         ] },
         gemini: { title: 'Gemini 深度研究操作', items: [

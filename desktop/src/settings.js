@@ -23,7 +23,6 @@ function surveyEngineId(id) {
   if (id === 'gemini') return 'gemini-browser'; // saved before the member extension: keep the same browser profile
   return ['gemini-member', 'gemini-browser', 'papers-only'].includes(id) || Object.hasOwn(ENGINES, id) ? id : null;
 }
-const SURVEY_PAPERS = [12, 30, 45, 50, 100];   // 调研开工前读多少篇论文 (field-papers.js)
 const CLEANING_FREQUENCIES = ['daily','weekly','monthly','off'];
 const CUSTOM_ROLE_ID = /^r-[0-9a-f]{16}$/;
 const cleanDistrictName = name => Array.from(name.trim()).slice(0, 20).join('').trimEnd();
@@ -265,22 +264,19 @@ class Settings {
   get difficultyLimits() { return difficulty.clean(this.value.difficultyLimits); }
   setDifficultyLimits(value) { this._save({ ...this.value, difficultyLimits: difficulty.clean(value) }); }
 
-  // 调研开工前读多少篇论文 (2026-11-30): the most recent related papers a survey floor reads before judging the direction.
-  get surveyPapers() { return this.value.surveyPapers ?? DEPTH_TIERS[this.surveyDepth].paperLimit; }
-  get surveyDepth() { return this.value.surveyDepth || 'standard'; }
+  // 调研深度 (2026-12-30): the AI decides it for each survey, with how many papers to read (research-guidance.js scopePrompt). null: that.
+  // Only what the person said with /survey depth is kept; the old settings-page choices (surveyDepth, surveyPapers) no longer count.
+  get surveyDepth() { return this.value.surveyDepthSaid || null; }
   get surveyEngine() { return this.value.surveyEngine || 'gemini-member'; }
   setSurveyDepth(depth) {
-    if (!Object.hasOwn(DEPTH_TIERS, depth)) throw new Error('调研深度不对');
-    this._save({ ...this.value, surveyDepth: depth });
+    if (depth !== 'auto' && !Object.hasOwn(DEPTH_TIERS, depth)) throw new Error('调研深度不对');
+    const { surveyDepthSaid: _, ...rest } = this.value;
+    this._save(depth === 'auto' ? rest : { ...rest, surveyDepthSaid: depth });
   }
   setSurveyEngine(engine) {
     const id = surveyEngineId(engine);
     if (!id) throw new Error('调研服务不对');
     this._save({ ...this.value, surveyEngine: id });
-  }
-  setSurveyPapers(n) {
-    if (!SURVEY_PAPERS.includes(n)) throw new Error('refused');
-    this._save({ ...this.value, surveyPapers: n });
   }
 
   // Google Scholar through the 浏览器小窗 (no API; 2026-11-30 the person chose on by default)
@@ -407,13 +403,10 @@ function load(file) {
     ...(raw.difficultyLimits ? { difficultyLimits: difficulty.clean(raw.difficultyLimits) } : {}),
     ...(raw.blindReview ? { blindReview: { strict: raw.blindReview.strict === true, alwaysTwo: raw.blindReview.alwaysTwo === true } } : {}),
     ...(DISPATCH_MODES.includes(raw.dispatchMode) ? { dispatchMode: raw.dispatchMode } : {}),
-    ...(raw.surveyDepth == null || raw.surveyDepth === '' ? {} : {
-      surveyDepth: typeof raw.surveyDepth === 'string' && Object.hasOwn(DEPTH_TIERS, raw.surveyDepth) ? raw.surveyDepth : 'quick',
-    }),
+    ...(typeof raw.surveyDepthSaid === 'string' && Object.hasOwn(DEPTH_TIERS, raw.surveyDepthSaid) ? { surveyDepthSaid: raw.surveyDepthSaid } : {}),
     // Only a new, unset profile uses the new default. An explicit unrecognized choice never opts anyone into an external account.
-    surveyEngine: raw.surveyEngine == null || raw.surveyEngine === '' ? 'gemini-member' : surveyEngineId(raw.surveyEngine) || 'papers-only',
-    ...(SURVEY_PAPERS.includes(raw.surveyPapers) ? { surveyPapers: raw.surveyPapers } : {}),
+    surveyEngine: raw.surveyEngine == null || raw.surveyEngine === '' ? (raw.surveyDepth && !Object.hasOwn(DEPTH_TIERS, raw.surveyDepth) ? 'papers-only' : 'gemini-member') : surveyEngineId(raw.surveyEngine) || 'papers-only',
     ...(typeof raw.scholarSearch === 'boolean' ? { scholarSearch: raw.scholarSearch } : {}) };
 }
 
-module.exports = { Settings, ROLE_IDS, HANDS_OFF, DISPATCH_MODES, SURVEY_PAPERS };
+module.exports = { Settings, ROLE_IDS, HANDS_OFF, DISPATCH_MODES };
