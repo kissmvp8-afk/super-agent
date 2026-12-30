@@ -228,15 +228,6 @@
     }
     return section('你拍过的板', '最近 ' + data.decisions.length + ' 次', 'mem-calls', row, foot, now ? parallel(now) : null);
   }
-  function allows() {
-    if (!data.allows.length) return null;
-    return section('不用再问你', '连续同意 3 次后学到的', 'mem-allow', make('p', 'mem-empty mem-same', '和设置里的「点头」是同一份，在哪边撤都一样。',
-      openPermits ? action('去「点头」看全部 ›', openPermits, 'link') : null), make('ul', 'mem-rows', ...data.allows.map(a => {
-      const li = make('li', '', make('span', 'mem-words', a.words), make('small', '', a.project + (a.uses ? ' · 替你点过 ' + a.uses + ' 次' : '')));
-      li.append(forgetButton(li, { type: 'allow', id: a.id }, '以后还是先问我'));
-      return li;
-    })));
-  }
 
   const action = (title, run, cls = '') => {
     const b = make('button', cls, title);
@@ -446,7 +437,7 @@
   function paint() {
     const top = root.scrollTop;
     note('');
-    root.querySelector('.mem-grid').replaceChildren(make('div', 'mem-col', looks(), decisions() || ''), make('div', 'mem-col', said(), choices() || '', allows() || ''));
+    root.querySelector('.mem-grid').replaceChildren(make('div', 'mem-col', looks(), decisions() || ''), make('div', 'mem-col', said(), choices() || ''));
     root.scrollTop = top;
   }
   const arrive = el => window.Motion.animate(el, [{ opacity: 0, translate: '0 8px' }, { opacity: 1, translate: '0 0' }], { duration: 'base', easing: 'out' });

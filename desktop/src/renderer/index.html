@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob:; font-src 'self'; connect-src 'none'; frame-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none'">
   <title>Super Agent</title>
@@ -65,7 +66,7 @@
   <link rel="stylesheet" href="share-isle.css">
   <link rel="stylesheet" href="project-shelf.css">
   <link rel="stylesheet" href="chat-paper.css">
-  <link rel="stylesheet" href="tool-wheel.css">
+  <link rel="stylesheet" href="side-rail.css">
 </head>
 <body>
   <!-- (2026-12-11, 简洁不简陋) one set of line icons instead of typed glyphs (☰ « » ＋ ↑ ↓ ×): drawn once here, used as
@@ -85,31 +86,31 @@
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6.5A2.5 2.5 0 0 0 13 4H6.5A2.5 2.5 0 0 0 4 6.5V13a2.5 2.5 0 0 0 2.5 2.5h2"/></symbol>
     <symbol id="i-pin" viewBox="0 0 24 24"><path d="M8.5 4h7l-1 6 3.5 4H6l3.5-4zM12 14v6.5"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M6.5 5h11A2.5 2.5 0 0 1 20 7.5v6.5a2.5 2.5 0 0 1-2.5 2.5H12L7.5 20v-3.5h-1A2.5 2.5 0 0 1 4 14V7.5A2.5 2.5 0 0 1 6.5 5z"/></symbol>
-    <!-- (2026-12-28) the solid ones of the wheel menu (tool-wheel.js): seen small, on grey and on ink -->
-    <symbol id="i-w-bell" viewBox="0 0 24 24"><path d="M12 2.5a6.5 6.5 0 0 0-6.5 6.5v3.7l-1.7 2.9A1.3 1.3 0 0 0 4.9 17.5h14.2a1.3 1.3 0 0 0 1.1-1.9l-1.7-2.9V9A6.5 6.5 0 0 0 12 2.5zM9.2 19a2.9 2.9 0 0 0 5.6 0z"/></symbol>
-    <symbol id="i-w-board" viewBox="0 0 24 24"><path d="M4.5 3h15A1.5 1.5 0 0 1 21 4.5V8H3V4.5A1.5 1.5 0 0 1 4.5 3zM3 9.5h11.5v5H3zM16 9.5h5v5h-5zM3 16h5v5H4.5A1.5 1.5 0 0 1 3 19.5zM9.5 16H21v3.5a1.5 1.5 0 0 1-1.5 1.5h-10z"/></symbol>
-    <symbol id="i-w-wheel" viewBox="0 0 24 24"><path d="M10.9 2.56a9.5 9.5 0 0 0-7.1 4.7l4 2.3a4.9 4.9 0 0 1 3.1-2.2zM13.1 2.56v4.8a4.9 4.9 0 0 1 3.1 2.2l4-2.3a9.5 9.5 0 0 0-7.1-4.7zM2.9 9.2a9.5 9.5 0 0 0 0 5.6l4.2-2.2v-1.2zM21.1 9.2l-4.2 2.2v1.2l4.2 2.2a9.5 9.5 0 0 0 0-5.6zM3.8 16.74a9.5 9.5 0 0 0 7.1 4.7v-4.8a4.9 4.9 0 0 1-3.1-2.2zM13.1 21.44a9.5 9.5 0 0 0 7.1-4.7l-4-2.3a4.9 4.9 0 0 1-3.1 2.2z"/></symbol>
-    <symbol id="i-w-search" viewBox="0 0 24 24"><path d="M10.5 3a7.5 7.5 0 1 0 4.35 13.61l3.77 3.77a1.25 1.25 0 0 0 1.77-1.77l-3.77-3.77A7.5 7.5 0 0 0 10.5 3zM10.5 5.7a4.8 4.8 0 1 1 0 9.6 4.8 4.8 0 0 1 0-9.6z" fill-rule="evenodd"/></symbol>
-    <symbol id="i-w-gauge" viewBox="0 0 24 24"><path d="M12 4a10 10 0 0 0-8.6 15.1 1.9 1.9 0 0 0 1.6.9h14a1.9 1.9 0 0 0 1.6-.9A10 10 0 0 0 12 4zM16.9 8.2a.9.9 0 0 1 .1 1.2l-3.2 4.7a2.2 2.2 0 1 1-1.4-1.1l3.3-4.6a.9.9 0 0 1 1.2-.2z" fill-rule="evenodd"/></symbol>
-    <symbol id="i-w-phone" viewBox="0 0 24 24"><path d="M8.5 2.5h7A2.5 2.5 0 0 1 18 5v14a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 19V5a2.5 2.5 0 0 1 2.5-2.5zM10.75 17.5a.75.75 0 0 0 0 1.5h2.5a.75.75 0 0 0 0-1.5z" fill-rule="evenodd"/></symbol>
-    <symbol id="i-w-server" viewBox="0 0 24 24"><path d="M5.5 3.5h13A2.5 2.5 0 0 1 21 6v2.75a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 8.75V6a2.5 2.5 0 0 1 2.5-2.5zM7 6.15a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4zM5.5 12.75h13a2.5 2.5 0 0 1 2.5 2.5V18a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18v-2.75a2.5 2.5 0 0 1 2.5-2.5zM7 15.4a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4z" fill-rule="evenodd"/></symbol>
-    <symbol id="i-w-team" viewBox="0 0 24 24"><path d="M9 4a3.7 3.7 0 1 0 0 7.4A3.7 3.7 0 0 0 9 4zM9 13c-3.9 0-6.5 2.1-6.5 5 0 1.3.9 2 2 2h9c1.1 0 2-.7 2-2 0-2.9-2.6-5-6.5-5zM16.6 5.2a3 3 0 0 0-1.7.5 5.3 5.3 0 0 1-.3 5 3 3 0 1 0 2-5.5zM17 12.9c-.6 0-1.2.1-1.7.2 1.5 1.2 2.3 2.9 2.3 4.9 0 .5-.1 1-.2 1.4h2.3c1 0 1.8-.7 1.8-1.7 0-2.7-1.9-4.8-4.5-4.8z"/></symbol>
-    <symbol id="i-w-globe" viewBox="0 0 24 24"><path d="M5.5 3.5h13A2.5 2.5 0 0 1 21 6v12a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18V6a2.5 2.5 0 0 1 2.5-2.5zM6.2 5.9a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM9.4 5.9a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM5 10v7.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V10z" fill-rule="evenodd"/></symbol>
+    <symbol id="i-brand" viewBox="0 0 24 24"><path d="M12 4.5l1.9 5.6L19.5 12l-5.6 1.9L12 19.5l-1.9-5.6L4.5 12l5.6-1.9z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4.5 10.5L12 4.5l7.5 6V19a1.5 1.5 0 0 1-1.5 1.5h-4.5v-5h-3v5H6A1.5 1.5 0 0 1 4.5 19z"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 15.5V10a6 6 0 1 0-12 0v5.5L4.5 17.5h15zM9.8 19.5a2.4 2.4 0 0 0 4.4 0"/></symbol>
+    <symbol id="i-works" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="15" rx="2"/><path d="M4 11h8M12 4.5v15M12 14h8"/></symbol>
+    <symbol id="i-memory" viewBox="0 0 24 24"><circle cx="7" cy="7" r="2.2"/><circle cx="17" cy="7" r="2.2"/><circle cx="12" cy="17" r="2.2"/><path d="M7 9.2v2.3a2.5 2.5 0 0 0 2.5 2.5h5a2.5 2.5 0 0 0 2.5-2.5V9.2M12 14v.8"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4L18 18M6 18l1.6-1.6M16.4 7.6L18 6"/></symbol>
+    <symbol id="i-compose" viewBox="0 0 24 24"><path d="M12.5 5H6.5A2 2 0 0 0 4.5 7v10.5a2 2 0 0 0 2 2H17a2 2 0 0 0 2-2v-6M14.5 5.5l4 4L11 17H7v-4z"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3.5L5.5 13h6l-1 7.5L18.5 11h-6z"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4.5 5.5h5.5a2.5 2.5 0 0 1 2 1v12.5a2 2 0 0 0-2-1H4.5zM19.5 5.5H14a2.5 2.5 0 0 0-2 1v12.5a2 2 0 0 1 2-1h5.5z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+    <symbol id="i-rank" viewBox="0 0 24 24"><path d="M5 19.5v-8M12 19.5v-14M19 19.5v-5.5"/></symbol>
   </svg>
   <header class="bar">
-    <button id="left-toggle" class="icon-btn" aria-controls="side-left" title="展开或收起左栏" aria-label="展开或收起左栏"><svg class="ico" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
+    <button id="left-toggle" class="icon-btn" aria-controls="side-left" title="展开或收起列表栏（⌘B）" aria-label="展开或收起列表栏"><svg class="ico" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
     <div class="brand">Super Agent</div>
-    <div id="page-title" class="page-title" aria-live="polite">首页</div>
+    <div id="page-title" class="page-title" aria-live="polite">工作台</div>
     <div class="spacer"></div>
     <!-- 服务器负载：顶栏一步到「负载」页，实时看本机与各服务器的 CPU、显卡槽位与负载曲线 (server-load.js) -->
     <button id="load-open" class="chip lb-open" type="button" aria-controls="load-page" aria-expanded="false" title="实时看本机和各服务器的 CPU、显卡、内存与工作负载">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19v-5M9.5 19V6M15 19v-8M20.5 19V9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>负载</button>
-    <!-- (2026-12-19) 模型排行榜: every model at every thinking level, per kind of task, the public score and your own use (leaderboard.js) -->
-    <button id="rank-open" class="chip lb-open" type="button" aria-haspopup="dialog" aria-controls="rank-sheet" aria-expanded="false" title="各家模型和思考强度按任务类型的排名">
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>排行榜</button>
     <button id="assistant-clear" class="chip" type="button" hidden>新的对话</button>
   </header>
-  <!-- (2026-12-13) 灵动岛: what is working, what waits for you and how much you hand over, in one ink capsule at the top centre.
+  <!-- (2026-12-13) 灵动岛: what is working, what waits for you and how much you hand over, in one capsule at the top centre.
        Outside the bar (2026-12-22), so that what it says is seen over an open drawer too. isle.js / isle.css -->
   <div id="isle" class="isle" hidden>
     <span class="isle-flash" aria-live="polite"><span class="isle-pulse" aria-hidden="true"></span><button class="isle-flash-text" type="button" disabled></button><button class="isle-undo" type="button" hidden>撤掉</button></span>
@@ -131,10 +132,6 @@
         <ul id="attention-list" class="attention-list"></ul>
         <div id="isle-paused" class="isle-working" hidden></div>
         <div id="isle-working" class="isle-working" hidden></div>
-        <details id="isle-project-list" hidden>
-          <summary class="isle-sec">全部项目</summary>
-          <div id="isle-projects" class="isle-projects" hidden></div>
-        </details>
       </div>
       <div id="isle-ask" class="attention-pop isle-ask" hidden role="dialog" aria-label="等你定"></div>
       <div id="isle-share" class="attention-pop isle-ask isle-share" hidden role="dialog" aria-label="分享到愚公"></div>
@@ -147,30 +144,49 @@
   </div>
 
   <div class="shell">
-  <aside id="side-left" class="side side-left" aria-label="首页和项目">
-    <div class="side-head">
-      <button id="nav-home" class="nav-item on" type="button" aria-current="page"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-6 8 6v8H4z"/></svg>首页</button>
-      <button id="left-close" hidden class="icon-btn" title="收起左栏" aria-label="收起左栏"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-left"/></svg></button>
-    </div>
-    <div class="side-label">
-      <span>项目</span>
-      <button id="projects-choose" class="icon-btn" type="button" title="添加一个已有的文件夹" aria-label="添加一个已有的文件夹"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
-    </div>
-    <div class="projects-tools" hidden>
-      <input id="projects-search" class="projects-search" type="search" placeholder="搜索项目…" aria-label="搜索项目">
-    </div>
-    <ol id="projects-list" class="projects-list"></ol>
-    <p id="projects-empty" class="muted projects-empty" hidden>还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。</p>
-    <span id="projects-error" class="error" role="alert"></span>
-    <div class="side-foot">
-      <!-- (2026-12-28) 圆环菜单：按住拖到一格松手，或点开再选；左栏收起时它站到顶栏里 (tool-wheel.js) -->
-      <button id="tool-wheel" class="tw-pill" type="button" aria-haspopup="menu" aria-expanded="false" title="按住拖到一格，松手就到：搜索、额度、手机、服务器、团队……；继续往外拖有更细的">
-        <span class="tw-pill-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-w-wheel"/></svg></span><span class="tw-pill-name">快捷圆环</span><kbd class="tw-pill-key" aria-hidden="true">⌘J</kbd></button>
-      <!-- (2026-12-22) 作品: what the projects delivered, opened and used where it stands (works-page.js) -->
-      <button id="nav-works" class="nav-item" type="button" aria-controls="works-page" title="各项目做完的东西，点开就能用"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 11h9M13 4v16M13 14h7"/></svg>作品</button>
-      <!-- (2026-12-22) Memory: everything kept about what the user likes, on one page (memory-page.js) -->
-      <button id="nav-memory" class="nav-item" type="button" aria-controls="memory-page" title="查看项目记忆、偏好与习惯"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M12 5v14M12 12h6M8 11v8M4 19h16"/></svg>Memory</button>
-      <button id="settings-button" class="nav-item" type="button" title="派活和花钱、笔记和论文、专业模式（⌘,）"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>设置</button>
+  <aside id="side-left" class="side side-left" aria-label="主导航与项目列表">
+    <nav class="side-rail" aria-label="主导航">
+      <div class="rail-top">
+        <button id="rail-brand" class="rail-btn rail-brand" type="button" title="Super Agent" aria-label="Super Agent"><svg class="ico" aria-hidden="true"><use href="#i-brand"/></svg></button>
+        <button id="rail-search" class="rail-btn" type="button" title="搜索与全局跳转（⌘K）" aria-label="搜索与全局跳转"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg></button>
+        <button id="nav-home" class="rail-btn on" type="button" aria-current="page" title="工作台" aria-label="工作台"><svg class="ico" aria-hidden="true"><use href="#i-home"/></svg></button>
+        <button id="rail-bell" class="rail-btn" type="button" aria-controls="attention-pop" aria-expanded="false" title="通知与待处理" aria-label="通知与待处理"><svg class="ico" aria-hidden="true"><use href="#i-bell"/></svg><span id="rail-bell-dot" class="rail-dot" hidden></span></button>
+      </div>
+      <div class="rail-foot">
+        <button id="nav-works" class="rail-btn" type="button" aria-controls="works-page" title="作品" aria-label="作品"><svg class="ico" aria-hidden="true"><use href="#i-works"/></svg></button>
+        <button id="nav-memory" class="rail-btn" type="button" aria-controls="memory-page" title="Memory" aria-label="Memory"><svg class="ico" aria-hidden="true"><use href="#i-memory"/></svg></button>
+        <button id="settings-button" class="rail-btn" type="button" title="设置（⌘,）" aria-label="设置"><svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg></button>
+      </div>
+    </nav>
+    <div id="side-pane" class="side-pane">
+      <div class="side-pane-head">
+        <h2 id="side-pane-title" class="side-pane-title">工作台</h2>
+        <div class="side-pane-actions">
+          <button id="side-new-task" class="icon-btn" type="button" title="新对话 / 新建项目" aria-label="新对话或新建项目"><svg class="ico" aria-hidden="true"><use href="#i-compose"/></svg></button>
+          <button id="left-close" hidden class="icon-btn" type="button" title="收起左栏" aria-label="收起左栏"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-left"/></svg></button>
+        </div>
+      </div>
+      <div class="side-shortcuts" aria-label="全局快捷入口">
+        <button id="side-load" class="side-shortcut" type="button" aria-controls="load-page"><svg class="ico" aria-hidden="true"><use href="#i-bolt"/></svg><span>负载</span></button>
+        <button id="side-experts" class="side-shortcut" type="button"><svg class="ico" aria-hidden="true"><use href="#i-book"/></svg><span>专家公寓</span></button>
+      </div>
+      <hr class="side-sep">
+      <div class="side-label">
+        <span>项目</span>
+        <button id="projects-choose" class="icon-btn" type="button" title="添加一个已有的文件夹" aria-label="添加一个已有的文件夹"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
+      </div>
+      <div class="projects-tools" hidden>
+        <input id="projects-search" class="projects-search" type="search" placeholder="搜索项目…" aria-label="搜索项目">
+      </div>
+      <ol id="projects-list" class="projects-list"></ol>
+      <p id="projects-empty" class="muted projects-empty" hidden>还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。</p>
+      <span id="projects-error" class="error" role="alert"></span>
+      <section id="side-recents" class="side-recents" aria-label="最近任务" hidden>
+        <hr class="side-sep">
+        <div class="side-label"><span>最近任务</span></div>
+        <ol id="recents-list" class="recents-list"></ol>
+        <button id="recents-more" class="recents-more" type="button" hidden aria-expanded="false"><span>展开更多</span><svg class="ico" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+      </section>
     </div>
   </aside>
   <main>
@@ -424,7 +440,10 @@
     </div>
     </section>
     <section id="cost-step" class="cr-sec wide" hidden aria-label="额度和花销">
-      <h3>花销<small>按官方价折成钱，订阅里的不是真扣</small></h3>
+      <div class="cr-head">
+        <h3>花销<small>按官方价折成钱，订阅里的不是真扣</small></h3>
+        <button id="rank-open" class="cr-rank-btn" type="button" aria-haspopup="dialog" aria-controls="rank-sheet" aria-expanded="false" title="各家模型和思考强度按任务类型的排名"><svg class="ico" aria-hidden="true"><use href="#i-rank"/></svg>模型排行榜</button>
+      </div>
       <!-- 额度和花费的河流图 (quota-river.js, numbers from quota-map.js) -->
       <div id="quota-river" class="quota-river"></div>
       <div id="cost-providers" class="cost-part" hidden></div>
@@ -447,15 +466,6 @@
         <label class="dial-option"><input type="radio" name="dispatch-mode" value="quality">质量优先</label>
       </div>
       <p id="dispatch-words" class="muted"></p>
-      <div id="blind-review">
-        <label><input type="checkbox" id="review-strict">严格异构，缺第二家即停工</label><br>
-        <label><input type="checkbox" id="review-always">始终两家盲审（含低风险微调）</label>
-        <p class="muted">默认仅在只剩一家时允许同厂商换型号独立盲审，交付时会标明。没有可用型号时暂停。</p>
-      </div>
-      <div id="counterexamples-setting">
-        <label><input type="checkbox" id="counterexamples-on" checked>验收时自动找反例</label>
-        <p class="muted">关掉反例生成后，独立盲审仍照常进行。只对声明了保存或必填约束的试玩加探针，计算页和可选字段不据此判失败。</p>
-      </div>
       <!-- who does each kind of task, and the user's own changes to it, are kept on two pages; here is only the way there (2026-12-26) -->
       <p id="dispatch-links" class="dispatch-links muted"></p>
       </div>
@@ -512,22 +522,12 @@
     </section>
     <section id="notes-step" class="cr-sec" aria-label="笔记和论文">
       <h3>笔记和论文</h3>
-      <label for="cleaner-frequency" class="setting-row">电脑空闲时整理笔记
-        <select id="cleaner-frequency"><option value="weekly">每周一次</option><option value="daily">每天一次</option><option value="monthly">每 30 天一次</option><option value="off">关闭</option></select>
-      </label>
       <div id="cleaner-audits"></div>
       <details id="papers-settings">
-        <summary>调研层读论文</summary>
-        <p class="muted">调研开工前会先读这个方向最新的相关论文，判断还值不值得做。会从 OpenAlex、Semantic Scholar、DBLP、arXiv、Europe PMC、PubMed、DOAJ、OpenReview、Hugging Face 论文、HAL、Zenodo 里找，也会核对深度研究报告引用的来源。</p>
-        <label>调研深度 <select id="papers-depth"><option value="quick">快速摸底（仅检索论文）</option><option value="standard">标准</option><option value="deep">深入调研</option></select></label>
-        <label id="papers-engine-label">调研服务 <select id="papers-engine"><option value="gemini-member">Gemini 会员（常用浏览器）</option><option value="gemini-browser">Gemini（自动操作浏览器小窗）</option><option value="chatgpt">ChatGPT</option><option value="perplexity">Perplexity</option><option value="papers-only">仅检索论文（关闭深度研究服务）</option></select></label>
-        <div id="papers-member-help" hidden></div>
-        <label for="papers-count">最多读
-          <select id="papers-count"></select> 篇
-        </label>
-        <label><input type="checkbox" id="papers-scholar"> 也在浏览器小窗里搜 Google Scholar（没有官方接口，搜得太频繁可能要做人机验证；每次调研最多查 3 次，失败一次就停用）</label>
-        <p id="papers-scholar-stopped" class="muted" hidden></p>
-        <p class="muted">下面三个库要你自己的钥匙，不填就跳过。钥匙存在系统钥匙串里，只发给对应的论文库。</p>
+        <summary>论文库密钥、浏览器登录与连通性</summary>
+        <p class="muted">调研深度、阅读篇数与笔记整理节奏由 AI 按任务自动决策。下方仅管理常用浏览器登录、第三方论文库 API Key 与网络连通性。</p>
+        <div id="papers-member-help"></div>
+        <p class="muted">下面几个库需要你自己的钥匙，不填就跳过。钥匙存在系统钥匙串里，只发给对应的论文库。</p>
         <div id="papers-keys"></div>
         <div class="row"><button type="button" id="papers-diagnose" class="link">检测调研网络与代理连通性</button></div>
         <div id="papers-connectivity" class="muted" aria-live="polite"></div>
@@ -541,20 +541,11 @@
       <div id="custom-role-form" class="card form" hidden></div>
       <div id="team-box" class="card form team-box" hidden></div>
       <div id="custom-role-actions" class="custom-role-actions">
-        <button id="team-import" class="primary small">导入角色…</button>
-        <button id="custom-role-starters" class="link">从常用角色挑</button>
-        <button id="expert-apartment" class="link">专家公寓</button>
-        <button id="custom-role-new" class="link">自己写一个</button>
-        <button id="custom-role-public" class="link">从公共库找</button>
+        <button id="expert-apartment" class="secondary small" type="button">专家公寓</button>
       </div>
       <div id="starter-roles" class="public-roles" hidden></div>
       <div id="public-roles" class="public-roles" hidden></div>
       <p id="custom-role-error" class="error" role="alert"></p>
-      <details id="roles-step" class="plan-defaults" hidden>
-        <summary>规划由谁做</summary>
-        <p class="muted">可指定负责人，也可让研究层参考你在白板上的评价。自动分配按路线图、实验代码、结果分析分别选人。指定的执行员和独立复核规则仍然有效。</p>
-        <ul id="role-list" class="role-list"></ul>
-      </details>
     </section>
     <section id="more-step" class="cr-sec wide" aria-label="其他">
       <h3>其他</h3>
@@ -586,16 +577,23 @@
       </section>
       <label id="share-auto-step" class="cr-line row setting-row"><span>项目做完自动分享到愚公<small class="muted">去掉隐私、查过没问题的模块和经验直接交，不再问；拿不准的不交</small></span>
         <input id="share-auto-on" type="checkbox" role="switch"></label>
-      <label id="dev-tools-step" class="cr-line row setting-row"><span>开发插件（试验）<small class="muted">默认关。打开后新需求可由写代码的 AI 自测、问你、按需查库并固定交付版本；旧任务仍走原来的做法。Claude、ChatGPT、DeepSeek、智谱能用</small></span>
-        <input id="dev-tools-on" type="checkbox" role="switch"></label>
       <div class="cr-line row setting-row"><span>AI 用的浏览器<small class="muted">登录一次网站，AI 就能替你在网页上点、填、查</small></span>
         <button id="browser-button" class="link" type="button">打开</button></div>
       <details class="settings-advanced">
-        <summary>高级（一般不用改）</summary>
-      <section id="professional-settings" hidden aria-label="专业模式设置">
-        <label><input type="checkbox" id="professional-enabled"> 专业模式</label>
-        <p class="muted">在这个项目里自己定架构和接口，查看每个模块的测试和代码改动。</p>
-        <details><summary>按楼层设置</summary><div id="professional-floors"></div></details>
+        <summary>高级（安全与验证、诊断）</summary>
+      <section id="safety-verification" class="cr-safety" aria-label="安全与验证">
+        <h4 class="cr-subhead">安全与验证</h4>
+        <div id="blind-review">
+          <label><input type="checkbox" id="review-strict">严格异构，缺第二家即停工</label>
+          <label><input type="checkbox" id="review-always">始终两家盲审（含低风险微调）</label>
+          <p class="muted">默认仅在只剩一家时允许同厂商换型号独立盲审，交付时会标明。没有可用型号时暂停。</p>
+        </div>
+        <div id="counterexamples-setting">
+          <label><input type="checkbox" id="counterexamples-on" checked>验收时自动找反例</label>
+          <p class="muted">关掉反例生成后，独立盲审仍照常进行。只对声明了保存或必填约束的试玩加探针，计算页和可选字段不据此判失败。</p>
+        </div>
+        <label id="dev-tools-step" class="row setting-row"><span>开发插件（试验）<small class="muted">默认关。打开后新需求可由写代码的 AI 自测、问你、按需查库并固定交付版本；旧任务仍走原来的做法。Claude、ChatGPT、DeepSeek、智谱能用</small></span>
+          <input id="dev-tools-on" type="checkbox" role="switch"></label>
       </section>
       <section id="diagnostics-step" aria-label="问题排查与诊断">
         <div id="mac-diagnostics" hidden>
@@ -727,8 +725,6 @@
   <script src="permits-drawer.js"></script>
   <script src="phone-drawer.js"></script>
   <script src="quick-palette.js"></script>
-  <script src="tool-wheel.js"></script>
-  <script src="wheel-tools.js"></script>
   <script src="code-viewer.js"></script>
   <script src="floors.js"></script>
   <script src="floor-steps.js"></script>

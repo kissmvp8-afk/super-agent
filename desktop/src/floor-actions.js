@@ -2321,6 +2321,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     const ids = [...require('./field-papers').KEY_IDS, ...require('./survey-sources').PLATFORM_KEY_IDS];
     if (action === 'member-pair') {
       if (expertServices.offline?.()) throw new Error('当前处于离线模式，请联网后连接 Gemini');
+      if (settings.surveyEngine !== 'gemini-member') { settings.setSurveyEngine('gemini-member'); member.refresh(); }
       const { code, expiresAt } = await member.pair();
       return { ...papersView(), pairing: { code, expiresAt } };
     }

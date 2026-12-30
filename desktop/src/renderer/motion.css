@@ -62,19 +62,10 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 .side[hidden] { width: 0; padding-inline: 0; opacity: 0;
   transition-duration: var(--motion-base), var(--motion-base), var(--motion-exit), var(--motion-base); }
 
-/* a middling window with something on the right of the chat: the projects panel is a spine of numerals and dots, and opens over the
-   page (never pushing it) under the pointer or the keyboard */
-.side-left.slim { --spine: 58px; position: relative; z-index: 8; }
-.side-left.slim:not([hidden]):is(.tucked, :not(:hover, :has(:focus-visible))) { width: var(--spine); }
-.side-left.slim :is(.project-name, .project-state, .project-count, .project-route, .project-sub, .project-group-head, .side-label, #left-close) {
-  transition: opacity var(--motion-base) var(--ease); }
-.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) :is(.project-name, .project-state, .project-count, .project-route, .project-sub, .project-group-head, .side-label, #left-close) { opacity: 0; }
-.side-left.slim .nav-item { transition: var(--t-feedback), color var(--motion-base) var(--ease); }
-.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) .nav-item { color: transparent; }
-.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) .project-row.on .project-open { box-shadow: none; }
-.side-left.slim:is(:hover, :has(:focus-visible)):not([hidden], .tucked) { margin-right: calc(var(--spine) - var(--side-w)); background: var(--panel); box-shadow: var(--shadow-3); }
-.side-left.slim:not([hidden]) { transition: width var(--motion-slow) var(--ease) var(--motion-fast), margin-right var(--motion-slow) var(--ease) var(--motion-fast),
-  background-color var(--motion-base) var(--ease) var(--motion-fast), box-shadow var(--motion-base) var(--ease) var(--motion-fast); }
+/* a middling window with something on the right of the chat: the list pane collapses to the 48px icon rail and hovers out over the page */
+.side-left.slim:not([hidden]) {
+  transition: width var(--motion-base) var(--ease) var(--motion-fast), margin-right var(--motion-base) var(--ease) var(--motion-fast),
+    box-shadow var(--motion-base) var(--ease) var(--motion-fast); }
 
 /* a narrow window: panels slide over the page from their edge instead of squeezing it (app.js adds .over) */
 @media (max-width: 999px) {

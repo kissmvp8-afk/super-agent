@@ -33,10 +33,26 @@ test('one form adds a machine, one box adds material, one drawing is a person', 
 
 test('the entries that moved are where they are said to be', () => {
   const html = read('renderer/index.html');
-  assert.doesNotMatch(html, /id="(dispatch-choices|memory-line)"/);
+  assert.doesNotMatch(html, /id="(dispatch-choices|memory-line|tool-wheel|roles-step|professional-settings|papers-depth|papers-engine|papers-count|cleaner-frequency|isle-project-list)"/);
   assert.match(html, /id="dispatch-links"/);
+  assert.match(html, /class="side-rail"/);
+  assert.match(html, /id="side-pane"/);
+  assert.match(html, /id="recents-list"/);
+  const header = html.slice(html.indexOf('<header class="bar">'), html.indexOf('</header>'));
+  assert.match(header, /id="load-open"/, '负载 stays in the top bar');
+  assert.doesNotMatch(header, /id="rank-open"/, '排行榜 moved out of the top bar');
+  const cost = html.slice(html.indexOf('id="cost-step"'), html.indexOf('</section>', html.indexOf('id="cost-step"')));
+  assert.match(cost, /id="rank-open"/, '排行榜 lives inside 花销');
+  assert.doesNotMatch(cost, /id="(review-strict|review-always|counterexamples-on)"/, 'safety switches folded out of 花销');
+  const adv = html.slice(html.indexOf('class="settings-advanced"'));
+  for (const id of ['review-strict', 'review-always', 'counterexamples-on', 'dev-tools-on']) {
+    assert.ok(adv.indexOf('id="' + id + '"') > 0 && adv.indexOf('id="' + id + '"') < adv.indexOf('</details>'), id + ' is folded into 高级 → 安全与验证');
+  }
   const team = html.slice(html.indexOf('id="custom-roles-step"'));
-  assert.ok(team.indexOf('id="roles-step"') > 0 && team.indexOf('id="roles-step"') < team.indexOf('</section>'), '规划由谁做 is inside 团队');
+  const teamEnd = team.indexOf('</section>');
+  assert.match(team.slice(0, teamEnd), /id="expert-apartment"/, '团队 keeps single 专家公寓 entry');
+  assert.doesNotMatch(team.slice(0, teamEnd), /id="(team-import|custom-role-starters|custom-role-new|custom-role-public|roles-step)"/);
+  assert.doesNotMatch(read('renderer/memory-page.js'), /function allows\(/, 'Memory removes duplicate 点头 section');
   assert.doesNotMatch(read('renderer/app.js'), /starterChips/);
   for (const name of ['mobile/index.html', 'mobile/app.js', 'phone.js']) assert.doesNotMatch(read(name), /「用手机连接」/, name);
 });

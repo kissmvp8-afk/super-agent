@@ -453,14 +453,10 @@ read answer
     await row('deepseek').locator('.pill', { hasText: '待填写 Key' }).waitFor();
     assert.equal(await row('deepseek').getAttribute('data-version'), '1.19.6 (fake)');
 
-    // Who plans goes by the kind of project; only the defaults sit folded under 派活: software preselected with the recommendation,
-    // research topics with GPT astra. Everything else the planning AI hands out in the outline.
-    const select = job => page.locator(`.role[data-role="${job}"] select`);
-    assert.equal(await select('plan').inputValue(), 'claude');
-    assert.match(await select('plan').locator('option:checked').textContent(), /Claude（推荐）/);
-    assert.equal(await select('research').inputValue(), 'codex');
-    assert.equal(await page.locator('.role').count(), 2);
-    assert.equal(await page.locator('#models-step').count(), 0);
+    // UI-1: planning defaults table, professional mode switches, manual papers/cleaner knobs, and tool-wheel are removed.
+    assert.equal(await page.locator('#roles-step, #role-list, #models-step, #professional-settings, #papers-depth, #papers-engine, #papers-count, #cleaner-frequency, #tool-wheel').count(), 0);
+    assert.equal(await page.locator('.bar #rank-open').count(), 0, '排行榜 moved out of top bar');
+    assert.equal(await page.locator('#cost-step #rank-open').count(), 1, '排行榜 lives in 花销');
     await page.getByText('你有：Claude、ChatGPT（Codex）、Antigravity（Gemini）、DeepSeek').waitFor();   // ① collapses to one line once saved
     // 派活和花钱 is a part of its own on the 设置 page, not at the bottom of AI 助手
     assert.equal(await page.locator('#helpers #cost-step').count(), 0);
@@ -479,14 +475,19 @@ read answer
     await page.locator('#dispatch-words', { hasText: '月度上限' }).waitFor();
     await dial.getByText('均衡', { exact: true }).click();
     await page.waitForFunction(async () => (await window.superAgent.state()).dispatchMode === 'balanced');
+    assert.equal(await page.locator('#cost-step #review-strict, #cost-step #review-always, #cost-step #counterexamples-on').count(), 0, 'safety switches folded out of 花销');
+    const adv = page.locator('.settings-advanced');
+    await adv.locator('summary').click();
+    assert.equal(await adv.locator('#dev-tools-on').count(), 1, 'dev-tools switch folded into 高级 → 安全与验证');
     for (const [selector, key] of [['#review-strict', 'strict'], ['#review-always', 'alwaysTwo']]) {
-      const control = page.locator(selector);
+      const control = adv.locator(selector);
       assert.equal(await control.isChecked(), false);
       for (const checked of [true, false]) {
         await control.setChecked(checked);
         await page.waitForFunction(async ([key, checked]) => (await window.superAgent.state()).blindReview[key] === checked, [key, checked]);
       }
     }
+    await adv.locator('summary').click();
     await page.locator('#budget-limit').fill('0');
     await page.locator('#budget-form button').click();
     await page.locator('#budget-total', { hasText: '已到上限' }).waitFor();
@@ -495,32 +496,22 @@ read answer
     await page.locator('#budget-form button').click();
     await page.waitForFunction(() => !document.querySelector('#budget-total').textContent.includes('已到上限'));
     await shot('3-helpers.png');
-    assert.equal(await page.locator('.settings-advanced #roles-step').count(), 0, '规划由谁做 is with 团队');
-    await page.locator('#custom-roles-step #roles-step summary').click();
-    await page.locator('#role-list').scrollIntoViewIfNeeded();
-    await shot('3b-jobs.png');
     await page.locator('#settings-close').click();
     await page.locator('#settings').waitFor({ state: 'hidden' });
     await openHelpers();
 
-    // ④ Your team: without any role the picture shows the two built-in jobs; one role written in the form, one for planning (through
-    // the same call the form makes), used for planning without being asked because it is the first planning role.
+    // ④ Your team: single 专家公寓 entry replaces the 5 side-by-side role buttons; roles saved via API still render on the team flow.
     const station = step => page.locator('.station[data-step="' + step + '"]');
     await station('write').getByText('内置要求').waitFor();
     assert.equal(await page.locator('.station[data-step="act"]').count(), 0);   // the extra jobs show only once a role is there
-    await page.getByRole('button', { name: '自己写一个' }).click();
-    const form = page.locator('#custom-role-form');
-    await form.locator('input').nth(0).fill(FRONT.name);
-    assert.equal(await form.locator('.step-chip[data-step="write"]').getAttribute('aria-pressed'), 'true');   // 写代码 for a new role
-    await form.locator('textarea').fill(FRONT.prompt);
-    await form.getByText('更多设置').click();
-    await form.locator('.more input').fill(FRONT.summary);
-    await form.getByRole('button', { name: '保存' }).click();
-    await station('write').locator('.role-chip[data-role="' + FRONT_ID + '"]').waitFor();
-    assert.equal(await page.locator('.custom-role[data-role="' + FRONT_ID + '"] .pill.role-step').textContent(), '执行');   // opened
+    assert.equal(await page.locator('#custom-role-actions button').count(), 1, 'team actions merged into single 专家公寓 entry');
+    await page.locator('#custom-role-actions #expert-apartment').waitFor();
+    await page.evaluate(role => window.superAgent.saveRole(role, null), FRONT);
     await page.evaluate(role => window.superAgent.saveRole(role, null), ARCHITECT);
-    await page.locator('#settings-close').click();   // reopening the drawer shows the role saved through the call
+    await page.locator('#settings-close').click();   // reopening the drawer shows the roles saved through the call
     await openHelpers();
+    await station('write').locator('.role-chip[data-role="' + FRONT_ID + '"]').click();
+    assert.equal(await page.locator('.custom-role[data-role="' + FRONT_ID + '"] .pill.role-step').textContent(), '执行');   // opened
     await station('plan').locator('.role-chip', { hasText: '架构师' }).locator('.chip-mark', { hasText: '在用' }).waitFor();
     await page.locator('#custom-roles-step').scrollIntoViewIfNeeded();
     await shot('3c-roles.png');
@@ -555,30 +546,14 @@ read answer
     }
     keyStored = keychain;
 
-    // A whole team of agent prompts, pasted in: the planning AI splits it; the user sees which job each one fits and saves.
-    // A role file pasted in (e.g. one exported from this app) is read directly, without asking any AI.
-    await page.getByRole('button', { name: '导入角色…' }).click();
-    await page.locator('#team-box textarea').fill(customRoles.format(customRoles.normalize({ ...ARCHITECT, name: '审查员', steps: ['review'] })));
-    await page.getByRole('button', { name: '整理', exact: true }).click();
-    await page.getByText('读出了 1 个角色，看看岗位放得对不对').waitFor();
-    assert.equal(await page.locator('.team-draft[data-index="0"] .step-chip[aria-pressed="true"]').getAttribute('data-step'), 'review');
-    await page.locator('#team-box').getByRole('button', { name: '取消' }).click();
-    await page.getByRole('button', { name: '导入角色…' }).click();
-    await page.locator('#team-box textarea').fill(TEAM_TEXT);
-    await page.getByRole('button', { name: '整理', exact: true }).click();
-    await page.getByText('Claude 整理出 2 个角色，看看岗位放得对不对').waitFor();
-    const draft = i => page.locator('.team-draft[data-index="' + i + '"]');
-    const pressed = async i => draft(i).locator('.step-chip[aria-pressed="true"]').evaluateAll(chips => chips.map(c => c.dataset.step));
-    assert.deepEqual(await pressed(0), ['write']);
-    assert.deepEqual(await pressed(1), ['act']);
-    await draft(1).getByText('看看要求，为什么放在这里').click();
-    await draft(1).getByText('在写完代码后补测试，会改文件').waitFor();
-    await draft(0).locator('.step-chip[data-step="write"]').click();   // not wanted: no job left, so it is not saved ...
-    await page.getByRole('button', { name: '保存 1 个角色' }).waitFor();
-    await draft(0).locator('.step-chip[data-step="write"]').click();   // ... changed back
-    await page.locator('#team-box').scrollIntoViewIfNeeded();
-    await shot('3d-team.png');
-    await page.getByRole('button', { name: '保存 2 个角色' }).click();
+    // A whole team of agent prompts, parsed through the backend IPC and saved: roles appear on the team flow.
+    const parsedDirect = await page.evaluate(text => window.superAgent.importTeam(text), customRoles.format(customRoles.normalize({ ...ARCHITECT, name: '审查员', steps: ['review'] })));
+    assert.deepEqual(parsedDirect.roles.map(r => r.steps), [['review']]);
+    const parsedTeam = await page.evaluate(text => window.superAgent.importTeam(text), TEAM_TEXT);
+    assert.deepEqual(parsedTeam.roles.map(r => r.steps), [['write'], ['act']]);
+    for (const d of parsedTeam.roles) await page.evaluate(r => window.superAgent.saveRole({ name: r.name, summary: r.summary, prompt: r.prompt, steps: r.steps, ai: r.ai || null, parts: r.parts || null }, null), d);
+    await page.locator('#settings-close').click();
+    await openHelpers();
     await station('act').locator('.role-chip[data-role="' + TESTER_ID + '"]').waitFor();
     await station('write').locator('.role-chip', { hasText: '程序员' }).waitFor();
     await page.locator('#custom-roles-step').scrollIntoViewIfNeeded();
@@ -1173,17 +1148,20 @@ read answer
     await page.waitForFunction(async () => { const said = JSON.stringify(await window.superAgent.memoryPage()); return said.includes('蓝色系') && said.includes('手机上也要好用'); });
     assert.equal(await page.locator('#memory-line, .composer-aux .memory-chip').count(), 0);
     await shot('9d-memory.png');
-    // The left panel only finds the way: 首页, each project in one line (a dot for how it stands), the app's own things at its foot.
+    // The two-layer left sidebar (UI-1): 48px icon rail stays visible when the 220px list pane folds away on wide windows.
     if (width >= 1000) {
       assert.equal(await page.locator('#left-close').isVisible(), false);
       await page.locator('#left-toggle').click();
-      await page.locator('#side-left').waitFor({ state: 'hidden' });   // it folds away first
+      await page.locator('#side-pane').waitFor({ state: 'hidden' });   // list pane folds away, leaving the icon rail
+      assert.equal(await page.locator('#side-left .side-rail').isVisible(), true, 'icon rail stays visible when list pane collapses');
     } else assert.equal(await page.locator('#side-left').isVisible(), false, 'a narrow window keeps the page: the panel comes when asked');
     await page.locator('#left-toggle').click();
+    await page.locator('#side-pane').waitFor();
     const projectRow = page.locator('.project-row.on', { hasText: '记账小工具' });
-    await projectRow.locator('.project-dot').waitFor();
+    await projectRow.locator('.project-dot').waitFor({ state: 'attached' });
     assert.equal(await projectRow.locator('.project-open').getAttribute('aria-current'), 'page');
-    await page.locator('#side-left .side-foot').getByRole('button', { name: '设置' }).waitFor();
+    await page.locator('#recents-list .recent-item', { hasText: '导出 PDF' }).waitFor();
+    await page.locator('#side-left .side-rail .rail-foot').getByRole('button', { name: '设置' }).waitFor();
     assert.equal(await page.locator('#side-left #helpers-button').count(), 0, 'AI 助手 is inside 设置 now');
     assert.equal(await page.locator('#side-left #phone-button').count(), 0, '手机 sits in 设置 now');
     if (width < 1000) await page.keyboard.press('Escape');
@@ -1338,18 +1316,20 @@ read answer
     await openHelpers();
     await row('codex').locator('.pill', { hasText: '打不开' }).waitFor({ state: 'detached' });
 
-    // 10. Roles and the public library: add a role someone shared; share your own (desensitized, reviewed, a native confirmation).
-    // A common role, added from the drawer.
-    await page.getByRole('button', { name: '从常用角色挑' }).click();
-    await page.locator('#starter-roles .public-role', { hasText: '安全员' }).getByRole('button', { name: '加进团队' }).click();
+    // 10. Roles and the public library: add starter/public roles via IPC (UI-1 merged team action buttons into 专家公寓); share your own.
+    const starters = (await page.evaluate(() => window.superAgent.state())).starters;
+    const secRole = starters.find(r => r.name === '安全员');
+    const planRole = starters.find(r => r.name === '前端规划师');
+    await page.evaluate(role => window.superAgent.saveRole({ name: role.name, summary: role.summary, prompt: role.prompt, steps: role.steps, ai: role.ai || null, parts: role.parts || null }, null), secRole);
+    await page.evaluate(role => window.superAgent.saveRole({ name: role.name, summary: role.summary, prompt: role.prompt, steps: role.steps, ai: role.ai || null, parts: role.parts || null }, null), planRole);
+    await page.locator('#settings-close').click();
+    await openHelpers();
     await page.locator('.station[data-step="check"] .role-chip', { hasText: '安全员' }).waitFor();
-    await page.locator('#starter-roles .public-role', { hasText: '安全员' }).getByText('已在你的团队里').waitFor();
     assert.ok(JSON.stringify(await page.evaluate(() => window.superAgent.memoryPage())).includes('数据只存在这台电脑上，不上传'), 'the rule kept earlier is on the 记忆 page');
     await page.locator('#custom-roles-step').scrollIntoViewIfNeeded();
     await shot('12a-team-grown.png');
     // A role split among several AIs: 前端规划师 (Claude designs, Gemini reviews, ChatGPT checks the interfaces). Each job shows its
     // own AI; one that is not connected says so and is left to the app for now.
-    await page.locator('#starter-roles .public-role', { hasText: '前端规划师' }).getByRole('button', { name: '加进团队' }).click();
     const planner = page.locator('.station[data-step="check"] .role-chip', { hasText: '前端规划师' });
     await planner.waitFor();
     if (await planner.getAttribute('aria-expanded') !== 'true') await planner.click();
@@ -1368,12 +1348,12 @@ read answer
     await plannerCard.scrollIntoViewIfNeeded();
     await shot('12c-split-role.png');
     await planner.click();   // closed again
-    await page.getByRole('button', { name: '从公共库找' }).click();
-    const publicRow = page.locator('.public-role[data-role="' + PUBLIC_ROLE.id + '"]');
-    await publicRow.getByText('检查时补测试、看边界情况').waitFor();
-    await publicRow.getByRole('button', { name: '加到我的团队' }).click();
+    const pubLib = await page.evaluate(() => window.superAgent.publicRoles());
+    assert.ok(pubLib.roles.some(r => r.id === PUBLIC_ROLE.id && r.summary.includes('检查时补测试、看边界情况')));
+    await page.evaluate(id => window.superAgent.adoptRole(id), PUBLIC_ROLE.id);
+    await page.locator('#settings-close').click();
+    await openHelpers();
     await page.locator('.station[data-step="review"] .role-chip[data-role="' + PUBLIC_ROLE.id + '"]', { hasText: '测试工程师' }).waitFor();
-    await publicRow.getByText('已在你的团队里').waitFor();
     const frontChip = page.locator('.role-chip[data-role="' + FRONT_ID + '"]');
     if (await frontChip.getAttribute('aria-expanded') !== 'true') await frontChip.click();   // its card opens under the picture
     const front = page.locator('.custom-role[data-role="' + FRONT_ID + '"]');

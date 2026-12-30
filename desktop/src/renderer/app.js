@@ -295,21 +295,6 @@
         onOpen: () => { closeAttention(); if (item) openOutline(item); } };
     });
   }
-  function isleProjects() {
-    const here = state.project?.folder || null;
-    const order = { ask: 0, work: 1, todo: 2, done: 3, idle: 4 };
-    return projectsCache.filter(p => !p.archived).map(p => {
-      const st = projectStanding(p), route = p.brief?.floors?.length ? projectRoute(p) : null, working = p.brief?.working || 0;
-      const rooms = (p.brief?.floors || []).flatMap(f => (f.rooms || []).filter(r => r.live).map(r => ({ f, r })));
-      const best = rooms.find(x => x.r.running) || rooms[0];
-      const at = best?.f || (p.brief?.floors || []).find(f => f.name && route?.where.startsWith(f.name));
-      return { id: p.folder, label: p.name, kind: st.kind, here: p.folder === here, rank: order[st.kind] ?? 5,
-        sub: [route?.where || st.words, st.kind === 'work' && projectEta(p)?.text].filter(Boolean).join(' · '),
-        share: st.kind === 'done' ? 1 : route?.progress || 0, floor: at?.level ? at.level + 'F' : '', live: best?.r.live || null,
-        tail: st.waits ? '等你 ' + st.waits : working > 1 ? working + ' 件' : '',
-        onOpen: () => { closeAttention(); if (p.folder !== here || atHome) goTo(p.folder); } };
-    }).sort((a, b) => a.rank - b.rank || Number(b.here) - Number(a.here)).slice(0, 12);
-  }
   // what the person told to stop, the open project's first: 「继续」 is one tap away in the capsule
   function heldWorks() {
     const here = state.project?.folder || null;
@@ -345,9 +330,6 @@
       onOpen: () => { closeAttention(); goTo(x.folder, x.request); } })));
     if (isleAsk?.startsWith('held:') && isleAsk !== window.Isle.heldCard(halted)?.id) closeIsleAsk();
     window.Isle.working($('isle-working'), stopping);
-    const projects = projectsCache.length ? isleProjects() : [];
-    $('isle-project-list').hidden = !projects.length;
-    window.Isle.projects($('isle-projects'), projects);
     window.Isle.sync(root);
     tellDesk();
   }
@@ -532,12 +514,13 @@
     renderIsle();
     ui.navHome.classList.toggle('on', home);
     if (home) ui.navHome.setAttribute('aria-current', 'page'); else ui.navHome.removeAttribute('aria-current');
-    ui.pageTitle.textContent = home ? '首页' : state.project.name;
+    ui.pageTitle.textContent = home ? '工作台' : state.project.name;
     markPages();
     show(helperUi.clear, home && talk.length > 0);
     renderNudge();
     syncStage();
     renderSides();
+    renderRecents();
   }
 
   // ---- the project's main area (stage.js, 2026-12-12) --------------------------------------------------------------------------
@@ -648,28 +631,37 @@
   // In a narrow window the projects panel would squeeze the page to a strip: there it slides over the page instead, only when
   // asked for, and goes away again when the user turns back to the page (a click beside it, Esc, or going to a project).
   const narrow = window.matchMedia('(max-width: 999px)');
-  // Between the two, three full columns would squeeze the chat: while something stands on its right, the projects panel folds to a
-  // spine (numerals and dots) and opens over the page under the pointer or the keyboard (motion.css .slim).
+  // Between the two, three full columns would squeeze the chat: while something stands on its right, the list pane folds down to
+  // the 48px icon rail and opens over the page under the pointer or the keyboard (side-rail.css .slim).
   const middling = window.matchMedia('(min-width: 1000px) and (max-width: 1279px)');
   let leftOver = false;
-  const leftShown = () => (narrow.matches ? leftOver : leftOpen);
+  let slimPinned = false;
+  const isSlim = () => !narrow.matches && middling.matches && stageOn && leftOpen;
+  const leftShown = () => (narrow.matches ? leftOver : (isSlim() ? slimPinned : leftOpen));
   function renderSides() {
+    const slim = isSlim();
+    if (!slim) slimPinned = false;
     const left = leftShown();
-    const changed = ui.sideLeft.classList.contains('over') !== narrow.matches || ui.leftToggle.getAttribute('aria-expanded') !== String(left);
-    glide(ui.sideLeft, left);
+    if (narrow.matches) {
+      ui.sideLeft.classList.remove('rail-only', 'slim', 'pinned');
+      glide(ui.sideLeft, left);
+    } else {
+      glide(ui.sideLeft, true);
+      ui.sideLeft.classList.toggle('rail-only', !leftOpen);
+      ui.sideLeft.classList.toggle('slim', slim);
+      ui.sideLeft.classList.toggle('pinned', slim && slimPinned);
+    }
     ui.sideLeft.classList.toggle('over', narrow.matches);
     ui.leftClose.hidden = !narrow.matches;
-    ui.sideLeft.classList.toggle('slim', middling.matches && stageOn);
     ui.leftToggle.setAttribute('aria-expanded', String(left));
-    if (changed) $('isle-project-list').open = narrow.matches || !left;
-    // 圆环菜单's capsule stands in the panel, or in the top bar while the panel is folded or away
-    const wheelAt = left && !narrow.matches && !ui.sideLeft.classList.contains('slim') ? document.querySelector('.side-foot') : document.querySelector('.bar .spacer');
-    if (wheelAt.matches('.spacer')) wheelAt.before($('tool-wheel')); else if ($('tool-wheel').parentNode !== wheelAt) wheelAt.prepend($('tool-wheel'));
     renderEmptyQuick();
   }
   const toggleLeft = () => {
     if (narrow.matches) {
       leftOver = !leftOver;
+    } else if (isSlim()) {
+      slimPinned = !slimPinned;
+      ui.sideLeft.classList.remove('tucked');
     } else {
       leftOpen = !leftOpen;
       remember('side.left', leftOpen);
@@ -681,15 +673,19 @@
     }
   };
   const closeOver = () => {
-    if (!narrow.matches || !leftOver) return;
-    leftOver = false;
-    renderSides();
+    if (narrow.matches && leftOver) { leftOver = false; renderSides(); return; }
+    if (slimPinned) { slimPinned = false; renderSides(); }
   };
-  narrow.addEventListener('change', () => { leftOver = false; renderSides(); if (leftShown()) loadProjects(); });
-  middling.addEventListener('change', () => renderSides());
+  narrow.addEventListener('change', () => { leftOver = false; slimPinned = false; renderSides(); if (leftShown()) loadProjects(); });
+  middling.addEventListener('change', () => { slimPinned = false; renderSides(); });
   document.querySelector('.shell > main').addEventListener('pointerdown', closeOver);
-  // the spine opened under the pointer: once something in it is chosen it folds back off the page, and opens again on the next visit
-  ui.sideLeft.addEventListener('click', e => { if (e.detail && e.target.closest('.project-open, .nav-item')) ui.sideLeft.classList.add('tucked'); });
+  // the slim list pane opened under the pointer or toggle: once something in it is chosen it folds back to the icon rail
+  ui.sideLeft.addEventListener('click', e => {
+    if (e.detail && e.target.closest('.project-open, .recent-item, .side-shortcut, .rail-btn')) {
+      if (slimPinned) { slimPinned = false; renderSides(); }
+      ui.sideLeft.classList.add('tucked');
+    }
+  });
   ui.sideLeft.addEventListener('pointerleave', () => ui.sideLeft.classList.remove('tucked'));
   ui.sideLeft.addEventListener('keydown', () => ui.sideLeft.classList.remove('tucked'));
   ui.leftToggle.addEventListener('click', toggleLeft);
@@ -705,7 +701,7 @@
     } else if (it.kind === 'audit') {
       await openSettings();
       const row = [...$('cleaner-audits').children].find(el => el.dataset.id === it.audit);
-      (row || $('cleaner-frequency')).scrollIntoView({ block: 'center' });
+      (row || $('notes-step')).scrollIntoView({ block: 'center' });
       row?.querySelector('button')?.focus({ preventScroll: true });
     } else if (it.kind === 'budget') {
       await openSettings();
@@ -750,7 +746,7 @@
     drawSky(projectsCache, district);
   }
 
-  const isleOpeners = [ui.working, $('isle-live'), $('isle-more')];
+  const isleOpeners = [ui.working, $('isle-live'), $('isle-more'), $('rail-bell')];
   function closeAttention() {
     if (!ui.attentionPop || ui.attentionPop.hidden) return;
     glide(ui.attentionPop, false);
@@ -762,6 +758,12 @@
   function renderAttention() {
     if (!ui.attentionButton || !ui.attentionPop) return;
     const items = collectAttention();
+    const bellDot = $('rail-bell-dot');
+    if (bellDot) {
+      const freshCount = items.filter(it => !it.seen).length;
+      bellDot.hidden = items.length === 0;
+      bellDot.classList.toggle('urgent', freshCount > 0);
+    }
     show(ui.attentionButton, items.length > 0);
     renderIsle();
     if (isleAsk && !isleAsk.startsWith('held:') && !items.some(it => it.id === isleAsk)) {   // answered, here or somewhere else
@@ -769,7 +771,6 @@
       closeIsleAsk();
       if (wrong) window.Isle.say($('isle'), wrong);
     }
-    // nothing waits: the sheet can still be opened from the figure, with only the projects
     show(ui.attentionPop.querySelector('.attention-head'), items.length > 0);
     show(ui.attentionList, items.length > 0);
     if (!items.length) {
@@ -817,17 +818,22 @@
     event.stopPropagation();
     if (!ui.attentionPop.hidden) { closeAttention(); return; }
     closeIsleAsk();
-    $('isle-project-list').open = narrow.matches || !leftShown();
     glide(ui.attentionPop, true);
-    from.setAttribute('aria-expanded', 'true');
+    from?.setAttribute('aria-expanded', 'true');
     renderAttention();
     markSeen(collectAttention().map(it => it.id));
     if (window.Isle) window.Isle.sync($('isle'));
   }
   if (ui.attentionButton) {
     ui.attentionButton.addEventListener('click', event => toggleIsle(event, ui.attentionButton));
+    $('rail-bell')?.addEventListener('click', event => {
+      closeOver();
+      const hasSheet = collectAttention().length > 0 || heldWorks().length > 1 || isleStopping().length > 1;
+      if (!hasSheet) { showToast('现在没有待你处理的事项'); return; }
+      toggleIsle(event, $('rail-bell'));
+    });
     document.addEventListener('pointerdown', event => {
-      if (!ui.attentionPop.hidden && !event.target.closest('.attention-wrap, #working-chip, #isle-live, #isle-more, #isle-held')) closeAttention();
+      if (!ui.attentionPop.hidden && !event.target.closest('.attention-wrap, #working-chip, #isle-live, #isle-more, #isle-held, #rail-bell')) closeAttention();
     });
   }
 
@@ -1353,6 +1359,15 @@
     helperUi.input.focus({ preventScroll: true });
   }
   ui.navHome.addEventListener('click', goHome);
+  $('rail-brand')?.addEventListener('click', goHome);
+  $('rail-search')?.addEventListener('click', () => { closeOver(); openPalette(); });
+  $('side-new-task')?.addEventListener('click', () => {
+    closeOver();
+    if (atHome && talk.length && helperUi.clear && !helperUi.clear.hidden) helperUi.clear.click();
+    else goHome();
+    helperUi.input?.focus({ preventScroll: true });
+  });
+  $('side-experts')?.addEventListener('click', () => { closeOver(); openExperts('all'); });
 
   // Memory (memory-page.js): a page over the main area. While it is open the left panel and the title say so; going anywhere else closes it.
   // 作品 (works-page.js) is the other one like it; opening either closes the other.
@@ -1360,31 +1375,40 @@
     { nav: $('load-open'), page: window.ServerLoadPage, name: '服务器负载' }];
   function closePages() { for (const p of overPages) p.page.close(); }
   function markPages() {
+    const loadOn = window.ServerLoadPage.isOpen();
+    $('side-load')?.classList.toggle('on', loadOn);
+    if (loadOn) $('side-load')?.setAttribute('aria-current', 'page'); else $('side-load')?.removeAttribute('aria-current');
+    let activeName = '';
     for (const { nav, page, name } of overPages) {
       const on = page.isOpen();
       nav.classList.toggle('on', on);
       if (on) nav.setAttribute('aria-current', 'page'); else nav.removeAttribute('aria-current');
       if (!on) continue;
+      activeName = name;
       ui.navHome.classList.remove('on');
       ui.navHome.removeAttribute('aria-current');
       ui.pageTitle.textContent = name;
       ui.pageTitle.title = '';
     }
+    const paneTitle = $('side-pane-title');
+    if (paneTitle) paneTitle.textContent = activeName || (atHome ? '工作台' : state.project?.name || '工作台');
   }
   const turned = page => () => {
     if (page.isOpen()) { room.close(); for (const p of overPages) if (p.page !== page) p.page.close(); }
     renderMain();
   };
-  window.MemoryPage.mount({ api, root: $('memory-page'), opener: $('nav-memory'), onToggle: turned(window.MemoryPage), toast: showToast, openPermits: () => openPermits() });
+  window.MemoryPage.mount({ api, root: $('memory-page'), opener: $('nav-memory'), onToggle: turned(window.MemoryPage), toast: showToast });
   window.WorksPage.mount({ api, root: $('works-page'), opener: $('nav-works'), onToggle: turned(window.WorksPage), toast: showToast, plain: plainError, enterSends,
     goTo: (folder, request) => goTo(folder, request), github: () => { closePages(); openGithub(true); } });
   window.ServerLoadPage.mount({ api, root: $('load-page'), onToggle: () => {
     $('load-open').setAttribute('aria-expanded', String(window.ServerLoadPage.isOpen()));
     turned(window.ServerLoadPage)();
   }, onOpenServers: () => openPart('servers-step') });
-  $('load-open').addEventListener('click', () => { if (window.ServerLoadPage.isOpen()) window.ServerLoadPage.close(); else window.ServerLoadPage.open(); });
+  const toggleLoadPage = () => { closeOver(); if (window.ServerLoadPage.isOpen()) window.ServerLoadPage.close(); else window.ServerLoadPage.open(); };
+  $('load-open').addEventListener('click', toggleLoadPage);
+  $('side-load')?.addEventListener('click', toggleLoadPage);
   document.addEventListener('click', event => {
-    if (event.target.closest?.('#projects-list button, #attention-pop button, #palette button')) closePages();
+    if (event.target.closest?.('#projects-list button, #recents-list button, #attention-pop button, #palette button')) closePages();
   }, true);
   // something new was remembered without a question: the capsule says it once, and one tap takes it back
   api.onMemoryLearned(({ id, words }) => {
@@ -1501,7 +1525,56 @@
     return window.DeliveryEta.label(p.brief.eta);
   }
   let removedProjects = [], removedShown = false;   // taken off the list (project-shelf.js), folded away under it
-  const folded = new Set((rememberedText('projects.folded', '') || '').split(',').filter(Boolean));
+  let recentsExpanded = false, recentsSig = '';
+  const RECENTS_LIMIT = 5;
+  function collectRecents() {
+    const out = [], seen = new Set();
+    const push = (id, text, folder, projectName) => {
+      if (!id || !folder || seen.has(id)) return;
+      seen.add(id);
+      const label = String(text || '').split(/\r?\n/)[0].trim();
+      if (!label) return;
+      out.push({ id, text: label, folder, projectName });
+    };
+    if (state.project) {
+      for (const it of [...requestsById.values()].reverse()) push(it.id, it.title || it.text, state.project.folder, state.project.name);
+    }
+    for (const p of projectsCache) {
+      if (p.archived) continue;
+      for (const it of [...(p.items || [])].reverse()) push(it.request || it.id, it.title || it.text, p.folder, p.name);
+    }
+    return out;
+  }
+  function renderRecents(force = false) {
+    const sec = $('side-recents'), list = $('recents-list'), more = $('recents-more');
+    if (!sec || !list || !more) return;
+    const all = collectRecents();
+    const activeId = (!atHome && current?.id) || '';
+    const sig = activeId + '|' + recentsExpanded + '|' + JSON.stringify(all.map(x => [x.id, x.text, x.folder]));
+    if (!force && sig === recentsSig) return;
+    recentsSig = sig;
+    sec.hidden = all.length === 0;
+    if (!all.length) { list.replaceChildren(); more.hidden = true; return; }
+    const shown = recentsExpanded ? all : all.slice(0, RECENTS_LIMIT);
+    list.replaceChildren(...shown.map(item => {
+      const li = el('li');
+      const btn = el('button', 'recent-item' + (item.id === activeId ? ' on' : ''));
+      btn.type = 'button';
+      if (item.id === activeId) btn.setAttribute('aria-current', 'page');
+      btn.title = item.projectName ? item.projectName + ' / ' + item.text : item.text;
+      btn.append(el('span', 'recent-text', item.text));
+      btn.addEventListener('click', () => goTo(item.folder, item.id));
+      li.append(btn);
+      return li;
+    }));
+    const hasMore = all.length > RECENTS_LIMIT;
+    more.hidden = !hasMore;
+    more.setAttribute('aria-expanded', String(recentsExpanded));
+    const label = more.querySelector('span');
+    if (label) label.textContent = recentsExpanded ? '收起' : '展开更多';
+  }
+  $('recents-more')?.addEventListener('click', () => { recentsExpanded = !recentsExpanded; renderRecents(true); });
+
   function renderProjects(projects, force = false) {
     projectsCache = projects || [];
     drawSky(projectsCache, district);
@@ -1516,38 +1589,12 @@
     renderAttention();
     if (atHome || !state.project) renderNudge();
     const q = projectQuery.trim().toLowerCase();
-    const sig = String(atHome) + '|' + q + '|' + JSON.stringify(projectsCache.map(p => [p.folder, p.name, p.current, p.error || '', projectStanding(p), projectRoute(p), projectEta(p)])) + '|' + JSON.stringify([removedShown, removedProjects.map(p => [p.folder, p.missing])]);
-    if (!force && sig === projectsSig) return;
+    const sig = String(atHome) + '|' + q + '|' + JSON.stringify(projectsCache.map(p => [p.folder, p.name, p.current, p.error || '', (p.items || []).length, projectStanding(p), projectRoute(p)])) + '|' + JSON.stringify([removedShown, removedProjects.map(p => [p.folder, p.missing])]);
+    if (!force && sig === projectsSig) { renderRecents(); return; }
     projectsSig = sig;
     const rows = [];
-    // (2026-12-01) like a Mac sidebar: the projects fall into 等你处理 / 在做 / 其他, each a section that folds; headings only show when
-    // there is more than one kind, so a short list stays one plain list
-    const GROUPS = [['ask', '等你处理'], ['work', '在做'], ['rest', '其他']];
-    const groupOf = p => { const k = projectStanding(p).kind; return k === 'ask' ? 'ask' : k === 'work' ? 'work' : 'rest'; };
     const shown = projectsCache.filter(p => !q || p.name.toLowerCase().includes(q) || p.folder.toLowerCase().includes(q));
-    const grouped = new Set(shown.map(groupOf)).size > 1;
-    const ordered = grouped ? GROUPS.flatMap(([g]) => shown.filter(p => groupOf(p) === g)) : shown;
-    let lastGroup = null;
-    for (const p of ordered) {
-      const g = groupOf(p);
-      if (grouped && g !== lastGroup) {
-        lastGroup = g;
-        const n = ordered.filter(x => groupOf(x) === g).length;
-        const head = el('li', 'project-group');
-        const fold = el('button', 'project-group-head');
-        fold.type = 'button';
-        const closed = folded.has(g);
-        fold.setAttribute('aria-expanded', String(!closed));
-        fold.append(el('span', null, GROUPS.find(x => x[0] === g)[1] + ' · ' + n), el('span', 'project-group-chev', '›'));
-        fold.addEventListener('click', () => {
-          if (folded.has(g)) folded.delete(g); else folded.add(g);
-          rememberText('projects.folded', [...folded].join(','));
-          renderProjects(projectsCache, true);
-        });
-        head.append(fold);
-        rows.push(head);
-      }
-      if (grouped && folded.has(g) && !(p.current && !atHome)) continue;
+    for (const p of shown) {
       const st = projectStanding(p);
       const li = el('li', 'project-row' + (p.current && !atHome ? ' on' : ''));
       li.dataset.folder = p.folder;
@@ -1555,15 +1602,16 @@
       open.type = 'button';
       open.disabled = Boolean(p.brief?.folderMissing);
       if (p.current && !atHome) open.setAttribute('aria-current', 'page');
+      const folderIcon = window.Icon('folder', 'project-folder-ico');
       const dot = el('span', 'project-dot ' + st.kind);
       dot.setAttribute('aria-hidden', 'true');
       const top = el('span', 'project-top');
-      top.append(dot, el('span', 'project-name', p.name));
-      // (2026-12-28) working is a turning ring with what the AI is doing in it (doing-ring.js), where three little bars rose and fell
-      // since 2026-12-14; its words go on the row, which is what the pointer and a screen reader meet
-      let doingWords = st.words, etaWords = '';
+      top.append(folderIcon, dot, el('span', 'project-name', p.name));
+      let doingWords = st.words;
+      const route = projectRoute(p);
+      const count = st.waits || route.total || (p.items || []).length;
       const says = () => {
-        open.title = [p.folder, doingWords, etaWords].filter(Boolean).join('\n');
+        open.title = [p.folder, route.where || doingWords].filter(Boolean).join('\n');
         open.setAttribute('aria-label', p.name + '，' + doingWords);
       };
       if (st.ring) {
@@ -1573,41 +1621,12 @@
         top.append(ring);
       }
       if (st.waits) top.append(el('span', 'project-count', String(st.waits)));
-      if (st.kind === 'done' && !st.ring) top.append(el('span', 'project-state done', '已交付'));
+      else if (count > 0 && !st.ring) top.append(el('span', 'project-num', String(count)));
       open.append(top);
-      // (2026-12-13, 出发大屏) under the name, the project's line: one stop per floor, the travelled part coloured, the stop being
-      // worked on breathing; and one quiet line saying where it is
-      const route = projectRoute(p);
-      if (route.stops.length) {
-        const line = el('span', 'project-route');
-        line.setAttribute('aria-hidden', 'true');
-        open.style.setProperty('--route-c', route.color);   // the line and the 预计 tag share it
-        const fill = el('span', 'project-route-fill');
-        fill.style.width = Math.round(route.progress * 100) + '%';
-        line.append(el('span', 'project-route-rail'), fill, ...route.stops.map((stop, i) => {
-          const n = el('span', 'project-stop ' + stop.state + ' t-' + stop.template);
-          n.style.left = (route.stops.length === 1 ? Math.round(route.progress * 100) : i / (route.stops.length - 1) * 100) + '%';
-          n.title = stop.name;
-          return n;
-        }));
-        const sub = el('span', 'project-sub');
-        const right = el('span', 'project-sub-right');
-        if (route.total) right.append(el('span', 'project-sub-count', route.done + ' / ' + route.total));
-        const eta = projectEta(p);
-        if (eta) {
-          const at = el('span', 'project-eta' + (p.brief.eta.paused ? ' paused' : ''), eta.text);
-          at.title = eta.title;
-          right.append(at);
-          etaWords = eta.title;
-        }
-        sub.append(el('span', 'project-sub-where', route.where), right);
-        open.append(line, sub);
-        li.classList.add('has-route');
-      }
       says();
       open.addEventListener('click', () => goTo(p.folder));
       li.append(open);
-      if (!top.querySelector('.project-state, .project-count')) li.classList.add('bare');
+      if (!top.querySelector('.project-state, .project-count, .project-num')) li.classList.add('bare');
       window.ProjectShelf.dress(li, p, { remove: (folder, stop) => api.removeProject(folder, stop) });
       if (p.error) li.append(el('span', 'error', p.error));
       rows.push(li);
@@ -1616,6 +1635,7 @@
     if (removedProjects.length && !q) rows.push(...window.ProjectShelf.section(removedProjects, { open: removedShown, restore: putBack,
       toggle: () => { removedShown = !removedShown; renderProjects(projectsCache, true); ui.projectsList.querySelector('.shelf-group .project-group-head')?.focus({ preventScroll: true }); } }));
     ui.projectsList.replaceChildren(...rows);
+    renderRecents();
     if (projectsCache.length === 0) {
       ui.projectsEmpty.textContent = '还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。';
       show(ui.projectsEmpty, true);
@@ -2027,7 +2047,7 @@
     const a = morph(false);
     if (a) a.onfinish = done; else done();
   }
-  if (boardFab) window.BoardDock?.mount({ button: boardFab, beside: $('rank-open'), boxes: [$('assistant-form'), $('composer')], watch: [$('home'), $('chat')] });
+  if (boardFab) window.BoardDock?.mount({ button: boardFab, beside: $('load-open'), boxes: [$('assistant-form'), $('composer')], watch: [$('home'), $('chat')] });
   boardFab?.addEventListener('click', () => (boardFull && !boardFull.hidden ? closeBoard() : openBoard()));
   // drag the window by its bar (not by its buttons); it stays inside the window
   boardFull?.querySelector('.wb-bar')?.addEventListener('pointerdown', e => {
@@ -3296,9 +3316,7 @@
     dayTime: ms => dayTime(ms),   // dayTime is defined further down: looked up when used, not here
     getRequest: id => requestsById.get(id),
     refreshHeader: (...args) => refreshHeader(...args), showToast,
-    openMemory: () => { room.close(); window.MemoryPage.open('personal', '.mem-allow'); },
   });
-  api.onPermitsChanged(() => window.MemoryPage.refresh());   // the same rules on two pages: taken back on one, gone from the other
 
   const servers = window.createServersPanel({ body: document.getElementById('servers-body'), api, el, button, plainError });
 
@@ -3360,25 +3378,33 @@
         })),
       );
     }
-    // the pages first, by the names they have on screen; then each part of 设置. The names of the four old drawers (AI 助手, 授权记录,
-    // 用手机连接, 派活和花钱) are still found when typed.
+    // the pages first, by the names they have on screen; then each part of 设置. All global jumps consolidate into Cmd/Ctrl+K.
     const page = (label, keywords, run) => ({ cat: '页面', label, hint: '', keywords, run });
     const part = (label, id, keywords, run = () => openPart(id)) => ({ cat: '设置', label, hint: '', keywords: 'settings 设置 ' + keywords, run });
+    const waitsCount = collectAttention().length;
     items.push(
+      { cat: '通知', label: waitsCount ? '待你处理（' + waitsCount + ' 项）' : '待你处理', hint: '', keywords: 'attention notifications bell waits 待办 通知 待你处理',
+        run: () => { if (!waitsCount) showToast('现在没有待你处理的事项'); else toggleIsle(new Event('palette'), $('rail-bell') || ui.attentionButton); } },
       page('作品', 'works artifacts 作品 成品 交付', () => window.WorksPage.open()),
       page('Memory', 'memory 记忆 项目记忆 偏好 习惯 避坑 规矩', () => window.MemoryPage.open()),
       page('模型排行榜', 'ranking leaderboard models 排行榜 模型 思考强度', () => openRanking()),
       page('研究实测', 'samples 模型体验 排行榜 满意率 耗时 同伴', () => openRanking('field')),
       page('服务器负载', 'server load cpu gpu workload monitor 负载 显卡 占用 工作负载 监控', () => window.ServerLoadPage.open()),
-      { ...part('打开设置', null, 'preferences ⌘, 专业模式', () => openSettings()), hint: '⌘,' },
+      { ...part('打开设置', null, 'preferences ⌘,', () => openSettings()), hint: '⌘,' },
       part('AI 班底', 'helpers', 'ai helpers providers AI 助手 登录 连接', () => openHelpers()),
       part('花销', 'cost-step', 'budget dispatch spending 花钱 派活 预算 额度 账单'),
-      part('点头', 'permits', 'permits rules throttle 授权记录 要不要你点头 批准', () => openPermits()),
+      part('点头', 'permits', 'permits rules throttle 授权记录 要不要你点头 批准 权限', () => openPermits()),
       part('手机', 'phone', 'phone qr mobile 用手机连接 配对 二维码', () => openPhone()),
       part('服务器', 'servers-step', 'server ssh machine gpu 训练机 机器'),
-      part('笔记', 'notes-step', 'notes papers 笔记和论文 文献'),
-      part('团队', 'custom-roles-step', 'team roles 角色 岗位 规划由谁做', () => openTeam()),
-      { cat: '操作', label: leftShown() ? '收起项目栏' : '展开项目栏', hint: '⌘B', keywords: 'sidebar left projects', run: () => toggleLeft() },
+      part('笔记', 'notes-step', 'notes papers 笔记和论文 文献 钥匙 连通性'),
+      part('团队', 'custom-roles-step', 'team roles 角色 岗位 专家公寓', () => openTeam()),
+      part('安全与验证', 'safety-verification', 'blind review counterexample dev tools 盲审 异构 反例 开发插件 高级', async () => {
+        await openSettings();
+        const adv = document.querySelector('.settings-advanced');
+        if (adv) adv.open = true;
+        $('safety-verification')?.scrollIntoView({ block: 'center' });
+      }),
+      { cat: '操作', label: leftShown() ? '收起列表栏' : '展开列表栏', hint: '⌘B', keywords: 'sidebar left projects 侧栏 项目栏', run: () => toggleLeft() },
       { cat: '操作', label: '打开专家公寓', hint: '', keywords: 'expert office apartment 专家 公寓 规范', run: () => openExperts('all') },
       { cat: '操作', label: '浏览器小窗', hint: '', keywords: 'browser preview window 浏览器 小窗 网页', run: () => { closeOver(); window.superAgent.openBrowser(); } },
       ...HANDS.map(h => ({ cat: '托管', label: '切到「' + h.name + '」', hint: h.id === handsOf().id ? '现在' : '',
@@ -3392,47 +3418,6 @@
     buildItems: buildPaletteItems,
     ensureProjects: done => { if (!projectsLoaded) loadProjects().then(done); },
   });
-
-  // ---- 圆环菜单 (2026-12-28, tool-wheel.js draws it, wheel-tools.js says what is on it): a quicker way to what lies two or more presses
-  // deep; nothing on it starts work, spends or deletes ----
-  let wheelPhones = null, wheelServers = null, wheelRead = 0;
-  function wheelFacts() {
-    const p = projectsCache.find(x => x.folder === state.project?.folder), route = p && projectRoute(p), ready = (state.providers || []).filter(x => x.ready);
-    const tight = ready.map(x => ({ name: x.name, q: liveQuota.get(x.id) })).filter(x => x.q?.status === 'ok' && x.q.windows.length)
-      .map(x => { const w = x.q.windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)); return { name: x.name, left: Math.round(100 - w.usedPercent), window: w.label.split(' · ').pop() }; }).sort((a, b) => a.left - b.left)[0];
-    return {
-      project: p ? { folder: p.folder, name: p.name, done: route.done, total: route.total } : null,
-      waits: collectAttention().map(it => ({ id: it.id, label: it.label, project: it.projectName, opens: it.patrol === 'disk' })),   // 清硬盘 opens another program: from its own row only
-      quota: tight || null, phones: wheelPhones, servers: wheelServers,
-    };
-  }
-  // what has to be asked for: read as the capsule is reached for, poured into the ring when it comes
-  async function readWheel() {
-    if (Date.now() - wheelRead < 5000) return;
-    wheelRead = Date.now();
-    if (!projectsLoaded) loadProjects().then(() => toolWheel.refresh());
-    await Promise.all([
-      api.phoneDevices().then(v => { wheelPhones = v.devices.length; }).catch(() => {}),
-      api.listServers().then(v => { wheelServers = v.machines.length; }).catch(() => {}),
-    ]);
-    toolWheel.refresh();
-  }
-  const wheelGo = {
-    home: () => goHome(), search: () => openPalette(),
-    waits: () => { if (!collectAttention().length) showToast('现在没有事等你'); else if (ui.attentionPop.hidden) toggleIsle(new Event('wheel'), ui.attentionButton); },
-    wait: id => { const it = collectAttention().find(x => x.id === id); if (it) { markSeen([id]); return openAttention(it); } },
-    board: async look => {
-      if (atHome || room.isOpen || overPages.some(x => x.page.isOpen())) await goTo(state.project.folder);
-      if (!boardFloors().live.some(f => f.steps)) { showToast('这个项目还没有步骤可画，开工后白板上才有'); return; }
-      openBoard();
-      if (look === 'team') setBoardMode(true); else if (look) setBoardLook(look);
-    },
-    costs: () => openPart('cost-step'), phone: () => openPhone(), part: id => openPart(id), team: () => openTeam(), experts: () => openExperts('all'),
-    browser: () => { closeOver(); window.superAgent.openBrowser(); },
-  };
-  const toolWheel = window.ToolWheel.mount({ pill: $('tool-wheel'), items: () => window.WheelTools.items(wheelFacts(), wheelGo), onOpen: () => { closeAttention(); closePalette(); void readWheel(); } });
-  if (!/mac/i.test(navigator.platform)) $('tool-wheel').querySelector('.tw-pill-key').textContent = 'Ctrl J';
-  for (const how of ['pointerenter', 'focus']) $('tool-wheel').addEventListener(how, () => void readWheel());
 
   const isTyping = target => Boolean(target && (target.matches && target.matches('input, textarea, select') || target.isContentEditable || (target.closest && target.closest('.terminal'))));
   document.addEventListener('keydown', event => {

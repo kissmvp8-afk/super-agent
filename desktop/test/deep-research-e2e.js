@@ -76,7 +76,6 @@ async function memberSurveys(page, names) {
   await settings.click();
   const papers = page.locator('#papers-settings');
   await papers.locator('summary').click();
-  await papers.locator('#papers-engine').selectOption('gemini-member');
   await papers.getByRole('button', { name: '连接浏览器扩展' }).click();
   const code = await papers.locator('[aria-label^="六位配对码"]').innerText();
   assert.match(code, /^\d{6}$/);

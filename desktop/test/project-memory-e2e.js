@@ -84,13 +84,15 @@ async function run() {
     await panel.getByText(/已从项目记忆中删除/).waitFor();
     await page.getByRole('button', { name: '偏好与习惯' }).click();
     await page.locator('.mem-said').waitFor();
-    // 不用再问你 here and 点头 in 设置 are one list: the page says so and leads there
-    if (process.env.MEMORY_SCREENSHOTS) { await page.locator('.mem-same').scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(process.env.MEMORY_SCREENSHOTS, 'same.png') }); }
-    await page.locator('.mem-same').getByRole('button').click();
-    await page.locator('#permits-drawer:not([hidden]) .permit-same, #settings:not([hidden]) .permit-same').first().waitFor();
-    if (process.env.MEMORY_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.MEMORY_SCREENSHOTS, 'permits.png') });
-    await page.locator('.permit-same').getByRole('button').click();
-    await page.locator('.mem-said').waitFor();
+    // UI-1: Memory removes duplicate 点头 section; Settings -> 点头 is the single source of truth
+    assert.equal(await page.locator('.mem-allow, .mem-same').count(), 0, 'no duplicate permits section in Memory');
+    await page.locator('#settings-button').click();
+    await page.locator('#settings:not([hidden]) #permits-body .permit').first().waitFor();
+    assert.equal(await page.locator('.permit-same').count(), 0, 'no duplicate cross-link in Permits');
+    await page.locator('#settings-close').click();
+    await page.locator('#settings').waitFor({ state: 'hidden' });
+    await page.locator('#nav-memory').click();
+    await page.locator('#memory-page.open').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('#memory-page').waitFor({ state: 'hidden' });
     await page.locator('#nav-memory').click();

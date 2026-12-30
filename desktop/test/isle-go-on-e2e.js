@@ -82,9 +82,7 @@ async function run(browser, scheme) {
   await page.waitForFunction(() => !document.getElementById('isle').classList.contains('flaring'), null, { timeout: 15000 });
   await page.locator('.isle-held-name').click();
   await page.locator('#isle-paused .isle-row-line').nth(1).waitFor();
-  assert.equal(await page.locator('#isle-projects').isVisible(), false);
-  await page.locator('#isle-project-list summary').click();
-  await page.locator('#isle-projects').waitFor();
+  assert.equal(await page.locator('#isle-project-list').count(), 0, 'duplicate all-projects list removed from isle sheet');
   await shot(page, '3-list', TOP);
   await page.locator('#isle-paused .isle-go').first().click();
   await page.waitForFunction(() => w.held.length === 1);

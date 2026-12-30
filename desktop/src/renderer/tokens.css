@@ -17,40 +17,42 @@
               (+ the outline whiteboard's --motion-float --motion-flow --motion-draw)
    =================================================================================================================== */
 :root {
-  /* (2026-12-14, 古典端庄大气) ivory paper, ink with a little navy in it, one wine accent and a brass gold for hairlines and the
-     picked thing. Night is black with gold (below). By day the neutrals carry a trace of the ink's hue, so nothing is a dead grey. */
-  --bg: #f4f1ea;
-  --bg-top: #f6f3ec;
-  --bg-bottom: #efebe2;
-  --panel: #fbf9f4;
-  --glass: rgba(249, 247, 241, .8);
-  --glass-strong: rgba(251, 249, 244, .93);
-  --glass-line: rgba(255, 255, 255, .7);
-  --text: #1c2230;
-  --ink-soft: #363d4c;
-  --muted: #696d76;
-  --off: #a3a29d;
-  --line: #ddd6c8;
-  --soft: #ece6da;
+  color-scheme: light dark;
+  /* Pure neutral paper/grayscale (light mode): restrained surface steps, 1px hairlines, no saturated glows or gradients. */
+  --bg: #fafafa;
+  --bg-top: #fafafa;
+  --bg-bottom: #fafafa;
+  --surface-1: #f4f4f4;
+  --panel: #ffffff;
+  --surface-2: #efefef;
+  --glass: rgba(248, 248, 248, .9);
+  --glass-strong: rgba(252, 252, 252, .95);
+  --glass-line: rgba(0, 0, 0, .06);
+  --text: #141414;
+  --ink-soft: #3a3a3a;
+  --muted: #6e6e6e;
+  --off: #9c9c9c;
+  --line: rgba(0, 0, 0, .08);
+  --soft: #e8e8e8;
 
-  --accent: #7a2633;
-  --accent-2: #8a2e3c;
-  --accent-text: #fbf7ef;
-  --accent-grad: linear-gradient(180deg, #82293a 0%, #72222f 100%);
-  --gold: #a8874a;
-  --focus: color-mix(in srgb, var(--accent) 22%, transparent);
+  --accent: #181818;
+  --accent-2: #2e2e2e;
+  --accent-text: #ffffff;
+  --accent-grad: linear-gradient(180deg, #222222 0%, #141414 100%);
+  --gold: #737373;
+  --focus: rgba(20, 20, 20, .18);
 
-  --ok: #3d6b5a;
-  --wait: #9c7a38;
-  --danger: #a3382c;
+  --ok: #2e7d52;
+  --wait: #9a6d28;
+  --danger: #b54545;
 
-  /* the progress colours the user knows: green done, yellow being worked on / not finished, blue waiting, red needs you */
-  --done-bg: #eef3ec; --done-line: #6f9578;
-  --todo-bg: #f8f0de; --todo-line: #c49a4a;
-  --wait-bg: #e9eef5; --wait-line: #6d87a6;
-  --fail-bg: #f5e9ea; --fail-line: #7a2633;
-  --trunk: #cfc5b6;
-  --pool-1: #2c4a6e; --pool-2: #b0703f; --pool-3: #3d6b5a; --pool-4: #6a527f;
+  /* muted semantic progress tints */
+  --done-bg: #eef4f0; --done-line: #4e8c67;
+  --todo-bg: #f6f1e4; --todo-line: #b08a42;
+  --wait-bg: #efefef; --wait-line: #7a7a7a;
+  --fail-bg: #f7eded; --fail-line: #b54545;
+  --trunk: #d4d4d4;
+  --pool-1: #525252; --pool-2: #9a6d28; --pool-3: #2e7d52; --pool-4: #787878;
 
   /* shape */
   /* (2026-12-11, 简洁不简陋) three corners and the pill, instead of eighteen: --r-xs small controls and tags, --r-s buttons and
@@ -58,13 +60,13 @@
      A literal radius in a stylesheet is only allowed up to 5px, for bars, ticks and the parts of a drawing (type-tokens.test.js). */
   --r-xs: 4px; --r-s: 6px; --r-m: 10px; --r-l: var(--r-m); --r-xl: var(--r-m); --r-pill: 999px;
 
-  /* depth: soft and wide, warm, never black; barely there */
-  --shadow-1: 0 1px 2px rgba(28, 34, 48, .05), 0 2px 6px rgba(28, 34, 48, .03);
-  --shadow-2: 0 6px 20px rgba(28, 34, 48, .07), 0 1px 3px rgba(28, 34, 48, .04);
-  --shadow-3: 0 24px 60px rgba(28, 34, 48, .16), 0 3px 10px rgba(28, 34, 48, .05);
-  --rim: inset 0 1px 0 var(--glass-line);
-  --glow-focus: 0 8px 26px -8px color-mix(in srgb, var(--accent) 22%, transparent);
-  --blur: saturate(120%) blur(14px);
+  /* depth: minimal, hairline-first, no heavy glows */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .04);
+  --shadow-2: 0 4px 16px rgba(0, 0, 0, .06), 0 1px 2px rgba(0, 0, 0, .04);
+  --shadow-3: 0 16px 40px rgba(0, 0, 0, .12), 0 2px 8px rgba(0, 0, 0, .04);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, .6);
+  --glow-focus: 0 0 0 2px var(--focus);
+  --blur: saturate(110%) blur(12px);
 
   /* type: warm Songti/editorial serif for display titles (matching mobile), crisp sans for body & UI controls.
      (2026-12-11, 简洁不简陋) five sizes instead of twenty-seven, so the hierarchy reads from weight and colour, not from half pixels:
@@ -121,49 +123,50 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    /* night: black with gold (2026-12-22 用户：「dark模式的背景颜色改为黑色吧」「不要用蓝色」): the page is #000, what lies on it is
-       a neutral grey, one step lighter per layer, never tinted blue (dark-black.test.js checks every stylesheet); the accent turns to the gold, so a pressed button reads as a gold leaf on dark */
+    /* Pure neutral charcoal/graphite steps on #000000 base (never blue-tinted; dark-black.test.js guards every sheet). */
     --bg: #000000;
     --bg-top: #000000;
     --bg-bottom: #000000;
-    --panel: #141414;
-    --glass: rgba(16, 16, 16, .8);
-    --glass-strong: rgba(20, 20, 20, .93);
-    --glass-line: rgba(230, 220, 190, .06);
-    --text: #ece6d8;
-    --ink-soft: #cfc8b8;
-    --muted: #9b9a96;
-    --off: #747270;
-    --line: #2e2d2b;
-    --soft: #212120;
+    --surface-1: #0b0b0b;
+    --panel: #111111;
+    --surface-2: #181818;
+    --glass: rgba(14, 14, 14, .9);
+    --glass-strong: rgba(17, 17, 17, .95);
+    --glass-line: rgba(255, 255, 255, .06);
+    --text: #ededed;
+    --ink-soft: #c4c4c4;
+    --muted: #8a8a8a;
+    --off: #5c5c5c;
+    --line: rgba(255, 255, 255, .08);
+    --soft: #222222;
 
-    --accent: #d4b06a;
-    --accent-2: #dcbb78;
-    --accent-text: #14110a;
-    --accent-grad: linear-gradient(180deg, #d8b470 0%, #cca762 100%);
-    --gold: #c9a45e;
+    --accent: #e5e5e5;
+    --accent-2: #ffffff;
+    --accent-text: #0b0b0b;
+    --accent-grad: linear-gradient(180deg, #ececec 0%, #dcdcdc 100%);
+    --gold: #8c8c8c;
+    --focus: rgba(255, 255, 255, .2);
 
-    --ok: #86b3a0;
-    --wait: #d6aa5c;
-    --danger: #e08a78;
+    --ok: #5e9b77;
+    --wait: #b8914b;
+    --danger: #c66868;
 
-    --done-bg: #24302a; --done-line: #6f9578;
-    --todo-bg: #352d1d; --todo-line: #b8913f;
-    --wait-bg: #262626; --wait-line: #b5aea2;
-    --fail-bg: #33232a; --fail-line: #d98c8c;
-    --trunk: #4d473f;
-    --pool-1: #cfc6b4; --pool-2: #e09464; --pool-3: #86b3a0; --pool-4: #b98a9e;
+    --done-bg: #15221a; --done-line: #5e9b77;
+    --todo-bg: #231d12; --todo-line: #a68240;
+    --wait-bg: #1c1c1c; --wait-line: #8a8a8a;
+    --fail-bg: #241616; --fail-line: #b86060;
+    --trunk: #333333;
+    --pool-1: #bdbdbd; --pool-2: #b8914b; --pool-3: #5e9b77; --pool-4: #8c8c8c;
 
-    /* no blue anywhere at night (2026-12-22 用户选了「全部换掉」): the fixed colours of the AIs and of the pixel drawings are blue by
-       day and written in the scripts as var(--ai-…, day colour) / var(--art-…, day colour); here is what they are at night */
-    --ai-antigravity: #d4b06a; --ai-deepseek: #b98a9e; --ai-kimi: #978f83; --ai-glm: #a9895c;
-    --art-blue: #b98a4e; --art-blue-2: #a39684; --art-violet: #a5788a; --art-violet-2: #7b5566; --art-screen: #2b2a28; --art-metal: #9a958c; --art-metal-2: #6b665f;
-    --art-water: #c9c2b4; --art-water-2: #e6e0d4; --art-coat: #6a6257; --art-line: #cdb483;
+    /* no blue anywhere at night: neutral monochrome overrides for art & AI fallbacks */
+    --ai-antigravity: #bdbdbd; --ai-deepseek: #9e9e9e; --ai-kimi: #8c8c8c; --ai-glm: #a8a8a8;
+    --art-blue: #a3a3a3; --art-blue-2: #8c8c8c; --art-violet: #949494; --art-violet-2: #6e6e6e; --art-screen: #222222; --art-metal: #949494; --art-metal-2: #666666;
+    --art-water: #c4c4c4; --art-water-2: #e5e5e5; --art-coat: #636363; --art-line: #a3a3a3;
 
-    --shadow-1: 0 1px 2px rgba(0, 0, 0, .3);
-    --shadow-2: 0 6px 18px rgba(0, 0, 0, .34);
-    --shadow-3: 0 22px 56px rgba(0, 0, 0, .5);
-    --rim: inset 0 1px 0 rgba(255, 245, 230, .06);
-    --glow-focus: 0 10px 30px -8px color-mix(in srgb, var(--accent) 26%, transparent);
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
+    --shadow-2: 0 6px 18px rgba(0, 0, 0, .48);
+    --shadow-3: 0 18px 48px rgba(0, 0, 0, .64);
+    --rim: inset 0 1px 0 rgba(255, 255, 255, .05);
+    --glow-focus: 0 0 0 2px var(--focus);
   }
 }
