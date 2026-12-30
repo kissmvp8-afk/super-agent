@@ -18,7 +18,7 @@ const PAGES = 10, SHOT = /\.(png|jpe?g|webp)$/i, SHOT_MAX = 4 * 1024 * 1024;
 const PLACE = m => m.request + ':' + m.module;
 const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
-function create({ file, now = () => Date.now() } = {}) {
+function create({ file, now = () => Date.now(), onDrop = () => {} } = {}) {
   let data = null;
   const load = () => {
     if (data) return data;
@@ -39,7 +39,10 @@ function create({ file, now = () => Date.now() } = {}) {
   function put(folder, next) {
     let plain = 0, settled = 0;
     const kept = next.filter(r => (r.accept ? ++settled : ++plain) <= KEEP);
-    for (const r of next) if (r.shot && !kept.includes(r)) dropShot(r.shot);
+    for (const r of next) if (!kept.includes(r)) {
+      if (r.shot) dropShot(r.shot);
+      onDrop(folder, r.at);
+    }
     load()[folder] = kept;
     save();
   }
@@ -132,13 +135,21 @@ function create({ file, now = () => Date.now() } = {}) {
     const gone = rows(folder).filter(r => r.at === at);
     if (!gone.length) return false;
     for (const r of gone) if (r.shot) dropShot(r.shot);
+    onDrop(folder, at);
     data[folder] = rows(folder).filter(r => r.at !== at);
     if (!data[folder].length) delete data[folder];
     save();
     return true;
   }
 
-  return { add, list, all, forget, standing, settle, against, mapPage, toPlay, prefer };
+  // Historical context only. Never carry an acceptance, permit or replay payload.
+  function locate(folder, at) {
+    const found = rows(folder).filter(r => r.at === at);
+    if (found.length !== 1) throw Error('找不到唯一的历史决定');
+    const r = found[0];
+    return { at, q: r.q, answer: r.options[r.chosen] };
+  }
+  return { add, list, locate, all, forget, standing, settle, against, mapPage, toPlay, prefer };
 }
 
 module.exports = { create, KEEP };

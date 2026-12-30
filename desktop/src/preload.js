@@ -286,6 +286,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   workTakeBack: id => ipcRenderer.invoke('works:take-back', String(id)),
   workCopy: id => ipcRenderer.invoke('works:copy', String(id)),
   onWorkState: cb => ipcRenderer.on('works:state', (_event, message) => cb(message)),
+  world: input => ipcRenderer.invoke('memory:world', input),
   memoryPage: preview => ipcRenderer.invoke('memory:page', preview ? {
     revision: String(preview.revision || ''), query: String(preview.query || '').slice(0, 3000),
   } : null),
