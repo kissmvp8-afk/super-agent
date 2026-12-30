@@ -623,7 +623,9 @@ async function writeChapters(engine, s, signal, sourceList) {
   // for the next pass (swarm-view.js), while /swarm off or lower maxParallel shrinks immediately before pulling the next chapter.
   const limit = chapterLimit(engine, s);
   p.parallel = limit;
-  if (!p.run || p.run.endedAt) p.run = { at: Date.now() };   // 并行过程卡 (run-lanes.js): stopped and gone on with, it is the same one
+  // Resuming a final evidence check must retain the original chapter timing window.
+  if (!p.run || (p.run.endedAt && p.sections.some(c => !c.body || !c.reviewer || !c.proofIdentity)))
+    p.run = { at: Date.now() };
   const pool = makePool(limit);
   const active = new Set();
   const failures = [];
@@ -685,7 +687,7 @@ async function writeChapters(engine, s, signal, sourceList) {
     await Promise.all(lanes);
     if (failures.length || waiting || signal.aborted || wave.some((i) => !done.has(i))) break;
   }
-  if (done.size === total) p.run.endedAt = Date.now();
+  if (done.size === total) p.run.endedAt ??= Date.now();
   delete p.active;
   delete p.parallel;
   signal.throwIfAborted();

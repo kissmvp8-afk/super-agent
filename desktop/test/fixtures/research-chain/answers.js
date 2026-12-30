@@ -188,6 +188,13 @@ const ANSWERS = [
     handler: 'layout',
   },
   {
+    marker: 'claim-verdict',
+    source: 'paper-mock-review.js',
+    token: '仅根据给出的原文判定单条论断',
+    plain: true,
+    value: { verdict: 'supported' },
+  },
+  {
     marker: 'SEAT_REVIEW_JSON',
     heads: ['你是期刊投稿前模拟审稿专家团里的'],
     source: 'paper-mock-review.js',
@@ -284,6 +291,6 @@ function isReview(input, marker, write) {
   if (write) return false;
   if (marker === 'CHAPTER_JSON') return input.trimStart().startsWith('论文分章写作 · 独立复核');
   if (marker === 'DOCUMENT_JSON') return /独立检查|核对引用/.test(input);
-  return ['CRITIQUE_JSON', 'REVIEW_JSON', 'SEAT_REVIEW_JSON', 'PAPER_REVIEW_JSON', 'plan-review'].includes(marker);
+  return ['claim-verdict', 'CRITIQUE_JSON', 'REVIEW_JSON', 'SEAT_REVIEW_JSON', 'PAPER_REVIEW_JSON', 'plan-review'].includes(marker);
 }
 module.exports = { ANSWERS, SOURCE, identify, isReview };
