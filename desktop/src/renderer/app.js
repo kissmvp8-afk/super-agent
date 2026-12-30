@@ -935,7 +935,7 @@
     const fromState = [...requestsById.values()];
     if (fromState.length) return fromState;
     const cached = projectsCache.find(p => p.folder === state.project?.folder);
-    return Array.isArray(cached?.items) ? cached.items : [];
+    return Array.isArray(cached?.items) ? cached.items.map(t => ({ ...t, id: t.id || t.request })) : [];
   }
   function closeCrumbMenus(restoreFocus = false) {
     if (!openCrumb) return;
@@ -984,8 +984,8 @@
     const menu = crumbUi.projectMenu;
     if (!menu) return;
     const nodes = [];
-    const list = projectsCache.length ? projectsCache
-      : (state.project ? [{ folder: state.project.folder, name: state.project.name, current: true, items: projectTasks() }] : []);
+    const list = (projectsCache.length ? projectsCache
+      : (state.project ? [{ folder: state.project.folder, name: state.project.name, current: true, items: projectTasks() }] : [])).filter(p => !p.archived);
     for (const p of list) {
       const active = p.folder === state.project?.folder;
       const st = projectStanding(p);

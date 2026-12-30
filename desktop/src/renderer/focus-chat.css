@@ -32,7 +32,7 @@
   display: inline-flex;
   align-items: center;
   min-width: 0;
-  max-width: min(46vw, 460px);
+  max-width: clamp(180px, calc(50vw - 290px), 420px);
 }
 
 .crumb-btn {
@@ -51,6 +51,11 @@
   font-size: var(--fs-s);
   font-weight: 500;
   cursor: pointer;
+}
+@media (max-width: 1279px) {
+  .crumb-btn {
+    max-width: 145px;
+  }
 }
 .crumb-btn:hover,
 .crumb-btn[aria-expanded="true"] {
