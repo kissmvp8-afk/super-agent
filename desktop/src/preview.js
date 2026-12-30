@@ -190,7 +190,7 @@ class ArtifactStore {
   }
 
   // Capture web preview for a module (or candidate tag) and save PNGs + report on disk.
-  async capture(request, moduleIdx, folder, files = [], { tag = 'main', commit = '', trials = [] } = {}) {
+  async capture(request, moduleIdx, folder, files = [], { tag = 'main', commit = '', trials = [], simulateExternal = false } = {}) {
     const entry = detectHtmlEntry(folder, files);
     if (!entry) return { captured: false };
     let res = null;
@@ -199,7 +199,7 @@ class ArtifactStore {
       res = await this.captureImpl(folder, entry, trials);
     } else if (this.electron && this.electron.BrowserWindow && this.electron.session) {
       res = await captureWithElectron(folder, entry, this.electron, trials.length ? async (win, ses, target) => {
-        results = await inWindow(trials, win, ses, target);
+        results = await inWindow(trials, win, ses, target, { simulateExternal });
       } : null);
     } else {
       return { captured: false };

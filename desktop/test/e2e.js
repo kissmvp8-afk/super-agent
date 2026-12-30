@@ -1458,9 +1458,9 @@ read answer
       'rateResearch', 'readFlow', 'readStory', 'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeProject', 'removeRole', 'renameFloor',
       'reopenFloor', 'reportClientError', 'reportDiff', 'researchAblationStart', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchEthics', 'researchJoint', 'researchRecord',
       'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',
-      'resolveFloorReopen', 'restoreProject', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'roomPage', 'routeChoice', 'routine',
+      'resolveFloorReopen', 'restoreProject', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokeCounterexample', 'revokePermit', 'revokeRule', 'rollbackWork', 'roomPage', 'routeChoice', 'routine',
       'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'saveStory', 'sendCoordinator',
-      'sendModuleMessage', 'setBlindReview', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
+      'sendModuleMessage', 'setBlindReview', 'setBudget', 'setConnected', 'setCounterexamples', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
       'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'shareModule', 'shareRole', 'onShareNews', 'onTroubleNews', 'onTroubles', 'troubleCancel', 'troubleFix', 'troubleSolved', 'troubleStorage', 'shareAuto', 'onShareAuto',
       'quotaMap', 'publicLibrary', 'publicLesson', 'publicShares', 'pushwardDemo', 'pushwardOn', 'pushwardRemoveKey', 'pushwardSetKey', 'pushwardStatus', 'pushwardTest', 'retryShare', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
       'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'turnOutline', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());

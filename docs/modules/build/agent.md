@@ -15,6 +15,7 @@
 | 「出大纲」「改一下」「拆得再细些」 | 主进程搜 `runOutline`、`refineArea`、`outline:fast`。[local_planner.py](../../../super_agent/local_planner.py) 的 `draft_prompt`、`revise_prompt`、`parse_outline` 处理模型输入和输出。[planning-review.js](../../../desktop/src/planning-review.js) 的 `convene` 组织会审。[outline_plans.py](../../../super_agent/outline_plans.py) 的 `validate` 检查模块、依赖及接口，`OutlineLedger.approve` 把批准绑定到具体版本和指纹。 |
 | 「开工」「并行做」「卡住了，继续」 | 主进程搜 `outline:approve`、`work:start`、`work:state`。[Worker.begin / recover / nextStep](../../../desktop/src/worker.js) 准备工作副本并请求下一步。[WorkLedger.next / finish](../../../super_agent/local_work.py) 判断前置依赖、授权和模块状态，按步骤号收回执。`Worker.perform` 执行账本指定的岗位。 |
 | 「这个模块做完了吗」「为什么被退回」 | [workspace.js](../../../desktop/src/workspace.js) 的 `lane` 给每个模块独立目录，`snapshot` 给检查者固定版本，`integrate` 合入主工作副本。[preflight.run](../../../desktop/src/preflight.js) 收集本地检查证据。[local_work.py](../../../super_agent/local_work.py) 搜 `parse_review`、`_send_back`、`decide_many` 分辨机审退回和人工验收。专业模式的硬约束与报告分别在 [professional.py](../../../super_agent/professional.py) 和 [professional-report.js](../../../desktop/src/professional-report.js)。 |
+| 「验收时怎么找反例」（1C） | 写完后 [Worker.perform](../../../desktop/src/worker.js) 仍走原来的 `preflight`；[counterexample.hunt](../../../desktop/src/counterexample.js) 把工作副本拷到干净隔离目录（跳过 `.git`、`node_modules`、虚拟环境和大体积权重），只通过注入的 `playTrials` 回放，不 `require` 项目里的 `page.js`。探针只加在保存类按钮或试玩声明的必填字段上，计算页和可选字段不据此判失败。失败则缩成最短步骤；连着三次都失败才进回归库，偶发失败不进。支付、发信在 `runTrials` 里模拟拦截。设置里关掉「验收时自动找反例」后，0C 独立盲审仍照常。误报在验收折点「撤销误报」。测试 `desktop/test/counterexample.test.js`。 |
 | 「检查员能看见编写者的说法吗」 | [WorkLedger.next](../../../super_agent/local_work.py) 按本轮实际写入记录派单。`review_prompt`、`check_prompt` 和 `final_prompt` 只保留需求、验收要求与可核对的证据。编写者的说明、弱项、协作消息和自行修改的接口约定留在写作侧。窗体使用的交付记录仍保留作者说明。 |
 | 「小改动也需要两家吗」 | [Worker.perform](../../../desktop/src/worker.js) 用 [Workspace.reviewDiff](../../../desktop/src/workspace.js) 计算从交付基线到送审提交的完整变更，把真实 Diff 交给固定副本上的检查员。[classifyReview](../../../desktop/src/risk-classifier.js) 仅在修改一个已有普通文件、增删共计至多 40 行、无外部不可逆动作且该提交的 [preflight.run](../../../desktop/src/preflight.js) 和项目测试都通过时允许免异构。测试未跑、二进制、改名、敏感路径及关联 GitHub 的交付都按强制异构处理。额度例外见[派活](../dispatch/agent.md)。 |
 | 「合起来能用吗」「还有哪里弱」（2026-12-22） | 成品检查：全部模块并入后，`WorkLedger._final_step` 发出 `final`（两个以上模块，或标了 `ui` 的需求；最多 `MAX_FINALS` 轮；交付后的一句话修改不做），[Worker.lookAtWhole](../../../desktop/src/worker.js) 在一次性副本里跑整套自动检查，再请没参与的 AI 挑毛病，结果经 `work.final` 退回对应模块（`polish`，不再重复问用户）。没有不参与的，就找只检查过的，再不行用可用的任意一个，都新开对话。检查失败不拦交付。薄弱处 `state.weak`（最多三条）由写代码的 AI 汇报、成品检查合并，页面 `weakBlock`、总管汇报和 PR 正文都显示。 |
@@ -42,7 +43,7 @@
 
 ```sh
 python3 -m unittest tests.test_local_backend tests.test_outline_plans tests.test_local_work tests.test_outline_roles
-node --test desktop/test/blind-review.test.js desktop/test/workbench-learnings.test.js desktop/test/lead-tools.test.js
+node --test desktop/test/blind-review.test.js desktop/test/workbench-learnings.test.js desktop/test/lead-tools.test.js desktop/test/counterexample.test.js
 node --test desktop/test/work.test.js desktop/test/takeover.test.js desktop/test/github.test.js
 node --test desktop/test/delivery-proposal.test.js desktop/test/chat-ask.test.js desktop/test/phone.test.js
 ```

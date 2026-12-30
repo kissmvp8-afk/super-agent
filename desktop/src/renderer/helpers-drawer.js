@@ -585,13 +585,19 @@
     balanced: '简单的活优先省钱，难活和检查优先选更可靠的模型。',
     quality: '优先保证决策和复核质量，研究执行员仍优先用轻量模型。预计超过月度上限时会先问你。',
   };
-  const strict = $('review-strict'), alwaysTwo = $('review-always');
+  const strict = $('review-strict'), alwaysTwo = $('review-always'), counterexamplesOn = $('counterexamples-on');
   $('blind-review').addEventListener('change', async () => {
     strict.disabled = alwaysTwo.disabled = true;
     try {
       services.state.blindReview = await api.setBlindReview({ strict: strict.checked, alwaysTwo: alwaysTwo.checked });
     } catch { showToast('盲审设置没能保存，请再试一次'); }
     finally { strict.disabled = alwaysTwo.disabled = false; renderCost(); }
+  });
+  counterexamplesOn?.addEventListener('change', async () => {
+    counterexamplesOn.disabled = true;
+    try { services.state.counterexamples = await api.setCounterexamples(counterexamplesOn.checked); }
+    catch { showToast('反例设置没能保存，请再试一次'); counterexamplesOn.checked = !counterexamplesOn.checked; }
+    finally { counterexamplesOn.disabled = false; }
   });
   let pendingMode = null;
   ui.dial.addEventListener('change', async ({ target }) => {
@@ -881,6 +887,7 @@
       strict.checked = Boolean(services.state.blindReview?.strict);
       alwaysTwo.checked = Boolean(services.state.blindReview?.alwaysTwo);
     }
+    if (counterexamplesOn && !counterexamplesOn.disabled) counterexamplesOn.checked = services.state.counterexamples !== false;
     const mode = pendingMode || services.state.dispatchMode || 'balanced';
     for (const radio of ui.dial.querySelectorAll('input')) radio.checked = radio.value === mode;
     ui.dialWords.textContent = DIAL_WORDS[mode];

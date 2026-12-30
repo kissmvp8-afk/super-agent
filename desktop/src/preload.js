@@ -239,6 +239,8 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onPatrolChanged: cb => ipcRenderer.on('patrol:changed', (_event, {items,at,revised}) => cb(items,{at,revised})),
   onBudgetWarning: cb => ipcRenderer.on('budget:warning', (_event, words) => cb(words)),
   setBlindReview: policy => ipcRenderer.invoke('settings:blind-review', policy),
+  setCounterexamples: on => ipcRenderer.invoke('settings:counterexamples', typeof on === 'boolean' ? on : null),
+  revokeCounterexample: (request, module, id) => ipcRenderer.invoke('counterexample:revoke', String(request), module | 0, String(id)),
   setDispatchMode: mode => ipcRenderer.invoke('settings:dispatch-mode', String(mode)),
   modelLeaderboard: () => ipcRenderer.invoke('models:leaderboard'),
   retryModule: (request, module, note, handoff) => ipcRenderer.invoke('work:retry', String(request), module | 0, String(note || ''), job(handoff)),
