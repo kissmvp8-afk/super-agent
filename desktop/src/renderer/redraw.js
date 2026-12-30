@@ -31,7 +31,7 @@ window.Settle.observe = function ({ ownSelector, skipHidden, restoreStyle }) {
     else if (value === null) node.removeAttribute(attr);
     else node.setAttribute(attr, value);
   };
-  const KEYS = ['id', 'index', 'ai', 'criterion', 'provider', 'role', 'step', 'request', 'pool', 'folder', 'version', 'line'];
+  const KEYS = ['id', 'key', 'index', 'ai', 'criterion', 'provider', 'role', 'step', 'request', 'pool', 'folder', 'version', 'line'];
   const CARRY = ['class', 'style', 'hidden', 'stroke-dashoffset', 'd', 'aria-pressed', 'aria-expanded', 'aria-selected'];   // what a match starts from, so the change is animated
   const SHORT = 40;                                      // a text up to this long that changes plays the swap
 

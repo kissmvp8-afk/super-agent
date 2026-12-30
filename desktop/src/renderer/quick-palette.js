@@ -41,6 +41,9 @@ window.createQuickPalette = function ({ ui, el, glide, closeAttention, buildItem
     ui.paletteList.replaceChildren(frag);
   }
 
+  // the panel takes the height of what is found on one spring, also while the person goes on typing
+  const redraw = () => window.Motion.size(ui.palette.firstElementChild, renderPalette);
+
   function openPalette() {
     if (!ui.palette) return;
     closeAttention();
@@ -49,7 +52,7 @@ window.createQuickPalette = function ({ ui, el, glide, closeAttention, buildItem
     renderPalette();
     glide(ui.palette, true);
     requestAnimationFrame(() => ui.paletteInput.focus());
-    ensureProjects(() => { if (!ui.palette.hidden) renderPalette(); });
+    ensureProjects(() => { if (!ui.palette.hidden) redraw(); });
   }
 
   function closePalette() {
@@ -60,7 +63,7 @@ window.createQuickPalette = function ({ ui, el, glide, closeAttention, buildItem
   if (ui.paletteClose) ui.paletteClose.addEventListener('click', closePalette);
   if (ui.palette) ui.palette.addEventListener('click', event => { if (event.target === ui.palette) closePalette(); });
   if (ui.paletteInput) {
-    ui.paletteInput.addEventListener('input', () => { paletteIndex = 0; renderPalette(); });
+    ui.paletteInput.addEventListener('input', () => { paletteIndex = 0; redraw(); });
     ui.paletteInput.addEventListener('keydown', event => {
       if (event.isComposing) return;
       if (event.key === 'ArrowDown') {
