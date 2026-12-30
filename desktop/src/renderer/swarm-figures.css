@@ -57,7 +57,7 @@
 .co-record .co-vote[aria-pressed=true] { background: var(--sw-blue); color: #fff; }
 
 /* ---- figures ---- */
-.sw { min-width: 0; margin-block: 0 18px; }
+.sw { position: relative; min-width: 0; margin-block: 0 18px; }
 .sw-seg { position: relative; display: flex; padding: 2px; border-radius: var(--sw-r-seg); background: var(--sw-fill);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, .05); }
 .sw-pill { position: absolute; left: 0; top: 2px; bottom: 2px; opacity: 0; border-radius: var(--sw-r-in); background: var(--sw-card); pointer-events: none; transform-origin: left center;
@@ -250,7 +250,7 @@
 .cs-stage { display: grid; grid-template-columns: clamp(48px, 11%, 96px) minmax(0, 1fr); gap: 4px; position: relative; min-width: 0;
   border-radius: var(--sw-r-l); background: var(--sw-bg); padding: 14px 14px 14px 4px; box-shadow: inset 0 0 0 .5px var(--sw-sep); box-sizing: border-box; }
 .cs-rail { position: relative; min-width: 0; pointer-events: none; overflow: visible; }
-.cs-rail-svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.cs-rail-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }   /* drawn to the rows' height, never adding to it */
 .cs-rail-trunk { fill: none; stroke: color-mix(in srgb, var(--lane-color, var(--sw-3)) 55%, var(--sw-sep)); stroke-width: 2; stroke-linecap: round; }
 .cs-rail-branch { fill: none; stroke: var(--lane-color, var(--sw-blue)); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .82; }
 .cs-rail-branch.is-live { stroke-width: 2.3; opacity: 1; }

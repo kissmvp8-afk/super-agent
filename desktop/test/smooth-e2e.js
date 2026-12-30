@@ -115,6 +115,26 @@ console.log('<<<COORD_JSON\\n' + JSON.stringify({ action: 'answer', reply: 'å¥½ç
     near(column.after, column.was + 40, 'closed up');
     assert.equal(column.left, 2, 'the copy is gone');
 
+    // ---- 6. a list asked by :scope, a fold beside a column, and a still copy that was scrolled ----
+    const bits = await page.evaluate(async () => {
+      const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r))), out = {};
+      const put = (css, html, cls = '') => { const n = document.createElement('div'); n.style.cssText = 'position: fixed; left: 200px; top: 100px; width: 200px; z-index: 99;' + css; n.className = cls; n.innerHTML = html; document.body.append(n); return n; };
+      const row = id => '<li data-id="' + id + '" style="height:40px">' + id + '</li>', list = put('', '<ul>' + row('a') + row('b') + '</ul>'), ul = list.firstChild;
+      window.Motion.list(ul, ':scope > li', () => { ul.innerHTML = row('new') + row('a') + row('b'); });
+      const b = ul.querySelector('[data-id=b]');
+      out.glides = b.getAnimations().some(a => a.id === 'spring'); list.remove();
+      // a fold opens to its height on its own transition: the column does not push what stands after it a second time
+      const fold = put('', '<details data-id="f"><summary>a</summary><p style="height:200px">b</p></details><div data-id="after" style="height:40px"></div>', 'rn-sheet');
+      await frame(); await frame();
+      fold.firstChild.open = true; let pushed = 0;
+      for (let i = 0; i < 12; i++) { await frame(); if (fold.querySelector('[data-id=after]').getAnimations().some(a => a.id === 'spring')) pushed++; }
+      out.pushed = pushed; fold.remove();
+      const frameOf = put('', '<div style="height:100px;overflow:auto"><div style="height:900px"></div></div>'), roll = frameOf.firstChild; roll.scrollTop = 300;
+      const copy = window.Motion.leave(roll); out.rolled = copy.scrollTop; out.quiet = copy.classList.contains('is-still'); frameOf.remove();
+      return out;
+    });
+    assert.deepEqual(bits, { glides: true, pushed: 0, rolled: 300, quiet: true });
+
     assert.deepEqual(errors, []);
     console.log('smooth e2e: all passed');
   } finally {

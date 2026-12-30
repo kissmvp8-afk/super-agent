@@ -56,13 +56,20 @@
     viewport.append(bld);
     root.append(viewport, info);
     host.replaceChildren(root);
-    let shape = '', picked = null, figures = new Map();
+    let shape = '', picked = null, shown = null, figures = new Map();
 
     // -- what a click says
     function draw() {
       for (const [key, { node }] of figures) node.classList.toggle('picked', picked === key);
       const f = picked && figures.get(picked)?.fig;
+      if (shown === (f ? picked : null)) return void (f && fill(f));
+      shown = f ? picked : null;
+      if (!info.hidden) window.Motion?.leave(info);   // what was said about the one before fades where it stood
       info.hidden = !f;
+      fill(f);
+      if (f) window.Motion?.animate(info, [{ opacity: 0 }, { opacity: 1 }], { duration: 'base', easing: 'out' });
+    }
+    function fill(f) {
       info.replaceChildren(...(f ? (opts.info ? opts.info(f) : [el('div', 'bd-info-text', f.text)]) : []));
     }
 
@@ -100,6 +107,7 @@
     }
 
     function build({ planner, critics, experts, assistant }) {
+      const sat = new Set(figures.keys());
       figures = new Map();
       bld.style.height = H + 'px';
       const hall = el('div', 'bd-hall-name', '走廊');
@@ -129,6 +137,8 @@
       bld.replaceChildren(hall, meeting, lobby, ex);
       if (!figures.has(picked)) picked = null;   // keep what was open, if it is still there
       draw();
+      // the room is drawn anew when somebody joins: the others go on sitting there, the new one comes in
+      if (sat.size) for (const [key, { node }] of figures) if (!sat.has(key)) window.Motion?.animate(node, [{ opacity: 0 }, { opacity: 1 }], { duration: 'slow', easing: 'out' });
     }
 
     function frame() {
@@ -141,7 +151,7 @@
     return {
       update({ planner = null, critics = [], experts = [], assistant = null }) {
         const now = { planner, critics: critics.slice(0, 3), experts: [...new Set(experts)].slice(0, 12), assistant: assistant || 'antigravity' }, s = JSON.stringify(now);
-        if (s !== shape) { shape = s; build(now); }
+        if (s !== shape) { if (shape) window.Motion?.leave(bld); shape = s; build(now); }   // those who move up a seat do it in the same soft change
         frame();
       },
       unpick() { picked = null; draw(); },

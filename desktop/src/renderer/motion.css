@@ -57,6 +57,10 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
   transition-duration: var(--motion-fast); transition-timing-function: var(--ease-out); transition-delay: 0s; }
 
 #chat.at-once[hidden] { display: none; transition: none; }
+/* the talk beside the stage: both fade where they stood, the talk does not go to the middle first (app.js onLayout says where and keeps .staged that long) */
+main.staged > #chat.was-aside[hidden] { left: var(--was-x); right: auto; width: var(--was-w); margin: 0; }
+main.staged > .stage.was-aside[hidden] { display: flex !important; position: absolute; top: 0; bottom: 0; left: var(--was-x); width: var(--was-w); max-width: none; opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-out); }
 
 /* the pages laid over the middle (Memory, 作品, 服务器负载, 设置): the sheet itself is there quickly, so what lies under it never shows through what is
    being read, and what stands on it settles from a little lower. Shut, it only fades. */
@@ -246,6 +250,11 @@ details[open]::details-content { height: auto; opacity: 1; }
 /* the quick switcher's first rows fall into place under the search box (a new search does not replay them: settle.js) */
 .palette:not([hidden]) .palette-panel > * { animation: arrive-soft var(--motion-base) var(--ease-out) both; animation-delay: calc(var(--stagger) * 2); }
 .palette:not([hidden]) .palette-panel > :first-child { animation: none; }
+
+.progress-slow:not([hidden]) { animation: arrive-soft var(--motion-base) var(--ease-out); }   /* planning: the note that it is slow comes quietly */
+
+/* a still copy of what has just gone (motion.js still): it only fades; without this everything in it would come in anew while it goes */
+.is-still, .is-still *, .is-still *::before, .is-still *::after { animation: none !important; transition: none !important; }
 
 /* ---- reduce motion: no movement at all; changes are instant ---------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {

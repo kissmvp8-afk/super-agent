@@ -20,7 +20,9 @@ window.createPhoneDrawer = function ({ ui, api, plainError, onPhoneSync }) {
       head.textContent = title + ' · ' + items.length;
       list.append(head);
       for (const item of items) {
-        const detail = document.createElement('details'), label = document.createElement('summary');
+        const detail = document.createElement('details');
+        detail.dataset.id = item.id;
+        const label = document.createElement('summary');
         label.textContent = item.kind === 'expert' ? item.name : item.text.slice(0, 40);
         const body = document.createElement('p');
         body.textContent = item.kind === 'expert' ? item.checks.join('。') : item.text;
@@ -103,8 +105,9 @@ window.createPhoneDrawer = function ({ ui, api, plainError, onPhoneSync }) {
 
   function renderPhones(devices) {
     ui.phoneNone.hidden = devices.length > 0;
-    ui.phoneList.replaceChildren(...devices.map(d => {
+    window.Motion.list(ui.phoneList, ':scope > li', () => ui.phoneList.replaceChildren(...devices.map(d => {
       const li = document.createElement('li');
+      li.dataset.id = d.id;
       const name = document.createElement('span');
       name.textContent = d.name + (d.role === "member" ? " · 成员" : " · 本人") + (d.lastSeen
         ? ' · 最近 ' + new Date(d.lastSeen).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -117,7 +120,7 @@ window.createPhoneDrawer = function ({ ui, api, plainError, onPhoneSync }) {
       });
       li.append(name, forget);
       return li;
-    }));
+    })));
   }
 
   ui.phoneRemote.addEventListener('change', async () => {
