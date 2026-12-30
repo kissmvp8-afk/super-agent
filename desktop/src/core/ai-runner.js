@@ -564,6 +564,7 @@ function create(services) {
     const metering = services.quotaUsage && quota.LIVE.includes(id) ? services.quotaUsage.begin(id, liveQuota.reading(id)) : null;
     let ran = false;
     const entry = services.boardHistory?.begin({ folder: swFolder, root: rootReq, request, provider: id, model: options.model, mode: options.mode,
+      effort: options.effortRecord?.sent,
       step: activity?.step, name: activity?.name, part: options.part, seat: activity?.seat, round: activity?.round, attempt: activity?.attempt });
     const now = entry && services.aiDoing?.begin({ folder: swFolder, request, root: rootReq, provider: id });   // 左栏那个圈（ai-doing.js）
     if (entry) {

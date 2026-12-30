@@ -19,6 +19,11 @@
   const WORD = { doing: '进行中', wait: '待确认', stuck: '受阻', pending: '等回单', todo: '待开始', done: '已完成', paused: '已暂停' };
   const VIEWS = { run: '执行', lab: '实验', doc: '文稿', replay: '回放' };
   const taskOf = () => (typeof window !== 'undefined' && window.Collaboration ? window.Collaboration : require('./collaboration')).task;
+  const effortLabel = effort => {
+    const stepFlow = typeof window !== 'undefined' ? window.StepFlow : require('./step-flow');
+    const word = stepFlow?.effortWord(effort);
+    return word ? '强度' + word : '';
+  };
 
   // Which of the four this task has something in, most relevant first word = the one it opens on
   function viewsOf(item) {
@@ -74,11 +79,12 @@
   const OUTCOME = { ok: '通过', changes: '退回重做', failed: '没成', recheck: '重新核对', null: '正在跑' };
   function logOf(step, item, work, nameOf = p => p) {
     const no = /^module:(\d+)$/.exec(step.part || '')?.[1], m = no != null && work?.modules?.find(x => x.index === Number(no));
-    if (m) return (m.steps || []).map(s => clock(s.started_at * 1000) + '  ' + (s.role ? '「' + s.role + '」' : s.kind === 'write' ? '写代码' : '检查') + ' · ' + [nameOf(s.provider), s.model].filter(Boolean).join(' ')
+    const by = a => a.machine ? '训练机' : [[nameOf(a.provider), a.model].filter(Boolean).join(' '), effortLabel(a.effort)].filter(Boolean).join(' · ');
+    if (m) return (m.steps || []).map(s => clock(s.started_at * 1000) + '  ' + (s.role ? '「' + s.role + '」' : s.kind === 'write' ? '写代码' : '检查') + ' · ' + by(s)
       + ' · 第 ' + s.round + ' 轮 · ' + (OUTCOME[String(s.outcome)] || s.outcome) + (s.file_count ? ' · ' + s.file_count + ' 个文件' : '') + (s.summary ? '\n       ' + s.summary : ''));
     const parallel = step.part && (item.data.lanes || []).some(l => l.id === step.part);
     const events = (item.data.stream || []).filter(e => (parallel ? e.lane === step.part : e.title === step.name || (step.state === 'doing' && e.state === 'working')));
-    return [...events].sort((a, b) => a.at - b.at).map(e => [clock(e.at) + '  ' + [e.badge, e.title, e.actor && [nameOf(e.actor.provider), e.actor.model].filter(Boolean).join(' ')].filter(Boolean).join(' · '),
+    return [...events].sort((a, b) => a.at - b.at).map(e => [clock(e.at) + '  ' + [e.badge, e.title, e.actor && by(e.actor)].filter(Boolean).join(' · '),
       e.subtitle, e.detail?.tools?.length && e.detail.tools.map(t => t.label + (t.count > 1 ? ' × ' + t.count : '')).join('  '), e.detail?.summary].filter(Boolean).join('\n       '));
   }
   // 封存前抽检：the one sentence a chapter waits on (1E). null when this chapter is not the one asked about.
@@ -92,6 +98,12 @@
   if (typeof window !== 'undefined') window.ArtifactsPane = { mount, diffCard, sampleBox, counterexamples, decisions, ...pure };
 
   function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+  function caption(cls, text, effort) {
+    const n = el('span', cls);
+    n.append(el('span', 'ap-caption-text', text));
+    if (effort) n.append(el('span', 'ap-effort', (text ? ' · ' : '') + effort));
+    return n;
+  }
   function button(cls, text, click, pressed) {
     const b = el('button', cls, text);
     b.type = 'button';
@@ -201,7 +213,10 @@
       top.append(mark, text, pill);
       const meta = el('div', 'ap-meta'), on = item.calls[0] || (item.data.work || [])[0] || (item.data.history || []).at(-1);
       if (on?.provider) { const f = el('span', 'ap-face sf-face'); window.AiFace?.fill(f, on.provider, { live: item.calls.length > 0 }); f.setAttribute('aria-hidden', 'true'); meta.append(f); }
-      meta.append(el('span', 'ap-who', on ? who(on) : '还没派人'));
+      const by = on ? who(on) : '还没派人', effort = effortLabel(on?.effort);
+      const label = caption('ap-who', by, effort);
+      label.title = [by, effort].filter(Boolean).join(' · ');
+      meta.append(label);
       const work = data.request === request && data.work, link = work?.github?.link, pr = work?.github?.pr || snap.prs?.[request];
       const chip = (name, words) => { const c = el('span', 'ap-chip'); if (name) c.append(icon(name)); c.append(words); meta.append(c); };
       if (pr?.branch || link?.branch) chip('github', pr?.branch || link.branch);
@@ -245,9 +260,10 @@
       if (STEP_ICON[s.state]) mark.append(icon(STEP_ICON[s.state]));
       const other = t => (t && t !== s.name ? t : '');
       const said = other(s.live?.action) || other(s.live?.step) || (s.progressLabel && s.progressLabel !== s.name ? s.progressLabel : '') || [s.run?.ai || s.who, s.run?.model].filter(Boolean).join(' · ');
+      const effort = effortLabel(s.run?.effort);
       const since = Number.isFinite(s.took) ? span(s.took) : s.state === 'doing' && s.since ? span(Date.now() - s.since) : '';
-      line.append(mark, el('b', '', s.name), el('span', 'ap-said', said), el('time', '', since), icon(isOpen ? 'chevron-down' : 'chevron-right'));
-      line.title = [s.name, WORD[s.state], said].filter(Boolean).join(' · ');
+      line.append(mark, el('b', '', s.name), caption('ap-said ap-caption', said, effort), el('time', '', since), icon(isOpen ? 'chevron-down' : 'chevron-right'));
+      line.title = [s.name, WORD[s.state], said, effort].filter(Boolean).join(' · ');
       box.append(line);
       if (!isOpen) return box;
       const more = el('div', 'ap-more');

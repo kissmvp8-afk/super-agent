@@ -31,28 +31,50 @@
 
   // One task (a floor's room) as the people on it: a lane each when it runs in lanes, else who wrote and who checked it.
   function agentsOf(item) {
-    const { f, room, data } = item, base = { role: 'agent', floor: f.id, floorName: f.name, template: f.template || 'build', request: room.id, task: item.title };
+    const { f, room, data, calls } = item, base = { role: 'agent', floor: f.id, floorName: f.name, template: f.template || 'build', request: room.id, task: item.title };
     const lanes = (data.lanes || []).filter(l => l.id !== 'main');
+    const main = (data.lanes || []).find(l => l.id === 'main');
+    const history = data.history || [];
+    const matches = (record, actor) => record?.provider && record.provider === actor.provider && (!record.model || !actor.model || record.model === actor.model);
+    const effortFor = (laneId, actor, { call, lane, work } = {}) => call?.effort || (matches(lane, actor) && lane.effort)
+      || (matches(work, actor) && work.effort) || history.findLast(h => (h.lane || 'main') === laneId && matches(h, actor))?.effort;
     // the reviewers reading right now, each a seat of its own
-    const seats = data.review?.status === 'running' ? (data.review.branches || []).map((b, i) => ({ ...base, id: room.id + '|seat:' + i, lane: 'seat:' + i, kind: 'check', name: b.name,
-      provider: b.provider || null, model: b.model || null, state: stateOf(b.status), summary: b.focus || item.summary })) : [];
+    const seats = data.review?.status === 'running' ? (data.review.branches || []).flatMap((b, i) => {
+      const lane = 'seat:' + i;
+      if (lanes.some(l => l.id === lane)) return [];
+      const call = calls.find(c => c.lane === lane), provider = call?.provider || b.provider || null, model = call?.model || b.model || null;
+      return [{ ...base, id: room.id + '|' + lane, lane, kind: 'check', name: b.name, provider, model,
+        effort: effortFor(lane, { provider, model }, { call, lane: b }), state: call ? 'working' : stateOf(b.status), summary: b.focus || item.summary }];
+    }) : [];
     if (lanes.length || seats.length) {
       const out = lanes.map(l => {
-        const call = (data.calls || []).find(c => c.lane === l.id), last = (data.stream || []).find(e => e.lane === l.id);
-        return { ...base, id: room.id + '|' + l.id, lane: l.id, kind: l.kind, name: l.label, provider: l.provider || call?.provider || null, model: l.model || call?.model || null,
+        const call = calls.find(c => c.lane === l.id), last = (data.stream || []).find(e => e.lane === l.id);
+        const provider = call?.provider || l.provider || null, model = call?.model || l.model || null;
+        const output = item.steps.find(s => s.part === l.id)?.output;
+        return { ...base, id: room.id + '|' + l.id, lane: l.id, kind: l.kind, name: l.label, provider, model,
+          effort: effortFor(l.id, { provider, model }, { call, lane: l, work: output }),
           state: call ? 'working' : stateOf(l.status), summary: call?.liveAction || call?.task || last?.title || item.summary };
       }).concat(seats);
       // somebody at work on the task itself, in none of its lanes
-      const loose = (data.calls || []).find(c => !lanes.some(l => l.id === c.lane) && !seats.some(s => s.provider === c.provider && s.state === 'working'));
-      if (loose) out.push({ ...base, id: room.id + '|main', lane: 'main', kind: 'floor', name: f.name, provider: loose.provider || null, model: loose.model || null, state: 'working', summary: loose.liveAction || loose.task || item.summary });
+      const loose = calls.find(c => !out.some(a => a.lane === c.lane) && !seats.some(s => s.provider === c.provider && s.state === 'working'));
+      if (loose) {
+        const lane = loose.lane || 'main';
+        const effort = effortFor(lane, loose, { call: loose, lane: lane === 'main' ? main : null, work: lane === 'main' ? (data.work || []).find(w => matches(w, loose)) : null });
+        out.push({ ...base, id: room.id + '|main', lane: 'main', kind: 'floor', name: f.name, provider: loose.provider || null, model: loose.model || null,
+          effort, state: 'working', summary: loose.liveAction || loose.task || item.summary });
+      }
       return out;
     }
     const work = (data.work || []).filter((w, i, all) => w.provider && all.findIndex(x => x.label === w.label) === i).slice(0, 4);
-    const busy = p => (data.calls || []).find(c => c.provider === p);
-    if (work.length > 1) return work.map(w => ({ ...base, id: room.id + '|work:' + w.label, lane: 'main', kind: /复核|检查|审|核/.test(w.label) ? 'check' : 'work', name: f.name + ' · ' + w.label,
-      provider: w.provider, model: w.model || null, state: busy(w.provider) ? 'working' : item.state === 'done' ? 'done' : stateOf(item.state), summary: busy(w.provider)?.task || w.detail || item.summary }));
-    const call = (data.calls || [])[0], hist = (data.history || []).filter(h => h.provider).at(-1), one = call || work[0] || hist || (room.team || []).find(t => t.job !== '规划') || {};
-    return [{ ...base, id: room.id + '|main', lane: 'main', kind: 'floor', name: f.name, provider: one.provider || null, model: one.model || null, state: stateOf(item.state), summary: item.summary }];
+    if (work.length > 1) return work.map(w => {
+      const call = calls.find(c => matches(c, w));
+      return { ...base, id: room.id + '|work:' + w.label, lane: 'main', kind: /复核|检查|审|核/.test(w.label) ? 'check' : 'work', name: f.name + ' · ' + w.label,
+        provider: w.provider, model: call?.model || w.model || null, effort: effortFor('main', w, { call, lane: main, work: w }),
+        state: call ? 'working' : stateOf(item.state), summary: call?.task || w.detail || item.summary };
+    });
+    const call = calls[0], hist = history.findLast(h => h.provider), one = call || (main?.provider && main) || work[0] || hist || (room.team || []).find(t => t.job !== '规划') || {};
+    const effort = effortFor(one.lane || 'main', one, { call, lane: main, work: work[0] });
+    return [{ ...base, id: room.id + '|main', lane: 'main', kind: 'floor', name: f.name, provider: one.provider || null, model: one.model || null, effort, state: stateOf(item.state), summary: item.summary }];
   }
 
   // The three columns and who calls whom. Counts are calls and tool uses the app itself logged (board-history.js, 60 days).
@@ -113,9 +135,10 @@
     for (const t of tools.values()) if (t.kind === 'web' || t.kind === 'files')
       if (calls.some(c => typeof c.liveAction === 'string' && [...(t.kind === 'web' ? WEB : LOCAL)].some(w => c.liveAction.includes(w)))) t.state = 'working';
     agents.sort((a, b) => ORDER[a.state] - ORDER[b.state]);
-    const planned = rows.filter(h => /规划|大纲|拆分/.test(h.name || '') && h.provider).at(-1) || items.flatMap(i => i.room.team || []).find(t => t.job === '规划' && t.provider) || {};
+    const recordedPlan = rows.findLast(h => /规划|大纲|拆分/.test(h.name || '') && h.provider);
+    const planned = recordedPlan || items.flatMap(i => i.room.team || []).find(t => t.job === '规划' && t.provider) || {};
     const active = agents.filter(a => a.state === 'working').length;
-    const lead = { id: 'lead', role: 'lead', kind: 'lead', name: '项目总管', provider: planned.provider || null, model: planned.model || null,
+    const lead = { id: 'lead', role: 'lead', kind: 'lead', name: '项目总管', provider: planned.provider || null, model: planned.model || null, effort: recordedPlan?.effort,
       state: agents.some(a => a.state === 'wait') ? 'wait' : active ? 'working' : agents.length && agents.every(a => a.state === 'done') ? 'done' : 'idle',
       summary: '把需求拆开，派给各层，并把结果收回来。' };
     const handoffs = floors.flatMap(f => (f.tickets || []).filter(t => TICKET[t.status] || t.needsUser)).filter((t, i, all) => all.findIndex(x => x.id === t.id) === i)
@@ -172,7 +195,9 @@
     const head = el('header', 'wp-head'), body = el('div', 'wp-body');
     root.append(head, body);
     host.replaceChildren(root);
-    const subOf = n => (n.role === 'tool' ? n.sub : [n.provider && (nameOf(n.provider) || n.provider), n.model].filter(Boolean).join(' · ') || (n.role === 'lead' ? '规划与分派' : '还没派人'));
+    const providerOf = n => n.provider && (nameOf(n.provider) || n.provider);
+    const fallbackOf = n => n.role === 'lead' ? '规划与分派' : '还没派人';
+    const subOf = n => n.role === 'tool' ? n.sub : [providerOf(n), n.model].filter(Boolean).join(' · ') || fallbackOf(n);
     const nodeOf = id => [topo.lead, ...topo.agents, ...topo.tools].find(n => n.id === id) || null;
     const shownAgents = () => { const open = topo.agents.filter(a => a.state !== 'done'); return showDone || !open.length ? topo.agents : topo.agents.filter(a => a.state !== 'done' || a.id === picked); };
 
@@ -201,15 +226,19 @@
       if (at) right.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
     }
     function card(n, i, count, rows) {
-      const b = button('wp-node is-' + n.role + ' s-' + n.state + (n.id === picked ? ' is-on' : ''), null, () => select(n.id), n.id === picked);
+      const model = window.StepFlow?.shortModel(n.model), effort = window.StepFlow?.effortWord(n.effort);
+      const b = button('wp-node is-' + n.role + ' s-' + n.state + (model ? ' has-model' : '') + (n.id === picked ? ' is-on' : ''), null, () => select(n.id), n.id === picked);
       b.dataset.id = n.id;
       b.style.top = topOf(i, count, rows) + 'px';
-      const text = el('span', 'wp-node-text');
-      text.append(el('b', '', n.name), el('small', '', subOf(n)));
+      const text = el('span', 'wp-node-text'), meta = el('span', 'wp-node-meta');
+      meta.append(el('small', 'wp-node-model', n.role === 'tool' ? n.sub : model || providerOf(n) || fallbackOf(n)));
+      if (effort) meta.append(el('small', 'wp-node-effort', '· 强度' + effort));
+      text.append(el('b', '', n.name), meta);
       b.append(face(n, nameOf), text);
       if (n.state !== 'idle') { const dot = el('i', 'wp-dot'); dot.title = WORD[n.state]; b.append(dot); }
-      b.setAttribute('aria-label', [n.name, subOf(n), WORD[n.state]].filter(Boolean).join('，'));
-      b.title = [n.name, subOf(n)].join(' · ');
+      const label = [n.name, subOf(n), effort && '思考强度 ' + effort].filter(Boolean).join(' · ');
+      b.setAttribute('aria-label', [label, WORD[n.state]].filter(Boolean).join('，'));
+      b.title = label;
       return b;
     }
     function drawMap() {
@@ -238,6 +267,14 @@
       box.setAttribute('aria-label', '节点详情');
       const top = el('div', 'wp-side-top'), text = el('div', 'wp-title');
       text.append(el('b', '', n.name), el('small', '', [{ lead: '总管', agent: 'Agent', tool: '工具' }[n.role], subOf(n)].filter(Boolean).join(' · ')));
+      const level = window.StepFlow?.effortLevel(n.effort);
+      if (level) {
+        const effort = el('small', 'wp-side-effort'), bars = el('span', 'wp-effort-bars');
+        bars.setAttribute('aria-hidden', 'true');
+        for (let i = 0; i < 4; i++) bars.append(el('i', i < level ? 'is-on' : ''));
+        effort.append(bars, '思考强度 ' + window.StepFlow.effortWord(n.effort));
+        text.append(effort);
+      }
       const pill = el('span', 'wp-pill s-' + n.state);
       pill.append(el('i', 'wp-dot'), WORD[n.state] || '空闲');
       top.append(face(n, nameOf), text, pill);

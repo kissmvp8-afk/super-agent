@@ -38,10 +38,12 @@
 .wp-node { position: absolute; left: 0; width: 100%; height: 52px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 9px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); text-align: left; }
 .wp-node:hover { background: var(--surface-1); }
 .wp-node.is-on { background: var(--wp-hold); border-color: var(--wp-pick); }
-.wp-node-text { flex: 1; min-width: 0; display: grid; line-height: 1.35; }
+.wp-node-text { flex: 1; min-width: 0; display: grid; line-height: 1.2; }
 .wp-node-text b, .wp-node-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wp-node-text b { font-weight: 500; }
 .wp-node-text small { font-size: var(--fs-2xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.wp-node-meta { display: flex; flex-wrap: wrap; column-gap: 4px; min-width: 0; }
+.wp-node-meta > small { max-width: 100%; }
 .wp-dot, .ap-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--off); }
 :is(.s-working, .s-doing) > :is(.wp-dot, .ap-dot) { background: var(--text); }
 .s-wait > :is(.wp-dot, .ap-dot) { background: var(--wait); }
@@ -54,6 +56,14 @@
 .wp-side { min-width: 0; overflow: auto; padding: 2px 16px 14px; border-left: 1px solid var(--line); scrollbar-width: thin; }
 .wp-side-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .wp-side-top .wp-title { flex: 1 1 100px; }
+.wp-side-top .wp-title small { white-space: normal; overflow-wrap: anywhere; }
+.wp-side-effort { display: flex; align-items: baseline; gap: 5px; }
+.wp-effort-bars { display: inline-flex; align-items: end; gap: 2px; }
+.wp-effort-bars i { width: 1px; height: 3px; background: var(--off); }
+.wp-effort-bars i:nth-child(2) { height: 5px; }
+.wp-effort-bars i:nth-child(3) { height: 7px; }
+.wp-effort-bars i:nth-child(4) { height: 9px; }
+.wp-effort-bars i.is-on { background: var(--text); }
 .wp-pill, .ap-pill { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface-1); color: var(--ink-soft); font-size: var(--fs-xs); }
 .wp-task, .wp-say { margin: 8px 0 0; font-size: var(--fs-xs); line-height: 1.6; overflow-wrap: anywhere; }
 .wp-task { color: var(--muted); }
@@ -90,6 +100,11 @@ button.wp-link:hover b { text-decoration: underline; text-underline-offset: 3px;
   .wp-rate { display: none; }
   .wp-node { gap: 7px; padding: 0 7px; }
   .wp-node .wp-icon { width: 24px; height: 24px; }
+  .wp-node.has-model { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 5px; align-content: center; }
+  .wp-node.has-model .wp-icon { width: 18px; height: 18px; }
+  .wp-node.has-model .wp-node-text { display: contents; }
+  .wp-node.has-model .wp-node-meta { grid-area: 2 / 1 / 3 / -1; line-height: 1.2; }
+  .wp-node.has-model > .wp-dot { grid-area: 1 / 3; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .wp-node, .wp-link, .ap-line, .ap-act { transition: background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease); }

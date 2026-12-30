@@ -53,7 +53,7 @@ class History {
     try { writeStateJson(this.file, this.rows); }
     catch { this.unavailable = true; }
   }
-  begin({ folder, root, request, step, name, part, mode, provider, model, seat, round, attempt }) {
+  begin({ folder, root, request, step, name, part, mode, provider, model, effort, seat, round, attempt }) {
     if (!folder || !root) return null;
     const now = this.now();
     const branch = /-r(\d+)c(\d+)$/.exec(request || '');
@@ -63,6 +63,7 @@ class History {
       : chapter ? '第 ' + (+chapter[1] + 1) + ' 章 · ' + ({ draft: '起草', review: '复核', split: '拆分' })[chapter[2]]
       : named.has(name) ? name : Object.hasOwn(kinds, step) ? kinds[step] : modes[mode] || '模型调用';
     const row = { key: key(folder, root), id: randomUUID(), queued: now, provider, model: model || null,
+      ...(/^(?:low|medium|high|xhigh|max)$/.test(effort) ? { effort } : {}),
       lane: laneOf({ request, step, part, mode, provider, seat }),
       name: [branch ? '第 ' + branch[1] + ' 轮 · 分支 ' + (+branch[2] + 1) : Number.isInteger(round) ? '第 ' + round + ' 轮' : '',
         label, Number.isInteger(seat) ? seat === -1 ? '责编' : '席位 ' + (seat + 1) : '',
