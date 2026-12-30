@@ -168,14 +168,20 @@
     sizing.set(now, s);
     s.to({ h }, { start: { h: was }, push });
   }
-  // Something about to be taken out of the page: a still copy lies in its place, out of the layout, and fades. The page itself goes on at once.
-  function leave(node, { duration = 'press' } = {}) {
-    if (calm() || !node?.isConnected || !node.offsetWidth || !node.offsetParent) return null;
+  // A still copy of something on its way out: seen, but nobody finds it by its name and it takes no click.
+  const NAMES = ['id', 'data-entry', 'data-folder', 'data-key', 'data-card'];
+  function still(node) {
     const copy = node.cloneNode(true);
-    for (const n of [copy, ...copy.querySelectorAll('[id]')]) n.removeAttribute('id');
+    for (const n of [copy, ...copy.querySelectorAll(NAMES.map(x => '[' + x + ']').join(', '))]) for (const x of NAMES) n.removeAttribute(x);
     copy.inert = true;
     copy.setAttribute('aria-hidden', 'true');
     copy.classList.add('is-leaving');
+    return copy;
+  }
+  // Something about to be taken out of the page: a still copy lies in its place, out of the layout, and fades. The page itself goes on at once.
+  function leave(node, { duration = 'press' } = {}) {
+    if (calm() || !node?.isConnected || !node.offsetWidth || !node.offsetParent) return null;
+    const copy = still(node);
     Object.assign(copy.style, { position: 'absolute', left: node.offsetLeft + 'px', top: node.offsetTop + 'px', width: node.offsetWidth + 'px', height: node.offsetHeight + 'px', margin: 0, boxSizing: 'border-box', pointerEvents: 'none' });
     node.after(copy);
     const run = animate(copy, [{ opacity: getComputedStyle(node).opacity }, { opacity: 0 }], { duration, easing: 'out', fill: 'forwards' });
@@ -197,11 +203,7 @@
     const at = box.getBoundingClientRect();
     for (const [k, [n, r]] of old) {
       if (kept.has(k) || !r.height || r.bottom < 0 || r.top > innerHeight || n.isConnected) continue;
-      const copy = n.cloneNode(true);
-      for (const c of [copy, ...copy.querySelectorAll('[id]')]) c.removeAttribute('id');
-      copy.inert = true;
-      copy.setAttribute('aria-hidden', 'true');
-      copy.classList.add('is-leaving');
+      const copy = still(n);
       Object.assign(copy.style, { position: 'absolute', left: r.left - at.left - box.clientLeft + box.scrollLeft + 'px', top: r.top - at.top - box.clientTop + box.scrollTop + 'px', width: r.width + 'px', height: r.height + 'px', margin: 0, boxSizing: 'border-box', pointerEvents: 'none' });
       box.append(copy);
       const run = animate(copy, [{ opacity: 1 }, { opacity: 0 }], { duration: 'press', easing: 'out', fill: 'forwards' });
@@ -219,7 +221,7 @@
   if (typeof matchMedia === 'function') {
     try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => cache.clear()); } catch { /* old engine */ }
   }
-  const api = { ms, ease, calm, animate, toMs, spring, flow, size, leave, list, gone, swing, SPRINGS };
+  const api = { ms, ease, calm, animate, toMs, spring, flow, size, still, leave, list, gone, swing, SPRINGS };
   if (typeof window !== 'undefined') window.Motion = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

@@ -109,6 +109,8 @@ async function run(browser, scheme) {
   await line.locator('.isle-go', { hasText: '再试一次' }).waitFor();
   await shot(page, '6-waits', TOP);
   await line.locator('.attention-item').click();   // the row opens the card here, not its page
+  await page.locator('#isle-ask .isle-opt.rec', { hasText: '再试一次' }).waitFor();
+  await page.waitForFunction(() => !document.getElementById('isle-ask').getAnimations().length);   // pressed once the card stands
   await page.locator('#isle-ask .isle-opt.rec', { hasText: '再试一次' }).click();
   await page.waitForFunction(() => !w.items.length);
   assert.deepEqual(await calls(), [['fix', 'r2', '/demo/b']]);
