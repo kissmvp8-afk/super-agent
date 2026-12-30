@@ -129,11 +129,11 @@ dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-base); tr
 :is(#team-card, #empty, #floors-slot, #request-list, #side-recents, #recents-more, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log)[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
-:is(#connect-hint, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { overflow: clip; overflow-clip-margin: 6px;
+:is(#connect-hint, #composer-refs, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { overflow: clip; overflow-clip-margin: 6px;
   transition: var(--t-feedback), height var(--motion-base) var(--ease), padding-block var(--motion-base) var(--ease), margin-block var(--motion-base) var(--ease),
     opacity var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
-@starting-style { :is(#connect-hint, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { height: 0; padding-block: 0; margin-block: 0; opacity: 0; } }
-:is(#connect-hint, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input)[hidden] { height: 0; padding-block: 0; margin-block: 0; opacity: 0; transition-timing-function: var(--ease-in); }
+@starting-style { :is(#connect-hint, #composer-refs, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { height: 0; padding-block: 0; margin-block: 0; opacity: 0; } }
+:is(#connect-hint, #composer-refs, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input)[hidden] { height: 0; padding-block: 0; margin-block: 0; opacity: 0; transition-timing-function: var(--ease-in); }
 
 /* folds (「更多细节」 and the like) open to their height and close the same way */
 details::details-content { height: 0; overflow: clip; opacity: 0;

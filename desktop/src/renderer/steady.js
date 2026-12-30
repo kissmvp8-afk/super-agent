@@ -10,16 +10,19 @@
     '.eo-body, .eo-list, .eo-card-body, .fl-intake, .fl-intake-group',                                   // 专家公寓、立项
     '.ap-body, .ap-rows, .ap-more, .wbd, .wp-side',                                                     // 右侧的工作流和成果
     '.projects-list, .recents-list',
+    '#outline-body, #module-detail, #decisions, #work-team, #role-detail, #helper-list, #custom-role-form, #custom-roles-step, .dw-body',   // 任务页、帮手
+    '.mem-inner, .mem-main, .mem-summary',                                                               // 记忆
     '.rn-sheet, .rn-box'].join(', ');                                                                    // 并行过程卡
-  const ROWS = '.project-bar', TALK = '.hub-stream';   // ROWS: one beside another, the same thing sideways. TALK: talk-in.js moves the bubbles when the room is drawn again; here only a card in it that opens or shuts
+  const ROWS = '.project-bar, .ref-strip', TALK = '.hub-stream';   // ROWS: one beside another, the same thing sideways. TALK: talk-in.js moves the bubbles when the room is drawn again; here only a card in it that opens or shuts
   const WATCHED = [COLUMNS, ROWS, TALK].join(', '), SMALL = 14, PASSAGE = 40;   // an answer being written grows by lines: left alone
+  const STATE = /^(is-|has-|entering|changed|arriv|open$|on$|done$|fresh|busy|still|settled|folded)/;   // what a block is in at the moment, not which one it is
   const on = new Map();   // column → what stood where when it was last painted
 
   const kids = box => [...box.children].filter(n => n.offsetParent && !n.classList.contains('is-leaving') && n.offsetHeight);
   function now(box) {
     const own = kids(box)[0]?.offsetParent === box || !box.offsetParent, base = own ? 0 : box.offsetTop, side = own ? 0 : box.offsetLeft, seen = new Map(), at = new Map();
     for (const n of kids(box)) {
-      let key = n.id || n.dataset.id || n.dataset.key || n.localName + '.' + (n.classList[0] || '');
+      let key = n.id || n.dataset.id || n.dataset.key || n.localName + '.' + [...n.classList].filter(c => !STATE.test(c)).slice(0, 2).join('.');
       const same = seen.get(key) || 0;
       seen.set(key, same + 1);
       if (same) key += '#' + same;
@@ -32,7 +35,7 @@
   const scrollerOf = box => { for (let n = box; n; n = n.parentElement) if (/auto|scroll/.test(getComputedStyle(n).overflowY)) return n; return null; };
   const outermost = (box, scroller) => { const up = box === scroller ? null : box.parentElement?.closest(COLUMNS + ', ' + TALK); return !up || !scroller?.contains(up); };
   // its height is on its way already
-  const growing = n => n.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect && (/height|size|grid-template|margin|padding/.test(a.transitionProperty || '') || (a.id === 'spring' && a.effect.getKeyframes()[0]?.height)));
+  const growing = n => n.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect && (/^(height|(min|max)-height|block-size|grid-template-rows|margin|padding)/.test(a.transitionProperty || '') || (a.id === 'spring' && a.effect.getKeyframes()[0]?.height)));
 
   // A page drawn anew holds new columns: each goes on from the one that stood in its place, taken out in the same turn
   const nameOf = box => { let s = ''; for (let n = box; n && !n.id; n = n.parentElement) s += '/' + (n.dataset.id || n.dataset.key || n.dataset.page || n.classList[0] || n.localName); return (box.closest('[id]')?.id || '') + s; };
@@ -80,14 +83,15 @@
       }
       if (a.x !== b.x) continue;
       const off = it.off.get(b.n) || it.off.get(key);
-      const dy = a.top - b.top + slid + (off?.dy || 0) * left, dh = Math.max(0, b.h - a.h + (off?.dh || 0) * left);
-      if (Math.abs(b.h - a.h) > 1 && growing(b.n)) return;
+      const dy = a.top - b.top + slid + (off?.dy || 0) * left, own = Math.abs(b.h - a.h) > 1 && growing(b.n);
+      if (own && a.n === b.n) return;   // it opens by itself, step by step
+      const dh = own ? 0 : Math.max(0, b.h - a.h + (off?.dh || 0) * left);
       if (Math.abs(dy) < 1 && dh < 1) continue;
       far = Math.max(far, Math.abs(dy), dh);
       move.push([b.n, dy, dh, 0, key]);
     }
     if (talk && (fresh.length || kept.size < was.at.size || [...past.keys()].some(n => n.getAnimations().some(a => /^talk-/.test(a.id))))) return;
-    if (!row) for (const a of was.at.values()) if (!kept.has(a) && !a.n.isConnected && a.h >= SMALL * 2) fade(box, a, slid);
+    for (const a of was.at.values()) if (!kept.has(a) && !a.n.isConnected && a.h >= SMALL * 2) fade(box, a, slid);
     if (!row && (far < SMALL || sent) && was.at.size) for (const [, b] of fresh) if (b.h >= SMALL * 2) arrive(b.n);
     if (sent || far < (talk ? PASSAGE : SMALL) || far > innerHeight * 2) return;
     if (!row) for (const [key, b] of fresh) { far = Math.max(far, b.h); move.push([b.n, 0, b.h, 0, key]); }   // what is new opens downwards too
