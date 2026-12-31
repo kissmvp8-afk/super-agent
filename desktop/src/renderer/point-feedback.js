@@ -209,7 +209,7 @@ window.pointFeedback = function ({ src, anchors, criteria, send, view, onDone })
     }
   };
   close.onclick = () => dialog.close();
-  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  dialog.addEventListener('close', () => (window.Motion ? window.Motion.gone(dialog) : dialog.remove()), { once: true });
   const bar = element('div', '');
   bar.className = 'row';
   bar.append(add, submit, close);

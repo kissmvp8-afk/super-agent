@@ -262,8 +262,9 @@
     if (tab === 'board') drawBoard();
     const dir = ORDER.indexOf(tab) > ORDER.indexOf(was) ? 1 : -1;
     for (const id of Object.values(PANES)) { for (const a of $(id).getAnimations()) a.cancel(); if ($(id) !== into && $(id) !== out) $(id).hidden = true; }
-    into.animate([{ transform: 'translate3d(' + dir * 28 + '%, 0, 0)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: Motion.ms('slow'), easing: EASE_OUT });
-    const leave = out.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate3d(' + -dir * 18 + '%, 0, 0)', opacity: 0 }], { duration: Motion.ms('exit'), easing: EASE_IN });
+    // the page that goes is out of the way before the one that comes can be read: the two are never read through each other
+    into.animate([{ transform: 'translate3d(' + dir * 12 + '%, 0, 0)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: Motion.ms('slow'), delay: Motion.ms('stagger', 2), easing: EASE_OUT, fill: 'backwards' });
+    const leave = out.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate3d(' + -dir * 6 + '%, 0, 0)', opacity: 0 }], { duration: Motion.ms('fast'), easing: EASE_OUT });
     leave.onfinish = () => { if (PANES[tab] !== out.id) out.hidden = true; };
   }
   for (const name of ORDER) $('tab-' + name).addEventListener('click', () => { if (tab !== name) setTab(name); });
@@ -380,6 +381,7 @@
   chatLine.open('phone');
   function drawChat() {
     const on = chat.length > 0 || thinking;
+    if (on && !$('chat-empty').hidden) Motion.leave($('chat-empty'));   // the first words: the greeting fades where it stood
     $('chat-empty').hidden = on;
     const hour = new Date().getHours();
     $('hello').textContent = hour < 5 ? '夜深了' : hour < 11 ? '早上好' : hour < 13 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
@@ -815,8 +817,12 @@
   function drawDecide() {
     const cards = district.cards || [];
     const body = $('decide-body');
-    if (!cards.length) { body.replaceChildren(el('p', 'decide-none', '都处理完了，没有等你的事。')); return; }
-    body.replaceChildren(...cards.map(decisionCard));
+    const draw = () => body.replaceChildren(...(cards.length ? cards.map(decisionCard) : [el('p', 'decide-none', '都处理完了，没有等你的事。')]));
+    // one of them is settled while the sheet is up: the rest move up into its place, and the sheet's edge comes down with them
+    const sheet = $('decide');
+    if (sheet.hidden) { draw(); return; }
+    const settle = () => Motion.list(body, '.dcard', draw, { keyOf: n => n.dataset.card });
+    if (sheet.scrollTop > 0) settle(); else Motion.size(sheet, settle);
   }
   // 出错图上的那一个按钮：电脑照它自己的办法重试
   async function mend(t, project) {
@@ -910,7 +916,7 @@
       card.classList.add('is-done');
       card.append(el('div', 'dcard-tick'));
       if (!calm()) await card.animate([{ opacity: 1, transform: 'none' }, { opacity: 1, transform: 'scale(.98)', offset: .6 }, { opacity: 0, transform: 'scale(.96) translateY(-8px)' }],
-        { duration: Motion.ms('slow', 1.6), easing: EASE_OUT, delay: Motion.ms('base') }).finished.catch(() => {});
+        { duration: Motion.ms('slow'), easing: EASE_OUT, delay: Motion.ms('base'), fill: 'forwards' }).finished.catch(() => {});
       toast(words || '记下了，按你选的做');
     } catch (error) {
       card.classList.remove('is-busy');
@@ -1131,27 +1137,33 @@
     veil.animate([{ opacity: vNow }, { opacity: String(p) }], { duration: ms, easing });
   }
   function sheetIn(sheet) {
-    const veil = $('veil'), was = !sheet.hidden;
+    const veil = $('veil'), leaving = sheet.dataset.leaving === '1', was = !sheet.hidden && !leaving;
+    const from = leaving ? getComputedStyle(sheet).transform : 'translate3d(0, 100%, 0)';   // asked for again on its way down: it turns round where it is
+    delete sheet.dataset.leaving;
     sheetsUp += was ? 0 : 1;
-    for (const n of [veil, sheet]) { for (const a of n.getAnimations()) a.cancel(); n.hidden = false; }
+    if (!leaving) for (const a of veil.getAnimations()) a.cancel();
+    for (const a of sheet.getAnimations()) a.cancel();
+    veil.hidden = sheet.hidden = false;
     document.documentElement.classList.add('sheet-up');
     if (was || calm()) return;
-    veil.style.opacity = '0';
+    if (!leaving) veil.style.opacity = '0';
     backTo(1, Motion.ms('slow', 1.15), SHEET_EASE);
-    sheet.animate([{ transform: 'translate3d(0, 100%, 0)' }, { transform: 'translate3d(0, 0, 0)' }], { duration: Motion.ms('slow', 1.15), easing: SHEET_EASE });
+    sheet.animate([{ transform: from }, { transform: 'translate3d(0, 0, 0)' }], { duration: Motion.ms('slow', 1.15), easing: SHEET_EASE });
   }
   // speed: px/ms the finger was going when it let go (a flick closes quicker)
   function sheetOut(sheet, speed = 0) {
-    if (sheet.hidden) return;
+    if (sheet.hidden || sheet.dataset.leaving) return;
     sheetsUp = Math.max(0, sheetsUp - 1);
     const veil = $('veil'), last = sheetsUp === 0;
     const hide = () => {
+      delete sheet.dataset.leaving;
       sheet.hidden = true; sheet.style.transform = '';
       if (last && sheetsUp === 0) { veil.hidden = true; veil.style.opacity = ''; document.documentElement.classList.remove('sheet-up'); const app = $('app'); app.style.scale = app.style.borderRadius = ''; }
     };
     if (calm()) return hide();
     const from = getComputedStyle(sheet).transform, left = sheet.offsetHeight - (new DOMMatrix(from === 'none' ? undefined : from).m42 || 0);
     const ms = Math.max(Motion.ms('fast'), Math.min(Motion.ms('exit'), speed > .3 ? left / speed : Motion.ms('exit')));
+    sheet.dataset.leaving = '1';
     if (last) backTo(0, ms, EASE_OUT);
     sheet.animate([{ transform: from === 'none' ? 'translate3d(0, 0, 0)' : from }, { transform: 'translate3d(0, 100%, 0)' }], { duration: ms, easing: speed > .3 ? EASE_OUT : EASE_IN, fill: 'forwards' })
       .onfinish = () => { hide(); for (const a of sheet.getAnimations()) a.cancel(); };
@@ -1245,8 +1257,15 @@
       document.querySelector('.bottom').prepend(dock);
     }
     const it = asks[0];
-    dock.hidden = !it;
-    if (!it) { dock.replaceChildren(); return; }
+    const had = dock.hidden ? null : dock.firstElementChild, same = Boolean(it) && dock.dataset.id === it.id;
+    if (!it) {
+      if (had && !calm()) {   // answered: it sinks back into the box. Measured from below, where the box stands
+        const low = dock.parentElement.clientHeight - dock.offsetTop - dock.offsetHeight, copy = Motion.leave(dock, { duration: 'exit' });
+        if (copy) { Object.assign(copy.style, { top: 'auto', bottom: low + 'px' }); Motion.animate(copy, [{ transform: 'none' }, { transform: 'translateY(8px) scale(.985)' }], { duration: 'exit', easing: 'in', fill: 'forwards' }); }
+      }
+      dock.hidden = true; dock.replaceChildren(); return;
+    }
+    dock.hidden = false;
     if (dock.dataset.id !== it.id) { askShownAt = Date.now(); askOpen = Boolean(it.example); askOwn = null; askBusy = false; askAlways = false; askTicks = new Set((it.share?.items || []).flatMap((x, i) => (x.held ? [] : [i]))); }
     if (told && askOwn !== null && dock.dataset.id === it.id && dock.contains(document.activeElement)) return;   // they are writing: the line under their fingers stays
     dock.dataset.id = it.id;
@@ -1299,7 +1318,9 @@
       }
       card.append(row);
     } else card.append(el('div', 'ask-note', '这台手机没有开工权限，请到电脑上点。'));
-    dock.replaceChildren(card);
+    if (!had || !same) { dock.replaceChildren(card); return; }
+    card.classList.add('is-same');   // the same question drawn again: it does not rise a second time, only its top edge moves
+    Motion.size(had, () => dock.replaceChildren(card), () => card);
   }
 
   // ---- 灵动岛（2026-12-22 用户「电脑上灵动岛有的，手机上也要有」）-------------------------------------------------------------
@@ -1345,13 +1366,33 @@
     isleSayQ.push({ text: String(text).slice(0, 80), ...extra });
     if (!isleSaying) isleNext();
   }
+  // The capsule says something else: its black goes to the new width on a spring, the old words fade where they stood, the new ones come up in it,
+  // and the light beside it moves over. The page is laid out once.
+  const ink = isle && window.Motion ? Motion.spring('open', v => [[isle.querySelector('.isle-ink'), { width: v.w + 'px' }]]) : null;
+  function isleTurn(change) {
+    if (!ink || calm() || isle.hidden || !isle.offsetWidth) { change(); return; }
+    const w = isle.offsetWidth, old = isle.cloneNode(true);
+    old.querySelector('.isle-ink').remove();
+    Object.assign(old.style, { left: isle.offsetLeft + 'px', top: isle.offsetTop + 'px', width: w + 'px' });
+    Motion.flow([$('link')], change, { axis: 'x' });
+    if (isle.hidden || !isle.offsetWidth) return;
+    old.removeAttribute('id');
+    old.classList.add('is-ghost');
+    old.setAttribute('aria-hidden', 'true');
+    old.inert = true;
+    isle.after(old);
+    Motion.animate(old, [{ opacity: 1 }, { opacity: 0 }], { duration: 'press', easing: 'out', fill: 'forwards' }).finished.then(() => old.remove(), () => old.remove());
+    for (const n of isle.querySelectorAll('.isle-live, .isle-say')) Motion.animate(n, [{ opacity: 0 }, { opacity: 1 }], { duration: 'base', delay: 'stagger', easing: 'out', fill: 'backwards' });
+    ink.to({ w: isle.offsetWidth }, ink.moving ? {} : { start: { w } });
+  }
   function isleNext() {
     clearTimeout(isleSayTimer);
     isleSaying = isleSayQ.shift() || null;
-    isle.querySelector('.isle-say').textContent = isleSaying ? isleSaying.text : '';
-    drawIsle();
+    isleTurn(() => {
+      isle.querySelector('.isle-say').textContent = isleSaying ? isleSaying.text : '';
+      drawIsle();
+    });
     if (!isleSaying) return;
-    if (!calm()) isle.animate([{ scale: .92 }, { scale: 1 }], { duration: Motion.ms('slow'), easing: SPRING });
     // several waiting: each says itself a little quicker
     const ms = Math.min(9000, Math.max(2600, isleSaying.text.length * 110)) * (isleSayQ.length ? .6 : 1) * (isleSaying.wait ? 1.6 : 1);
     isleSayTimer = setTimeout(isleNext, ms);

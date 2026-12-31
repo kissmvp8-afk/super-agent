@@ -56,17 +56,17 @@ async function run() {
     if (process.env.MEMORY_SCREENSHOTS) await page.locator('#memory-page').screenshot({ path: path.join(process.env.MEMORY_SCREENSHOTS, 'memory.png') });
     // 本项目避坑 is on this page (2026-12-26; it was a strip over the message box): searched with the rest, read by the project, forgotten here
     const pits = panel.locator('.mem-pits');
-    assert.equal(await pits.locator('.mem-pit').count(), 4, 'the rest behind a tap');
+    assert.equal(await pits.locator('.mem-pit:not(.is-leaving)').count(), 4, 'the rest behind a tap');
     await button('再看 1 条', pits).click();
-    assert.equal(await pits.locator('.mem-pit').count(), 5);
+    assert.equal(await pits.locator('.mem-pit:not(.is-leaving)').count(), 5);
     if (process.env.MEMORY_SCREENSHOTS) { await pits.scrollIntoViewIfNeeded(); await page.waitForTimeout(400); await page.screenshot({ path: path.join(process.env.MEMORY_SCREENSHOTS, 'pits.png') }); }
     await button('忘掉「轮速单位换算要先除以 3.6，否则制动距离会大一个数量级」', pits).click();
     await button('确认忘掉', pits).click();
     await panel.getByText('已忘掉这条避坑。').waitFor();
-    assert.equal(await pits.locator('.mem-pit').count(), 4);
+    assert.equal(await pits.locator('.mem-pit:not(.is-leaving)').count(), 4);
     await search.fill('校准轮速');
     assert.equal(await pits.isVisible(), false, 'none of them matches');
-    assert.equal(await panel.locator('.mem-entry').count(), 1);
+    assert.equal(await panel.locator('.mem-entry:not(.is-leaving)').count(), 1);
     await search.fill('检查制动实验是否校准轮速传感器');
     await button('预览匹配').click();
     await button('返回搜索').waitFor();

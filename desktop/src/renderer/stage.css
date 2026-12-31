@@ -21,6 +21,10 @@ main.staged > .stage { order: 1; position: relative; flex: 0 0 var(--stage-side,
 main.is-resizing-side { cursor: ew-resize; user-select: none; }
 main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .stage[hidden] { display: none !important; }
+@media (prefers-reduced-motion: no-preference) {
+  .stage { transition: opacity var(--motion-slow) var(--ease-out), translate var(--motion-slow) var(--ease-out); }
+  @starting-style { .stage:not([hidden]) { opacity: 0; translate: 18px 0; } }
+}
 
 .stage-head { display: flex; align-items: center; gap: 12px; padding: 16px 24px 10px 28px; min-width: 0; }
 .stage-head.t-research { --fc: var(--accent); } .stage-head.t-writing { --fc: var(--pool-1); } .stage-head.t-build { --fc: var(--pool-3); }
@@ -46,7 +50,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 /* 收起后：聊天栏左上角一枚小圆点，点它主区回来 */
 .stage-reopen { position: absolute; z-index: 3; left: -13px; top: 50%; width: 26px; height: 56px; padding: 0; border: 1px solid var(--line);
   border-radius: var(--r-pill); background: var(--panel); box-shadow: var(--shadow-2); cursor: pointer; display: grid; place-items: center; }
-.stage-reopen-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: stage-breathe var(--motion-tide) var(--ease-flow) infinite; }
+.stage-reopen-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .chat { position: relative; }
 .chat > .stage-reopen { left: 6px; top: 64px; }
 @keyframes stage-breathe { 50% { transform: scale(.6); opacity: .5; } }
@@ -75,7 +79,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .lab-line .best small { display: block; margin-top: 3px; font: 400 var(--fs-2xs) var(--font-sans); color: var(--muted); }
 .lab-line .st { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-xs); color: var(--muted); }
 .lab-line .st.ask { color: var(--accent); font-weight: 600; }
-.lab-line .st.ask::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: stage-beacon var(--motion-tide) var(--ease-out) infinite; }
+.lab-line .st.ask::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: stage-beacon var(--motion-tide) var(--ease-out) 3; }
 .lab-line.on { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--c) 60%, transparent), var(--shadow-2); }
 .lab-lines.focusable:has(.on) .lab-line:not(.on) { opacity: .62; }
 .lab-line.done .best { color: var(--ink-soft); }
@@ -111,20 +115,20 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .lab-svg .ser circle.p.best { fill: var(--c); }
 .lab-svg .ser text.v { font: 700 var(--fs-2xs) var(--font-num); font-variant-numeric: tabular-nums; fill: var(--c); }
 .lab-svg .ser .small-t { font: 600 var(--fs-xs) var(--font-sans); fill: var(--ink-soft); }
-.lab-svg .tail { fill: none; stroke: var(--c); stroke-width: 1.8; stroke-dasharray: 3 5; animation: stage-march 1s linear infinite; }
+.lab-svg .tail { fill: none; stroke: var(--c); stroke-width: 1.8; stroke-dasharray: 3 5; animation: stage-march var(--motion-turn) linear infinite; }
 .lab-svg .live .halo { fill: none; stroke: var(--c); stroke-width: 1.4; transform-box: fill-box; transform-origin: center; animation: stage-halo var(--motion-tide) var(--ease-flow) infinite; }
 .lab-svg .live .track { fill: var(--panel); stroke: color-mix(in srgb, var(--c) 22%, var(--panel)); stroke-width: 2.6; }
 .lab-svg .live .prog { fill: none; stroke: var(--c); stroke-width: 2.6; stroke-linecap: round; transform-box: fill-box; transform-origin: center; transform: rotate(-90deg);
   transition: stroke-dasharray var(--motion-slow) var(--ease); }
 .lab-svg .live .tip { font: var(--fs-2xs) var(--font-sans); fill: var(--muted); }
 .lab-svg .fork { fill: none; stroke: var(--off); stroke-width: 1.4; stroke-dasharray: 6 6; }
-.lab-svg .fork.rec { stroke: var(--c); stroke-width: 1.8; animation: stage-march 1.2s linear infinite; }
+.lab-svg .fork.rec { stroke: var(--c); stroke-width: 1.8; }
 /* a line that just got a new point draws itself in; the rest of the time nothing moves */
 .lab-svg .ser.fresh path.l { stroke-dasharray: 1; stroke-dashoffset: 1; animation: stage-draw calc(var(--motion-draw) * 2) var(--ease) var(--at, 0ms) forwards; }
 .lab-svg .ser.fresh path.area { opacity: 0; animation: stage-fade var(--motion-draw) var(--ease-out) calc(var(--motion-draw) * 1.4 + var(--at, 0ms)) forwards; }
 .lab-svg .ser.fresh circle.p, .lab-svg .ser.fresh text.v { opacity: 0; animation: stage-fade var(--motion-base) var(--ease-out) forwards; animation-delay: calc(var(--grow, 0) * var(--motion-draw) * 2 + var(--at, 0ms)); }
 .lab-svg .ser.fresh .live, .lab-svg .ser.fresh .fork { opacity: 0; animation: stage-fade var(--motion-slow) var(--ease-out) calc(var(--motion-draw) * 2 + var(--at, 0ms)) forwards; }
-.lab-svg .ser.fresh .fork.rec { animation: stage-fade var(--motion-slow) var(--ease-out) calc(var(--motion-draw) * 2 + var(--at, 0ms)) forwards, stage-march 1.2s linear infinite; }
+.lab-svg .ser.fresh .fork.rec { animation: stage-fade var(--motion-slow) var(--ease-out) calc(var(--motion-draw) * 2 + var(--at, 0ms)) forwards; }
 
 .lab-ask { position: absolute; z-index: 3; width: 244px; padding: 11px 12px 12px; border-radius: var(--r-m); background: var(--panel);
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 38%, var(--line)), 0 16px 36px -18px color-mix(in srgb, var(--accent) 55%, transparent);
@@ -189,7 +193,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .pap-sheet sup.fact { color: var(--accent); }
 .pap-sheet .hl { padding: 0; color: inherit; border-radius: 2px; transition: background var(--motion-fast) var(--ease); background: linear-gradient(transparent 60%, color-mix(in srgb, var(--wait) 26%, transparent) 60%); }
 .pap-sheet .hl.k-block { background: linear-gradient(transparent 60%, color-mix(in srgb, var(--danger) 22%, transparent) 60%); }
-.pap-sheet .caret { display: inline-block; width: 2px; height: 1.1em; margin-left: 2px; vertical-align: -2px; background: var(--pool-1); animation: stage-blink 1s steps(1) infinite; }
+.pap-sheet .caret { display: inline-block; width: 2px; height: 1.1em; margin-left: 2px; vertical-align: -2px; background: var(--pool-1); animation: stage-blink var(--motion-turn) steps(1) infinite; }
 .pap-sheet .writer { margin-left: 6px; white-space: nowrap; font: 500 var(--fs-2xs) var(--font-sans); color: var(--pool-1); text-indent: 0; }
 .pap-sheet .pap-empty { text-indent: 0; color: var(--muted); font-family: var(--font-sans); font-size: var(--fs-s); }
 .pap-sheet .pap-err { text-indent: 0; color: var(--danger); font: var(--fs-xs)/1.6 var(--font-sans); }

@@ -261,6 +261,7 @@ async function main() {
     await page.locator('#attention-list .attention-item').filter({ hasText: '路线图' }).first().click();
     // the capsule asks it with the goal in sight; the page is its second way (2026-12-25)
     await page.locator('#isle-ask .isle-opt.rec', { hasText: '按这份路线开始' }).waitFor();
+    await page.waitForFunction(() => !document.getElementById('isle-ask').getAnimations().length);   // pressed once the card stands
     await page.locator('#isle-ask .isle-opt', { hasText: '先看路线图' }).click();
     await page.locator('.rs-ask .tag', { hasText: '实验路线图' }).waitFor();
     await page.locator('.rs-ask .material-supply textarea').fill('加一台训练机');

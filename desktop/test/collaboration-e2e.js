@@ -206,6 +206,7 @@ async function main() {
     // 模型体验 across projects is a page of 排行榜 now (研究实测): the same figure, on that page's own colours
     await page.evaluate(html => { document.querySelector('#board-full').hidden = true; document.body.insertAdjacentHTML('beforeend', html); }, html.match(/<section id="rank-sheet"[\s\S]*?<\/section>/)[0]);
     await page.addStyleTag({ path: path.join(root, 'leaderboard.css') });
+    if (!await page.evaluate(() => Boolean(window.Motion))) await page.addScriptTag({ path: path.join(root, 'motion.js') });   // the app loads it before every page
     await page.addScriptTag({ path: path.join(root, 'leaderboard.js') });
     const boards = new ModelChoices(path.join(__dirname, 'no-such-file.json')).leaderboard();
     await page.evaluate(b => window.Leaderboard.open({ modelLeaderboard: async () => b, modelSamples: async () => ({ mine: [], others: window.peers, count: 3 }) }, null, { nameOf: id => ({ codex: 'Codex' })[id] }), boards);

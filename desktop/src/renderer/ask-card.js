@@ -43,7 +43,7 @@
     if (!it) {
       if (!dock.hidden) {
         dock.classList.add('is-leaving');
-        setTimeout(() => { if (!items.length) { dock.hidden = true; dock.classList.remove('is-leaving'); dock.replaceChildren(); } }, 260);
+        setTimeout(() => { if (!items.length) { dock.hidden = true; dock.classList.remove('is-leaving'); dock.replaceChildren(); } }, window.Motion?.ms('exit') ?? 260);
       }
       shownId = null;
       stopPlacing();
@@ -97,7 +97,9 @@
     }
     card.append(row);
     if (error) card.append(el('div', 'ask-error', error));
-    dock.replaceChildren(card);
+    // the same question unfolded, folded or answered in one's own words, or the next one: the card that stands there takes its new height
+    const old = dock.querySelector('.ask-card');
+    if (old && !old.classList.contains('is-done') && window.Motion?.size) { card.classList.remove('is-fresh'); window.Motion.size(old, () => dock.replaceChildren(card), () => card); } else dock.replaceChildren(card);
     if (write) dock.querySelector('input')?.focus();
     startPlacing();
   }

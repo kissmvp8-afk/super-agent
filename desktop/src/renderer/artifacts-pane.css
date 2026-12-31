@@ -50,8 +50,8 @@
 .s-doing > .ap-line > .ap-state { border-color: var(--text); }
 .s-doing > .ap-line > .ap-state::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--text); }
 .s-todo > .ap-line b { color: var(--muted); }
-.ap-chapter > .ap-line > .ico:last-child { transition: rotate var(--motion-fast) var(--ease); }
-.ap-chapter[open] > .ap-line > .ico:last-child { rotate: 90deg; }
+:is(.ap-chapter[open], .ap-row) > .ap-line:is(summary, [aria-expanded=true]) > .ico:last-child { rotate: 90deg; }
+.ap-chapter:not([open]) > .ap-line > .ico:last-child { rotate: 0deg; }
 .ap-more { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 10px; padding: 0 0 12px 26px; }
 .ap-more > :is(.ap-log, .diff-summary-card, .artifact-box, .doc-proof, .ap-text, .wbd) { width: 100%; box-sizing: border-box; }
 .ap-log { margin: 0; max-height: 220px; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-s); background: #111111; color: #d6d6d6; font: 400 var(--fs-xs)/1.65 var(--font-mono); font-variant-numeric: tabular-nums; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -89,6 +89,17 @@
 .ap-scroll { margin: 10px 0; cursor: pointer; }
 .ap-figures { margin-top: 12px; }
 .ap-more .doc-proof { background: var(--surface-1); border-color: var(--line); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ap-line > .ico:last-child { transition: rotate var(--motion-base) var(--ease); }
+  .ap-bar i, .ap-state, .ap-pill { transition: background-color var(--motion-slow) var(--ease), border-color var(--motion-slow) var(--ease); }
+  .ap-row { transition: background-color var(--motion-slow) var(--ease), box-shadow var(--motion-slow) var(--ease); }
+  .ap-state > .ico { animation: tick-pass var(--motion-base) var(--ease-spring); }
+  /* the step being done: its dot breathes, nothing else on the row does */
+  .s-doing > .ap-line > .ap-state::after { animation: doing-breathe var(--motion-tide) var(--ease-flow) infinite; }
+  /* what is new in the body fades in: another view, a row just opened, a line that came. What was there already is left alone (settle.js) */
+  .ap-body > *, .ap-row, .ap-more, .ap-need, .ap-acts > * { animation: arrive-soft var(--motion-base) var(--ease-out); }
+}
 
 @container ap (max-width: 480px) {
   .ap-line b { max-width: none; flex: 1; }

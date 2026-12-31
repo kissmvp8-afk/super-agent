@@ -3,7 +3,7 @@
 .sload {
   position: absolute; inset: 0; z-index: 20; overflow: hidden auto; color: var(--text);
   background: linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
-  opacity: 0; transition: opacity var(--motion-fast, .18s) ease-out;
+  opacity: 0;   /* 来去和主区上的别的整页一样：motion.css */
 }
 .sload[hidden] { display: none; }
 .sload.open { opacity: 1; }
@@ -16,10 +16,10 @@
   background: color-mix(in srgb, var(--text) 5%, transparent);
   border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
   border-radius: var(--r-s); padding: 6px 12px;
-  transition: background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), transform var(--motion-press) var(--ease);
+  transition: background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring);
 }
 .sload-close:hover, .sload-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 10%, transparent); }
-.sload-close:active, .sload-btn:active:not(:disabled) { transform: scale(.97); }
+.sload-close:active, .sload-btn:active:not(:disabled) { scale: .97; }
 .sload-btn:disabled { opacity: .55; cursor: default; }
 .sload-btn.is-paused { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 45%, transparent); }
 
@@ -28,17 +28,18 @@
 .sload-tlabel { font-size: var(--fs-xs); color: var(--muted); padding: 0 10px 0 8px; }
 .sload-tbtn {
   border: 0; cursor: pointer; font: inherit; font-size: var(--fs-xs); padding: 4px 12px; border-radius: 999px; background: transparent; color: var(--muted);
-  transition: background-color var(--motion-base) var(--ease), color var(--motion-base) var(--ease), transform var(--motion-press) var(--ease);
+  transition: background-color var(--motion-base) var(--ease), color var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring);
 }
 .sload-tbtn:hover { color: var(--text); }
-.sload-tbtn:active { transform: scale(.95); }
+.sload-tbtn:active { scale: .95; }
 .sload-tbtn.on { background: color-mix(in srgb, var(--gold) 20%, transparent); color: var(--text); font-weight: 600; }
 .sload-actions { display: flex; align-items: center; gap: 8px; }
 .sload-summary { margin-top: 12px; font-size: var(--fs-xs); color: var(--muted); transition: opacity var(--motion-fast) var(--ease); }
-.sload-note { margin-top: 22px; max-width: 900px; font-size: var(--fs-xs); color: var(--muted); line-height: 1.75; }
+.sload-note { transition: opacity var(--motion-slow) var(--ease-out); margin-top: 22px; max-width: 900px; font-size: var(--fs-xs); color: var(--muted); line-height: 1.75; }
+.sload-grid:empty + .sload-note { opacity: 0; transition: none; }   /* 第一张卡把它推下去之前先不露面，免得看见它跳 */
 #load-open.on { background: color-mix(in srgb, var(--gold) 18%, transparent); border-color: color-mix(in srgb, var(--gold) 45%, transparent); }
 
-.sload-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(410px, 1fr)); gap: 22px; align-items: start; margin-top: 14px; }
+.sload-grid { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(410px, 1fr)); gap: 22px; align-items: start; margin-top: 14px; }
 @media (max-width: 980px) {
   .sload-inner { padding: 22px 20px 48px; }
   .sload-grid { grid-template-columns: 1fr; }
@@ -52,7 +53,7 @@
   box-shadow: 0 12px 32px rgba(0, 0, 0, .24), inset 0 1px 0 rgba(255, 255, 255, .035);
   font-family: var(--font-sans);
   transition: box-shadow var(--motion-base) var(--ease), border-color var(--motion-base) var(--ease), opacity var(--motion-base) var(--ease);
-  will-change: transform, opacity;
+  position: relative;
 }
 .sl-card:hover { border-color: rgba(255, 255, 255, .12); box-shadow: 0 14px 36px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .05); }
 .sl-card.is-focus { box-shadow: 0 0 0 2px rgba(229, 165, 75, .65), 0 12px 34px rgba(0, 0, 0, .28); }
@@ -62,7 +63,7 @@
 .sl-name { font-size: var(--fs-s); font-weight: 600; color: #d6d9df; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 230px; }
 .sl-badge { flex: none; font-size: var(--fs-2xs); padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, .075); color: #9ea3ae; }
 .sl-matrix { display: grid; grid-template-columns: repeat(5, 4px); gap: 3px; }
-.sl-matrix i { width: 4px; height: 4px; border-radius: 1px; background: #2e3138; transition: background-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
+.sl-matrix i { width: 4px; height: 4px; border-radius: 1px; background: #2e3138; }
 .sl-matrix i.ok { background: #3ecf8e; }
 .sl-matrix i.hot { background: #e5a54b; box-shadow: 0 0 5px rgba(229, 165, 75, .45); }
 .sl-matrix i.bad { background: #e06c4f; box-shadow: 0 0 5px rgba(224, 108, 79, .45); }
@@ -89,7 +90,7 @@
 .sl-card[data-mood="cool"] { --mood: #a78bfa; }
 .sl-pod-ico { width: 25px; height: 29px; overflow: visible; }
 .sl-pod-ico .shell { fill: color-mix(in srgb, var(--mood) 12%, transparent); stroke: var(--mood); stroke-width: 1.4; transition: stroke var(--motion-base) var(--ease), fill var(--motion-base) var(--ease); }
-.sl-pod-ico .bar { fill: none; stroke: var(--mood); stroke-width: 1.8; stroke-linecap: round; transition: stroke var(--motion-base) var(--ease); }
+.sl-pod-ico .bar { fill: none; stroke: var(--mood); stroke-width: 1.8; stroke-linecap: round; }
 .sl-pod-ico .dot, .sl-pod-ico .glow { fill: var(--mood); transform-box: fill-box; transform-origin: center; transition: fill var(--motion-base) var(--ease); }
 .sl-pod-ico .glow { opacity: .22; }
 
@@ -100,7 +101,8 @@
 .sl-strip .tk.hot { background: #d9993b; }
 .sl-strip .tk.max { background: #e06648; }
 .sl-strip .tk.off { background: #5a3d38; }
-.sl-cursor { position: absolute; top: 0; width: 0; height: 0; margin-left: -4px; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 4.5px solid #e6e8ee; will-change: left; }
+.sl-cursor { position: absolute; inset: 0 0 auto; height: 0; will-change: transform; }
+.sl-cursor::before { content: ''; position: absolute; left: -4px; top: 0; border: 4px solid transparent; border-top: 4.5px solid #e6e8ee; border-bottom: 0; }
 
 /* 画布：图形都在里面，叠在上面的字是真文字（读屏、悬停、测试都靠它们） */
 .sl-stage { position: relative; margin: 2px 0 8px; }
@@ -114,6 +116,7 @@
 .sl-slot-label { font-weight: 600; color: #b3b8c2; transition: color var(--motion-base) var(--ease); }
 .sl-slot-label.hot { color: #f0a54e; }
 .sl-slot-code { color: #7f8591; }
+.sl-slot { transition: opacity var(--motion-slow) var(--ease); }
 .is-offline .sl-slot { opacity: .55; }
 
 .sl-legend-row { position: absolute; left: 0; right: 0; top: calc(var(--pod-foot) + 42px); display: flex; justify-content: space-between; align-items: center; }
@@ -138,13 +141,13 @@
 .sl-metric.is-gpu.is-hot { background: rgba(229, 165, 75, .11); box-shadow: inset 0 0 0 1px rgba(229, 165, 75, .34); }
 .sl-metric.is-gpu.is-hot span::before { background: #e5a54b; }
 .sl-meter { height: 3px; margin-top: 5px; border-radius: 999px; background: rgba(255, 255, 255, .08); overflow: hidden; }
-.sl-meter i { display: block; height: 100%; width: 100%; border-radius: 999px; background: #3ecf8e; transform-origin: 0 50%; transform: scaleX(0); will-change: transform; }
+.sl-meter i { display: block; height: 100%; width: 100%; border-radius: 999px; background: #3ecf8e; transform-origin: 0 50%; transform: scaleX(0); will-change: transform; transition: background-color var(--motion-slow) var(--ease); }
 .sl-meter i.hot { background: #e5a54b; }
 .sl-meter i.max { background: #e06648; }
 .sl-meter i.off { background: #6b707b; }
 
 .sl-err { margin-top: 10px; font-size: var(--fs-xs); line-height: 1.5; color: #f28b74; background: rgba(240, 120, 91, .09); border-radius: var(--r-s); padding: 6px 9px; word-break: break-word; }
-.sl-events { margin-top: 12px; border-top: 1px solid rgba(255, 255, 255, .05); padding-top: 8px; min-height: 76px; overflow: hidden; }
+.sl-events { position: relative; margin-top: 12px; border-top: 1px solid rgba(255, 255, 255, .05); padding-top: 8px; min-height: 76px; overflow: hidden; }
 .sl-ev { display: flex; align-items: center; gap: 9px; padding: 4px 6px; margin: 0 -6px; border-radius: var(--r-xs); font-size: var(--fs-xs); }
 .sl-ev-ico { width: 13px; height: 13px; flex: none; }
 .sl-ev-ico .sq { fill: #d97b2e; }
@@ -164,7 +167,7 @@
 .sl-projs-title { font-size: var(--fs-2xs); font-weight: 600; color: #c9cdd5; letter-spacing: .3px; }
 .sl-projs-meta { font-size: var(--fs-2xs); color: #7f8591; font-family: var(--font-mono); }
 .sl-projs.is-stale .sl-projs-list { opacity: .62; }
-.sl-projs-list { position: relative; }
+.sl-projs-list { position: relative; transition: opacity var(--motion-base) var(--ease); }
 .sl-proj { display: grid; grid-template-columns: auto 1fr auto; column-gap: 8px; row-gap: 2px; align-items: center; padding: 4px 6px; border-radius: var(--r-xs); background: rgba(255, 255, 255, .025); margin-bottom: 3px; min-height: 23px; box-sizing: border-box; transition: background-color var(--motion-fast) var(--ease); }
 .sl-proj:hover { background: rgba(255, 255, 255, .065); }
 .sl-proj-tag { grid-column: 1; grid-row: 1; font-size: var(--fs-2xs); line-height: 1.4; padding: 0 5px; border-radius: var(--r-xs); font-family: var(--font-mono); transition: background-color var(--motion-base) var(--ease), color var(--motion-base) var(--ease); }
@@ -185,25 +188,25 @@
 .sl-projs-foot.empty { color: #767b86; }
 .sl-foot { margin-top: 10px; font-size: var(--fs-2xs); color: #757b86; }
 
-/* 状态各有动法，不是同一种闪：正常 = 一道光慢慢扫过；高于目标 = 一格格往上爬；接近满载 = 整块急促跳；回落 = 紫色从上往下退；断线 = 只剩最新一格在闪 */
-@keyframes slSweep { 0%, 70%, 100% { opacity: 1; } 35% { opacity: .45; } }
-@keyframes slClimb { 0%, 100% { opacity: .35; } 45%, 70% { opacity: 1; } }
-@keyframes slAlarm { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .4; transform: scale(.72); } }
-@keyframes slDrain { 0% { opacity: 1; } 60%, 100% { opacity: .22; } }
-@keyframes slLost { 0%, 45%, 100% { opacity: 1; } 55%, 90% { opacity: .15; } }
-@keyframes slBreath { 0%, 100% { opacity: .14; transform: scale(.9); } 50% { opacity: .4; transform: scale(1.15); } }
-.sl-card[data-mood="ok"] .sl-matrix i { animation: slSweep var(--motion-tide) linear infinite; animation-delay: calc((var(--c) + var(--r)) * var(--stagger) * 3); }
-.sl-card[data-mood="ok"] .glow { animation: slBreath var(--motion-tide) linear infinite; }
-.sl-card[data-mood="hot"] .sl-matrix i { animation: slClimb var(--motion-flow) linear infinite; animation-delay: calc((var(--c) + 5 * (1 - var(--r))) * var(--stagger) * 2); }
-.sl-card[data-mood="hot"] .bar { animation: slClimb var(--motion-flow) linear infinite; animation-delay: calc(var(--i) * var(--stagger) * 6); }
-.sl-card[data-mood="hot"] .glow { animation: slBreath var(--motion-flow) linear infinite; }
-.sl-card[data-mood="max"] .sl-matrix i, .sl-card[data-mood="max"] .dot { animation: slAlarm var(--motion-draw) linear infinite; }
-.sl-card[data-mood="max"] .sl-matrix i:nth-child(even) { animation-delay: calc(var(--motion-draw) / -2); }
-.sl-card[data-mood="max"] .bar { animation: slClimb var(--motion-draw) linear infinite; }
-.sl-card[data-mood="cool"] .sl-matrix i { animation: slDrain var(--motion-tide) linear infinite; animation-delay: calc((var(--r) * 5 + var(--c)) * var(--stagger) * 2); }
-.sl-card[data-mood="cool"] .bar { animation: slDrain var(--motion-tide) linear infinite; animation-delay: calc((2 - var(--i)) * var(--stagger) * 6); }
+/* 状态各有动法：换到这种状态时灯格走一两遍就停下，之后每张卡只留胶囊灯一处慢慢呼吸，画布才是主角。
+   正常 = 一道光慢慢扫过；高于目标 = 一格格往上爬；接近满载 = 整块起伏；回落 = 从上往下退；断线 = 只剩最新一格亮着，和胶囊灯一起慢慢明灭 */
+@keyframes slSweep { 40% { opacity: .5; } }
+@keyframes slClimb { 30% { opacity: .35; } 70% { opacity: 1; } }
+@keyframes slAlarm { 50% { opacity: .5; transform: scale(.85); } }
+@keyframes slDrain { 55% { opacity: .3; } }
+@keyframes slLost { 50% { opacity: .3; } }
+@keyframes slBreath { 0%, 100% { opacity: .14; transform: scale(.94); } 50% { opacity: .34; transform: scale(1.1); } }
+.sl-card .sl-pod-ico .glow { animation: slBreath var(--motion-tide) var(--ease-flow) infinite; }
+.sl-card[data-mood="ok"] .sl-matrix i { animation: slSweep var(--motion-flow) var(--ease-flow); animation-delay: calc((var(--c) + var(--r)) * var(--stagger) * 2); }
+.sl-card[data-mood="hot"] .sl-matrix i { animation: slClimb var(--motion-flow) var(--ease-flow) 2; animation-delay: calc((var(--c) + 5 * (1 - var(--r))) * var(--stagger)); }
+.sl-card[data-mood="hot"] .bar { animation: slClimb var(--motion-flow) var(--ease-flow) 3; animation-delay: calc(var(--i) * var(--stagger) * 4); }
+.sl-card[data-mood="max"] .sl-matrix i { animation: slAlarm var(--motion-flow) var(--ease-flow) 3; animation-delay: calc(var(--c) * var(--stagger)); }
+.sl-card[data-mood="max"] .bar { animation: slClimb var(--motion-flow) var(--ease-flow) 3; }
+.sl-card[data-mood="cool"] .sl-matrix i { animation: slDrain var(--motion-flow) var(--ease-flow); animation-delay: calc((var(--r) * 5 + var(--c)) * var(--stagger)); }
+.sl-card[data-mood="cool"] .bar { animation: slDrain var(--motion-flow) var(--ease-flow) 2; animation-delay: calc((2 - var(--i)) * var(--stagger) * 4); }
+.sl-card .sl-matrix i, .sl-pod-ico .bar { transition: opacity var(--motion-base) var(--ease), background-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease), stroke var(--motion-base) var(--ease); }
 .sl-card[data-mood="bad"] .sl-matrix i { opacity: .4; }
-.sl-card[data-mood="bad"] .sl-matrix i:last-child, .sl-card[data-mood="bad"] .dot { opacity: 1; animation: slLost var(--motion-flow) linear infinite; }
+.sl-card[data-mood="bad"] .sl-matrix i:last-child, .sl-card[data-mood="bad"] .dot { opacity: 1; animation: slLost var(--motion-tide) var(--ease-flow) infinite; }
 .sl-card[data-mood="bad"] .bar { opacity: .25; }
 .sl-card[data-mood="bad"] .shell { stroke-dasharray: 3 3; }
 @media (prefers-reduced-motion: reduce) {

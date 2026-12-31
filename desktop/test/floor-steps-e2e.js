@@ -150,7 +150,7 @@ async function main() {
     await agent('研究').first().waitFor({ timeout: 60000 });
     await flow.locator('.wp-node.is-agent.s-wait').first().click({ timeout: 60000 });
     await work.locator('.ap-row.s-wait', { hasText: '你确认路线图' }).waitFor({ timeout: 60000 });
-    assert.equal(await work.locator('.ap-row.s-done').count(), 1);
+    assert.equal(await work.locator('.ap-row.s-done:not(.is-leaving, .is-leaving *)').count(), 1);
     await work.locator('.ap-need .ap-act', { hasText: '去处理' }).waitFor();
     await closeMap();
 

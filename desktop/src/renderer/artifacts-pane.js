@@ -254,7 +254,7 @@
       const key = keyOf(s, i), work = data.request === request ? data.work : null, no = /^module:(\d+)$/.exec(s.part || '')?.[1], m = no != null && work?.modules?.find(x => x.index === Number(no));
       const box = el('div', 'ap-row s-' + s.state);
       box.dataset.key = key;
-      const isOpen = open.has(key) || (s.state === 'doing' && !shut.has(key)), line = button('ap-line', null, () => { if (isOpen) { open.delete(key); shut.add(key); } else { shut.delete(key); open.add(key); } draw(); });
+      const isOpen = open.has(key) || (s.state === 'doing' && !shut.has(key)), line = button('ap-line', null, () => { if (isOpen) { open.delete(key); shut.add(key); } else { shut.delete(key); open.add(key); } unfold(); });
       line.setAttribute('aria-expanded', String(isOpen));
       const mark = el('span', 'ap-state'); mark.setAttribute('aria-hidden', 'true');
       if (STEP_ICON[s.state]) mark.append(icon(STEP_ICON[s.state]));
@@ -262,7 +262,7 @@
       const said = other(s.live?.action) || other(s.live?.step) || (s.progressLabel && s.progressLabel !== s.name ? s.progressLabel : '') || [s.run?.ai || s.who, s.run?.model].filter(Boolean).join(' · ');
       const effort = effortLabel(s.run?.effort);
       const since = Number.isFinite(s.took) ? span(s.took) : s.state === 'doing' && s.since ? span(Date.now() - s.since) : '';
-      line.append(mark, el('b', '', s.name), caption('ap-said ap-caption', said, effort), el('time', '', since), icon(isOpen ? 'chevron-down' : 'chevron-right'));
+      line.append(mark, el('b', '', s.name), caption('ap-said ap-caption', said, effort), el('time', '', since), icon('chevron-right'));   // turned by its aria-expanded
       line.title = [s.name, WORD[s.state], said, effort].filter(Boolean).join(' · ');
       box.append(line);
       if (!isOpen) return box;
@@ -421,6 +421,11 @@
       body.scrollTop = y;
       if (had) [...body.querySelectorAll('[data-key]')].find(n => n.dataset.key === had)?.querySelector('.ap-line')?.focus({ preventScroll: true });
       land();
+    }
+    // One row opened or closed by hand: the rows under it make room or close up, they do not jump
+    function unfold() {
+      const rows = () => body.querySelectorAll('.ap-rows > .ap-row, .ap-rows ~ *');
+      if (window.Motion?.flow) window.Motion.flow(rows, draw, { keyOf: n => n.dataset.key || n.className, axis: 'y' }); else draw();
     }
     function stopFigures() { figures?.stop(); figures = null; }
     // The row the workflow pane pointed at: lit for a moment and brought into sight, once it is drawn

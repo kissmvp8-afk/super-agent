@@ -5,9 +5,8 @@
 .bd-view { position: relative; overflow: hidden; border-radius: var(--r-m); width: 100%;
   border: 1px solid color-mix(in srgb, var(--line, #e6e1d8) 85%, transparent);
   background: color-mix(in srgb, var(--soft, #f1ebe2) 70%, var(--bg, #f7f5f0));
-  box-shadow: var(--rim, inset 0 1px 0 rgba(255, 255, 255, .45)), var(--shadow-2, 0 6px 20px rgba(28, 34, 48, .07));
-  transition: height var(--motion-slow, 400ms) var(--ease, ease); }
-.bd { position: absolute; left: 0; top: 0; width: 868px; transform-origin: 0 0; transition: transform var(--motion-slow, 400ms) var(--ease, ease); }
+  box-shadow: var(--rim, inset 0 1px 0 rgba(255, 255, 255, .45)), var(--shadow-2, 0 6px 20px rgba(28, 34, 48, .07)); }   /* it is as wide as its place, at every moment: the place is what glides */
+.bd { position: absolute; left: 0; top: 0; width: 868px; transform-origin: 0 0; }
 .bd-room { position: absolute; border: 2px solid color-mix(in srgb, var(--line, #e6e1d8) 60%, #c9b49a); border-radius: var(--r-s); cursor: pointer;
   background: repeating-conic-gradient(color-mix(in srgb, var(--soft, #f1ebe2) 55%, var(--panel, #fdfcfa)) 0 25%, var(--panel, #fdfcfa) 0 50%) 0 26px / 16px 16px, var(--panel, #fdfcfa);
   box-shadow: 0 1px 3px rgba(60, 45, 30, .05);
@@ -81,7 +80,7 @@
 .bd .mascot .px-glow { fill: #8ff5cf; }
 @media (prefers-color-scheme: dark) { .bd .mascot .px-k { fill: #6b645b; } .bd .mascot .px-s { fill: #8d877d; } }
 @media (prefers-reduced-motion: reduce) {
-  .bd, .bd-view, .bd-door::after, .bd-lamp { transition: none; }
+  .bd-door::after, .bd-lamp { transition: none; }
   .bd-lamp { animation: none; }
 }
 

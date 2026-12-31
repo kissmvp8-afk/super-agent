@@ -74,8 +74,6 @@
   background: var(--floor-c, var(--gold, var(--accent))); vertical-align: 1px; }
 .slash-note { font-size: var(--fs-xs); line-height: 1.35; color: var(--muted); }
 @media (prefers-reduced-motion: no-preference) {
-  .slash-pop { transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-fast) var(--ease-out); }
-  @starting-style { .slash-pop { opacity: 0; translate: 0 6px; } }
 }
 
 /* @ 快捷签（2026-12-13）：输入框上方一排，总管和各层各一个；亮着的那个是这句话交给谁，底色从上一个签滑过来 */
@@ -144,7 +142,7 @@
 @media (prefers-reduced-motion: no-preference) {
   .decision-pick { transition: border-color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), opacity var(--motion-base) var(--ease); }
   .decision-option { transition: opacity var(--motion-base) var(--ease); }
-  .decision-pick:active:not(:disabled) { scale: .985; transition: scale var(--motion-press) var(--ease); }
+  .decision-pick:active:not(:disabled) { scale: .985; transition: scale var(--motion-base) var(--ease-spring); }
   /* waiting for the answer: the segments go round */
   .decision-option.picking .dm-ring { animation: dm-scan calc(var(--motion-slow) * 2.5) linear infinite; }
   /* the answer landed: one movement, carried on across redraws by --land-at (room.js) */
@@ -153,8 +151,6 @@
   .decision-option.landing.chosen .decision-tick { animation: dm-land calc(var(--motion-slow) * 1.2) var(--ease-spring) both; animation-delay: calc(var(--land-at, 0ms) + var(--motion-slow)); }
   .decision-option.landing.chosen .decision-pick::before { animation: dm-wash calc(var(--motion-slow) * 1.6) var(--ease-out) both; animation-delay: calc(var(--land-at, 0ms) + var(--motion-base)); }
   .decision-option.landing.faded { animation: dm-fade calc(var(--motion-slow) * 1.4) var(--ease) both; animation-delay: var(--land-at, 0ms); }
-  .mention-pop { transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-fast) var(--ease-out); }
-  @starting-style { .mention-pop { opacity: 0; translate: 0 6px; } }
 }
 @keyframes dm-scan { from { rotate: 0deg; } to { rotate: 360deg; } }
 @keyframes dm-close {
@@ -357,7 +353,7 @@ main.staged > .chat { background: var(--panel); }
   .doing-now:not(.leaving), .hub-msg.drafting > .hub-msg-text:empty::before {
     background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 40%, var(--text) 50%, var(--muted) 60%, var(--muted) 100%);
     background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
-    animation: room-shimmer 2.2s linear infinite; }
+    animation: room-shimmer var(--motion-tide) linear infinite; }
 }
 .hub-msg.drafting > .hub-msg-text:empty::before { content: '在想怎么说…'; font-size: var(--fs-s); }
 @keyframes room-shimmer { from { background-position: 100% 0; } to { background-position: -50% 0; } }
@@ -476,7 +472,7 @@ main.staged > .chat { background: var(--panel); }
   #project-hub .tab-in { animation: hub-page-in var(--motion-slow) var(--ease-out) both; }
   #messages .message.fresh { animation: req-in var(--motion-slow) var(--ease-out) both; animation-delay: calc(var(--k, 0) * var(--stagger)); }
   #messages .message.leaving { animation: req-out var(--motion-exit) var(--ease-in) both; }
-  .mention-chip-dot { animation: chip-dot-in var(--motion-base) var(--ease-spring) both, room-breathe var(--motion-tide) var(--ease-flow) var(--motion-base) infinite; }
+  .mention-chip-dot { animation: chip-dot-in var(--motion-base) var(--ease-spring) both, room-breathe var(--motion-tide) var(--ease-flow) var(--motion-base) 3; }
   .mention-chip-swarm { animation: chip-dot-in var(--motion-base) var(--ease-spring) both; }
 }
 @keyframes hub-menu-in { from { opacity: 0; scale: .94; translate: 0 -4px; } }
@@ -496,7 +492,7 @@ main.staged > .chat { background: var(--panel); }
 #messages .message:hover { background: color-mix(in srgb, var(--soft) 45%, transparent); }
 #messages .message:hover .text { color: var(--text); }
 #messages .message .plan button:focus-visible, #project-hub .hub-back:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.mention-chip:active .mention-chip-badge { scale: .9; }
+.mention-chip:active .mention-chip-badge { scale: .94; }
 @media (prefers-reduced-motion: no-preference) {
   .hub-view > summary { transition: color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
   .mention-chip-badge { transition: scale var(--motion-base) var(--ease-spring); }

@@ -164,12 +164,13 @@
     const right = (free + plan.W * near) + ((whole + plan.W * far) - (free + plan.W * near)) * z;
     return { s, tx: z ? right - plan.W * s : free, ty: (h - plan.H * s) / 2 };
   }
-  function draw(canvas, plan, art, c, { x, z, w, h, dpr = 1, bare = false, fill = null, ox = 0, oy = 0 }) {
+  // upTo: how far the paper is unrolled; the camera stands at x
+  function draw(canvas, plan, art, c, { x, upTo = x, z, w, h, dpr = 1, bare = false, fill = null, ox = 0, oy = 0 }) {
     const g = canvas.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, ox * dpr, oy * dpr);
     if (fill) { g.fillStyle = fill; g.fillRect(0, 0, w, h); } else g.clearRect(0, 0, w, h);
     const cam = camera(plan, w, h, x, z);
-    g.save(); g.beginPath(); g.rect(0, 0, w, h); g.clip(); g.translate(cam.tx, cam.ty); g.scale(cam.s, cam.s); paper(g, plan, art, c, x, { bare }); g.restore();
+    g.save(); g.beginPath(); g.rect(0, 0, w, h); g.clip(); g.translate(cam.tx, cam.ty); g.scale(cam.s, cam.s); paper(g, plan, art, c, upTo, { bare }); g.restore();
     return cam;
   }
   // the whole scroll as a strip: the progress bar
@@ -254,32 +255,48 @@
     const paint = () => {
       asked = 0;
       if (me.dead) return;
-      cam = draw(cv, plan, art, c, { x: view.z > 0 ? plan.x1 + 400 * Math.max(view.z, view.u === null ? 1 : 0) : view.x, z: view.z, w: stage.clientWidth, h: stage.clientHeight, dpr: dpr() });
+      cam = draw(cv, plan, art, c, { x: view.x, upTo: view.x + (plan.x1 + 400 - view.x) * view.z, z: view.z, w: stage.clientWidth, h: stage.clientHeight, dpr: dpr() });
       strip(mini, plan, c, view.x, track.clientWidth, track.clientHeight, dpr());
       clock.textContent = P.hm(plan.at(view.x));
-      track.setAttribute('aria-valuenow', String(Math.round((view.x - plan.x0) / (plan.x1 - plan.x0) * 100))); track.setAttribute('aria-valuetext', clock.textContent);
+      track.setAttribute('aria-valuenow', String(Math.round(((aim ?? view.x) - plan.x0) / (plan.x1 - plan.x0) * 100))); track.setAttribute('aria-valuetext', clock.textContent);
       go.classList.toggle('is-playing', view.u !== null); go.setAttribute('aria-label', view.u !== null ? '停一下' : '从头播放');
     };
     const redraw = () => { if (!asked) asked = requestAnimationFrame(paint); };
     // the camera drawing back (or in) by itself after a jump
-    let ease = 0;
-    const lens = to => { cancelAnimationFrame(ease); if (calm() || view.z === to) { view.z = to; return redraw(); }
-      const z0 = view.z, t0 = performance.now(), ms = window.Motion ? window.Motion.ms('slow') : 400;
-      const f = n => { const k = clamp((n - t0) / ms); view.z = z0 + (to - z0) * soft(k); redraw(); if (k < 1 && !me.dead) ease = requestAnimationFrame(f); }; ease = requestAnimationFrame(f); };
+    let ease = 0, heading = null;
+    const lens = to => { if (heading === to) return; cancelAnimationFrame(ease); heading = null; if (calm() || view.z === to) { view.z = to; return redraw(); }
+      heading = to; const z0 = view.z, t0 = performance.now(), ms = window.Motion ? window.Motion.ms('slow') : 400;
+      const f = n => { const k = clamp((n - t0) / ms); view.z = z0 + (to - z0) * soft(k); redraw(); if (k < 1 && !me.dead) ease = requestAnimationFrame(f); else heading = null; }; ease = requestAnimationFrame(f); };
     let run = 0;
     const stop = () => { cancelAnimationFrame(run); run = 0; view.u = null; redraw(); };
     const start = () => {
-      cancelAnimationFrame(ease); hideTip();
-      view.u = view.z > 0 || view.x >= plan.x1 ? 0 : (view.x - plan.x0) / (plan.x1 - plan.x0) * lasts(plan);
-      let was = performance.now();
-      const f = n => { if (me.dead || view.u === null) return; view.u += Math.min(100, n - was); was = n; const m = moment(plan, view.u); view.x = m.x; view.z = m.z; if (view.u >= lasts(plan) + BACK) return stop(); redraw(); run = requestAnimationFrame(f); };
+      cancelAnimationFrame(ease); heading = null; halt(); hideTip();
+      const over = view.z > 0 || view.x >= plan.x1, x0 = view.x, z0 = view.z, ms = window.Motion ? window.Motion.ms('slow', 1.6) : 600;
+      view.u = over ? 0 : (view.x - plan.x0) / (plan.x1 - plan.x0) * lasts(plan);
+      let was = performance.now(), back = over && !calm() ? 0 : 1;
+      const f = n => { if (me.dead || view.u === null) return;
+        if (back < 1) { back = Math.min(1, back + Math.min(100, Math.max(0, n - was)) / ms); was = n; const k = soft(back); view.x = x0 + (plan.x0 - x0) * k; view.z = z0 * (1 - k); redraw(); run = requestAnimationFrame(f); return; }   // back to the beginning first, seen
+        view.u += Math.min(100, n - was); was = n; const m = moment(plan, view.u); view.x = m.x; view.z = m.z; if (view.u >= lasts(plan) + BACK) return stop(); redraw(); run = requestAnimationFrame(f); };
       run = requestAnimationFrame(f); redraw();
     };
-    const seek = x => { if (view.u !== null) stop(); view.x = clamp(x, plan.x0, plan.x1); if (view.z) lens(0); else redraw(); };
+    // a jump (a press on the bar, an arrow key) is walked, quickly; a pull goes with the hand. aim: where the walk ends, and a hand that moves on takes it along
+    let walk = 0, aim = null;
+    const halt = () => { cancelAnimationFrame(walk); walk = 0; aim = null; };
+    const seek = (x, jump = false) => {
+      if (view.u !== null) stop();
+      x = clamp(x, plan.x0, plan.x1);
+      if (view.z) { lens(0); jump = true; }   // from the whole scroll: it comes nearer while it walks there
+      if (aim === null && (!jump || calm())) { view.x = x; return redraw(); }
+      aim = x;
+      if (walk) return;
+      let was = performance.now();
+      const f = n => { if (me.dead || aim === null) return; view.x += (aim - view.x) * (1 - Math.exp(-Math.max(0, n - was) / 55)); was = n; if (Math.abs(aim - view.x) * (cam?.s || 1) < .5) { view.x = aim; halt(); } else walk = requestAnimationFrame(f); redraw(); };
+      walk = requestAnimationFrame(f);
+    };
     go.addEventListener('click', () => (view.u !== null ? stop() : start()));
 
     // the bar: anywhere on it is a moment
-    const onTrack = e => { const r = track.getBoundingClientRect(); seek(plan.x0 + (e.clientX - r.left - 12) / (r.width - 24) * (plan.x1 - plan.x0)); };
+    const onTrack = (e, first) => { const r = track.getBoundingClientRect(); seek(plan.x0 + (e.clientX - r.left - 12) / (r.width - 24) * (plan.x1 - plan.x0), first); };
     const grab = (node, move, end) => node.addEventListener('pointerdown', e => {
       if (e.button) return;
       node.setPointerCapture?.(e.pointerId); node.classList.add('is-held');
@@ -293,9 +310,9 @@
     grab(cv, (e, first) => {
       if (first) { px = e.clientX; moved = 0; hideTip(); return; }
       const d = e.clientX - px; px = e.clientX; moved += Math.abs(d);
-      if (moved > 4) seek(view.x - d / Math.max(.2, cam.s));
+      if (moved > 4) { halt(); seek(view.x - d / Math.max(.2, cam.s)); }
     }, e => { if (moved <= 4 && e.type === 'pointerup') { if (view.z > .5) seek(where(e).x); else if (view.u !== null) stop(); } });
-    stage.addEventListener('wheel', e => { e.preventDefault(); seek(view.x + (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) / Math.max(.3, cam?.s || 1)); }, { passive: false });
+    stage.addEventListener('wheel', e => { e.preventDefault(); halt(); seek(view.x + (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) / Math.max(.3, cam?.s || 1)); }, { passive: false });
     // what is under the pointer
     const where = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left - cam.tx) / cam.s, y: (e.clientY - r.top - cam.ty) / cam.s, px: e.clientX - r.left, py: e.clientY - r.top }; };
     const hideTip = () => { tip.hidden = true; tip.dataset.of = ''; cv.classList.remove('on-thing'); };
@@ -317,7 +334,7 @@
     const keys = e => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); }
       else if ((e.key === ' ' || e.key === 'Enter') && !e.target.closest?.('button')) { e.preventDefault(); go.click(); }
-      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); const xs = plan.hits.map(h => h.x + 16).sort((a, b) => a - b); seek(e.key === 'ArrowRight' ? xs.find(x => x > view.x + 2) ?? plan.x1 : xs.findLast(x => x < view.x - 2) ?? plan.x0); }
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); const xs = plan.hits.map(h => h.x + 16).sort((a, b) => a - b); const at = aim ?? view.x; seek(e.key === 'ArrowRight' ? xs.find(x => x > at + 2) ?? plan.x1 : xs.findLast(x => x < at - 2) ?? plan.x0, true); }
       else if (e.key === 'Tab') { const all = [...root.querySelectorAll('button:not(:disabled), [tabindex="0"]')].filter(n => n.offsetParent), i = all.indexOf(document.activeElement);
         if (e.shiftKey ? i <= 0 : i === all.length - 1) { e.preventDefault(); all.at(e.shiftKey ? -1 : 0).focus(); } }
     };
@@ -358,7 +375,9 @@
     if (!calm() && window.Motion) {
       const to = grown(plan, cv, a);
       root.animate([{ opacity: 0 }, { opacity: 1 }], { duration: window.Motion.ms('base'), easing: window.Motion.ease('out') });
-      if (to) cv.animate([{ transform: to }, { transform: 'none' }], { duration: window.Motion.ms('slow', 1.25), easing: window.Motion.ease() });
+      const lay = window.Motion.spring('move', v => [[cv, { transform: 'translate(' + v.x + 'px,' + v.y + 'px) scale(' + v.k + ')' }]]);
+      if (to) lay.to({ x: 0, y: 0, k: 1 }, { start: to });
+      me.lay = lay;
       me.shrink = () => (from?.isConnected && view.z === 1 ? grown(plan, cv, from.getBoundingClientRect()) : null);
     }
     if (play) setTimeout(() => { if (!me.dead) start(); }, calm() ? 0 : 700);
@@ -368,8 +387,8 @@
   // the transform that lays the whole scroll exactly over the thumbnail
   function grown(plan, cv, a) {
     if (!a || !a.width || a.bottom < 0 || a.top > innerHeight) return null;
-    const b = cv.getBoundingClientRect(), cam = camera(plan, b.width, b.height, plan.x1, 1), w = plan.W * cam.s, k = a.width / (w + 24 * cam.s);
-    return 'translate(' + (a.left + a.width / 2 - b.left - b.width / 2) + 'px,' + (a.top + a.height / 2 - b.top - b.height / 2) + 'px) scale(' + k + ')';
+    const b = cv.parentElement.getBoundingClientRect(), cam = camera(plan, b.width, b.height, plan.x1, 1), w = plan.W * cam.s, k = a.width / (w + 24 * cam.s);
+    return { x: a.left + a.width / 2 - b.left - b.width / 2, y: a.top + a.height / 2 - b.top - b.height / 2, k };
   }
   function close(now = false) {
     const me = shown;
@@ -378,10 +397,11 @@
     for (const f of me.off) f();
     const gone = () => { me.root.remove(); if (me.back?.isConnected) me.back.focus({ preventScroll: true }); };
     if (now || calm() || !window.Motion) return gone();
-    const ms = window.Motion.ms('exit'), to = me.shrink?.(), easing = window.Motion.ease();
+    const ms = window.Motion.ms('exit'), to = me.shrink?.();
     me.root.inert = true;
-    if (to) me.root.querySelector('.juan-paper').animate([{ transform: 'none' }, { transform: to }], { duration: ms, easing, fill: 'forwards' });
-    me.root.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms, easing: window.Motion.ease('in'), fill: 'forwards' }).finished.then(gone, gone);
+    if (to) { me.lay.to(to, { as: 'close', start: me.lay.moving ? null : { x: 0, y: 0, k: 1 } }); me.root.querySelector('.juan-paper').style.transform = 'translate(' + to.x + 'px,' + to.y + 'px) scale(' + to.k + ')'; }
+    // it goes on from where it is, also when it was still opening
+    me.root.animate([{ opacity: getComputedStyle(me.root).opacity }, { opacity: 0 }], { duration: ms, easing: window.Motion.ease('in'), fill: 'forwards' }).finished.then(gone, gone);
   }
 
   // the whole scroll as one picture, title and faces on it; a browser canvas ends at 16384 px

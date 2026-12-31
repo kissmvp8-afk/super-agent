@@ -132,7 +132,7 @@ async function main() {
     assert.equal(await mode('三框').getAttribute('aria-pressed'), 'true');
     assert.equal(await page.evaluate(() => localStorage.getItem('ui.viewMode')), 'three');
     // one of each: the floating 白板 and the right-hand column are put away
-    for (const id of ['#board-fab', '#board-full', '#stage']) assert.equal(await page.locator(id).isVisible(), false, id);
+    for (const id of ['#board-fab', '#board-full', '#stage']) await page.locator(id).waitFor({ state: 'hidden' });   // the round button fades first
     assert.equal(await page.locator('.wp-pane').count(), 1);
     assert.equal(await page.locator('.ap-pane').count(), 1);
     await page.waitForTimeout(700);
@@ -184,7 +184,14 @@ async function main() {
     const stood = await same();
     assert.ok(stood.top > 20, 'somewhere in the middle');
     for (const three of [false, true, false]) {
-      await page.keyboard.press('Control+Backslash');
+      const way = await page.evaluate(() => {   // the chat glides to its other place; the round button comes up where it belongs instead of flying across the window
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: '\\', code: 'Backslash', ctrlKey: true, bubbles: true, cancelable: true }));
+        const glide = n => document.querySelector(n).getAnimations().filter(a => a.id === 'spring' || !(a instanceof CSSTransition || a instanceof CSSAnimation)).map(a => a.id);
+        return { three: document.querySelector('.shell > main').classList.contains('is-three-pane'), chat: glide('#chat'), fab: glide('#board-fab') };
+      });
+      assert.equal(way.three, three, 'the layout is at its end at once');
+      assert.ok(way.chat.includes('spring'), 'the chat glides');
+      assert.deepEqual(way.fab, []);
       await until(three);
       await page.waitForTimeout(900);
       const now = await same();
@@ -246,6 +253,9 @@ async function main() {
     await shot('4a-自己说');
     await line.press('Escape');
     await own.locator('.own-words-open').waitFor();
+    await page.locator('#project-hub .decision-card:visible').last().evaluate(n => { n.dataset.old = '1'; });
+    await app.evaluate(({ BrowserWindow }, folder) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('floors:changed', { folder }); }, first);
+    await page.waitForFunction(() => !document.querySelector('#project-hub [data-old]'));   // the room is drawn again right after: the button keeps the focus
     assert.equal(await page.locator('#project-hub .decision-card:visible', { has: page.locator('.own-words') }).locator('.decision-option').count(), 2, 'Esc leaves the choices as they were');
     assert.equal(await page.evaluate(() => document.activeElement.className), 'own-words-open');
     await own.locator('.own-words-open').click();

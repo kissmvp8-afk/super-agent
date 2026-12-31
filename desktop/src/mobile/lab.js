@@ -101,7 +101,9 @@
       host.replaceChildren();
       view = window.ResultFigures.mount(host, { figures, load: async image => (await api('experiment-image', { project, request, image })).src,
         onRead: r => {
-          sheet.classList.toggle('has-way', r.kind === 'curve' && Boolean(open.way));
+          const way = r.kind === 'curve' && Boolean(open.way), turn = () => sheet.classList.toggle('has-way', way);
+          // another figure: the number above it comes or goes, the figure slides to its place
+          if (!sheet.hidden && sheet.classList.contains('has-way') !== way) M.flow(() => [...sheet.children].filter(n => n.offsetHeight), turn, { axis: 'y' }); else turn();
           big(r.value, r.unit, r.text);
           if (r.kind === 'curve') open.way?.(r.value);
         } });

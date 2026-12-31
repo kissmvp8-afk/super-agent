@@ -9,12 +9,14 @@ body {
   -webkit-user-select: none; user-select: none;
 }
 .row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.second { min-height: 34px; }
+.second { min-height: 34px; position: relative; }
+.is-still, .is-still * { animation: none !important; transition: none !important; }   /* a copy on its way out (motion.js) */
 button, input { font: inherit; color: inherit; }
 .nav {
   width: 28px; height: 28px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--muted);
-  font-size: var(--fs-l); line-height: 1; cursor: pointer; transition: background var(--motion-fast, 160ms) var(--ease, ease);
+  font-size: var(--fs-l); line-height: 1; cursor: pointer; transition: background var(--motion-fast, 160ms) var(--ease, ease), color var(--motion-fast, 160ms) var(--ease, ease), opacity var(--motion-fast, 160ms) var(--ease, ease), scale var(--motion-base, 240ms) var(--ease-spring, ease);
 }
+:is(.nav, .primary, .quiet):active:not(:disabled) { scale: .96; }
 .nav:hover:not(:disabled) { background: var(--soft); color: var(--text); }
 .nav:disabled { opacity: .35; cursor: default; }
 .address, .task { flex: 1; display: flex; gap: 6px; min-width: 0; }
@@ -27,19 +29,19 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
 #url { color: var(--ink-soft); }
 .primary, .quiet {
   height: 30px; padding: 0 14px; border-radius: 999px; cursor: pointer; white-space: nowrap;
-  transition: opacity var(--motion-fast, 160ms) var(--ease, ease), background var(--motion-fast, 160ms) var(--ease, ease);
+  transition: opacity var(--motion-fast, 160ms) var(--ease, ease), background var(--motion-fast, 160ms) var(--ease, ease), scale var(--motion-base, 240ms) var(--ease-spring, ease);
 }
 .primary { border: 0; background: var(--accent-grad, var(--accent)); color: var(--accent-text); }
 .primary:disabled { opacity: .4; cursor: default; }
 .quiet { border: 1px solid var(--line); background: transparent; color: var(--ink-soft); }
 .quiet:hover { background: var(--soft); }
-.live, .result { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; animation: rise var(--motion-base, 240ms) var(--ease-out, ease-out); }
-.doing, #result-text, #blocked-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft); }
-#result-text, #blocked-text { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; animation: breathe 1.6s var(--ease-flow, ease-in-out) infinite; }
+#snapshot { min-width: 66px; }   /* 「存笔记」「已存」「存失败」 take the same room */
+.live, .result { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.doing, .words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft); }
+.words { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; transition: background-color var(--motion-base, 240ms) var(--ease, ease); animation: breathe var(--motion-flow, 1.6s) var(--ease-flow, ease-in-out) infinite; }
 .held .pulse { background: var(--ok); animation: none; }
 .asking .doing { color: var(--text); }
 [hidden] { display: none !important; }
-@keyframes breathe { 50% { opacity: .35; transform: scale(.8); } }
-@keyframes rise { from { opacity: 0; transform: translateY(3px); } }
-@media (prefers-reduced-motion: reduce) { .pulse, .live, .result { animation: none; } }
+@keyframes breathe { 50% { opacity: .45; transform: scale(.88); } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }

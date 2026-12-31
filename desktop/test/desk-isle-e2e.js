@@ -76,11 +76,11 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
     const small = await until(s => s?.visible && s.bounds.height < 100, '桌面上应当出现');
     assert.equal(small.focusable, false, 'it never takes the keyboard from the program in front');
     assert.equal(small.top, true);
-    await desk.locator('.isle-live .k-curve').waitFor();
+    await desk.locator('#isle .isle-live .k-curve').waitFor();
     // close under the menu bar (2026-12-24), level with the buttons in the title bar of the program under it
     assert.equal(small.bounds.y + await desk.locator('#isle').evaluate(e => e.offsetTop) - small.workTop, 6);
-    assert.match(await desk.locator('.isle-live').innerText(), /0\.58/);
-    assert.equal(await desk.locator('.isle-more').isVisible(), true, 'the second piece of work is a drop beside it');
+    assert.match(await desk.locator('#isle .isle-live').innerText(), /0\.58/);
+    assert.equal(await desk.locator('#isle .isle-more').isVisible(), true, 'the second piece of work is a drop beside it');
     assert.equal(await desk.evaluate(() => typeof window.superAgent), 'undefined', "the app's own API is not there");
     if (shots) { fs.mkdirSync(shots, { recursive: true }); await desk.waitForTimeout(900); await desk.screenshot({ path: path.join(shots, 'desk-live.png'), omitBackground: true }); }
 
