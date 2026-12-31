@@ -88,7 +88,7 @@ async function main() {
     const press = (where, name) => where.getByRole('button', { name, exact: true }).click();
 
     // 1. The lead, the tasks and the tools, and a person on it takes the pane below to the same task
-    assert.deepEqual((await flow.locator('.wp-names > span').allTextContents()).map(t => t.replace(/\d+$/, '')), ['Lead', 'Agents', 'Tools']);
+    assert.match(await flow.locator('.wp-head .wp-title').innerText(), /个执行员 · \d+ 个工具/);
     const busy = flow.locator('.wp-node.is-agent.s-working').first();
     await busy.click();
     assert.equal(await page.evaluate(() => window.target.request), 'p');
@@ -211,9 +211,44 @@ async function main() {
     assert.match(await flow.locator('.wp-side').innerText(), /换损失函数.*思考强度 中.*focal loss，gamma 2/s);
     await flowNode('q|gather:fork:2').click();
     assert.match(await flow.locator('.wp-side').innerText(), /按门槛择优.*1 \/ 3 路交回/s);
-    const line = ['z|main', 'z|step:定路线图', 'z|step:step:change', 'z|step:step:review', 'z|step:跑训练'], row = await Promise.all(line.map(at));
-    assert.ok(row.every((b, i) => !i || (row[i - 1].x + row[i - 1].width < b.x && Math.abs(b.y - row[0].y) < 1)), 'the steps stand in one row, in order');
-    await flowNode('z|step:step:change').click();
+    // a task done in order is one wide card; its steps are in the inspector, and one picked there goes to its row below
+    assert.equal(await flow.locator('.wp-node.is-step').count(), 0);
+    assert.equal(await flowNode('z|main').locator('.wp-track i').count(), 7);
+    assert.equal(await flowNode('z|main').locator('.wp-node-now').innerText(), '跑训练');
+    // side by side, no card is pressed and no word of model, effort or step is cut, however narrow: it scrolls
+    const words = '.wp-field .wp-node-model, .wp-field .wp-node-effort, .wp-field .wp-node-now';
+    const cutOff = () => flow.locator(words).evaluateAll(all => all.filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.textContent));
+    for (const width of [1420, 1100, 860]) {
+      await page.setViewportSize({ width, height: 1040 });
+      await page.waitForTimeout(100);
+      const widths = await flow.locator('.wp-node').evaluateAll(all => all.map(n => n.getBoundingClientRect().width));
+      assert.ok(widths.every(w => w >= 120), width + ': ' + widths);
+      assert.deepEqual(await cutOff(), [], 'nothing cut at ' + width);
+    }
+    assert.ok(await flow.locator('.wp-map').evaluate(n => n.scrollWidth > n.clientWidth), 'too narrow for it, the map scrolls sideways');
+    await capture('flow-860');
+    await page.setViewportSize({ width: 1420, height: 1040 });
+    // the same pane in the upper frame of the 三框: the inspector is put away until asked for
+    await page.evaluate(() => { document.querySelector('#board-workflow').id = 'ws-workflow'; });
+    const framed = page.locator('#ws-workflow');
+    const again = () => page.evaluate(snap => window.workflow.update(snap), shown);
+    await again();
+    assert.equal(await framed.locator('.wp-side').count(), 0);
+    await framed.locator('.wp-node[data-id="z|main"]').click();
+    await capture('flow-framed');
+    assert.equal(await framed.locator('.wp-side').count(), 0, 'a task is told of below');
+    await framed.getByRole('button', { name: '详情', exact: true }).click();
+    assert.match(await framed.locator('.wp-side').innerText(), /实验层/);
+    await page.keyboard.press('Escape');
+    assert.equal(await framed.locator('.wp-side').count(), 0);
+    await framed.locator('.wp-node[data-id="world:world-1"]').click();
+    assert.match(await framed.locator('.wp-side').innerText(), /包邮吗/);
+    await framed.getByRole('button', { name: '详情', exact: true }).click();
+    assert.equal(await framed.locator('.wp-side').count(), 0);
+    await page.evaluate(() => { document.querySelector('#ws-workflow').id = 'board-workflow'; });
+    await again();
+    await flowNode('z|main').click();
+    await flow.locator('.wp-step-line', { hasText: '改配置' }).click();
     assert.match(await out.locator('.ap-title').innerText(), /学习率/);
     assert.equal(await out.locator('.ap-row.is-target').count(), 1);
     await flowNode('world:world-1').click();
@@ -224,10 +259,10 @@ async function main() {
     await page.emulateMedia({ colorScheme: 'light' });
     const cut = await flow.locator('.wp-field .wp-node-model, .wp-field .wp-node-effort').evaluateAll(all => all.filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.textContent));
     assert.deepEqual(cut, [], 'no model and no effort is cut at 390px');
-    assert.ok(await flow.locator('.wp-node-effort').count() >= 4);
+    assert.ok(await flow.locator('.wp-node-effort').count() >= 3);
     for (const box of ['.wp-pane', '.wp-body', '.wp-map']) assert.ok(await flow.locator(box).evaluate(n => n.scrollWidth <= n.clientWidth + 1), box + ' at 390px');
     await capture('flow-390');
-    if (process.env.SUPER_AGENT_E2E_SHOTS) { await flowNode('z|main').scrollIntoViewIfNeeded(); await flowNode('z|step:step:analyze').scrollIntoViewIfNeeded(); await capture('flow-390-steps'); }
+    if (process.env.SUPER_AGENT_E2E_SHOTS) { await flowNode('z|main').scrollIntoViewIfNeeded(); await capture('flow-390-steps'); }
 
     // At a narrow width the model and its effort both fit, with the vendor still in the inspector.
     const build = { id: 'build', name: '开发层', template: 'build', rooms: [] };

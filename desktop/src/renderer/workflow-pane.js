@@ -2,7 +2,7 @@
 // 工作流面板（UI-3，2026-12-30；2026-12-31 起是横向分层分叉流程图）：左边流程图，右边检查器；「证据链」在同一个容器里复用 swarm-figures.js 的
 // 论断反查。从左往右：项目总管 → 一件任务一组 → 用到的工具。
 //   几路同时做的（/swarm 的几个方向、几个模块、几章、几位审稿人、几路检索、几个种子）：任务头分叉成一路一张卡，再汇拢到一个节点；
-//   一件一件做的：执行者后面接它的步骤，一步一个节点；平行世界（parallel-worlds.js）：从项目总管单独分出来的一组。
+//   一件一件做的：一张宽卡，步骤是卡上的一排小圆点加眼下这一步，完整步骤在检查器里；还没派人的收成一行小卡；平行世界（parallel-worlds.js）：从项目总管单独分出来的一组。
 // 只画真实状态：floors:list(true) 每条任务的 collaboration（lanes、work、history、evidence）、它的步骤、训练机、GitHub 连接、worlds。没有记录就不画，不猜。
 //
 //   const pane = WorkflowPane.mount(host, { nameOf, onSelectNode, onOpen, onOpenEvidence, onOpenWorld, controls });
@@ -11,6 +11,7 @@
 //   pane.selected                      当前节点的定位信息 { id, role, kind, floor, template, request, lane, module, chapter, round, seed, stepKey }
 //   pane.showEvidence(on, { request })  切「流程 / 证据链」
 //   pane.destroy()
+// 检查器由顶栏「详情」开关：挂在三框上框（#ws-workflow 里）默认收着，点平行世界自动展开，Esc 收起；别处默认开着。卡片用真实像素摆，放不下就横滑。
 // 不碰 localStorage，不找页面上的固定元素，挂在哪都行（悬浮窗和三框的上框都挂它）。
 (() => {
   const WORD = { working: '执行中', wait: '待确认', stuck: '受阻', done: '已完成', paused: '已暂停', pending: '等回单', todo: '待开始' };
@@ -153,7 +154,9 @@
         main = { ...base, id: room.id + '|main', role: 'agent', kind: 'floor', name: f.name, provider: hand.provider || null, model: hand.model || null, effort: hand.effort,
           state: mine.some(a => a.state === 'wait') ? 'wait' : stateOf(item.state), summary: item.summary };
       }
-      groups = [{ id: room.id, kind: 'line', state: main.state, main, steps: stepsOf(item) }];
+      const steps = stepsOf(item);
+      main.steps = steps.map(s => ({ name: s.name, state: { working: 'doing', stuck: 'failed', wait: 'wait', done: 'done' }[s.state] || 'todo' }));
+      groups = [{ id: room.id, kind: 'line', state: main.state, main, steps }];
       loose = main;
     }
     const drawn = new Set(groups.flatMap(nodesIn).map(n => n.id));
@@ -265,44 +268,49 @@
     return out;
   }
 
-  // what a direction is on now: 「跑训练 · mAP 0.742」
-  const nowOf = n => { const step = n.steps?.find(s => s.state === 'doing' || s.state === 'failed')?.name; return [step, n.metric || n.action || (step ? '' : n.change)].filter(Boolean).join(' · '); };
+  // what a direction or a task is on now: 「跑训练 · mAP 0.742」「写结论 · 受阻」
+  const nowOf = n => { const step = n.steps?.find(s => s.state === 'doing' || s.state === 'failed' || s.state === 'wait'), halt = { failed: WORD.stuck, wait: WORD.wait }[step?.state];
+    return [step?.name, halt, n.metric || (halt ? '' : n.action) || (step ? '' : n.change)].filter(Boolean).join(' · '); };
+  // nobody has been given it yet: one short line is enough
+  const idle = g => g.kind === 'line' && g.main.state === 'todo' && !g.main.provider && g.steps.every(s => s.state === 'todo');
 
-  // ---- where each card stands: x and w in % of the field, y and h in px. The columns: lead, head, directions, gather, tools ----------
-  const X = { lead: [0, 14], head: [17, 15.5], way: [35.5, 31], gather: [69.5, 13.5], tool: [86, 14], main: [17, 18], steps: [37, 46.5] };
-  const WAY = 64, CARD = 54, TOOL = 46, GAP = 6, BETWEEN = 16, VIEW = 236, SLOTS = 5;
-  // A long plan keeps the steps around the one it is on; the others are counted at either end
-  function shownSteps(steps) {
-    if (steps.length <= SLOTS + 1) return { before: 0, list: steps, after: 0 };
-    const now = steps.findIndex(s => s.state !== 'done'), from = Math.max(0, Math.min((now < 0 ? steps.length : now) - 3, steps.length - SLOTS)), to = from + SLOTS;
-    return { before: from, list: steps.slice(from, to), after: steps.length - to };
-  }
-  // With no tool in use the flow takes their room too.
-  // → { height, at: Map(id → { x, w, y, h }), wires: [{ from, to, of }], steps: Map(group id → shownSteps) }. `of`: the nodes a wire belongs to
-  function layout(t, groups) {
-    const at = new Map(), wires = [], steps = new Map(), wide = t.tools.length ? 1 : 100 / 83.5, put = (id, [x, w], y, h) => at.set(id, { x: x * wide, w: w * wide, y, h });
+  // ---- where each card stands, in real px. The columns: lead, then head → directions → gather or one wide card a task, then tools ----------
+  const WIDE = { lead: [148, 200], head: [148, 200], way: [280, 310], main: [264, 340], idle: [176, 264], gather: [132, 200], tool: [148, 200] };
+  const WAY = 64, CARD = 54, IDLE = 44, TOOL = 46, GAP = 8, BETWEEN = 14, VIEW = 236, WIRE = [44, 56];
+  // `need(node)`: the px its words take, `room`: the px there is. A column is as wide as its words ask, within its bounds; what is left over goes to
+  // the directions and the gaps first, and where there is too little the map scrolls sideways instead of pressing the cards.
+  // → { width, height, at: Map(id → { x, y, w, h }), wires: [{ from, to, of }], gap }. `of`: the nodes a wire belongs to
+  function layout(t, groups, { room = 0, need = () => 0 } = {}) {
+    const at = new Map(), wires = [], put = (id, x, y, w, h) => at.set(id, { x, y, w, h });
+    const size = (kind, nodes) => (nodes.length ? Math.round(Math.min(WIDE[kind][1], Math.max(WIDE[kind][0], ...nodes.map(need)))) : 0);
     const uses = new Map();   // drawn node → the tools it uses
     for (const e of t.edges) if (e.to.startsWith('tool:')) { const from = t.home[e.from] || e.from; uses.set(from, (uses.get(from) || new Set()).add(e.to)); }
     const wire = (from, to, ...of) => wires.push({ from, to, of: new Set([from, to, ...of]) });
+    const fans = groups.filter(g => g.members), lines = groups.filter(g => !g.members), joins = fans.map(g => g.gather).filter(Boolean);
+    const w = { lead: size('lead', [t.lead]), head: size('head', fans.map(g => g.head)), way: size('way', fans.flatMap(g => g.members)), gather: size('gather', joins),
+      main: size('main', lines.filter(g => !idle(g)).map(g => g.main)), idle: size('idle', lines.filter(idle).map(g => g.main)), tool: size('tool', t.tools) };
+    const fanGaps = joins.length ? 2 : 1, spans = gap => Math.max(w.main, w.idle, fans.length && w.head + w.way + w.gather + fanGaps * gap);
+    const total = gap => w.lead + (groups.length ? gap + spans(gap) : 0) + (w.tool && gap + w.tool);
+    if (w.way) w.way = Math.min(WIDE.way[1], w.way + Math.max(0, Math.floor(room - total(WIRE[0]))));
+    let gap = WIRE[1];
+    while (gap > WIRE[0] && total(gap) > room) gap--;
+    const x1 = w.lead + gap, x2 = x1 + w.head + gap, x3 = x2 + w.way + gap, x4 = x1 + spans(gap) + gap;
     let y = 0;
     for (const g of groups) {
-      const rows = g.members?.length || 1, one = g.kind !== 'worlds' && (g.members ? g.members.some(m => m.steps?.length || nowOf(m)) : g.steps.some(s => s.name.length > 4)) ? WAY : CARD, tall = rows * (one + GAP) - GAP, mid = y + tall / 2;
-      let out;
+      let out, tall;
       if (g.members) {
+        const one = g.kind !== 'worlds' && g.members.some(m => m.steps?.length || nowOf(m)) ? WAY : CARD;
+        tall = g.members.length * (one + GAP) - GAP;
+        const mid = y + (tall - CARD) / 2;
         wire('lead', g.head.id);
-        put(g.head.id, X.head, mid - CARD / 2, CARD);
-        g.members.forEach((m, i) => { put(m.id, X.way, y + i * (one + GAP), one); wire(g.head.id, m.id); if (g.gather) wire(m.id, g.gather.id, ...(uses.get(m.id) || [])); });
-        if (g.gather) { put(g.gather.id, X.gather, mid - CARD / 2, CARD); out = g.gather.id; }
+        put(g.head.id, x1, mid, w.head, CARD);
+        g.members.forEach((m, i) => { put(m.id, x2, y + i * (one + GAP), w.way, one); wire(g.head.id, m.id); if (g.gather) wire(m.id, g.gather.id, ...(uses.get(m.id) || [])); });
+        if (g.gather) { put(g.gather.id, x3, mid, w.gather, CARD); out = g.gather.id; }
       } else {
-        const show = shownSteps(g.steps), slots = [...(show.before ? [g.id + '|before'] : []), ...show.list.map(s => s.id), ...(show.after ? [g.id + '|after'] : [])];
-        steps.set(g.id, show);
+        const small = idle(g);
+        tall = small ? IDLE : g.steps.length ? WAY : CARD;
         wire('lead', g.main.id);
-        put(g.main.id, X.main, y, one);
-        // a count takes half the room of a step
-        const size = id => (/\|(?:before|after)$/.test(id) ? 0.5 : 1), w = X.steps[1] / Math.max(slots.reduce((n, id) => n + size(id), 0), 3), gap = 1;
-        let x = X.steps[0];
-        slots.forEach((id, i) => { put(id, [x, w * size(id) - gap], y, one); x += w * size(id); wire(i ? slots[i - 1] : g.main.id, id, g.main.id); });
-        out = slots.at(-1) || g.main.id;
+        put(out = g.main.id, x1, y, small ? w.idle : w.main, tall);
       }
       const users = nodesIn(g).filter(n => uses.has(n.id));
       for (const tool of new Set(users.flatMap(n => [...uses.get(n.id)]))) if (out) wire(out, tool, ...users.filter(n => uses.get(n.id).has(tool)).map(n => n.id));
@@ -310,12 +318,12 @@
     }
     // the lead and the tools stay beside what is seen without scrolling
     const flow = Math.max(0, y - BETWEEN), many = t.tools.length * (TOOL + GAP) - GAP, height = Math.max(flow, many, CARD), sight = Math.min(height, VIEW);
-    put('lead', X.lead, (sight - CARD) / 2, CARD);
-    t.tools.forEach((n, i) => put(n.id, X.tool, Math.max(0, (sight - many) / 2) + i * (TOOL + GAP), TOOL));
-    return { height, at, wires: wires.filter(w => at.has(w.from) && at.has(w.to)), steps };
+    put('lead', 0, (sight - CARD) / 2, w.lead, CARD);
+    t.tools.forEach((n, i) => put(n.id, x4, Math.max(0, (sight - many) / 2) + i * (TOOL + GAP), w.tool, TOOL));
+    return { width: Math.max(...[...at.values()].map(p => p.x + p.w)), height, at, gap, wires: wires.filter(e => at.has(e.from) && at.has(e.to)) };
   }
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = { topology, connections, placeOf, targetOf, shownSteps, layout, WORD, mount: (...a) => mount(...a) };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { topology, connections, placeOf, targetOf, layout, WORD, mount: (...a) => mount(...a) };
   if (typeof window !== 'undefined') window.WorkflowPane = { mount, topology, connections, targetOf };
 
   function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
@@ -336,7 +344,7 @@
   }
 
   function mount(host, { nameOf = p => p, onSelectNode, onOpen, onOpenEvidence, onOpenWorld, controls } = {}) {
-    let snap = null, topo = null, picked = null, mode = 'map', seen = '', evidenceRequest = null, showDone = false, figures = null;
+    let snap = null, topo = null, picked = null, mode = 'map', seen = '', evidenceRequest = null, showDone = false, figures = null, side = null, framed = null, plan = null;
     const root = el('section', 'wp-pane');
     root.setAttribute('aria-label', '工作流');
     const head = el('header', 'wp-head'), body = el('div', 'wp-body');
@@ -347,8 +355,14 @@
     const subOf = n => ['tool', 'head', 'gather', 'world'].includes(n.role) ? n.sub : [providerOf(n), n.model].filter(Boolean).join(' · ') || fallbackOf(n);
     const nodeOf = id => nodesOf(topo).find(n => n.id === id) || null;
     const cardOf = id => topo.home[id] || id;
+    // the card a pick lights: a step has none of its own, its task's card stands for it
+    const standOf = id => topo.groups.find(g => g.main && g.steps.some(s => s.id === id))?.main.id || id;
+    // the inspector: null follows the place (put away in the 三框's upper frame, where the pane below already says it), else what you chose
+    const sideOn = () => side ?? !framed;
+    const place = () => { const now = Boolean(root.closest?.('#ws-workflow')); if (now === framed) return false; framed = now; side = null; return true; };
     const shownGroups = () => { const going = topo.groups.filter(g => g.kind !== 'worlds' && g.state !== 'done');
       return showDone || !going.length ? topo.groups : topo.groups.filter(g => g.state !== 'done' || nodesIn(g).some(n => n.id === picked)); };
+    function turnSide(on) { side = on; draw(); reveal(); }
 
     function button(cls, text, click, pressed) {
       const b = el('button', cls, text);
@@ -363,6 +377,11 @@
       const right = el('div', 'wp-right');
       const rate = el('span', 'wp-rate', topo.active + ' 个在跑 · 近 1 小时 ' + topo.perHour + ' 次调用');
       right.append(rate);
+      if (mode === 'map') {
+        const more = button('wp-detail', '详情', () => turnSide(!sideOn()), sideOn());
+        more.title = sideOn() ? '收起右侧详情' : '展开右侧详情';
+        right.append(more);
+      }
       if (topo.evidence.length) {
         const seg = el('div', 'wp-switch');
         seg.setAttribute('role', 'group');
@@ -370,74 +389,80 @@
         seg.append(button('', '流程', () => showEvidence(false), mode === 'map'), button('', '证据链', () => showEvidence(true), mode === 'evidence'));
         right.append(seg);
       }
-      const at = head.contains(document.activeElement);
+      const at = head.contains(document.activeElement) && (document.activeElement.classList.contains('wp-detail') ? '.wp-detail' : '.wp-switch [aria-pressed="true"]');
       head.replaceChildren(icon, title, right);
-      if (at) right.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+      if (at) right.querySelector(at)?.focus({ preventScroll: true });
     }
-    const stepWord = { done: '做完了', doing: '在做', failed: '没做成', todo: '还没做' };
+    const stepWord = { done: '做完了', doing: '在做', failed: '没做成', wait: '等你确认', todo: '还没做' };
     function track(steps) {
-      const box = el('span', 'wp-track');
+      const box = el('span', 'wp-track' + (steps.length > 7 ? ' is-tight' : ''));
       box.setAttribute('aria-hidden', 'true');
       for (const s of steps) { const dot = el('i', 'is-' + s.state); dot.title = s.name + '，' + stepWord[s.state]; box.append(dot); }
       return box;
     }
-    function card(n, depth) {
+    // the words on a card, for the card and for how wide its column has to be
+    function wordsOf(n) {
       const plain = ['tool', 'head', 'gather', 'world'].includes(n.role), model = plain ? '' : window.StepFlow?.shortModel(n.model), effort = plain ? '' : window.StepFlow?.effortWord(n.effort);
-      const b = button('wp-node is-' + n.role + (n.heads ? ' is-head' : n.joins ? ' is-gather' : '') + ' s-' + n.state + ' d' + depth + (n.id === picked ? ' is-on' : ''), null, () => select(n.id), n.id === picked);
+      const way = n.role === 'agent' && !n.heads && !n.joins;
+      return { name: n.title || n.name, sub: plain ? n.sub : model || providerOf(n) || fallbackOf(n), effort, now: way ? nowOf(n) : '', steps: way && n.steps?.length ? n.steps : null, faced: ['lead', 'agent', 'tool'].includes(n.role) };
+    }
+    const long = (text, px) => [...String(text || '')].reduce((sum, c) => sum + (c > '\u2e7f' ? 1 : .62), 0) * px;
+    function need(n) {
+      const { name, sub, effort, now, steps, faced } = wordsOf(n), dots = steps ? steps.length * (steps.length > 7 ? 9 : 13) + (now ? 5 : 0) : 0;
+      const small = n.role === 'agent' && !n.provider && n.state === 'todo';
+      const lines = small ? [long(name, 13) + 6 + long(sub, 11)] : [long(name, 13) + (n.chosen || n.best ? 36 : 0), ['head', 'gather', 'world'].includes(n.role) ? 0 : long(sub + (effort ? ' · 强度' + effort : ''), 11), dots + long(now, 11)];
+      return Math.max(...lines) + (faced ? 32 : 0) + (n.role === 'gather' || n.joins ? 30 : 19) + (n.state === 'idle' ? 0 : 14);
+    }
+    const planned = groups => layout(topo, groups, { need, room: (root.clientWidth || 0) - (sideOn() ? Math.max(212, (root.clientWidth || 0) * .26) : 0) - 44 });
+    function card(n, depth, small) {
+      const { name, sub, effort, now, steps, faced } = wordsOf(n), on = n.id === standOf(picked);
+      const b = button('wp-node is-' + n.role + (n.heads ? ' is-head' : n.joins ? ' is-gather' : '') + ' s-' + n.state + ' d' + depth + (small ? ' is-idle' : '') + (on ? ' is-on' : ''), null, () => select(n.id), on);
       b.dataset.id = n.id;
-      const name = n.title || n.name, text = el('span', 'wp-node-text'), top = el('span', 'wp-node-name'), meta = el('span', 'wp-node-meta'), sub = plain ? n.sub : model || providerOf(n) || fallbackOf(n);
+      const text = el('span', 'wp-node-text'), top = el('span', 'wp-node-name'), meta = el('span', 'wp-node-meta');
       top.append(el('b', '', name));
       if (n.chosen || n.best) top.append(el('em', 'wp-badge', n.chosen ? '采用' : '最佳'));
       if (sub) meta.append(el('small', 'wp-node-model', sub));
-      if (effort) meta.append(el('small', 'wp-node-effort', (n.role === 'step' ? '' : '· ') + '强度' + effort));
+      if (effort) meta.append(el('small', 'wp-node-effort', '· 强度' + effort));
       text.append(top);
       if (meta.firstChild) text.append(meta);
       if (n.role === 'world' && n.detail) text.append(el('small', 'wp-node-now', n.detail));
-      const now = n.role === 'agent' && depth === 2 ? nowOf(n) : '';
-      if (now || (n.role === 'agent' && n.steps?.length)) {
+      if (!small && (now || steps)) {
         const line = el('span', 'wp-node-line');
-        if (n.steps?.length) line.append(track(n.steps));
+        if (steps) line.append(track(steps));
         if (now) line.append(el('small', 'wp-node-now', now));
         text.append(line);
       }
-      if (['lead', 'agent', 'tool'].includes(n.role)) b.append(face(n, nameOf));
+      if (faced) b.append(face(n, nameOf));
       b.append(text);
-      if (n.state !== 'idle') { const dot = el('i', 'wp-dot'); dot.title = WORD[n.state]; if (n.role === 'step') top.prepend(dot); else b.append(dot); }
+      if (n.state !== 'idle') { const dot = el('i', 'wp-dot'); dot.title = WORD[n.state]; b.append(dot); }
       const label = [name, subOf(n), effort && '思考强度 ' + effort].filter(Boolean).join(' · ');
       b.setAttribute('aria-label', [label, n.chosen ? '已采用' : n.best ? '眼下最好' : '', now, WORD[n.state]].filter(Boolean).join('，'));
       b.title = [label, now].filter(Boolean).join('\n');
       return b;
     }
     function drawMap() {
-      const groups = shownGroups(), plan = layout(topo, groups);
-      const left = el('div', 'wp-map'), names = el('div', 'wp-names'), field = el('div', 'wp-field');
-      if (!topo.tools.length) names.classList.add('no-tools');
-      for (const [word, n] of [['Lead', 1], ['Agents', topo.agents.length], ['Tools', topo.tools.length]]) { const t = el('span', '', word); t.append(el('i', '', String(n))); names.append(t); }
+      const groups = shownGroups(), lit = standOf(picked);
+      plan = planned(groups);
+      const left = el('div', 'wp-map'), field = el('div', 'wp-field');
+      field.style.setProperty('--w', plan.width + 'px');
       field.style.setProperty('--h', plan.height + 'px');
-      const wires = svg('svg', { class: 'wp-wires', viewBox: '0 0 100 ' + plan.height, preserveAspectRatio: 'none', 'aria-hidden': 'true' });
-      for (const e of [...plan.wires].sort((a, b) => a.of.has(picked) - b.of.has(picked))) {
-        const a = plan.at.get(e.from), b = plan.at.get(e.to), x1 = a.x + a.w, x2 = b.x, m = (x1 + x2) / 2, y1 = a.y + a.h / 2, y2 = b.y + b.h / 2;
-        const p = svg('path', { d: 'M' + x1 + ' ' + y1 + ' C' + m + ' ' + y1 + ' ' + m + ' ' + y2 + ' ' + x2 + ' ' + y2, class: 'wp-wire' + (e.of.has(picked) ? ' is-on' : ''), 'vector-effect': 'non-scaling-stroke' });
+      const wires = svg('svg', { class: 'wp-wires', viewBox: '0 0 ' + plan.width + ' ' + plan.height, 'aria-hidden': 'true' });
+      for (const e of [...plan.wires].sort((a, b) => a.of.has(lit) - b.of.has(lit))) {
+        const a = plan.at.get(e.from), b = plan.at.get(e.to), x1 = a.x + a.w, x2 = b.x, bend = Math.max(x1, x2 - plan.gap), m = (bend + x2) / 2, y1 = a.y + a.h / 2, y2 = b.y + b.h / 2;
+        const p = svg('path', { d: 'M' + x1 + ' ' + y1 + (bend > x1 ? ' H' + bend : '') + ' C' + m + ' ' + y1 + ' ' + m + ' ' + y2 + ' ' + x2 + ' ' + y2, class: 'wp-wire' + (e.of.has(lit) ? ' is-on' : '') });
         p.dataset.id = e.from + ' ' + e.to;   // the same line in the next drawing, not the next one in the list
         wires.append(p);
       }
       field.append(wires);
-      const place = (node, id) => { const p = plan.at.get(id); for (const [k, v] of [['--x', p.x + '%'], ['--w', p.w + '%'], ['--y', p.y + 'px'], ['--h', p.h + 'px']]) node.style.setProperty(k, v); field.append(node); };   // a node that moves glides there, and its lines with it
-      const rest = (id, words, main) => { const b = button('wp-rest d2', words, () => select(main)); b.title = '看全部步骤'; b.dataset.id = id; place(b, id); };
+      const place = (node, id) => { const p = plan.at.get(id); for (const [k, v] of [['--x', p.x + 'px'], ['--w', p.w + 'px'], ['--y', p.y + 'px'], ['--h', p.h + 'px']]) node.style.setProperty(k, v); field.append(node); };   // a node that moves glides there, and its lines with it
       // in the order it is read, so a narrow pane can simply stack it
       place(card(topo.lead, 0), 'lead');
       for (const g of groups) {
         if (g.members) for (const [n, depth] of [[g.head, 1], ...g.members.map(m => [m, 2]), ...(g.gather ? [[g.gather, 1]] : [])]) place(card(n, depth), n.id);
-        else {
-          place(card(g.main, 1), g.main.id);
-          const show = plan.steps.get(g.id);
-          if (show.before) rest(g.id + '|before', '前 ' + show.before + ' 步', g.main.id);
-          for (const s of show.list) place(card(s, 2), s.id);
-          if (show.after) rest(g.id + '|after', '后 ' + show.after + ' 步', g.main.id);
-        }
+        else place(card(g.main, 1, idle(g)), g.main.id);
       }
       for (const t of topo.tools) place(card(t, 0), t.id);
-      left.append(names, field);
+      left.append(field);
       if (!topo.agents.length) left.append(el('p', 'wp-empty', '还没有派出去的活。给某一层分配任务后，这里会显示谁在做、用了什么。'));
       const done = topo.groups.length - groups.length;
       if (done || showDone) left.append(button('wp-more', showDone ? '收起已完成的' : '已完成 ' + done + ' 件', () => { showDone = !showDone; draw(); }));
@@ -521,11 +546,12 @@
     function drawBody() {
       if (mode === 'evidence') return drawEvidence();
       figures?.stop?.(); figures = null;
-      const field = body.querySelector('.wp-map'), y = field?.scrollTop || 0, side = body.querySelector('.wp-side')?.scrollTop || 0;
+      const map = body.querySelector('.wp-map'), x = map?.scrollLeft || 0, y = map?.scrollTop || 0, down = body.querySelector('.wp-side')?.scrollTop || 0;
       const at = body.contains(document.activeElement) ? document.activeElement?.dataset?.id : null;
-      body.replaceChildren(drawMap(), drawInspector());
+      body.replaceChildren(drawMap(), ...(sideOn() ? [drawInspector()] : []));
+      if (x) body.querySelector('.wp-map').scrollLeft = x;
       if (y) body.querySelector('.wp-map').scrollTop = y;
-      if (side) body.querySelector('.wp-side').scrollTop = side;
+      if (down && sideOn()) body.querySelector('.wp-side').scrollTop = down;
       if (at) [...body.querySelectorAll('.wp-node')].find(b => b.dataset.id === at)?.focus({ preventScroll: true });
     }
     function draw() {
@@ -534,8 +560,30 @@
         const old = window.Motion?.leave(body);
         if (old) old.style.display = root.dataset.mode === 'map' ? 'grid' : 'block';
       }
-      root.dataset.mode = mode; drawHead(); drawBody();
+      root.dataset.mode = mode; root.dataset.side = sideOn() ? 'on' : 'off'; drawHead(); drawBody();
     }
+    // the picked card comes into sight where the map scrolls
+    function reveal() {
+      const map = body.querySelector('.wp-map'), p = plan?.at.get(standOf(picked));
+      if (!map || !p) return;
+      if (map.scrollWidth > map.clientWidth) map.scrollLeft = Math.max(Math.min(map.scrollLeft, p.x), p.x + p.w + 32 - map.clientWidth);
+      if (map.scrollHeight > map.clientHeight) map.scrollTop = Math.max(Math.min(map.scrollTop, p.y), p.y + p.h + 16 - map.clientHeight);
+    }
+    // moved to the other place, or given another width
+    function fit() {
+      if (!topo || !root.clientWidth) return;
+      if (place()) return draw();
+      if (mode === 'map' && planned(shownGroups()).width !== plan?.width) drawBody();
+    }
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
+    watch?.observe(root);
+    // Esc puts the inspector away where it is a drawer; in the floating 白板 Esc is that window's own
+    function escape(e) {
+      if (e.key !== 'Escape' || e.defaultPrevented || !framed || !sideOn() || mode !== 'map' || !root.isConnected || !(root.contains(e.target) || e.target === document.body)) return;
+      e.preventDefault(); e.stopPropagation();
+      turnSide(false);
+    }
+    document.addEventListener('keydown', escape);
     // id: a node's own, or { floor, request, lane } for the first agent that fits (what another pane knows)
     function select(id, { silent = false } = {}) {
       if (id && typeof id === 'object') id = topo?.agents.find(a => ['floor', 'request', 'lane'].every(k => id[k] == null || a[k] === id[k]))?.id;
@@ -543,7 +591,9 @@
       if (!topo || !nodeOf(id)) return false;
       picked = id;
       if (mode === 'evidence') mode = 'map';
+      if (id === 'worlds' || id.startsWith('world:')) side = sideOn() ? side : true;   // nothing below speaks of these
       draw();
+      reveal();
       if (!silent) onSelectNode?.(targetOf(nodeOf(id)));
       return true;
     }
@@ -563,13 +613,13 @@
         if (!nodeOf(picked)) picked = cardOf((topo.agents[0] || topo.lead).id);
         if (mode === 'evidence' && !topo.evidence.length) mode = 'map';
         const sign = JSON.stringify([snap.project?.name, topo.lead, topo.groups, topo.agents, topo.tools, topo.edges, topo.handoffs, topo.perHour, mode === 'evidence' && topo.evidence.map(i => [i.data.claims, i.data.evidence])]);
-        if (sign !== seen) { seen = sign; draw(); }
+        if (place() || sign !== seen) { seen = sign; draw(); }
       },
       selectNode: select, showEvidence,
       get selected() { return topo ? targetOf(nodeOf(picked)) : null; },
       get mode() { return mode; },
-      focus() { [...body.querySelectorAll('.wp-node')].find(b => b.dataset.id === picked)?.focus({ preventScroll: true }); },
-      destroy() { figures?.stop?.(); figures = null; root.remove(); topo = null; seen = ''; },
+      focus() { [...body.querySelectorAll('.wp-node')].find(b => b.dataset.id === standOf(picked))?.focus({ preventScroll: true }); },
+      destroy() { figures?.stop?.(); figures = null; watch?.disconnect(); document.removeEventListener('keydown', escape); root.remove(); topo = null; seen = ''; },
     };
   }
 })();

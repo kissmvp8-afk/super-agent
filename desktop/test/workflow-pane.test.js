@@ -83,28 +83,67 @@ test('a direction and the place they meet are picked like any node: the inspecto
   assert.match(host.querySelector('.wp-side').textContent, /按门槛择优.*采用「更强的数据增强」.*来自加大输入分辨率/s);
 });
 
-test('a task done in order is its worker and its steps, with who did each where that was written down', () => {
+test('a task done in order is one wide card with its steps as dots and the one it is on; every step is in the inspector', () => {
   const { host, node, view, picked } = mounted();
   view.update({ project: { name: '识别' }, floors: [serial()] });
-  assert.equal(node('z|main').querySelector('b').textContent, '实验层');
-  assert.deepEqual(host.querySelectorAll('.wp-node.is-step').map(n => n.querySelector('b').textContent + ' ' + n.className.match(/ s-(\w+)/)[1]), ['定路线图 done', '改配置 done', '审改动 done', '跑训练 working', '写结论 todo']);
-  assert.equal(host.querySelector('.wp-rest').textContent, '后 2 步');
-  assert.match(node('z|step:step:change').textContent, /gpt-6\.3-astra强度高/);
-  assert.equal(node('z|step:step:review').querySelector('.wp-node-effort'), null);
-  node('z|step:step:change').click();
+  const card = node('z|main');
+  assert.equal(card.querySelector('b').textContent, '实验层');
+  assert.equal(host.querySelectorAll('.wp-node.is-step').length, 0, 'no card a step');
+  assert.deepEqual(card.querySelectorAll('.wp-track i').map(i => i.className), ['is-done', 'is-done', 'is-done', 'is-doing', 'is-todo', 'is-todo', 'is-todo']);
+  assert.equal(card.querySelector('.wp-node-now').textContent, '跑训练');
+  assert.ok(parseFloat(card.style.getPropertyValue('--w')) >= 264);
+  card.click();
+  const line = name => host.querySelectorAll('.wp-side button.wp-step-line').find(l => l.querySelector('b').textContent === name);
+  assert.deepEqual(host.querySelectorAll('.wp-step-line b').map(b => b.textContent).slice(0, 5), ['定路线图', '改配置', '审改动', '跑训练', '写结论']);
+  line('改配置').click();
   assert.equal(picked.at(-1).stepKey, 'step:change');
   assert.match(host.querySelector('.wp-side').textContent, /改配置.*Codex · gpt-6\.3-astra.*思考强度 高.*学习率降到 0\.001/s);
   assert.equal(host.querySelectorAll('.wp-effort-bars .is-on').length, 3);
+  assert.equal(node('z|main').getAttribute('aria-pressed'), 'true', 'its task stays lit');
   assert.equal(view.selectNode({ request: 'z' }, { silent: true }), true);
   assert.equal(view.selected.id, 'z|main', 'a task is its worker, not one of the hands on it');
 });
 
-test('a long plan keeps the steps around the one it is on', () => {
-  const steps = at => Array.from({ length: 9 }, (_, i) => ({ name: 's' + i, state: i < at ? 'done' : 'todo' }));
-  const of = at => { const { before, list, after } = pane.shownSteps(steps(at)); assert.equal(before + list.length + after, 9); return [before, list.map(s => s.name).join(' '), after]; };
-  assert.deepEqual(of(0), [0, 's0 s1 s2 s3 s4', 4]);
-  assert.deepEqual(of(4), [1, 's1 s2 s3 s4 s5', 3]);
-  assert.deepEqual(of(9), [4, 's4 s5 s6 s7 s8', 0]);
+test('the columns are real px: never pressed under their width, wider where there is room, and a floor nobody is on is one short line', () => {
+  const waiting = { id: 'n', name: '写作层', template: 'writing', state: 'active', tickets: [], rooms: [{ id: 'n1', text: '写论文' }] };
+  const t = flowOf({ floors: [forked(), serial(), waiting], worlds }), at = room => pane.layout(t, t.groups, { room });
+  const tight = at(300), wide = at(1600), w = (l, id) => l.at.get(id).w;
+  assert.deepEqual(['lead', 'q|fork:2|head', 'q|fork:r2c0', 'q|gather:fork:2', 'z|main', 'n1|main'].map(id => w(tight, id)), [148, 148, 280, 132, 264, 176]);
+  assert.deepEqual([tight.at.get('n1|main').h, tight.gap, wide.gap, w(wide, 'q|fork:r2c0')], [44, 44, 56, 310]);
+  assert.ok(tight.width > 300, 'it scrolls instead');
+  for (const l of [tight, wide]) for (const e of l.wires) assert.ok(l.at.get(e.from).x + l.at.get(e.from).w + 44 <= l.at.get(e.to).x, e.from + ' → ' + e.to);
+  const boxes = [...tight.at.values()];
+  boxes.forEach((a, i) => boxes.slice(i + 1).forEach(b => assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, 'no card on another')));
+  const { host, view, node } = mounted();
+  view.update({ floors: [waiting] });
+  assert.match(node('n1|main').className, /is-idle/);
+  assert.equal(node('n1|main').querySelector('.wp-node-line'), null);
+  assert.equal(host.querySelector('.wp-names'), null);
+});
+
+test('「详情」 opens and shuts the inspector; in the upper frame of 三框 it starts shut, and 平行世界 opens it', () => {
+  const plain = mounted();
+  const press = m => m.host.querySelector('.wp-detail');
+  assert.equal(press(plain).getAttribute('aria-pressed'), 'true');
+  press(plain).click();
+  assert.equal(plain.host.querySelector('.wp-side'), null);
+
+  const { env, host, view, node, picked } = mounted(), frame = env.document.createElement('div');
+  frame.id = 'ws-workflow';
+  env.document.body.append(frame);
+  frame.append(host);
+  view.update(snapshot({ worlds }));
+  assert.equal(host.querySelector('.wp-side'), null, 'moved into the frame, it is put away');
+  assert.equal(press({ host }).getAttribute('aria-pressed'), 'false');
+  node('r1|module:1').click();
+  assert.equal(picked.length, 1, 'the pane below is told all the same');
+  assert.equal(host.querySelector('.wp-side'), null);
+  press({ host }).click();
+  assert.match(host.querySelector('.wp-side').textContent, /导出/);
+  press({ host }).click();
+  assert.equal(host.querySelector('.wp-side'), null);
+  node('world:world-1').click();
+  assert.match(host.querySelector('.wp-side').textContent, /包邮吗/);
 });
 
 test('an earlier round that only the history knows does not make this one a fork', () => {

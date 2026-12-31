@@ -131,6 +131,7 @@ function createDom() {
       if (!s) return false;
       const tagMatch = /^([a-z0-9]+)/i.exec(s);
       if (tagMatch && this.tagName !== tagMatch[1].toUpperCase()) return false;
+      for (const m of s.matchAll(/#([\w-]+)/g)) if (this.id !== m[1]) return false;
       for (const m of s.matchAll(/\.([\w-]+)/g)) if (!this.classList.contains(m[1])) return false;
       for (const m of s.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)) {
         const val = m[1].startsWith('data-') ? this.dataset[m[1].slice(5)] : this.getAttribute(m[1]);
@@ -172,6 +173,7 @@ function createDom() {
     createElement: tag => new Node(tag),
     createElementNS: (_ns, tag) => new Node(tag),
     createTextNode: text => new Node('#TEXT', text),
+    addEventListener() {}, removeEventListener() {},
     querySelectorAll: sel => document.body.querySelectorAll(sel),
     querySelector: sel => document.body.querySelector(sel),
   };
