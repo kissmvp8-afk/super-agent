@@ -72,6 +72,9 @@ jobs:
       - name: A Windows computer as the server (Windows; its own OpenSSH server, throw-away accounts)
         if: runner.os == 'Windows'
         run: node test/windows-server-e2e.js
+      - name: Keep what a crashed page leaves behind (Linux)
+        if: runner.os == 'Linux'
+        run: bash test/crash-stack.sh keep
       - name: Window test (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/e2e.js
@@ -201,6 +204,9 @@ jobs:
           node test/roadmap-route-e2e.js
           node test/result-views-e2e.js
           xvfb-run -a node test/gemini-extension-e2e.js
+      - name: Where a crashed page fell over (Linux, after a failure)
+        if: failure() && runner.os == 'Linux'
+        run: bash test/crash-stack.sh show
       - name: Window test (macOS)
         if: runner.os == 'macOS'
         run: node test/e2e.js
