@@ -90,3 +90,10 @@ node --test desktop/test/track-record.test.js desktop/test/outline-dials.test.js
 
 ### 调度与运行
 `desktop/src/core/ai-runner.js` 选择可用服务并运行 AI，`desktop/src/core/engine.js` 处理项目回合。两者由 main.js 的服务对象创建，禁止直接引入 Electron。验证 `cd desktop && node --test test/core-engine.test.js test/architecture.test.js`。
+
+### 跨模型交接与等待外部事件（F3）
+
+以下两个纯 Node 模块尚未接入派活流程。从仓库根目录运行 [交接和检查点测试](../../../desktop/test/handoff-checkpoint.test.js) `node --test desktop/test/handoff-checkpoint.test.js`。
+
+- [handoff-packet.js](../../../desktop/src/core/handoff-packet.js) 的 `buildPacket` 接收任务摘要、[决定账本](../../../desktop/src/decision-log.js) 的规则或结论以及需要额外隐藏的 `forbid` 字面量。调用方提供毫秒时间 `createdAt`，省略时用 0 表示未知。脱敏后按 UTF-8 JSON 的 6 KiB 上限优先保留基线、目标、决定和待办。接手方先检查 `validatePacket(packet).ok`，再用 `verifyBaseCommit(packet, currentCommit)` 核对工作副本。遇到 `stale` 要停下并重核，只有版本一致才用 `renderPrompt` 生成带资料边界的上下文。历史决定不授予执行权限。
+- [checkpoint.js](../../../desktop/src/core/checkpoint.js) 的 `new CheckpointStore(file, { now })` 用指定的私有 JSON 文件保存等待和回执，`now` 可传返回毫秒数的函数。相邻的 SQLite 文件只用于跨进程写锁。`suspend` 按任务和挂起幂等键去重，`listPending` 可按 `key`、`waitKind`、`targetDigest` 筛选。调用方核对目标后，仅在 `resume` 返回 `duplicate: false` 时推进任务。有效期内同一 token 和唤醒幂等键重放会返回首次响应。`cancel` 和到期都会阻止唤醒，`pruneExpired` 清理到期记录及回执。
