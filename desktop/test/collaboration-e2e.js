@@ -241,6 +241,9 @@ async function main() {
     assert.match(await framed.locator('.wp-side').innerText(), /实验层/);
     await page.keyboard.press('Escape');
     assert.equal(await framed.locator('.wp-side').count(), 0);
+    await framed.locator('.wp-node[data-id="lead"]').click();
+    assert.match(await framed.locator('.wp-side').innerText(), /项目总管/, 'the lead has no task below: it opens the inspector');
+    await page.keyboard.press('Escape');
     await framed.locator('.wp-node[data-id="world:world-1"]').click();
     assert.match(await framed.locator('.wp-side').innerText(), /包邮吗/);
     await framed.getByRole('button', { name: '详情', exact: true }).click();

@@ -33,7 +33,7 @@
 .wp-pane[data-mode=evidence] .wp-body { display: block; overflow: auto; }
 .wp-map { min-width: 0; overflow: auto; padding: 4px 16px 12px; overscroll-behavior-x: contain; scrollbar-width: thin; }
 .wp-pane[data-side=off] .wp-body { grid-template-columns: minmax(0, 1fr); }
-.wp-field { position: relative; width: var(--w); height: var(--h); }
+.wp-field { position: relative; width: var(--w); height: var(--h); margin-inline: auto; }   /* in the middle where there is room; wider than the map, it starts at the left and scrolls */
 .wp-wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .wp-wire { fill: none; stroke: color-mix(in srgb, var(--text) 15%, var(--panel)); stroke-width: 1; }
 .wp-wire.is-on { stroke: color-mix(in srgb, var(--text) 52%, var(--panel)); stroke-width: 1.5; }

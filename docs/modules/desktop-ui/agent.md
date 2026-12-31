@@ -96,9 +96,9 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 
 卡片上的步骤、指标、模型、强度都来自 `floors:list(true)` 每路的 `step / steps / summary / metric / chosen / best / factor / checker`，没记下的就不写，别补默认值。`worlds` 只有 `id / title / decision { at, q } / detail / updatedAt`，由 [Worlds.brief](../../../desktop/src/parallel-worlds.js) 给，不带路径和正文。做完的组收成「已完成 N 件」。
 
-摆法用真实像素（`layout(topo, groups, { room, need })`）：总管 148、分叉头 148、方向 280 到 310、宽卡 264、紧凑小卡 176、汇合 132、工具 148，列距 44 到 56，SVG 的 `viewBox` 同尺寸不拉伸。列宽按卡上文字需要再放宽（各有上限），多出来的地方先给方向卡和列距；放不下就在 `.wp-map` 里横滑，别把卡压窄。容器窄到 620px 以下仍按阅读顺序竖着叠。没有英文列头，件数在标题下面。
+摆法用真实像素（`layout(topo, groups, { room, need })`）：总管 148、分叉头 148、方向 280 到 310、宽卡 264、紧凑小卡 176、汇合 132、工具 148，列距 44 到 56，SVG 的 `viewBox` 同尺寸不拉伸。列宽按卡上文字需要再放宽（各有上限），多出来的地方先给方向卡（没有分叉时给宽卡，到 340）和列距，再有富余就整张图居中；放不下就在 `.wp-map` 里横滑，别把卡压窄。容器窄到 620px 以下仍按阅读顺序竖着叠。没有英文列头，件数在标题下面。
 
-右侧检查器 `.wp-side` 由顶栏「详情」（`.wp-detail`，`aria-pressed`）开关。挂在 `#ws-workflow`（三框上框）里默认收着，因为点节点时左下已经联动；点平行世界的节点自动展开，再点「详情」或按 `Esc` 收起。悬浮白板和别处默认开着，那里的 `Esc` 仍归白板。面板换了位置就回到那里的默认。
+右侧检查器 `.wp-side` 由顶栏「详情」（`.wp-detail`，`aria-pressed`）开关。挂在 `#ws-workflow`（三框上框）里默认收着，因为点节点时左下已经联动；点没有对应任务的节点（总管、工具、平行世界）自动展开，点任务和方向仍收着；再点「详情」或按 `Esc` 收起。悬浮白板和别处默认开着，那里的 `Esc` 仍归白板。面板换了位置就回到那里的默认。
 
 联动：点节点时 WorkflowPane 调 `onSelectNode(target)`，`target` 是 `{ id, role, kind, floor, template, request, lane, module, chapter, round, seed, stepKey }`，原样交给 `ArtifactsPane.focusTarget(target)`；它换到那条任务，按 `placeFor` 选一项（`chapter` 去文稿，`round`、`seed` 去实验，`module` 和其余去执行），展开、亮一下并滚到那一行。两个面板都不碰 `window.superAgent`、不找页面上的固定元素、互不引用，UI-4 的三框工作台直接换个 `host` 挂。现在的接线在 [app.js](../../../desktop/src/renderer/app.js) 的 `mountPanes / loadTeam`：`board:changed`、`floors:changed`、`research:changed`、`work:event`、出错、预算与巡查事件合并刷新（`teamSoon`：上一次还没读完就等它读完再读一次，不并排读，否则先读的总被作废）；换项目时两个面板重新挂。
 

@@ -114,6 +114,10 @@ test('the columns are real px: never pressed under their width, wider where ther
   for (const l of [tight, wide]) for (const e of l.wires) assert.ok(l.at.get(e.from).x + l.at.get(e.from).w + 44 <= l.at.get(e.to).x, e.from + ' → ' + e.to);
   const boxes = [...tight.at.values()];
   boxes.forEach((a, i) => boxes.slice(i + 1).forEach(b => assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, 'no card on another')));
+  // on its own, a task takes the room there is, up to 340
+  const one = flowOf({ floors: [serial()] }), alone = room => pane.layout(one, one.groups, { room }).at.get('z|main').w;
+  assert.deepEqual([alone(300), alone(1600)], [264, 340]);
+  assert.equal(tight.at.get('world:world-1').h, 64, 'three lines of a 平行世界 have their height');
   const { host, view, node } = mounted();
   view.update({ floors: [waiting] });
   assert.match(node('n1|main').className, /is-idle/);
@@ -128,7 +132,7 @@ test('「详情」 opens and shuts the inspector; in the upper frame of 三框 i
   press(plain).click();
   assert.equal(plain.host.querySelector('.wp-side'), null);
 
-  const { env, host, view, node, picked } = mounted(), frame = env.document.createElement('div');
+  const asked = [], { env, host, view, node, picked } = mounted({ controls: n => { asked.push(n.id); return null; } }), frame = env.document.createElement('div');
   frame.id = 'ws-workflow';
   env.document.body.append(frame);
   frame.append(host);
@@ -141,9 +145,17 @@ test('「详情」 opens and shuts the inspector; in the upper frame of 三框 i
   press({ host }).click();
   assert.match(host.querySelector('.wp-side').textContent, /导出/);
   press({ host }).click();
-  assert.equal(host.querySelector('.wp-side'), null);
-  node('world:world-1').click();
-  assert.match(host.querySelector('.wp-side').textContent, /包邮吗/);
+  for (const [id, says] of [['world:world-1', /包邮吗/], ['worlds', /平行世界/], ['lead', /项目总管/], ['tool:experts', /愚公专家/], ['tool:machine:m', /实验室服务器/]]) {
+    assert.equal(host.querySelector('.wp-side'), null);
+    node(id).click();
+    assert.match(host.querySelector('.wp-side').textContent, says, id + ' has no task below, so it is told of here');
+    press({ host }).click();
+  }
+  assert.ok(asked.includes('lead') && !asked.some(id => /^(tool|world)/.test(id)), 'controls are asked for only where there is something to steer');
+  view.selectNode('lead', { silent: true });
+  assert.equal(host.querySelector('.wp-side'), null, 'only a click opens it');
+  node('r1|module:1').click();
+  assert.equal(host.querySelector('.wp-side'), null, 'a task leaves it shut');
 });
 
 test('an earlier round that only the history knows does not make this one a fork', () => {

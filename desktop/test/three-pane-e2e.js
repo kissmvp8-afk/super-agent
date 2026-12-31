@@ -171,6 +171,20 @@ async function main() {
     await page.keyboard.press('Escape');
     await side.waitFor({ state: 'detached' });
     assert.equal(await isThree(), true);
+    // what has no task below opens it by itself; a task leaves it shut
+    for (const [node, says] of [['.is-tool', '愚公专家'], ['.is-lead', '项目总管']]) {
+      await flow.locator('.wp-node' + node).first().click();
+      await side.filter({ hasText: says }).waitFor();
+      await page.keyboard.press('Escape');
+      await side.waitFor({ state: 'detached' });
+    }
+    await agent('调研').click();
+    await out.locator('.ap-row.is-target').waitFor();
+    assert.equal(await side.count(), 0);
+    // the flow is narrower than its frame, and stands in the middle of it
+    const [mapBox, fieldBox] = [await box(flow.locator('.wp-map')), await box(flow.locator('.wp-field'))];
+    near(fieldBox.x - mapBox.x, mapBox.right - fieldBox.right, 'the flow is centred', 8);
+    await shot('1b-居中');
     assert.equal(await agent('调研').getAttribute('aria-pressed'), 'true');
     fs.rmSync(slow, { force: true });
     await flow.locator('.wp-node.is-agent.s-wait', { hasText: '研究' }).first().waitFor({ timeout: 60000 });   // by the same live events, nobody pressed anything

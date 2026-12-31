@@ -11,7 +11,7 @@
 //   pane.selected                      当前节点的定位信息 { id, role, kind, floor, template, request, lane, module, chapter, round, seed, stepKey }
 //   pane.showEvidence(on, { request })  切「流程 / 证据链」
 //   pane.destroy()
-// 检查器由顶栏「详情」开关：挂在三框上框（#ws-workflow 里）默认收着，点平行世界自动展开，Esc 收起；别处默认开着。卡片用真实像素摆，放不下就横滑。
+// 检查器由顶栏「详情」开关：挂在三框上框（#ws-workflow 里）默认收着，点总管、工具、平行世界（下面没有对应任务的）自动展开，Esc 收起；别处默认开着。卡片用真实像素摆，放不下就横滑。
 // 不碰 localStorage，不找页面上的固定元素，挂在哪都行（悬浮窗和三框的上框都挂它）。
 (() => {
   const WORD = { working: '执行中', wait: '待确认', stuck: '受阻', done: '已完成', paused: '已暂停', pending: '等回单', todo: '待开始' };
@@ -291,7 +291,8 @@
       main: size('main', lines.filter(g => !idle(g)).map(g => g.main)), idle: size('idle', lines.filter(idle).map(g => g.main)), tool: size('tool', t.tools) };
     const fanGaps = joins.length ? 2 : 1, spans = gap => Math.max(w.main, w.idle, fans.length && w.head + w.way + w.gather + fanGaps * gap);
     const total = gap => w.lead + (groups.length ? gap + spans(gap) : 0) + (w.tool && gap + w.tool);
-    if (w.way) w.way = Math.min(WIDE.way[1], w.way + Math.max(0, Math.floor(room - total(WIRE[0]))));
+    const spare = Math.max(0, Math.floor(room - total(WIRE[0])));
+    if (w.way) w.way = Math.min(WIDE.way[1], w.way + spare); else if (w.main) w.main = Math.min(WIDE.main[1], w.main + spare);
     let gap = WIRE[1];
     while (gap > WIRE[0] && total(gap) > room) gap--;
     const x1 = w.lead + gap, x2 = x1 + w.head + gap, x3 = x2 + w.way + gap, x4 = x1 + spans(gap) + gap;
@@ -299,7 +300,7 @@
     for (const g of groups) {
       let out, tall;
       if (g.members) {
-        const one = g.kind !== 'worlds' && g.members.some(m => m.steps?.length || nowOf(m)) ? WAY : CARD;
+        const one = g.members.some(m => (m.role === 'world' ? m.detail : m.steps?.length || nowOf(m))) ? WAY : CARD;
         tall = g.members.length * (one + GAP) - GAP;
         const mid = y + (tall - CARD) / 2;
         wire('lead', g.head.id);
@@ -410,7 +411,7 @@
     function need(n) {
       const { name, sub, effort, now, steps, faced } = wordsOf(n), dots = steps ? steps.length * (steps.length > 7 ? 9 : 13) + (now ? 5 : 0) : 0;
       const small = n.role === 'agent' && !n.provider && n.state === 'todo';
-      const lines = small ? [long(name, 13) + 6 + long(sub, 11)] : [long(name, 13) + (n.chosen || n.best ? 36 : 0), ['head', 'gather', 'world'].includes(n.role) ? 0 : long(sub + (effort ? ' · 强度' + effort : ''), 11), dots + long(now, 11)];
+      const lines = small ? [long(name, 13) + 6 + long(sub, 11)] : [long(name, 13) + (n.chosen || n.best ? 36 : 0), ['head', 'gather'].includes(n.role) ? 0 : long(sub + (effort ? ' · 强度' + effort : ''), 11), dots + long(n.role === 'world' ? n.detail : now, 11)];
       return Math.max(...lines) + (faced ? 32 : 0) + (n.role === 'gather' || n.joins ? 30 : 19) + (n.state === 'idle' ? 0 : 14);
     }
     const planned = groups => layout(topo, groups, { need, room: (root.clientWidth || 0) - (sideOn() ? Math.max(212, (root.clientWidth || 0) * .26) : 0) - 44 });
@@ -512,7 +513,7 @@
       if (facts.firstChild) box.append(facts);
       if (n.role === 'world' && onOpenWorld) box.append(button('wp-open', '去 Memory 打开', () => onOpenWorld({ id: n.world, at: n.decision?.at })));
       if (n.request && onOpen) box.append(button('wp-open', n.state === 'wait' || n.state === 'stuck' ? '去处理' : '打开任务', () => onOpen(targetOf(n))));
-      const extra = controls?.(n);
+      const extra = n.request || n.role === 'lead' ? controls?.(n) : null;   // a tool or a 平行世界 has no task to steer
       if (extra) box.append(...[].concat(extra).filter(Boolean));
       const lines = connections(topo, n.id);
       box.append(el('h4', '', 'Connections'));
@@ -591,7 +592,7 @@
       if (!topo || !nodeOf(id)) return false;
       picked = id;
       if (mode === 'evidence') mode = 'map';
-      if (id === 'worlds' || id.startsWith('world:')) side = sideOn() ? side : true;   // nothing below speaks of these
+      if (!silent && !sideOn() && !nodeOf(id).request) side = true;   // the lead, a tool, 平行世界: nothing below speaks of these
       draw();
       reveal();
       if (!silent) onSelectNode?.(targetOf(nodeOf(id)));
