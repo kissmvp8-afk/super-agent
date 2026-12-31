@@ -40,17 +40,30 @@ window.ControlRoom = (() => {
     body.addEventListener('scroll', spy, { passive: true });
 
     const eye = new IntersectionObserver(found => {
-      for (const e of found) if (e.isIntersecting && waiting.has(e.target.id)) { const run = waiting.get(e.target.id); waiting.delete(e.target.id); run(); }
+      for (const e of found) if (e.isIntersecting) runNow(e.target.id);
     }, { root: body, threshold: .15 });
+    function runNow(id) { const run = waiting.get(id); if (run) { waiting.delete(id); run(); } }
     function whenSeen(id, run) { waiting.set(id, run); const n = part(id); eye.unobserve(n); eye.observe(n); }
 
+    // The parts above are still being read as the page opens, and grow: the part asked for is kept at the top until they settle or the person moves the page.
+    let kept = null;   // { id, until }
+    const letGo = () => { kept = null; };
+    for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) body.addEventListener(type, letGo, { passive: true });
+    const growth = new ResizeObserver(() => { if (kept && Date.now() < kept.until && !root.hidden) scrollTo(kept.id, true); });
+    for (const t of tabs) { const n = part(t.dataset.to); if (n) growth.observe(n); }
+
+    function scrollTo(id, jump) {
+      holding = Date.now() + 700;
+      const y = part(id).getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - 26;
+      body.scrollTo({ top: Math.max(0, y), behavior: jump || calm() ? 'instant' : 'smooth' });
+    }
     function go(id, jump = false) {
       const n = part(id);
       if (!n || n.hidden) return;
       mark(id);
-      holding = Date.now() + 700;
-      const y = n.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - 26;
-      body.scrollTo({ top: Math.max(0, y), behavior: jump || calm() ? 'instant' : 'smooth' });
+      kept = { id, until: Date.now() + 5000 };
+      scrollTo(id, jump);
+      runNow(id);   // asked for by name: read now, not once it happens to be on screen
       if (!jump) { n.classList.remove('is-called'); void n.offsetWidth; n.classList.add('is-called'); }
     }
     function open(id = null) {
@@ -69,6 +82,7 @@ window.ControlRoom = (() => {
       if (root.hidden) return;
       root.hidden = true;
       waiting.clear();
+      kept = null;
       opener.classList.remove('on');
       if (root.contains(document.activeElement) || document.activeElement === document.body) (back?.isConnected ? back : opener).focus?.({ preventScroll: true });
       onClose?.();
