@@ -48,7 +48,7 @@ window.createQuickPalette = function ({ ui, el, glide, closeAttention, buildItem
     paletteIndex = 0;
     renderPalette();
     glide(ui.palette, true);
-    requestAnimationFrame(() => ui.paletteInput.focus());
+    ui.paletteInput.focus();   // at once: a frame later, what is typed right after ⌘K would land in the box under it
     ensureProjects(() => { if (!ui.palette.hidden) renderPalette(); });
   }
 

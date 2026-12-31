@@ -79,6 +79,20 @@ test('a card drawn again while the line is open keeps the very same line, half-w
   assert.deepEqual(said, ['先给老客'], 'sent by the card on the page now');
 });
 
+test('收回后马上又打开的那一行，卡片重画也还在；收回时焦点留在按钮上', () => {
+  const p = page(), first = card(p, { onCustom() {} });
+  open(first); type(first, 'x');
+  const redraw = old => { const next = p.env.window.Room.card({ ...CHOICE, onChoose() {}, onCustom() {} }); p.env.window.OwnWords.place(next, [old], (slot, el) => slot.append(el)); p.host.replaceChildren(next); return next; };
+  const second = redraw(first), input = second.querySelector('.own-words input');
+  fire(input, 'keydown', { key: 'Escape' });
+  const button = p.env.document.activeElement;
+  assert.equal(button.className, 'own-words-open');
+  const third = redraw(second);
+  assert.equal(third.querySelector('.own-words-open'), button, 'the focused button itself is moved over');
+  open(third); type(third, '再写一句');
+  assert.equal(redraw(third).querySelector('.own-words input').value, '再写一句');
+});
+
 const FORK = ':::fork 接下来怎么走\n收紧限幅再跑一轮 | 20 分钟 | 补上差的一点 | 推荐：花费最小\n就到这里 | 现在 | 拿现在的结果去写\n:::';
 function fork(p, ctx, whole = true) {
   const [block] = parts.read(FORK, true);

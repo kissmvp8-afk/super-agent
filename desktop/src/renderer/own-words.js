@@ -25,8 +25,8 @@
       api.open = false;
       input.value = ''; go.disabled = true;
       line.hidden = true; start.hidden = false;
-      api.spec.onClose?.();
       if (focus) start.focus({ preventScroll: true });
+      if (document.activeElement !== start) api.spec.onClose?.();   // else once the focus moves on: a card drawn again keeps it on the button
     }
     function send() {
       const text = input.value.trim();
@@ -41,6 +41,7 @@
       input.focus({ preventScroll: true });
       line.scrollIntoView?.({ block: 'nearest' });
     });
+    start.addEventListener('blur', () => { if (!api.open && start.isConnected) api.spec.onClose?.(); });
     input.addEventListener('input', () => { go.disabled = !input.value.trim(); });
     input.addEventListener('keydown', e => {
       if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;   // Enter and Esc of an input method pick a word
@@ -55,17 +56,19 @@
   const writing = new Map();   // card id -> the row being written in
   function keep(id, spec) {
     const now = id && writing.get(id);
+    const kept = made => ({ ...spec, onOpen: () => { if (id) writing.set(id, made); }, onClose: () => { if (writing.get(id) === made) writing.delete(id); } });
     if (now) {
-      now.spec = { ...spec, onClose: () => writing.delete(id) };
+      now.spec = kept(now);
       if (!now.el.isConnected) return now.el;
       const slot = make('div', 'own-words-slot');
       slot.dataset.own = id;
       return slot;
     }
-    const made = row({ ...spec, onOpen: () => { if (id) writing.set(id, made); }, onClose: () => writing.delete(id) });
+    const made = row({ ...spec });
+    made.spec = kept(made);
     return made.el;
   }
-  const drop = id => { writing.get(id)?.close(); };
+  const drop = id => { writing.get(id)?.close(); writing.delete(id); };
   function place(host, old, put) {
     for (const slot of host.querySelectorAll('.own-words-slot')) {
       if (old.some(o => o.contains(slot))) continue;
