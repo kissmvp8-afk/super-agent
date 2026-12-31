@@ -11,7 +11,8 @@ main.is-three-pane { box-sizing: border-box; display: grid; gap: 10px; padding: 
   grid-template-rows: minmax(0, calc((100% - 10px) * var(--tp-row, .38))) minmax(0, 1fr);
   grid-template-columns: minmax(0, calc((100% - 10px) * var(--tp-col, .5))) minmax(0, 1fr); }
 .tp-host { min-width: 0; min-height: 0; }
-.tp-host[hidden], .tp-grip[hidden] { display: none; }
+.tp-host[hidden] { display: none; position: absolute; left: var(--was-x, 0); top: var(--was-y, 0); width: var(--was-w, 0); height: var(--was-h, 0); opacity: 0; }
+.tp-grip[hidden] { display: none; }
 #ws-workflow { grid-area: 1 / 1 / 2 / 3; }
 #ws-artifacts { grid-area: 2 / 1; }
 main.is-three-pane > #chat { grid-area: 2 / 2; }
@@ -78,4 +79,12 @@ main.is-three-pane > #chat { box-sizing: border-box; width: auto; max-width: non
 
 @media (prefers-reduced-motion: no-preference) {
   .tp-grip::after { transition: opacity var(--motion-fast) var(--ease); }
+  /* 定过的那颗胶囊在原处浮出来，房间头和小标跟着淡入 */
+  .is-three-pane .decision-done, .ask-done:not([hidden]) > span { animation: arrive-soft var(--motion-base) var(--ease-out) backwards; }
+  /* 换摆法：聊天室滑到新位置（app.js turnThree），两个框从自己那条边上来；回聚焦时先淡掉，不和聊天叠在一起 */
+  .tp-host { --from: 0 -14px; transition: opacity var(--motion-slow) var(--ease-out), translate var(--motion-slow) var(--ease-out), display var(--motion-press) allow-discrete; }
+  #ws-artifacts { --from: -14px 0; }
+  #ws-artifacts:not([hidden]) { transition-delay: var(--stagger), var(--stagger), 0s; }
+  @starting-style { .tp-host:not([hidden]) { opacity: 0; translate: var(--from); } }
+  .tp-host[hidden] { transition-duration: var(--motion-press); transition-timing-function: var(--ease-out); }
 }

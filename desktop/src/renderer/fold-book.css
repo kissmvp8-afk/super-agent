@@ -94,7 +94,7 @@
 /* 验收：一次一件，左边看图右边点 */
 .check-card { position: relative; display: grid; gap: 14px 34px; padding: 6px 0 0; border: 0; background: none; }
 .check-card.has-shot { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; }
-.check-shot, .done-shot-open { display: block; width: 100%; padding: 0; border: 1px solid var(--line); border-radius: var(--r-m); overflow: hidden; background: var(--panel); cursor: zoom-in; transition: border-color var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease-out); }
+.check-shot, .done-shot-open { display: block; width: 100%; padding: 0; border: 1px solid var(--line); border-radius: var(--r-m); overflow: hidden; background: var(--panel); cursor: zoom-in; transition: border-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
 .check-shot:hover, .done-shot-open:hover { border-color: var(--off); }
 .check-shot:active, .done-shot-open:active { scale: .99; }
 .check-shot img, .done-shot-open img { display: block; width: 100%; height: auto; max-height: 46vh; object-fit: cover; object-position: top; }
@@ -107,7 +107,7 @@
 .check-card .question { font: 600 var(--fs-l)/1.5 var(--font-sans); }
 .check-card .evidence { font-size: var(--fs-s); line-height: 1.7; margin-bottom: 4px; }
 .check-pick { display: block; width: 100%; padding: 13px 16px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg-top, var(--bg)); box-shadow: none; text-align: left; color: var(--text); cursor: pointer; white-space: normal;
-  transition: translate var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease), box-shadow var(--motion-base) var(--ease-out), scale var(--motion-press) var(--ease-out), background-color var(--motion-base) var(--ease); }
+  transition: translate var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease), box-shadow var(--motion-base) var(--ease-out), scale var(--motion-base) var(--ease-spring), background-color var(--motion-base) var(--ease); }
 .check-pick:hover { border-color: var(--off); background: var(--panel); }
 .check-pick:active { translate: 0 0; scale: .985; box-shadow: none; }
 .check-pick b { display: block; font-size: var(--fs-m); font-weight: 600; }

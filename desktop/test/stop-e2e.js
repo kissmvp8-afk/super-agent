@@ -131,9 +131,9 @@ async function main() {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => /renderer\/index\.html$/.test(w.webContents.getURL())).emit('blur'));
     const desk = await opened;
     desk.on('pageerror', e => errors.push('desk: ' + e.message));
-    await desk.locator('.isle-held .isle-go').click();
+    await desk.locator('#isle .isle-held .isle-go').click();
     await until('the capsule on the desktop set it going', () => running().length);
-    await desk.locator('.isle-held').waitFor({ state: 'hidden' });
+    await desk.locator('#isle .isle-held').waitFor({ state: 'hidden' });   // what goes fades as a still copy beside the capsule (isle.js)
     await say(at + ' 停下');
     await until('stopped', async () => /^已停下：/.test(await lastWords()));
     assert.deepEqual(running(), []);

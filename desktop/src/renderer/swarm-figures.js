@@ -1139,6 +1139,7 @@
         const fresh = enter || state.seen !== scenery;
         state.seen = scenery;
         const unfolded = fresh ? [] : [...body.querySelectorAll('details')].map(d => d.open);
+        if (fresh && body.firstChild) window.Motion?.leave(body);
         body.replaceChildren();
         body.classList.toggle('sw-enter', fresh && !calm());
         state.figure = state.tab === 'stream' ? stream(body, item) : state.tab === 'map' ? map(body, item, state, who) : null;

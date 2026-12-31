@@ -1,13 +1,11 @@
-/* 作品页（works-page.js）：盖在主区上的一整页，从左栏那一行长出来，和 Memory 页同一种来去。
+/* 作品页（works-page.js）：盖在主区上的一整页，和 Memory 页同一种来去。
    格子大小不一，一格一张细线卡，中间留 12px（2026-12-31，原来是双线框）；东西自己的样子在 work-face.css。 */
 .wk { --rail: color-mix(in srgb, var(--gold) 62%, transparent); --niche: color-mix(in srgb, var(--soft) 55%, var(--bg)); --lamp: color-mix(in srgb, var(--gold) 13%, transparent);
   position: absolute; inset: 0; z-index: 20; overflow: hidden; color: var(--text); background: linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
-  clip-path: inset(calc(var(--from-y, 88%) - 18px) 100% calc(100% - var(--from-y, 88%) - 18px) 0 round var(--r-m)); opacity: 0;
-  transition: clip-path var(--motion-float) var(--ease-out), opacity var(--motion-fast) var(--ease-out); }
+  opacity: 0; }   /* it comes and goes like every page over the main area: motion.css */
 @media (prefers-color-scheme: dark) { .wk { --niche: #0b0b0a; --lamp: color-mix(in srgb, var(--gold) 20%, transparent); } }
 .wk[hidden], .wk [hidden] { display: none; }
-.wk.open { clip-path: inset(0 0 0 0 round 0); opacity: 1; }
-.wk.closing { transition: clip-path var(--motion-exit) var(--ease-in), opacity var(--motion-exit) var(--ease-in); }
+.wk.open { opacity: 1; }
 .wk button { font-family: inherit; cursor: pointer; }
 .wk button:disabled { cursor: default; }
 
@@ -17,7 +15,7 @@
 .wk-shelf-page[inert] { opacity: .25; scale: .985; }
 .wk-tabs { display: flex; gap: 22px; margin-left: 14px; }
 .wk-tabs button { padding: 3px 0 5px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); font-size: var(--fs-s);
-  transition: color var(--motion-fast) var(--ease-out), border-color var(--motion-base) var(--ease-out), translate var(--motion-press) var(--ease-out); }
+  transition: color var(--motion-fast) var(--ease-out), border-color var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-spring); }
 .wk-tabs button:hover { color: var(--text); }
 .wk-tabs button:active { translate: 0 1px; }
 .wk-tabs .on { color: var(--text); border-color: var(--accent); }
@@ -25,6 +23,7 @@
 .wk-shelf { flex: none; height: max(100%, 540px); display: grid; grid-template-columns: repeat(12, 1fr); grid-template-rows: 1.02fr .9fr 1.04fr; gap: 12px; }
 .wk-niche { position: relative; display: block; min-width: 0; min-height: 0; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-m); color: var(--text); text-align: left;
   background: radial-gradient(90% 60% at 50% 0, var(--lamp), transparent 75%), var(--niche); transition: background-color var(--motion-base) var(--ease-out); }
+.wk-niche.is-moving { overflow: visible; z-index: 1; }
 .wk-niche:is(:hover, :focus-visible):not(.empty) { background-color: color-mix(in srgb, var(--gold) 9%, var(--niche)); }
 .wk-stand { position: absolute; inset: 12px 0 46px; container-type: size; display: grid; place-items: center; }
 .wk-niche .wf { transition: translate var(--motion-slow) var(--ease-spring), scale var(--motion-slow) var(--ease-spring); }
@@ -48,7 +47,7 @@
 .wk-op-from { color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; }
 .wk-tools { flex: none; margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .wk-pill { padding: 6px 15px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel); color: var(--text); font-size: var(--fs-s);
-  transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), scale var(--motion-press) var(--ease-out), opacity var(--motion-fast) var(--ease-out); }
+  transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), scale var(--motion-base) var(--ease-spring), opacity var(--motion-fast) var(--ease-out); }
 .wk-pill:hover:not(:disabled) { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 9%, var(--panel)); }
 .wk-pill:active:not(:disabled) { scale: .95; }
 .wk-pill.main { border-color: transparent; background: var(--accent-grad); color: var(--accent-text); }
@@ -61,8 +60,7 @@
 .wk-seg button:hover { color: var(--text); }
 .wk-seg .on { background: var(--panel); color: var(--text); box-shadow: var(--shadow-1); }
 .wk-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 4px 28px; }
-.wk-screen { position: relative; width: 100%; max-width: 1320px; height: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shadow-2);
-  transition: max-width var(--motion-float) var(--ease-out), max-height var(--motion-float) var(--ease-out); max-height: 1200px; }
+.wk-screen { position: relative; width: 100%; max-width: 1320px; height: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shadow-2); max-height: 1200px; }
 .wk-screen.is-phone { max-width: 392px; max-height: 844px; }
 .wk-screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; opacity: 0; transition: opacity var(--motion-slow) var(--ease-out); }
 @media (prefers-color-scheme: dark) { .wk-screen iframe { background: #000; } }
@@ -81,11 +79,11 @@
 .wk-say { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 16px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); transition: border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-base) var(--ease-out); }
 .wk-say:focus-within { border-color: var(--gold); box-shadow: var(--glow-focus); }
 .wk-say textarea { flex: 1; height: auto; max-height: 120px; min-height: 0; padding: 6px 0; border: 0; outline: 0; box-shadow: none; resize: none; background: none; color: var(--text); font: var(--fs-m)/1.5 var(--font-sans); field-sizing: content; }
-.wk-say button { flex: none; align-self: end; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: var(--accent-grad); color: var(--accent-text); font-size: var(--fs-m); transition: scale var(--motion-press) var(--ease-out), opacity var(--motion-fast) var(--ease-out); }
+.wk-say button { flex: none; align-self: end; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: var(--accent-grad); color: var(--accent-text); font-size: var(--fs-m); transition: scale var(--motion-base) var(--ease-spring), opacity var(--motion-fast) var(--ease-out); }
 .wk-say button:hover:not(:disabled) { scale: 1.06; }
-.wk-say button:active:not(:disabled) { scale: .9; }
+.wk-say button:active:not(:disabled) { scale: .94; }
 .wk-say button:disabled { opacity: .35; }
-.wk-link { flex: none; padding: 0; border: 0; background: none; color: var(--accent); font-size: var(--fs-s); transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-press) var(--ease-out); }
+.wk-link { flex: none; padding: 0; border: 0; background: none; color: var(--accent); font-size: var(--fs-s); transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-base) var(--ease-spring); }
 .wk-link:hover { opacity: .7; }
 .wk-link:active { translate: 0 1px; }
 .wk-link.quiet { color: var(--muted); }

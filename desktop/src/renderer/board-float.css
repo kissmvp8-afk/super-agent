@@ -12,11 +12,11 @@
   font: 700 var(--fs-2xs) var(--font-sans); line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--panel); }
 .wb-fab-count[hidden] { display: none; }
 @media (hover: hover) { .wb-fab:hover { scale: 1.06; } }
-.wb-fab:active { scale: .92; }
+.wb-fab:active { scale: .94; }
 .wb-fab:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 /* the box you type in reaches the corner: the button stands in the top bar, left of 「排行榜」, and the window opens below the bar (board-dock.js) */
-.wb-fab { transition: scale var(--motion-press) var(--ease-spring); }
+.wb-fab { transition: scale var(--motion-base) var(--ease-spring); }
 .board-docked .wb-fab { inset: var(--dock-top, 11px) var(--dock-right, 120px) auto auto; width: 32px; height: 32px; box-shadow: var(--rim), var(--shadow-1); }
 .board-docked .wb-fab:not(.is-open) { z-index: 6; }   /* part of the bar: under a sheet that covers the bar */
 .board-docked .wb-fab svg { width: 18px; height: 18px; }
@@ -37,7 +37,9 @@
 
 /* ———— motion ———— */
 @media (prefers-reduced-motion: no-preference) {
-  .wb-fab { transition: scale var(--motion-base) var(--ease-spring), background-color var(--motion-fast) var(--ease); }
+  .wb-fab { transition: scale var(--motion-base) var(--ease-spring), background-color var(--motion-fast) var(--ease), opacity var(--motion-base) var(--ease-out), display var(--motion-press) allow-discrete; }
+  .wb-fab[hidden] { opacity: 0; transition-duration: var(--motion-press); }
+  @starting-style { .wb-fab:not([hidden]) { opacity: 0; } }
   .wb-fab svg { transition: opacity var(--motion-fast) var(--ease), scale var(--motion-slow) var(--ease-spring), rotate var(--motion-slow) var(--ease-spring); }
 }
 

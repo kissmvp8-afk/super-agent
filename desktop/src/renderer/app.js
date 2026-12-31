@@ -187,6 +187,10 @@
   // (CSS transitions on [hidden], so showing it again halfway through simply turns it round). Kept as a name for the places
   // that mean "this one moves".
   const glide = (node, yes) => { node.hidden = !yes; };
+  // A change that gives the big frames of the page another place (the list pane folded away, 聚焦 to 三框, the side panel coming): the page is laid
+  // out once, at its end, and every frame that was there before glides over from where it stood. Turned round halfway it goes on from there.
+  const frames = () => [ui.home, ui.chat, ui.outline, $('document-page'), $('research-page'), $('stage'), $('ws-workflow'), $('ws-artifacts')].filter(n => n && !n.hidden);
+  const inScene = change => { if (window.Motion) window.Motion.flow(frames, change, { by: 'foot' }); else change(); };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   // (2026-12-11) a line icon from icons.js; the old typed glyph only if that script is missing
   const ico = (name, glyph) => (window.Icon ? window.Icon(name) : document.createTextNode(glyph));
@@ -296,9 +300,9 @@
     if (!root || !window.Isle) return;
     // 2026-12-17: the capsule does not say 「正在做…」 in words — the left panel and the skyline already show who is at work.
     const stopping = isleStopping();
-    show(ui.working, stopping.length > 0);
+    const halting = !stopping.length ? ui.working.textContent : stopping.length === 1 ? '正在停下：' + stopping[0].label.slice(0, 16) : '正在停下 ' + stopping.length + ' 件';
+    if (ui.working.hidden !== !stopping.length || ui.working.textContent !== halting) inIsle(() => { show(ui.working, stopping.length > 0); ui.working.textContent = halting; window.Isle.sync(root); });
     if (stopping.length) {
-      ui.working.textContent = stopping.length === 1 ? '正在停下：' + stopping[0].label.slice(0, 16) : '正在停下 ' + stopping.length + ' 件';
       ui.working.title = stopping.map(r => r.label + (r.sub ? '（' + r.sub + '）' : '')).join('\n');
     }
     // the open project's own work is drawn beside the chat, on its request page or on its experiment page
@@ -344,6 +348,7 @@
     window.ShareIsle?.fold();
     isleAsk = c.id;
     const box = $('isle-ask'), it = district.items.find(x => x.id === c.id);
+    if (box.hidden) window.Settle.anew(box);
     box.replaceChildren(window.Isle.askCard({ ...c, why: c.why || c.trouble?.advice || '' }, { live: c.kind === 'choose' ? liveOf(c.request) : null,
       onLater: () => { markSeen([c.id]); closeIsleAsk(); },
       onOpen: it ? () => { markSeen([c.id]); closeIsleAsk(); openAttention(it); } : null,
@@ -506,13 +511,14 @@
   const usesThree = () => Boolean(threeView?.on && state.project && !atHome);
   function syncThree() {
     if (!window.ThreePane) return;
-    threeView ||= window.ThreePane.mount({ main: document.querySelector('.shell > main'), switcher: $('view-mode-switch'), scroller: ui.chatScroll, toast: showToast, onChange: () => renderMain() });
+    threeView ||= window.ThreePane.mount({ main: document.querySelector('.shell > main'), switcher: $('view-mode-switch'), scroller: ui.chatScroll, toast: showToast, onChange: turnThree });
     if (state.project && threeFolder !== state.project.folder) { threeFolder = state.project.folder; threeTask = null; teamPick = null; }
     const on = usesThree(), shown = on && !current;
     if (on !== threeOn) {
       threeOn = on;
       if (on && !boardFull.hidden) shutBoard();
-      placePanes();
+      // back to 聚焦: what stands in the two frames goes with them, and is put away once they are gone
+      if (on || window.Motion.calm()) placePanes(); else setTimeout(placePanes, window.Motion.ms('exit'));
       renderBoard();
     }
     threeView.show(shown);
@@ -522,6 +528,12 @@
     threeSeen = shown;
     renderRoomHead();
     if (back || elsewhere) void loadTeam();
+  }
+  // 聚焦 ↔ 三框: the chat goes over to its other place as one thing. Its lines break anew there, so it comes up again on the way.
+  function turnThree() {
+    const was = threeSeen;
+    inScene(() => renderMain());
+    if (was !== threeSeen && !ui.chat.hidden) window.Motion.animate(ui.chat, [{ opacity: threeSeen ? .4 : 0 }, { opacity: 1 }], { duration: 'base', delay: threeSeen ? 0 : 'stagger', easing: 'out', fill: 'backwards' });
   }
   // where the two panes stand now: in the main area, or in the floating 白板. They are moved, not made again: what is chosen, unfolded and read stays.
   const paneHost = name => $((threeOn ? 'ws-' : 'board-') + name);
@@ -581,6 +593,9 @@
   // experiment curves, the manuscript, the design wall; 2026-12-16 用户：对话框占大头、主区和白板合成侧栏). Only in a window wide
   // enough for both, and only when there is something to draw.
   // var, not let: renderMain runs before the lines below on start-up
+  // where the talk and the stage were last seen side by side: measured by the browser when they change, so leaving costs no layout
+  var unstaging = 0;
+  const stood = new Map(), standing = new ResizeObserver(() => { if (stageOn && !ui.chat.hidden) for (const n of [ui.chat, $('stage')]) stood.set(n, [n.offsetLeft, n.offsetWidth]); });
   var stageView = null, stageItems = [], stageOn = false, designData = [], designFolder = null, designFocus = null, designIssue = null, designJump = null;
   var roomOpen = false;
   var stageRoom = window.matchMedia('(min-width: 1100px)');
@@ -602,11 +617,20 @@
           ui.input.focus();
           ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length);
         },
+        scene: inScene,
         onLayout: on => {
           if (on === stageOn) return;
           stageOn = on;
           placeDesignEntry();
-          document.querySelector('.shell > main').classList.toggle('staged', on);
+          const main = document.querySelector('.shell > main'), both = [ui.chat, $('stage')];
+          const mine = ++unstaging;
+          for (const n of both) n.classList.remove('was-aside');
+          if (on || !ui.chat.hidden || !stood.size || window.Motion.calm()) main.classList.toggle('staged', on);
+          else {   // another page comes: the talk and the stage fade side by side, as they stood
+            for (const n of both) { const [x, w] = stood.get(n); n.style.setProperty('--was-x', x + 'px'); n.style.setProperty('--was-w', w + 'px'); n.classList.add('was-aside'); }
+            Promise.allSettled(both.flatMap(n => n.getAnimations()).map(a => a.finished)).then(() => { if (mine === unstaging) { main.classList.remove('staged'); for (const n of both) n.classList.remove('was-aside'); } });
+          }
+          if (on) for (const n of both) standing.observe(n); else standing.disconnect();
           renderSides();
         },
       });
@@ -675,7 +699,7 @@
     const folder=state.project.folder;
     const ctx=designContext();
     ctx.changed=async()=>{if(state.project?.folder!==folder)return;await loadProjectHub();if (state.project?.folder===folder && dialog.open) window.DesignWall.draw(host,ctx,designData,designFocus);};
-    window.DesignWall.draw(host,ctx,designData,ref);dialog.addEventListener('close',()=>{host._dwClean?.();dialog.remove();},{once:true});
+    window.DesignWall.draw(host,ctx,designData,ref);dialog.addEventListener('close',()=>{host._dwClean?.();window.Motion.gone(dialog);},{once:true});
   }
   $('design-entry')?.addEventListener('click', () => openDesign());
 
@@ -719,7 +743,7 @@
       leftOpen = !leftOpen;
       remember('side.left', leftOpen);
     }
-    renderSides();
+    inScene(renderSides);
     if (leftShown()) {
       if (projectsLoaded) afterMotion(ui.sideLeft, 380).then(() => { if (leftShown()) loadProjects(); });
       else loadProjects();
@@ -807,6 +831,8 @@
     settleSeen();
   }
 
+  let isleOpening = false;
+  const inIsle = change => (window.Isle ? window.Isle.morph($('isle'), change) : change());
   function renderAttention() {
     if (!ui.attentionButton || !ui.attentionPop) return;
     const items = collectAttention();
@@ -816,7 +842,14 @@
       bellDot.hidden = items.length === 0;
       bellDot.classList.toggle('urgent', freshCount > 0);
     }
-    show(ui.attentionButton, items.length > 0);
+    const waits = items.length ? '待你处理 ' + items.length : ui.attentionButton.textContent, unseen = items.some(it => !it.seen);
+    if (ui.attentionButton.hidden !== !items.length || ui.attentionButton.textContent !== waits) inIsle(() => {
+      show(ui.attentionButton, items.length > 0);
+      ui.attentionButton.textContent = waits;
+      window.Isle?.sync($('isle'));
+    });
+    // all seen, only decisions left: the button stays, quieter, so it no longer looks like something new
+    ui.attentionButton.classList.toggle('all-seen', !unseen);
     renderIsle();
     if (isleAsk && !isleAsk.startsWith('held:') && !items.some(it => it.id === isleAsk)) {   // answered, here or somewhere else
       const wrong = window.Isle.wrongOf($('isle-ask'));
@@ -836,15 +869,14 @@
       if (it) isleNews(it);
     }
     if (isleFresh !== null || performance.now() > 5000 || items.length) isleFresh = fresh;
-    // all seen, only decisions left: the button stays, quieter, so it no longer looks like something new
-    ui.attentionButton.textContent = '待你处理 ' + items.length;
-    ui.attentionButton.classList.toggle('all-seen', fresh === 0);
     ui.attentionSub.textContent = items.length + ' 项' + (fresh && fresh < items.length ? '，' + fresh + ' 项新的' : '');
     const sig = JSON.stringify([items, items.map(it => quickOf(isleCard(it.id))?.label || Boolean(isleCard(it.id)))]);
     if (ui.attentionList._sig === sig && ui.attentionList.childElementCount) return;   // read again, nothing new: the rows stay
     ui.attentionList._sig = sig;
-    ui.attentionList.replaceChildren(...items.map(it => {
-      const li = el('li');
+    // a row that is already in front of the person does not come in again; the others make room for a new one
+    const there = isleOpening || !ui.attentionPop.offsetWidth ? [] : [...ui.attentionList.querySelectorAll('[data-entry]')].map(n => n.dataset.entry);
+    const drawn = items.map(it => {
+      const li = el('li', there.includes(it.id) ? 'still' : '');
       const b = el('button', 'attention-item ' + it.kind + (it.seen ? ' seen' : ''));
       b.type = 'button';
       b.dataset.entry = it.id;
@@ -862,7 +894,11 @@
       if (quick) li.append(window.Isle.goButton(quick.label, () => pickCard(isleCard(it.id) || card, quick.i), it.label));
       if (here) li.append(window.DecisionRow.decisionRow(it, decideOnBoard));
       return li;
-    }));
+    });
+    const draw = () => ui.attentionList.replaceChildren(...drawn);
+    const entry = n => n.dataset.entry || n.querySelector('[data-entry]')?.dataset.entry;
+    // the open list: what was dealt with fades where it stood, the rest closes up (motion.js list)
+    if (there.length && window.Motion) window.Motion.list(ui.attentionList, ':scope > li', draw, { keyOf: entry, also: () => ui.attentionPop.querySelectorAll('.isle-working > *, .isle-card > *') }); else draw();
   }
 
   // 「待你处理」 and 「正在做」 both open the same sheet (the island growing); a second tap on either closes it
@@ -872,7 +908,11 @@
     closeIsleAsk();
     glide(ui.attentionPop, true);
     from?.setAttribute('aria-expanded', 'true');
+    for (const li of ui.attentionList.querySelectorAll('.still')) li.classList.remove('still');
+    isleOpening = true;
+    window.Settle.anew(ui.attentionPop);
     renderAttention();
+    isleOpening = false;
     markSeen(collectAttention().map(it => it.id));
     if (window.Isle) window.Isle.sync($('isle'));
   }
@@ -1907,7 +1947,7 @@
   }
   function renderEmptyQuick() {
     const box = $('say-ideas');
-    if (!box) return;
+    if (!box || (state.project && !atHome && current)) return;   // a request's page is in front: the chat behind it, on its way out, keeps its shape
     const ideas = ui.input && ui.input.value.trim() ? [] : sayIdeas();
     show(box, ideas.length > 0);
     if (box.dataset.sig === ideas.join('|')) return;
@@ -1933,16 +1973,16 @@
   // where the 白板 opens from and pinned cards fly to: the round button
   const boardEntry = () => (boardFab && !boardFab.hidden && boardFab.getClientRects().length ? boardFab : null);
   function fabSet(open) { if (boardFab) { boardFab.classList.toggle('is-open', open); boardFab.setAttribute('aria-expanded', String(open)); } }
+  // it comes up from the button's corner and goes back towards it: one spring, so a second click on the way turns it round where it is
+  let boardWay = null, boardClosing = false;
+  const boardLook = v => [[boardFull, { transform: 'scale(' + (.92 + .08 * v.p / 100) + ')', opacity: Math.max(0, Math.min(1, v.p / 70)) }]];
   function morph(open) {
-    const from = boardEntry()?.getBoundingClientRect(), box = boardFull.getBoundingClientRect();
-    if (!from || !from.width || window.Motion?.calm()) return null;
-    const x = Math.round(from.left + from.width / 2 - box.left), y = Math.round(from.top + from.height / 2 - box.top);
-    const r0 = 'circle(' + Math.round(from.width / 2) + 'px at ' + x + 'px ' + y + 'px)', r1 = 'circle(' + Math.round(Math.hypot(box.width, box.height) + 40) + 'px at ' + x + 'px ' + y + 'px)';
-    boardFull.style.transformOrigin = x + 'px ' + y + 'px';
-    const frames = [{ clipPath: r0, transform: 'scale(.86)', opacity: 0.4 }, { clipPath: r1, transform: 'scale(1)', opacity: 1 }];
-    return boardFull.animate(open ? frames : frames.slice().reverse(), open
-      ? { duration: window.Motion?.ms('slow', 1.35) || 540, easing: 'cubic-bezier(.2, 1.12, .32, 1)' }
-      : { duration: window.Motion?.ms('exit', 1.1) || 280, easing: window.Motion?.ease('in') || 'ease-in' });
+    const from = boardEntry()?.getBoundingClientRect();
+    if (!from || !from.width || !window.Motion || window.Motion.calm()) return null;
+    boardFull.style.transformOrigin = Math.round(from.left + from.width / 2 - boardFull.offsetLeft) + 'px ' + Math.round(from.top + from.height / 2 - boardFull.offsetTop) + 'px';
+    const moving = boardWay?.moving;
+    boardWay ||= window.Motion.spring('move', boardLook);
+    return boardWay.to({ p: open ? 100 : 0 }, { as: open ? 'move' : 'close', ...(moving ? {} : { start: { p: open ? 0 : 100 } }) });
   }
   function openBoard() {
     if (!boardFull || !state.project) return;
@@ -1952,8 +1992,9 @@
       workflow?.focus();
       return;
     }
-    if (!boardFull.hidden) { workflow?.focus(); return; }
+    if (!boardFull.hidden) { if (boardClosing) { boardClosing = false; fabSet(true); morph(true); } workflow?.focus(); return; }
     if (teamFolder !== state.project.folder) teamFolder = null;   // another project's panes are put up anew, not a reason to shut
+    placePanes();
     boardFull.hidden = false;
     fabSet(true);
     renderBoard();
@@ -1965,16 +2006,18 @@
     boardFull.focus({ preventScroll: true });
   }
   function closeBoard() {
-    if (!boardFull || boardFull.hidden) return;
-    const done = () => { shutBoard(); boardEntry()?.focus({ preventScroll: true }); };
+    if (!boardFull || boardFull.hidden || boardClosing) return;
+    const done = () => { if (a && !boardClosing) return; shutBoard(); boardEntry()?.focus({ preventScroll: true }); };
     fabSet(false);
     const a = morph(false);
+    boardClosing = Boolean(a);
     if (a) a.onfinish = done; else done();
   }
-  function shutBoard() { teamSeq++; artifacts?.stop(); fabSet(false); boardFull.hidden = true; }
+  function shutBoard() { boardClosing = false; teamSeq++; artifacts?.stop(); fabSet(false); boardFull.hidden = true; }
 
   let workflow = null, artifacts = null, teamFolder = null, teamFloors = [], teamLink = null, teamTimer = null, teamSeq = 0, teamBusy = 0, teamAgain = false, teamPick = null;
   function mountPanes() {
+    placePanes();   // two panes on their way out of the 三框 are not what a new project finds in its 白板
     workflow?.destroy(); artifacts?.destroy();
     artifacts = window.ArtifactsPane.mount(paneHost('artifacts'), {
       nameOf, plainError, notify: showToast, onOpen: leaveBoardFor, token: f => window.Room.floorToken(f),
@@ -2053,7 +2096,7 @@
   if (boardFab) window.BoardDock?.mount({ button: boardFab, beside: $('view-tools'),
     boxes: [$('composer'), ui.outline, $('document-page'), $('research-page'), $('memory-page'), $('load-page'), $('works-page'), ui.settings],   // a page that fills the main area reaches the corner too
     watch: [$('home'), $('chat')] });
-  boardFab?.addEventListener('click', () => (boardFull && !boardFull.hidden ? closeBoard() : openBoard()));
+  boardFab?.addEventListener('click', () => (boardFull && !boardFull.hidden && !boardClosing ? closeBoard() : openBoard()));
   // drag the window by its bar (not by its buttons); it stays inside the window
   boardFull?.querySelector('.wb-bar')?.addEventListener('pointerdown', e => {
     if (e.button !== 0 || e.target.closest('button')) return;
@@ -2950,6 +2993,7 @@
         for (const [idx, c] of d.paper.sections.entries()) {
           const needsReview = docNeedsReview(c);
           const row = el('details', 'doc-section' + (needsReview ? ' needs-review' : ''));
+          row.dataset.id = 'part-' + idx;   // the same chapter when the page is drawn anew, reviewed or not
           const sum = el('summary');
           const badgeText = needsReview ? '等你核对' : c.reviewer ? '已复核' : c.body ? '待独立复核' : '待写作';
           const badgeCls = needsReview ? 'doc-badge warn' : c.reviewer ? 'doc-badge ok' : 'doc-badge';

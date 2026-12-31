@@ -78,15 +78,20 @@
   }
   // moving: a tab was changed, so what stays slides to its new niche and the rest comes up
   function shelve(moving = false) {
-    const from = new Map(moving ? [...root.querySelectorAll('.wk-niche[data-id]')].map(n => [n.dataset.id, n.getBoundingClientRect()]) : []);
+    const faces = () => [...root.querySelectorAll('.wk-niche[data-id]')].map(n => [n, n.querySelector('.wf') || n.firstElementChild]);
+    const from = new Map(moving ? faces().map(([n, face]) => [n.dataset.id, face.getBoundingClientRect()]) : []);
     const list = shown();
     $('.wk-shelves').replaceChildren(...arrange(list).map(s => make('div', 'wk-shelf', ...s.map(niche))));
     $('.wk-none').hidden = items.length > 0;
-    if (!moving) return;
-    for (const n of root.querySelectorAll('.wk-niche[data-id]')) {
-      const a = from.get(n.dataset.id), b = n.getBoundingClientRect(), stand = n.firstElementChild;
-      if (a) go(stand, [{ translate: (a.left + a.width / 2 - b.left - b.width / 2) + 'px ' + (a.top + a.height / 2 - b.top - b.height / 2) + 'px' }, { translate: '0 0' }], { duration: 'float', easing: 'out' });
-      else go(stand, [{ opacity: 0, translate: '0 16px' }, { opacity: 1, translate: '0 0' }], { duration: 'slow', easing: 'out' });
+    if (!moving || window.Motion.calm()) return;
+    const at = faces().map(([n, face]) => [n, face, from.get(n.dataset.id), face.getBoundingClientRect()]);
+    let late = 0;
+    for (const [n, face, a, b] of at) {
+      if (a?.width && b.width) {   // it leaves its old niche and grows or shrinks to the new one: over the shelves on the way, not cut off by them
+        n.classList.add('is-moving');
+        const run = go(face, [{ transform: 'translate(' + (a.left + a.width / 2 - b.left - b.width / 2) + 'px, ' + (a.top + a.height / 2 - b.top - b.height / 2) + 'px) scale(' + Math.min(a.width / b.width, a.height / b.height) + ')' }, { transform: 'none' }], { duration: 'float', easing: 'out' });
+        run.finished.then(() => n.classList.remove('is-moving'), () => {});
+      } else go(n.firstElementChild, [{ opacity: 0, translate: '0 8px' }, { opacity: 1, translate: '0 0' }], { duration: 'slow', easing: 'out', delay: window.Motion.ms('fast') + window.Motion.ms('stagger') * Math.min(late++, 6), fill: 'backwards' });
     }
   }
 
@@ -155,7 +160,7 @@
     const seg = w.kind === 'web' ? make('div', 'wk-seg', ...[['电脑', false], ['手机', true]].map(([words, phone]) => {
       const b = button(opened.phone === phone ? 'on' : '', words, () => {
         opened.phone = phone;
-        $('.wk-screen').classList.toggle('is-phone', phone);
+        turnScreen(phone);
         for (const x of b.parentNode.children) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }
       });
       b.setAttribute('aria-pressed', String(opened.phone === phone));
@@ -171,6 +176,19 @@
     $('.wk-say textarea').value = '';
     sayReady();
   }
+  // 电脑 / 手机: the frame takes its new size at once and out of sight, so the page in it is laid out once; the empty screen glides there, then it shows
+  function turnScreen(phone) {
+    const screen = $('.wk-screen'), frame = screen.querySelector('iframe'), was = screen.getBoundingClientRect();
+    screen.classList.toggle('is-phone', phone);
+    const now = screen.getBoundingClientRect();
+    if (window.Motion.calm() || Math.abs(now.width - was.width) < 1) return;
+    const px = r => ({ width: r.width + 'px', height: r.height + 'px', maxWidth: 'none', maxHeight: 'none' });
+    if (frame) Object.assign(frame.style, { inset: 'auto', left: '50%', top: '50%', translate: '-50% -50%', width: now.width - 2 + 'px', height: now.height - 2 + 'px' });
+    const run = go(screen, [px(was), px(now)], { duration: 'slow', easing: 'ease' });
+    if (!frame) return;
+    go(frame, [{ opacity: 0 }, { opacity: 0, offset: .4 }, { opacity: 1 }], { duration: 'float', easing: 'linear' });
+    run.finished.then(() => frame.removeAttribute('style'), () => {});
+  }
   function shut() {
     if (!opened) return false;
     const { id } = opened, op = $('.wk-op');
@@ -183,7 +201,7 @@
     const gone = ++seq;
     setTimeout(() => { if (seq === gone) { op.hidden = true; $('.wk-screen').replaceChildren(); } }, window.Motion.calm() ? 0 : window.Motion.ms('exit'));
     nicheOf(id)?.focus({ preventScroll: true });
-    if (stale) load0();
+    if (stale) load0(true).catch(() => {});
     return true;
   }
 
@@ -232,6 +250,10 @@
   function paintShare(step = null) {
     const box = sharing(), w = opened?.item;
     if (!box) return;
+    if (box.childElementCount && !window.Motion.calm()) { window.Motion.size(box, () => fillShare(box, w, step)); return; }
+    fillShare(box, w, step);
+  }
+  function fillShare(box, w, step) {
     const link = w.shared, run = w.runs === 'server';
     const parts = [make('h4', '', link ? '公开链接' : '分享')];
     if (step) {
@@ -287,11 +309,11 @@
   // ---- coming and going -----------------------------------------------------------------------------------------------------------
   const isOpen = () => Boolean(root) && !root.hidden && !closing;
   let stale = false;
-  async function load0() {
+  async function load0(again = false) {
     stale = false;
     items = await api.works();
     if (!items.some(w => w.kind === kind)) kind = '';
-    tabs(); shelve();
+    tabs(); shelve(again);
   }
   async function open() {
     if (isOpen()) return;
@@ -299,8 +321,6 @@
     closing = 0;
     root.classList.remove('closing');
     root.hidden = false;
-    const r = opener.getBoundingClientRect(), m = root.getBoundingClientRect();
-    root.style.setProperty('--from-y', Math.max(0, r.top + r.height / 2 - m.top) + 'px');   // it grows out of its line in the left panel
     void root.offsetWidth;
     root.classList.add('open');
     hooks.onToggle();
@@ -326,7 +346,7 @@
       if (!isOpen()) return;
       if (opened) { stale = true; return; }
       const now = await api.works().catch(() => null);
-      if (now && !opened && JSON.stringify(now) !== JSON.stringify(items)) load0().catch(() => {});
+      if (now && !opened && JSON.stringify(now) !== JSON.stringify(items)) load0(true).catch(() => {});
     }, 800);
   }
 

@@ -121,7 +121,7 @@
     );
     const clear = make('button', 'lb-compare-clear', '清除对比');
     clear.type = 'button';
-    clear.addEventListener('click', () => { compareKeys = []; paint(false); });
+    clear.addEventListener('click', () => { compareKeys = []; move(paint); });
     head.append(clear);
 
     const grid = make('div', 'lb-compare-grid');
@@ -177,7 +177,7 @@
       else {
         compareKeys = [...compareKeys.slice(-1), row.key];
       }
-      paint(false);
+      move(paint);
     });
     meta.append(cmpBtn);
     wrap.append(grid, meta);
@@ -189,7 +189,7 @@
     const isExpanded = expandedKey === row.key;
     const isCompared = compareKeys.includes(row.key);
     const li = make('li', 'lb-row' + (row.available ? '' : ' off') + (i < 3 ? ' top top-' + (i + 1) : '') + (isExpanded ? ' is-open' : '') + (isCompared ? ' is-cmp' : ''));
-    li.dataset.key = row.key;
+    li.dataset.key = li.dataset.id = row.key;   // id: a redraw knows it as the same row (redraw.js), so its bars go on from where they were
     li.style.setProperty('--i', String(i));
     li.setAttribute('role', 'button');
     li.setAttribute('tabindex', '0');
@@ -208,8 +208,12 @@
     li.append(make('span', 'lb-rank', String(i + 1)), who, effortChip(row), realCell(row), bar, make('span', 'lb-score', String(Math.round(row.score))));
     if (isExpanded) li.append(detailDrawer(row, topScore, board));
     const toggle = () => {
-      expandedKey = expandedKey === row.key ? '' : row.key;
-      paint(false);
+      // the one that opens and the one that shuts change their height; the rows after them go along
+      const shut = expandedKey, find = key => root.querySelector('.lb-row[data-key="' + CSS.escape(key) + '"]');
+      expandedKey = shut === row.key ? '' : row.key;
+      const draw = () => paint();
+      const one = () => window.Motion.size(find(row.key), draw, () => find(row.key));
+      if (shut && shut !== row.key && find(shut)) window.Motion.size(find(shut), one, () => find(shut)); else one();
     };
     li.addEventListener('click', toggle);
     li.addEventListener('keydown', e => {
@@ -225,14 +229,18 @@
   function turn() {
     const has = Boolean(options.samples && window.SwarmFigures);
     if (!has) page = 'rank';
-    root.querySelector('.lb-pages').replaceWith(segments('lb-pages', PAGES, page, id => { page = id; turn(); root.querySelector('.lb-pages [data-id="' + id + '"]').focus({ preventScroll: true }); }));
+    root.querySelector('.lb-pages').replaceWith(segments('lb-pages', PAGES, page, id => {
+      page = id;
+      window.Motion.size(root.querySelector('.lb-panel'), turn);
+      for (const n of root.querySelectorAll(page === 'field' ? '.lb-field' : '.lb-roles, .lb-controls, .lb-legend, .lb-compare, .lb-cols, .lb-list, .lb-ring')) window.Motion.animate(n, [{ opacity: 0 }, { opacity: 1 }], { duration: 'base', easing: 'out' });
+      root.querySelector('.lb-pages [data-id="' + id + '"]').focus({ preventScroll: true }); }));
     root.querySelector('.lb-pages').hidden = !has;
     root.querySelector('.lb-sub').textContent = SUBS[page];
     root.querySelector('.lb-panel').dataset.page = page;
     const field = root.querySelector('.lb-field');
     field.hidden = page !== 'field';
     if (page === 'field') window.SwarmFigures.field(field, { samples: options.samples, who: a => [nameOf(a.provider), a.model].filter(Boolean).join(' · ') });
-    else { field.replaceChildren(); if (data) paint(false); }
+    else { field.replaceChildren(); if (data) paint(); }
   }
 
   // painting makes every button and row anew: the one the keyboard was on gets the focus back
@@ -244,19 +252,22 @@
     return () => { if (find) root.querySelector(find)?.focus({ preventScroll: true }); };
   }
 
-  function paint(animate = true) {
+  // Rows glide to their new places, new ones fade in, and the sheet takes its new height on one spring
+  function move(change) {
+    const panel = root.querySelector('.lb-panel');
+    window.Motion.size(panel, () => window.Motion.list(root.querySelector('.lb-list'), '.lb-row', change, { keyOf: n => n.dataset.key, within: panel, also: () => [root.querySelector('.lb-cols')] }));
+  }
+  function paint() {
     if (!root || !data) return;
     const board = data.boards[role + '/' + kind];
     const list = root.querySelector('.lb-list');
     const again = heldFocus();
-    // FLIP: where each row was, so it can slide to its new place
-    const before = new Map([...list.children].map(n => [n.dataset.key, n.getBoundingClientRect().top]));
     const own = board.rows.some(r => r.own !== null);
     const real = board.rows.some(realOf);
     if ((!own && sortBy === 'own') || (!real && sortBy === 'real') || (!own && !real)) sortBy = 'score';
-    root.querySelector('.lb-roles').replaceWith(segments('lb-roles', data.roles, role, id => { role = id; paint(); }));
-    root.querySelector('.lb-kinds').replaceWith(segments('lb-kinds small', [{ id: '', word: '全部类别' }, ...data.kinds], kind, id => { kind = id; paint(); }));
-    root.querySelector('.lb-sorts').replaceWith(segments('lb-sorts small', SORTS.filter(s => (own || s.id !== 'own') && (real || s.id !== 'real')), sortBy, id => { sortBy = id; paint(); }));
+    root.querySelector('.lb-roles').replaceWith(segments('lb-roles', data.roles, role, id => { role = id; move(paint); }));
+    root.querySelector('.lb-kinds').replaceWith(segments('lb-kinds small', [{ id: '', word: '全部类别' }, ...data.kinds], kind, id => { kind = id; move(paint); }));
+    root.querySelector('.lb-sorts').replaceWith(segments('lb-sorts small', SORTS.filter(s => (own || s.id !== 'own') && (real || s.id !== 'real')), sortBy, id => { sortBy = id; move(paint); }));
     root.querySelector('.lb-sorts').hidden = !own && !real;
     root.querySelector('.lb-ring').replaceWith(ring(board.weight, data.cap));
     root.querySelector('.lb-note').textContent = board.changes
@@ -269,18 +280,8 @@
     const rows = sorted.map((r, i) => rowNode(r, board, i, topScore));
     list.replaceChildren(...rows);
     again();
-    const moving = animate && !calm();
-    for (const n of rows) {
-      const was = before.get(n.dataset.key);
-      if (moving && was !== undefined) {
-        const dy = was - n.getBoundingClientRect().top;
-        if (Math.abs(dy) > 1) n.animate([{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }], { duration: ms('slow'), easing: ease('spring') });
-      }
-    }
-    // the bars grow in, one after another (lb-grow in leaderboard.css)
-    list.classList.remove('grown');
-    void list.offsetWidth;
-    list.classList.add('grown');
+    // the first time the bars grow in, one after another (lb-grow in leaderboard.css); after that each goes on from the length it had
+    if (!list.classList.contains('grown')) { void list.offsetWidth; list.classList.add('grown'); }
   }
 
   function close() {
@@ -352,12 +353,15 @@
     root.classList.add('open');
     data = null;
     turn();
+    const asked = performance.now();
     try { data = await api.modelLeaderboard(); } catch { data = null; }
     if (!data) {
       root.querySelector('.lb-list').replaceChildren(make('li', 'lb-empty muted', '排行榜还没准备好，稍后再打开看看。'));
       return;
     }
-    if (page === 'rank') paint(false);
+    root.querySelector('.lb-list').classList.remove('grown');
+    // there at once: it comes with the sheet; later than that, the sheet grows to hold it
+    if (page === 'rank') { if (performance.now() - asked < ms('press')) paint(); else move(paint); }
     root.querySelector('.lb-close').focus({ preventScroll: true });
   }
 

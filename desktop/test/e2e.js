@@ -601,7 +601,7 @@ read answer
     await shot('2b-team-card.png');
     await teamCard.getByRole('button', { name: '收拢' }).click();   // folds to one line (remembered)
     await teamCard.locator('.office').waitFor({ state: 'detached' });
-    assert.equal(await teamCard.locator('button').count(), 0);
+    assert.equal(await teamCard.locator('button:not(.is-leaving *)').count(), 0);   // the copy that fades does not count
     await say('看看团队');
     await page.locator('.message .plan button', { hasText: '开始规划' }).click();   // one click: the outline page opens and planning starts
     await page.locator('.board-node[data-index="0"]', { hasText: '记一笔账' }).waitFor();

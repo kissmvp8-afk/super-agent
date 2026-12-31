@@ -40,7 +40,7 @@ window.IdeaBox = function ({ scope, call, resume, planted, selected = null }) {
     const r = dialog.getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
   });
-  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  dialog.addEventListener('close', () => (window.Motion ? window.Motion.gone(dialog) : dialog.remove()), { once: true });
 
   const titles = new Map();
   async function ensureTitles() {

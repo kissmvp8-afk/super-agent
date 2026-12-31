@@ -178,6 +178,15 @@ async function main() {
     page.on('pageerror', e => errors.push(e.message));
     if (process.env.SUPER_AGENT_E2E_DARK) await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 1120, height: 820 });
+    // the list folds to its rail a moment after the stage comes back (.slim): a row seen just before that is gone under the click, so look again
+    const toProject = async name => {
+      const row = page.locator('#projects-list').getByText(name, { exact: true });
+      await row.waitFor({ state: 'attached' });
+      for (let left = 4; ; left--) {
+        if (!(await row.isVisible())) await page.locator('#left-toggle').click();
+        try { await row.click({ timeout: left ? 5000 : 30000 }); return; } catch (e) { if (!left) throw e; }
+      }
+    };
     const pickFloor = async template => {
       const face = page.locator('#mention-chips .mention-chip.t-' + template).first();
       await face.waitFor();
@@ -438,7 +447,7 @@ async function main() {
     const supplements = await page.evaluate(async () => (await window.superAgent.listRequests()).filter(r => r.text === '补充制动数据的采样条件'));
     assert.equal(supplements.length, 1, 'a report to the manager became one real downstairs request');
     await doc.getByRole('button',{name:'返回项目'}).click();
-    { const row = page.locator('#projects-list').getByText('tita-论文',{exact:true}); await row.waitFor({ state: 'attached' }); if (!(await row.isVisible())) await page.locator('#left-toggle').click(); await row.click(); }
+    await toProject('tita-论文');
     await say('研究课题：让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
     assert.equal(await page.locator('.fl-add input').first().inputValue(), '让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
     await page.getByRole('button',{name:'查看三层安排'}).click();
@@ -534,7 +543,7 @@ async function main() {
       });
       await page.evaluate(() => window.superAgent.chooseProject());
       await page.reload();
-      { const row = page.locator('#projects-list').getByText('专业开发',{exact:true}); await row.waitFor({ state: 'attached' }); if (!(await row.isVisible())) await page.locator('#left-toggle').click(); await row.click(); }
+      await toProject('专业开发');
       const goal = '做一个为数据库表保存条目的接口';
       await page.locator('#input').fill(goal);
       await page.locator('#send').click();
@@ -592,7 +601,7 @@ async function main() {
     fs.writeFileSync(path.join(takeoverProject,'thresholds.json'),JSON.stringify({thresholds:[{key:'distance',label:'距离',op:'<=',target:0.5,unit:'m'}]}));
     await app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},takeoverProject);
     await page.evaluate(()=>window.superAgent.chooseProject());await page.reload();
-    { const row = page.locator('#projects-list').getByText('接手训练',{exact:true}); await row.waitFor({ state: 'attached' }); if (!(await row.isVisible())) await page.locator('#left-toggle').click(); await row.click(); }
+    await toProject('接手训练');
     await say('接手已有进度');
     const confirm=page.getByRole('button',{name:'对，就是这样'});
     await confirm.waitFor();await page.waitForTimeout(800);

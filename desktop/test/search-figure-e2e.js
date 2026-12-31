@@ -92,7 +92,7 @@ async function main() {
     await page.locator('.sw-tabs').getByRole('button', { name: '任务关系' }).click();
     const at = state => page.locator('.sw-node[role=button][data-state=' + state + ']');
     await page.waitForFunction(() => document.querySelectorAll('.sw-node[role=button][data-state=working]').length === 3, null, { timeout: 8000 });
-    await page.locator('.sw-chart').evaluate(n => {
+    await page.locator('.sw-chart:not(.is-leaving *)').evaluate(n => {
       n._same = true;
       window._seen = [];
       const look = () => {
@@ -115,7 +115,7 @@ async function main() {
     await page.waitForFunction(() => window._seen.some(x => /综合判断/.test(x)), null, { timeout: 60000 });
     await page.waitForFunction(() => /等你处理|已汇总/.test(window._seen.at(-1)), null, { timeout: 60000 });
     await shot('4-判断完', 900);
-    assert.equal(await page.locator('.sw-chart').evaluate(n => n._same), true, 'the figure was never drawn again on the way');
+    assert.equal(await page.locator('.sw-chart:not(.is-leaving *)').evaluate(n => n._same), true, 'the figure was never drawn again on the way');
     console.log((await page.evaluate(() => window._seen)).join('\n'));
     assert.deepEqual(errors, []);
     console.log('search figure e2e: ok');

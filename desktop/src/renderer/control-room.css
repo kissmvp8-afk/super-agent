@@ -87,6 +87,7 @@
 .helper .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .helper .actions button { white-space: nowrap; }
 .helper-facts { border: 0; padding: 0; }
+.helper-facts::details-content { transition: none; }   /* the whole card opens; the others make way (helpers-drawer.js) */
 .helper > .pill { order: 0; }
 .helper-facts > summary { color: var(--muted); font-size: var(--fs-xs) !important; margin: 0 auto; }
 .helper-facts .fact { font-size: var(--fs-xs); color: var(--muted); line-height: 1.65; margin-top: 4px; }
@@ -176,20 +177,16 @@
   .helper-list { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 }
 
-/* ---- motion: the page grows out of the 设置 button and goes back into it; then each part follows, and the rings fill ---- */
+/* ---- motion: the page itself comes like every page over the main area (motion.css); then each part follows, and the rings fill ---- */
 @media (prefers-reduced-motion: no-preference) {
-  .cr { --shut: inset(calc(var(--from, 100%) - 18px) calc(100% - 6px) calc(100% - var(--from, 100%) - 18px) 0 round 14px); clip-path: inset(0 0 0 0 round 0px);
-    transition: clip-path var(--motion-slow) var(--ease-out), opacity var(--motion-base) var(--ease), display var(--motion-slow) allow-discrete; }
-  @starting-style { .cr:not([hidden]) { clip-path: var(--shut); opacity: .4; } }
-  .cr[hidden] { clip-path: var(--shut); opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
   .cr-nav::before { transition: translate var(--motion-base) var(--ease-spring); }
-  .cr-nav button { transition: color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease); }
-  .cr:not([hidden]) .cr-page > * { animation: cr-in var(--motion-slow) var(--ease-out) both; animation-delay: calc(var(--motion-fast) + var(--i, 0) * var(--stagger) * 2); }
+  .cr-nav button { transition: color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  .cr:not([hidden]) .cr-page > * { animation: cr-in var(--motion-slow) var(--ease-out) both; animation-delay: calc((2 + var(--i, 0)) * var(--stagger)); }
   .cr-page > :nth-child(2) { --i: 1; } .cr-page > :nth-child(3) { --i: 2; } .cr-page > :nth-child(n+4) { --i: 3; }
   .cr-sec.is-called > :is(h3, .cr-head) { animation: cr-called calc(var(--motion-slow) * 2.4) var(--ease-out); }
   .hd-left { animation: cr-ring calc(var(--motion-slow) * 2.4) var(--ease-flow) backwards; animation-delay: var(--motion-base); }
   .helper { transition: background-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
-  .helper-dial { transition: scale var(--motion-press) var(--ease-spring); }
+  .helper-dial { transition: scale var(--motion-base) var(--ease-spring); }
   /* named, not 「> *」: one :has() rule that can reach just anything makes every line added anywhere in the window restyle all of it (2026-12-23) */
   .helper:has(.helper-facts[open]) > :is(div, button, details, span, p, pre) { animation: cr-in var(--motion-base) var(--ease-out) both; }
   .helper:has(.helper-facts[open]) .hd-left { animation: none; }

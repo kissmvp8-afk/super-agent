@@ -53,7 +53,7 @@
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
     });
     dialog.onclose = () => {
-      dialog.remove();
+      window.Motion.gone(dialog);
       changed();
     };
     dialog.showModal();

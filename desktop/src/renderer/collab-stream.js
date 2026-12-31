@@ -736,24 +736,24 @@
 
     function drawRail() {
       if (!currentDerived) return;
-      const stageRect = typeof stage.getBoundingClientRect === 'function' ? stage.getBoundingClientRect() : { top: 0, height: 220 };
-      const railRect = typeof railWrap.getBoundingClientRect === 'function' ? railWrap.getBoundingClientRect() : { width: 84 };
+      // as tall as the rows beside it and drawn from the rail's own top: measured on the stage with its padding, each drawing made the next one taller
+      const railRect = typeof railWrap.getBoundingClientRect === 'function' ? railWrap.getBoundingClientRect() : { top: 0, width: 84, height: 220 };
       const railWidth = Math.max(44, Math.round(railRect.width || railWrap.offsetWidth || 84));
-      const totalHeight = Math.max(120, Math.round(stageRect.height || stage.offsetHeight || 220));
-      const nowY = measureRelY(nowBar, stageRect) ?? 52;
+      const totalHeight = Math.max(120, Math.round(railRect.height || railWrap.offsetHeight || 220));
+      const nowY = measureRelY(nowBar, railRect) ?? 52;
 
       const visiblePending = currentDerived.pending;
       const pendingY = new Map();
       visiblePending.forEach((c, i) => {
         const entry = pendingMap.get(c.id);
-        const y = measureRelY(entry?.head || entry?.el, stageRect);
+        const y = measureRelY(entry?.head || entry?.el, railRect);
         pendingY.set(c.id, y != null ? y : Math.max(16, nowY - 24 - (visiblePending.length - 1 - i) * 44));
       });
 
       const eventY = new Map();
       currentDerived.stream.forEach((ev, i) => {
         const entry = eventMap.get(ev.id);
-        const y = measureRelY(entry?.btn || entry?.el, stageRect);
+        const y = measureRelY(entry?.btn || entry?.el, railRect);
         eventY.set(ev.id, y != null ? y : nowY + 26 + i * 40);
       });
 

@@ -12,12 +12,10 @@ window.ControlRoom = (() => {
     let seen = null, holding = 0, back = null;
     const waiting = new Map();   // part → what to run the first time it is on screen after the page opens
 
-    // it lies exactly over the main area, whatever the left panel does, and grows from the height of the button that opened it
+    // it lies exactly over the main area, whatever the left panel does
     function fit() {
-      const r = over.getBoundingClientRect(), b = opener.getBoundingClientRect();
+      const r = over.getBoundingClientRect();
       Object.assign(root.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
-      const y = b.height ? b.top + b.height / 2 - r.top : r.height - 28;
-      root.style.setProperty('--from', Math.round(Math.max(20, Math.min(r.height - 20, y))) + 'px');
     }
     new ResizeObserver(() => { if (!root.hidden) fit(); }).observe(over);
 

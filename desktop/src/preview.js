@@ -89,7 +89,7 @@ function startStaticServer(folder) {
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
       const { port } = server.address();
-      resolve({ url: 'http://127.0.0.1:' + port, port, close: () => new Promise(r => server.close(() => r())) });
+      resolve({ url: 'http://127.0.0.1:' + port, port, close: () => new Promise(r => { server.close(() => r()); server.closeAllConnections(); }) });   // a connection its window left open would hold it for good
     });
   });
 }

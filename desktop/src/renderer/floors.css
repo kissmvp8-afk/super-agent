@@ -55,7 +55,7 @@
 .rs { display: flex; flex-direction: column; gap: 14px; height: 100%; }
 .rs-status { display: flex; align-items: center; gap: 10px; font-size: var(--fs-s); color: var(--ink-soft); }
 .rs-dot-live { width: 8px; height: 8px; border-radius: 50%; background: var(--off); flex: none; }
-.rs-dot-live.on { background: var(--wait); animation: rs-breathe 2.4s var(--ease) infinite; }
+.rs-dot-live.on { background: var(--wait); animation: rs-breathe var(--motion-tide) var(--ease-flow) infinite; }
 .rs-dot-live.ask { background: var(--wait-line); }
 @keyframes rs-breathe { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) {

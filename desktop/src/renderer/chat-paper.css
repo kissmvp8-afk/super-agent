@@ -39,7 +39,7 @@
   height: 28px; padding: 0 10px; border: 0; border-radius: var(--r-pill); background: transparent; cursor: pointer;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 85%, transparent);
   font-family: var(--font-sans); font-size: var(--fs-xs); color: var(--muted);
-  transition: color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), translate var(--motion-fast) var(--ease-out), scale var(--motion-press) var(--ease-spring);
+  transition: color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), translate var(--motion-fast) var(--ease-out), scale var(--motion-base) var(--ease-spring);
 }
 .composer-tools .chat-file-add { width: 28px; padding: 0; }
 .composer-tools .chat-file-add .ico { width: 15px; height: 15px; }
@@ -60,7 +60,7 @@
   background: var(--accent-grad); color: var(--accent-text);
   box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--accent) 60%, transparent);
 }
-#chat #composer #send:not(:disabled):active { scale: .9; transition-duration: var(--motion-press); }
+#chat #composer #send:not(:disabled):active { scale: .94; transition-duration: var(--motion-press); }
 #chat #composer #send .ico { width: 16px; height: 16px; }
 @media (prefers-color-scheme: dark) {
   #chat #composer #send:not(:disabled) { background: var(--accent); }
@@ -82,7 +82,7 @@
   background: conic-gradient(from 0deg, transparent 0 70%, var(--gold) 92%, transparent 100%);
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1px));
   mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1px));
-  animation: stop-turn var(--motion-flow) linear infinite;
+  animation: stop-turn var(--motion-turn) linear infinite;
 }
 #composer.busy:not(.has-text) #send { display: none; }
 #composer.has-text .composer-stop { display: none; }
@@ -102,7 +102,7 @@
   #composer-doing .doing-now:not(.leaving) {
     background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 35%, var(--gold) 50%, var(--muted) 65%, var(--muted) 100%);
     background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
-    animation: paper-shimmer 2s linear infinite;
+    animation: paper-shimmer var(--motion-tide) linear infinite;
   }
 }
 @keyframes paper-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
@@ -134,7 +134,7 @@
 @media (prefers-reduced-motion: no-preference) {
   #project-hub .hub-msg.drafting > .hub-msg-text:empty::before {
     background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 35%, var(--gold) 50%, var(--muted) 65%, var(--muted) 100%);
-    background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; animation: paper-shimmer 2s linear infinite;
+    background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; animation: paper-shimmer var(--motion-tide) linear infinite;
   }
 }
 #project-hub .hub-msg.drafting > .hub-msg-text:empty::before { content: '正在斟酌…'; font-family: var(--font-serif); }
@@ -149,10 +149,10 @@
 .msg-acts .msg-act, .msg-acts .room-pin {
   position: static; width: 30px; height: 26px; padding: 0; border: 0; border-radius: var(--r-pill); background: transparent; cursor: pointer;
   display: inline-grid; place-items: center; opacity: 1; scale: 1; box-shadow: none; color: var(--muted);
-  transition: color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease-spring);
+  transition: color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring);
 }
 .msg-acts .msg-act:hover, .msg-acts .room-pin:hover { color: var(--text); background: color-mix(in srgb, var(--soft) 85%, transparent); scale: 1; }
-.msg-acts .msg-act:active, .msg-acts .room-pin:active { scale: .93; }
+.msg-acts .msg-act:active, .msg-acts .room-pin:active { scale: .94; }
 .msg-acts .msg-act.done, .msg-acts .room-pin.done { color: color-mix(in srgb, var(--gold) 70%, var(--text)); opacity: 1; }
 .msg-acts .msg-act.failed { color: var(--danger); }
 .hub-msg.asks > .msg-acts { margin-left: 0; }
@@ -215,7 +215,7 @@ main.staged > #chat { --empty-lift: 24vh; }
 #chat #composer #send:not(:disabled) .ico { translate: 0 -1px; }
 #chat #composer #send:not(:disabled):hover { box-shadow: 0 6px 18px -4px color-mix(in srgb, var(--accent) 70%, transparent); scale: 1.04; }
 #chat #composer #send:not(:disabled):hover .ico { translate: 0 -2px; }
-#chat #composer #send:not(:disabled):active { scale: .9; }
+#chat #composer #send:not(:disabled):active { scale: .94; }
 #chat #composer #send:focus-visible, .composer-stop:focus-visible, .composer-tool:focus-visible, .composer-tools .chat-file-add:focus-visible,
 .msg-acts .msg-act:focus-visible, .msg-acts .room-pin:focus-visible, .empty-say:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--gold) 70%, transparent); outline-offset: 2px; }
@@ -228,14 +228,14 @@ main.staged > #chat { --empty-lift: 24vh; }
 .composer-stop[hidden] { display: none; opacity: 0; scale: .6; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 @starting-style { .composer-stop:not([hidden]) { opacity: 0; scale: .6; } }
 .composer-stop:not(:disabled):hover { scale: 1.06; }
-.composer-stop:not(:disabled):active { scale: .9; transition-duration: var(--motion-press); }
+.composer-stop:not(:disabled):active { scale: .94; transition-duration: var(--motion-press); }
 .composer-stop:disabled .composer-stop-square { scale: .7; }
 .composer-stop-square { transition: scale var(--motion-base) var(--ease-spring); }
 
 /* the tools: lift a hair on hover, give on press */
 .composer-tools .chat-file-add, .composer-tool, .empty-say, .msg-acts .msg-act, .msg-acts .room-pin {
   transition: color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease),
-    translate var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease); }
+    translate var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
 .composer-tools .chat-file-add:hover, .composer-tool:hover, .empty-say:hover { translate: 0 -1px; }
 .composer-tools .chat-file-add:active, .composer-tool:active, .empty-say:active, .msg-acts .msg-act:active, .msg-acts .room-pin:active { scale: .94; translate: 0 0; }
 
@@ -263,5 +263,9 @@ main.staged > #chat { --empty-lift: 24vh; }
 #chat #composer.busy:not(.has-text) .composer-tools { position: relative; }
 #chat #composer.busy:not(.has-text) #send { position: absolute; right: 0; opacity: 0; scale: .6; }
 /* the floors' quick suggestions wait until the room has started (the three examples speak for an empty room) */
-#chat #say-ideas { transition: translate var(--motion-float) var(--ease-spring), opacity var(--motion-base) var(--ease); }
+/* the first letter typed puts them away: they fold down and the talk above settles with them, instead of dropping by a line at once */
+#chat #say-ideas { overflow: clip; transition: translate var(--motion-float) var(--ease-spring), opacity var(--motion-base) var(--ease), height var(--motion-base) var(--ease), padding-block var(--motion-base) var(--ease),
+  display var(--motion-base) allow-discrete; }
+#chat #say-ideas[hidden] { height: 0; padding-block: 0; opacity: 0; }
+@starting-style { #chat #say-ideas:not([hidden]) { height: 0; padding-block: 0; opacity: 0; } }
 #chat:has(#empty:not([hidden])) #say-ideas { opacity: 0; pointer-events: none; }

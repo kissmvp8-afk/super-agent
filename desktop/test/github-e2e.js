@@ -134,6 +134,8 @@ async function main() {
     await page.locator('#attention-button').waitFor();
     await page.locator('#attention-button').click();
     await page.locator('#attention-list .attention-item', { hasText: 'GitHub 上的改动等你合并' }).click();
+    await page.locator('#isle-ask .isle-opt', { hasText: '先看改动' }).waitFor();
+    await page.waitForFunction(() => !document.getElementById('isle-ask').getAnimations().length);   // pressed once the card stands
     await page.locator('#isle-ask .isle-opt', { hasText: '先看改动' }).click();
     const status = page.locator('#work-status');
     await status.locator('.goal', { hasText: '已在 GitHub 上开好合并请求 #1' }).waitFor();

@@ -50,6 +50,7 @@
     if (!shown || isOpen()) return;
     window.dispatchEvent(new Event('isle-share-open'));   // whatever else is open in the capsule folds first
     settle();
+    window.Settle?.anew(box);
     draw();
     chip.hidden = true;
     window.Isle.openAsk(isle);
