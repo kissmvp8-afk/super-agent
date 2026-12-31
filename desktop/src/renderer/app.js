@@ -2094,7 +2094,9 @@
   api.onResearchOutput?.(m => { if (m?.chunk) artifacts?.output(m.request, m.chunk, { replace: true }); });
   api.onAiDoing?.(window.DoingRing.hear);
   api.aiDoing?.().then(list => list?.forEach(window.DoingRing.hear), () => {});   // a page that opens while something is being done
-  if (boardFab) window.BoardDock?.mount({ button: boardFab, beside: $('view-tools'), boxes: [$('composer')], watch: [$('home'), $('chat')] });
+  if (boardFab) window.BoardDock?.mount({ button: boardFab, beside: $('view-tools'),
+    boxes: [$('composer'), ui.outline, $('document-page'), $('research-page'), $('memory-page'), $('load-page'), $('works-page'), ui.settings],   // a page that fills the main area reaches the corner too
+    watch: [$('home'), $('chat')] });
   boardFab?.addEventListener('click', () => (boardFull && !boardFull.hidden && !boardClosing ? closeBoard() : openBoard()));
   // drag the window by its bar (not by its buttons); it stays inside the window
   boardFull?.querySelector('.wb-bar')?.addEventListener('pointerdown', e => {

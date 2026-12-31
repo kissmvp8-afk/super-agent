@@ -291,7 +291,8 @@ async function main() {
     await page.waitForTimeout(800);
     await hand.evaluate(n => { document.querySelector('#chat-scroll').dispatchEvent(new WheelEvent('wheel')); n.scrollIntoView({ block: 'center', behavior: 'instant' }); });
     await shot('4-交接和已批准');
-    assert.ok(await hand.evaluate(n => { const r = n.getBoundingClientRect(), s = document.querySelector('#chat').getBoundingClientRect(); return Math.abs((r.left + r.right) / 2 - (s.left + s.right) / 2) < 12; }), 'in the middle of the room');
+    // in the middle of the room; found and measured in one go, as the room may be drawn again at any moment
+    await page.waitForFunction(() => { const n = [...document.querySelectorAll('#project-hub .hand')].find(x => x.offsetParent); if (!n) return false; const r = n.getBoundingClientRect(), s = document.querySelector('#chat').getBoundingClientRect(); return Math.abs((r.left + r.right) / 2 - (s.left + s.right) / 2) < 12; });
     await page.keyboard.press('Control+Backslash');
     await until(false);
     assert.equal(await page.locator('.hand:visible, .decision-done:visible, #ask-done:visible, #room-head:visible').count(), 0, '聚焦 looks as it did');
@@ -343,6 +344,8 @@ async function main() {
     await agent('研究').waitFor();
     assert.equal(await isThree(), true);
     // ⌘K
+    assert.equal(await page.evaluate(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })); return document.activeElement.id; }), 'palette-input', 'ready for the very next key');
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Control+k');
     await page.keyboard.type('余票');
     await page.locator('#palette-list .palette-item.on', { hasText: '余票' }).waitFor();

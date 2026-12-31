@@ -66,6 +66,7 @@
   <link rel="stylesheet" href="chat-paper.css">
   <link rel="stylesheet" href="side-rail.css">
   <link rel="stylesheet" href="focus-chat.css">
+  <link rel="stylesheet" href="pages.css">
   <link rel="stylesheet" href="workflow-pane.css">
   <link rel="stylesheet" href="artifacts-pane.css">
   <link rel="stylesheet" href="three-pane.css">
@@ -403,7 +404,7 @@
       <button id="settings-close" class="icon-btn cr-close" type="button" aria-label="关上设置" title="关上（Esc）"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
       <div class="cr-body" tabindex="-1">
       <div class="cr-page">
-    <section id="helpers" class="cr-sec wide" aria-label="AI 班底">
+    <section id="helpers" class="cr-sec" aria-label="AI 班底">
       <div class="cr-head"><h3>AI 班底</h3><p id="choices-summary" class="summary" hidden><span id="choices-text"></span> <button id="choices-edit" class="link">修改</button></p></div>
       <details id="direct-api">
         <summary>API 直连 · 无需安装命令行工具</summary>
@@ -451,7 +452,7 @@
       </div>
     </div>
     </section>
-    <section id="cost-step" class="cr-sec wide" hidden aria-label="额度和花销">
+    <section id="cost-step" class="cr-sec" hidden aria-label="额度和花销">
       <div class="cr-head">
         <h3>花销<small>按官方价折成钱，订阅里的不是真扣</small></h3>
         <button id="rank-open" class="cr-rank-btn" type="button" aria-haspopup="dialog" aria-controls="rank-sheet" aria-expanded="false" title="各家模型和思考强度按任务类型的排名"><svg class="ico" aria-hidden="true"><use href="#i-rank"/></svg>模型排行榜</button>
@@ -485,7 +486,11 @@
       </div>
       </div>
     </section>
-    <div class="cr-col">
+    <section id="permits" class="cr-sec" aria-label="点头">
+      <h3>要不要你点头<small>随时能撤</small></h3>
+      <span id="permits-error" class="error" role="alert"></span>
+      <div id="permits-body" class="permits-body"></div>
+    </section>
     <section id="phone" class="cr-sec" aria-label="手机">
       <h3>手机<small>扫一下就连上</small></h3>
     <label>手机权限 <select id="phone-role"><option value="owner">本人</option><option value="member">成员 · 仅当前项目实测录入</option></select></label>
@@ -521,14 +526,7 @@
       <p id="phone-none" class="muted">还没有。扫码后会出现在这里。</p>
     </section>
     </section>
-    </div>
-    <div class="cr-col">
-    <section id="permits" class="cr-sec" aria-label="点头">
-      <h3>要不要你点头<small>随时能撤</small></h3>
-      <span id="permits-error" class="error" role="alert"></span>
-      <div id="permits-body" class="permits-body"></div>
-    </section>
-    <section id="servers-step" class="cr-sec wide" aria-label="服务器">
+    <section id="servers-step" class="cr-sec" aria-label="服务器">
       <h3>服务器<small>各层能自己用</small></h3>
       <div id="servers-body" class="servers-body"></div>
     </section>
@@ -545,8 +543,7 @@
         <div id="papers-connectivity" class="muted" aria-live="polite"></div>
       </details>
     </section>
-    </div>
-    <section id="custom-roles-step" class="cr-sec wide" hidden>
+    <section id="custom-roles-step" class="cr-sec" hidden>
       <h3>团队<small>不管也会自动分工</small></h3>
       <div id="team-flow" class="team-flow" aria-label="规划、执行和复核的岗位"></div>
       <div id="role-detail" class="role-detail" hidden></div>
@@ -567,7 +564,7 @@
       <div id="public-roles" class="public-roles" hidden></div>
       <p id="custom-role-error" class="error" role="alert"></p>
     </section>
-    <section id="more-step" class="cr-sec wide" aria-label="其他">
+    <section id="more-step" class="cr-sec" aria-label="其他">
       <h3>其他</h3>
       <section id="app-update-step" class="cr-line" aria-label="软件版本">
       <div class="row setting-row">

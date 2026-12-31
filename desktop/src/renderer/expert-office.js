@@ -16,10 +16,12 @@
     dialog.setAttribute('aria-label', '专家公寓');
     const bar = el('header', undefined, 'city-bar'),
       heading = el('h2'),
-      close = el('button', '关闭', 'city-close'),
+      close = el('button', undefined, 'icon-btn page-close'),
       status = el('p', '', 'eo-status'),
       body = el('div', undefined, 'eo-body');
     close.type = 'button';
+    close.append(window.Icon('x'));
+    close.title = '关上（Esc）'; close.setAttribute('aria-label', '关闭');
     close.onclick = () => dialog.close();
     bar.append(heading, close);
     status.setAttribute('role', 'status');

@@ -55,14 +55,17 @@
   const writing = new Map();   // card id -> the row being written in
   function keep(id, spec) {
     const now = id && writing.get(id);
+    // opened again after 取消 without a redraw in between, it is still the one being written in
+    const kept = made => ({ ...spec, onOpen: () => { if (id) writing.set(id, made); }, onClose: () => writing.delete(id) });
     if (now) {
-      now.spec = { ...spec, onClose: () => writing.delete(id) };
+      now.spec = kept(now);
       if (!now.el.isConnected) return now.el;
       const slot = make('div', 'own-words-slot');
       slot.dataset.own = id;
       return slot;
     }
-    const made = row({ ...spec, onOpen: () => { if (id) writing.set(id, made); }, onClose: () => writing.delete(id) });
+    const made = row({ ...spec });
+    made.spec = kept(made);
     if (id) made.el.dataset.ownOf = id;
     return made.el;
   }

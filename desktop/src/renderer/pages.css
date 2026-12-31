@@ -1,0 +1,23 @@
+/* 整页的共用版式（2026-12-31，用户：「在保证两个主视图不变的情况下我希望你把其他页面的排版的布局仔优化优化」）。
+   聚焦和三框不在这里。作品、Memory、负载这几张盖在主区上的整页用同一副架子：同样的左右留白、同样的页宽、同样高的标题，关上都是右上角一颗 ×。
+   新加整页时直接用 --page-* 和下面这几条，别再各写各的。各页自己的内容仍在各自的样式表里。只在桌面加载。 */
+:root { --page-x: 40px; --page-w: 1080px; --page-top: 24px; }
+@media (max-width: 1100px) { :root { --page-x: 24px; } }
+
+/* ---- the head of a page: its name, one quiet line or its tabs beside it, what closes it at the far end ---- */
+:is(.wk-head, .mem-head, .sload-head) { flex: none; display: flex; align-items: center; gap: 14px; min-height: 36px; margin: 0 0 18px; }
+:is(.wk-head, .mem-head, .sload-head) h2 { margin: 0; font: 600 var(--fs-l)/1.4 var(--font-sans); letter-spacing: 0; white-space: nowrap; }
+:is(.mem-head small, .sload-sub) { margin: 0; min-width: 0; color: var(--muted); font-size: var(--fs-xs); line-height: 1.5; }
+.page-close { flex: none; margin-left: auto; }
+
+/* 任务页、研究页、文稿页、负载、设置、排行榜和专家公寓一律用界面自己的黑体，和聚焦、三框一致；作品的封面和 Memory 的样品照旧用宋体 */
+:is(#outline, #research-page, #document-page, #load-page, #settings, #rank-sheet, .expert-dialog) { --font-serif: var(--font-sans); --serif: var(--font-sans); }
+
+/* ---- 负载：只有一台机器时，卡片放宽，不留半边空白 ---- */
+.sload-grid:has(> .sl-card:only-child) { grid-template-columns: minmax(0, 1fr); }
+
+/* ---- 新建项目：没有报错时不留空 ---- */
+.proj-create-form > .error:empty { display: none; }
+
+/* ---- 代码窗口：抬头那几颗一样大 ---- */
+.code-head > .link { font-size: var(--fs-s); }

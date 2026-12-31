@@ -122,6 +122,17 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 
 新加会盖住主区的页面，照 `overPages` 登记，开关才会跟着收起。测试 [three-pane.test.js](../../../desktop/test/three-pane.test.js)、[three-pane-e2e.js](../../../desktop/test/three-pane-e2e.js)（`SUPER_AGENT_E2E_SHOTS` 存截图，`SUPER_AGENT_E2E_DARK=1` 拍深色）。
 
+**其他页面的版式**（2026-12-31，用户「在保证两个主视图不变的情况下我希望你把其他页面的排版的布局仔优化优化」）　盖住主区的页面共用一个外框，归 [pages.css](../../../desktop/src/renderer/pages.css)（只在桌面加载，紧跟 focus-chat.css）：
+
+| 约定 | 说明 |
+| --- | --- |
+| 版心 | `--page-x`、`--page-w`、`--page-top` 三个变量，作品、Memory、负载、排行榜都用它。任务页、研究页、调研文档同用 1240px 外框，「返回」不会左右跳；正文一栏最宽 820px |
+| 标题与关闭 | 标题无衬线、600、`--fs-l`；关闭一律是右上角 `icon-btn page-close` 的叉，保留 `aria-label`。作品封面和 Memory 的原句仍用衬线 |
+| 设置 | 只有一栏，`.cr-sec` 的先后与左边目录相同；新加一节时两处一起加 |
+| 白板按钮 | `BoardDock.mount` 的 `boxes` 要列出所有整页，页面打开时圆按钮收到顶栏，不压内容 |
+
+这里的样式不许碰聚焦和三框（`#chat`、`#ws-*`、`.is-three-pane`）和手机。测试 [pages-layout.test.js](../../../desktop/test/pages-layout.test.js)。
+
 **动效（2026-12-30）**　一套节奏，规矩写在 [motion.css](../../../desktop/src/renderer/motion.css) 开头，时长和曲线只从 [tokens.css](../../../desktop/src/renderer/tokens.css) 取（手机页 `mobile/style.css` 同值，有测试对着）。脚本要动东西用 [motion.js](../../../desktop/src/renderer/motion.js)，别再写自己的弹簧或计时器。
 
 | 要做的 | 用什么 |
@@ -141,6 +152,8 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 淡出中的旧东西是一份副本：`.is-leaving`（灵动岛是 `.is-ghost`），`inert`、`aria-hidden`、没有 id，一百来毫秒后自己拿掉。副本还带 `.is-still`（里面不再入场、不再循环），滚到哪儿就停在哪儿。因为副本没有 id，长相别只写在 `#id` 上，写在类上。测试按类名数个数时写 `:not(.is-leaving)`，或从 id 往下找。
 
 重画的行要带 `data-id`（或 `data-key`）：没有名字就按次序配对，插进一行，后面的会互相穿过去。`<details>` 的展开走 `::details-content` 自己的过渡，`getAnimations()` 看不到它，steady 靠 `open` 属性认出来，所以别再给折叠另写高度动画。
+
+页面随时会换掉走到一半的 `clip-path` 动画，Chromium 自带的「交给合成线程」会在这时让整个页面崩掉（Electron 45.2.3），所以在 [page-engine.js](../../../desktop/src/page-engine.js) 里关了。升级 Electron 后想放开，先不带这个开关跑 `test/clip-path-e2e.js`。
 
 规划页打开、关上时，聊天和右侧各自在原处淡出（`was-aside`，app.js 的 `onLayout`），版面等它们淡完再换。长卷回放（request-scroll.js）里点进度条、按方向键、从头播放都是镜头走过去，拖动才直接跟手。浏览器小窗的栏（browser-bar.js）第二行是同一个位置：换状态时旧的淡出、新的淡入。
 

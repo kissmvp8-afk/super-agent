@@ -5,7 +5,7 @@
 // Left alone: a change of width (the window), what already changes its height by an animation of its own
 // (a fold, Motion.size), and steps too small to be seen as a jump (text coming in line by line).
 (function () {
-  const COLUMNS = ['.cr-page, .cr-col, .cr-sec, .cr-line, .cost-part, .servers-body, .permits-body, #papers-settings, #papers-member-help',        // 设置
+  const COLUMNS = ['.cr-page, .cr-sec, .cr-line, .cost-part, .servers-body, .permits-body, #papers-settings, #papers-member-help',        // 设置
     '.rs, .rs-top, .rs-cmds, .rr-slot, .leaf-page, .rs-ask, .rr, .rr-panel, .machine-form, .rs-rounds, .rs-round, .rs-round-body, .rc-more, .rs-plan, .doc-revise, .doc-shell, .doc-sections, .doc-people',   // 研究和论文
     '.eo-body, .eo-list, .eo-card-body, .fl-intake, .fl-intake-group',                                   // 专家公寓、立项
     '.ap-body, .ap-rows, .ap-more, .wbd, .wp-side',                                                     // 右侧的工作流和成果
