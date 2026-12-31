@@ -107,6 +107,17 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 
 新加会盖住主区的页面，照 `overPages` 登记，开关才会跟着收起。测试 [three-pane.test.js](../../../desktop/test/three-pane.test.js)、[three-pane-e2e.js](../../../desktop/test/three-pane-e2e.js)（`SUPER_AGENT_E2E_SHOTS` 存截图，`SUPER_AGENT_E2E_DARK=1` 拍深色）。
 
+**其他页面的版式**（2026-12-31，用户「在保证两个主视图不变的情况下我希望你把其他页面的排版的布局仔优化优化」）　盖住主区的页面共用一个外框，归 [pages.css](../../../desktop/src/renderer/pages.css)（只在桌面加载，紧跟 focus-chat.css）：
+
+| 约定 | 说明 |
+| --- | --- |
+| 版心 | `--page-x`、`--page-w`、`--page-top` 三个变量，作品、Memory、负载、排行榜都用它。任务页、研究页、调研文档同用 1240px 外框，「返回」不会左右跳；正文一栏最宽 820px |
+| 标题与关闭 | 标题无衬线、600、`--fs-l`；关闭一律是右上角 `icon-btn page-close` 的叉，保留 `aria-label`。作品封面和 Memory 的原句仍用衬线 |
+| 设置 | 只有一栏，`.cr-sec` 的先后与左边目录相同；新加一节时两处一起加 |
+| 白板按钮 | `BoardDock.mount` 的 `boxes` 要列出所有整页，页面打开时圆按钮收到顶栏，不压内容 |
+
+这里的样式不许碰聚焦和三框（`#chat`、`#ws-*`、`.is-three-pane`）和手机。测试 [pages-layout.test.js](../../../desktop/test/pages-layout.test.js)。
+
 **四张图**　主进程 [board-history.js](../../../desktop/src/board-history.js) 的 `History` 与 `laneOf` 记录派发、轨道标识（仅枚举/序号，不存原文或路径）和退出（每段的名字先看调用方给的固定名 `named`，再看步骤 `kinds`；`mode: 'plan'` 只表示只读，不能当成「规划」。新增一种步骤要在这两处登记，否则显示「模型调用」），[swarm-figures.js](../../../desktop/src/renderer/swarm-figures.js) 的 `create` 按 `tabs` 画执行回放、任务关系、实时动态（[collab-stream.js](../../../desktop/src/renderer/collab-stream.js) 的多轨轨道、`现在` 时间线与事件流；不给 `onPick` 就没有「待你处理」）和证据追溯。跨项目的模型体验不属于哪一条任务，2026-12-26 起在顶栏「排行榜」的「研究实测」页（同一文件的 `SwarmFigures.field`，[leaderboard.js](../../../desktop/src/renderer/leaderboard.js) 的 `turn` 挂上），排行榜盖在浮动白板上面。[decision-log.js](../../../desktop/src/decision-log.js) 处理项目级决定，与调用轨道分开。回放视图只读运行状态，不触发模型。证据追溯分「从原句查依据」和「从依据查原句」两向（`claims / cited`），数据是 [claim-links.js](../../../desktop/src/claim-links.js) 的 `evidenceIndex`，经 `collaboration.evidence` 送来，手机不加载。用 [collaboration-e2e.js](../../../desktop/test/collaboration-e2e.js) 检查交互和窄屏。样式在 [swarm-figures.css](../../../desktop/src/renderer/swarm-figures.css)：两个面板里由 workflow-pane.css 把 `--sw-*` 换成中性灰；类名前缀 `co-`（任务记录）、`sw-`（页签与四张图）和 `cs-`（实时动态轨道、审核卡与事件流），`sf-` 属于步骤树 step-flow.css。同一任务同一视图的刷新原地更新（选中、展开的审核卡与草稿、回放游标、气泡位置都保留并过渡），只有换视图或换任务才播放入场；「任务关系」从头到尾是同一批元素（`map` 返回的 `update`，分工变了才重画），所以交回、失败、连线都看得见在动；联网检索右边那张卡按 `collaboration.js` 的 `gathering` 走：核验去重 → 读原文 → 综合判断 → 撞车检查，真窗口检查见 [search-figure-e2e.js](../../../desktop/test/search-figure-e2e.js)；系统开了「减少动态效果」时全部静止。
 
 **出错的「断线」图**　[trouble-figure.js](../../../desktop/src/renderer/trouble-figure.js) 的 `card` 画图、一句话和一个按钮，`mend` 放「接上了」；其余收进「···」。数据是 [trouble-desk.js](../../../desktop/src/trouble-desk.js) 的 `view`，随 `state.troubles`、`trouble:changed`、待你处理的 `trouble` 字段到页面和手机，不带路径。研究层、报告、模块、大纲由 [trouble-actions.js](../../../desktop/src/trouble-actions.js) 接进来。加一种原因：在 [friendly.js](../../../desktop/src/renderer/friendly.js) 的 `CAUSES`、`HEAD`、`GO` 和图的 `DRAW` 里各加一项；`heal` 里的才会自己重试。

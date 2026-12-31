@@ -680,7 +680,7 @@ async function main() {
     await page.locator('.expert-dialog .eo-filters .eo-filter.on', { hasText: '开发' }).waitFor();
     const devCards = await page.locator('.expert-dialog .eo-card').count();
     assert.ok(devCards > 0 && devCards <= totalCards, 'expert category filter should show matching subset');
-    await page.locator('.expert-dialog header button', { hasText: '关闭' }).click();
+    await page.locator('.expert-dialog header').getByRole('button', { name: '关闭' }).click();
     await page.locator('.expert-dialog').waitFor({ state: 'hidden' });
     // Scroll-to-bottom pill appears when scrolled up in long history and jumps smoothly back to bottom
     await page.evaluate(() => {

@@ -57,8 +57,9 @@
 .idea-box > p[role=status]:empty { display: none; }
 .idea-box .idea-error { margin: 0; color: var(--danger, var(--accent)); font-size: var(--fs-s); }
 /* 专家公寓弹窗：与小区和灵感箱统一的卡片、徽章和表单排版 */
-.city-dialog.expert-dialog { padding: 20px 22px 22px; }
-.expert-dialog .city-bar { margin-bottom: 10px; }
+.city-dialog.expert-dialog { width: min(880px, calc(100% - 48px)); padding: 0 24px 24px; }
+.expert-dialog .city-bar { position: sticky; top: 0; z-index: 2; margin: 0 -24px 14px; padding: 16px 20px 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.expert-dialog .city-bar h2 { font: 600 var(--fs-l)/1.4 var(--font-sans); letter-spacing: 0; }
 .expert-dialog .eo-status { margin: 0 0 10px; font-size: var(--fs-s); color: var(--accent); }
 .expert-dialog .eo-status:empty { display: none; }
 .expert-dialog .eo-body { display: flex; flex-direction: column; gap: 12px; }
@@ -68,18 +69,20 @@
   border: 1px solid var(--line); background: var(--panel); color: var(--ink-soft, var(--muted)); cursor: pointer; }
 .expert-dialog .eo-filter:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); color: var(--text); }
 .expert-dialog .eo-filter.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); font-weight: 550; }
-.expert-dialog .eo-list { display: flex; flex-direction: column; gap: 10px; }
-.expert-dialog .eo-card { border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg); overflow: hidden; box-shadow: var(--rim, none), var(--shadow-1); }
+/* two to a row; the one that is open takes the whole width */
+.expert-dialog .eo-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 10px; align-items: start; }
+.expert-dialog .eo-list > :not(.eo-card), .expert-dialog .eo-list > .eo-card[open] { grid-column: 1 / -1; }
+.expert-dialog .eo-card { border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg); overflow: hidden; }
 .expert-dialog .eo-card.draft { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); background: color-mix(in srgb, var(--accent) 4%, var(--panel)); }
 .expert-dialog .eo-card.muted { opacity: .72; }
 .expert-dialog .eo-card > summary { list-style: none; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   padding: 13px 15px; cursor: pointer; font-weight: 600; font-size: var(--fs-m); color: var(--text); }
 .expert-dialog .eo-card > summary::-webkit-details-marker { display: none; }
-.expert-dialog .eo-card-name { font-family: var(--font-serif, serif); font-size: var(--fs-m); }
+.expert-dialog .eo-card-name { font-size: var(--fs-s); }
 .expert-dialog .eo-card-stat { font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }
 .expert-dialog .eo-card-body { display: flex; flex-direction: column; gap: 8px; padding: 0 15px 14px; border-top: 1px solid var(--line); padding-top: 12px; }
 .expert-dialog .eo-section { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg); }
-.expert-dialog .eo-subhead { margin: 0; font-family: var(--font-serif, serif); font-size: var(--fs-m); font-weight: 600; }
+.expert-dialog .eo-subhead { margin: 0; font-size: var(--fs-m); font-weight: 600; }
 .expert-dialog .eo-meta { margin: 0; font-size: var(--fs-s); color: var(--muted); line-height: 1.6; }
 .expert-dialog .eo-stat { font-size: var(--fs-xs); color: var(--muted); }
 .expert-dialog .eo-problem { margin: 0; padding: 8px 11px; border-radius: var(--r-s); background: color-mix(in srgb, var(--danger, #a8402f) 10%, var(--panel)); color: var(--danger, #a8402f); font-size: var(--fs-s); }

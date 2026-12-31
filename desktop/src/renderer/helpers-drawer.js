@@ -390,7 +390,7 @@
     for (const p of list) {
       const row = el('div', 'cost-part');
       row.dataset.id = p.id;
-      const actions = el('div', 'row');
+      const actions = el('div', 'row cost-who');
       const used = services.state.usage?.[p.id];
       if (p.method === 'http') {
         const week = used?.week;
