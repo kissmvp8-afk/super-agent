@@ -72,6 +72,9 @@ jobs:
       - name: A Windows computer as the server (Windows; its own OpenSSH server, throw-away accounts)
         if: runner.os == 'Windows'
         run: node test/windows-server-e2e.js
+      - name: Keep what a crashed page leaves behind (Linux)
+        if: runner.os == 'Linux'
+        run: bash test/crash-stack.sh keep
       - name: Window test (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/e2e.js
@@ -145,6 +148,9 @@ jobs:
       # Every window test in test/ runs here (2026-12-01: six of nine had dropped off this list). The building walk runs twice more
       # with all seven AIs connected (test/fake-ai.js checks each program's command line as the real one reads it), once with
       # OpenCode failing at once, so the hand-over to another fast, cheap AI is checked too.
+      - name: Clip-path animations replaced halfway do not take the page down (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npx electron --no-sandbox test/clip-path-e2e.js
       - name: 聚焦 and 三框, one chat in both (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1920x1200x24" node test/three-pane-e2e.js
@@ -201,6 +207,9 @@ jobs:
           node test/roadmap-route-e2e.js
           node test/result-views-e2e.js
           xvfb-run -a node test/gemini-extension-e2e.js
+      - name: Where a crashed page fell over (Linux, after a failure)
+        if: failure() && runner.os == 'Linux'
+        run: bash test/crash-stack.sh show
       - name: Window test (macOS)
         if: runner.os == 'macOS'
         run: node test/e2e.js

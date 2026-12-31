@@ -130,6 +130,7 @@ if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER
 
 // One app per data folder: a second launch (another click on the icon) brings the open window back instead of starting a second
 // process that would share the same work copies and settings.
+require('./page-engine').prepare(app);   // before the app is ready
 if (!app.requestSingleInstanceLock()) {
   app.quit();
   return;   // nothing below runs in the second process: no window, timer, backend or IPC handler

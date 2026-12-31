@@ -138,6 +138,8 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 
 重画的行要带 `data-id`（或 `data-key`）：没有名字就按次序配对，插进一行，后面的会互相穿过去。`<details>` 的展开走 `::details-content` 自己的过渡，`getAnimations()` 看不到它，steady 靠 `open` 属性认出来，所以别再给折叠另写高度动画。
 
+页面随时会换掉走到一半的 `clip-path` 动画，Chromium 自带的「交给合成线程」会在这时让整个页面崩掉（Electron 45.2.3），所以在 [page-engine.js](../../../desktop/src/page-engine.js) 里关了。升级 Electron 后想放开，先不带这个开关跑 `test/clip-path-e2e.js`。
+
 规划页打开、关上时，聊天和右侧各自在原处淡出（`was-aside`，app.js 的 `onLayout`），版面等它们淡完再换。长卷回放（request-scroll.js）里点进度条、按方向键、从头播放都是镜头走过去，拖动才直接跟手。浏览器小窗的栏（browser-bar.js）第二行是同一个位置：换状态时旧的淡出、新的淡入。
 
 负载页里面（server-load.js、server-load-canvas.js）：指标条、点阵和卡片的颜色都是慢慢调过去的，换档、断线、拿走一台都不闪空；情绪的循环走一到三遍就停，只有真忙的卡槽一直亮。
