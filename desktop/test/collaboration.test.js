@@ -87,6 +87,48 @@ test('lanes, review branches and stream actors carry effort from their own recor
   }
 });
 
+test('each plan tried side by side carries its own step, change and number; six ways are all there; nothing private goes along', () => {
+  const { forkState } = require('./pane-floors');
+  const of = (research, x = {}) => collaboration({ template: 'research' }, { id: 'q', running: true, research, ...x }, {}).lanes;
+  const [, ...ways] = of(forkState());
+  const way = i => ways.find(l => l.id === 'fork:r2c' + i);
+  assert.deepEqual(way(0).steps.map(s => s.state), ['done', 'doing', 'todo', 'todo', 'todo']);
+  assert.equal(way(0).step, 'review');
+  assert.equal(way(0).summary, '输入改到 960，批量减半');
+  assert.equal(way(0).checker.provider, 'claude');
+  assert.equal(Object.hasOwn(way(0), 'metric'), false, 'nothing measured, nothing said');
+  assert.equal(way(1).metric, 'mAP 0.742');
+  assert.equal(way(2).metric, 'mAP 0.761，全部达标');
+  assert.equal(of(forkState({ over: true })).find(l => l.chosen).id, 'fork:r2c2');
+  // held: a branch that is not running is not drawn as done or as going
+  const held = of(forkState(), { running: false }).find(l => l.id === 'fork:r2c0');
+  assert.equal(held.status, 'queued');
+  assert.equal(held.steps.some(s => s.state === 'doing'), false);
+
+  const six = forkState();
+  six.rounds[0].fork.children = Array.from({ length: 6 }, (_, i) => ({ id: 'x' + i, title: '方案 ' + i, step: 'change', change: { summary: '写进 /Users/me/secret/lab' + i + '.py' } }));
+  const lanes = of(six);
+  assert.equal(lanes.length, 7);
+  assert.doesNotMatch(JSON.stringify(lanes), /Users|secret/);
+  const old = [{ lane: 'fork:r1c0', provider: 'claude', status: 'working' }];
+  assert.equal(collaboration({ template: 'research' }, { id: 'q', running: true, research: forkState() }, {}, null, null, 1, { history: old }).lanes.find(l => l.id === 'fork:r1c0').past, true);
+});
+
+test('modules and chapters say how far each is and who checks it, from their own records', () => {
+  const modules = [{ index: 0, name: '登录', state: 'done', writer: 'claude', wrote: '加了登录页', check_run: { provider: 'codex', model: 'sol', effort: 'high' }, checked: { outcome: 'ok' } },
+    { index: 1, name: '导出', state: 'waiting', writer: 'codex' }, { index: 2, name: '统计', state: 'failed', log: [{ kind: 'write' }, { kind: 'review' }] }];
+  const view = { modules, activity: [{ provider: 'codex', step: 'write', module: 1, liveAction: '跑命令' }] };
+  const { lanes } = collaboration({ template: 'build' }, { id: 'r', running: true, view }, view);
+  const lane = id => lanes.find(l => l.id === id), states = id => lane(id).steps.map(s => s.state);
+  assert.deepEqual(states('module:0'), ['done', 'done', 'done']);
+  assert.deepEqual(lane('module:0').checker, { provider: 'codex', model: 'sol', effort: 'high', verdict: '通过' });
+  assert.equal(lane('module:0').summary, '加了登录页');
+  assert.deepEqual(states('module:1'), ['doing', 'todo', 'todo']);
+  assert.equal(lane('module:1').action, '跑命令');
+  assert.equal(Object.hasOwn(lane('module:1'), 'checker'), false);
+  assert.deepEqual(states('module:2'), ['done', 'failed', 'todo']);
+});
+
 test('reviewers work in parallel, queue on the same provider, retry independently, then hand off to the editor', async () => {
   const seen = [], busy = new Set(), tried = new Set();
   const seats = ['方法', '数据', '复现', '写作'].map(name => ({ name }));

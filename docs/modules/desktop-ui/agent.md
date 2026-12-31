@@ -82,8 +82,18 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 
 | 面板 | 挂载 | 方法 | 数据 |
 | --- | --- | --- | --- |
-| [WorkflowPane](../../../desktop/src/renderer/workflow-pane.js)：Lead → Agents → Tools 三列拓扑、检查器、「拓扑 / 证据链」 | `WorkflowPane.mount(host, { nameOf, onSelectNode, onOpen, onOpenEvidence, controls })` | `update({ project, floors, machines, github, prs, now })`、`selectNode(id 或 { floor, request, lane }, { silent })`、`showEvidence(on, { request })`、`selected`、`mode`、`focus()`、`destroy()` | `floors:list(true)`、训练机、GitHub 连接、PR。次数来自 `board-history.js` 真记下的调用；没有记录的工具不画，所以浏览器小窗眼下不在 Tools 里 |
+| [WorkflowPane](../../../desktop/src/renderer/workflow-pane.js)：横向分层分叉流程图、检查器、「流程 / 证据链」 | `WorkflowPane.mount(host, { nameOf, onSelectNode, onOpen, onOpenEvidence, onOpenWorld, controls })` | `update({ project, floors, worlds, machines, github, prs, now })`、`selectNode(id 或 { floor, request, lane }, { silent })`、`showEvidence(on, { request })`、`selected`、`mode`、`focus()`、`destroy()` | `floors:list(true)`、训练机、GitHub 连接、PR。次数来自 `board-history.js` 真记下的调用；没有记录的工具不画，所以浏览器小窗眼下不在 Tools 里 |
 | [ArtifactsPane](../../../desktop/src/renderer/artifacts-pane.js)：标题、执行者、分段进度，主体在「执行 / 实验 / 文稿 / 回放」里自己选最相关的一项 | `ArtifactsPane.mount(host, callbacks)`，回调见文件开头；不给的回调，对应按钮就不出 | `update({ floors, threads, prs, automatic })`、`focusTarget(target)`、`output(request, text, { module })`、`refresh()`、`stop()`、`request`、`view`、`destroy()` | 同一份 floors，加上回调 `load(kind, request)` 读的 work / document / research / story / flow |
+
+流程图（2026-12-31，代替固定三列拓扑）：左边项目总管，中间一条任务一组，右边只画真被用到的工具，连线只从真用它的那条任务出来。`topology(snap)` 仍给 `agents / tools / edges`，另加 `groups / worlds`；`layout` 只算位置，样子全在 [workflow-pane.css](../../../desktop/src/renderer/workflow-pane.css)。
+
+| 一组长什么样 | 什么时候 | 上面写什么 |
+| --- | --- | --- |
+| 并行分叉 | 同一条任务有几路同时做（方向、模块、章节、席位、检索、种子） | 头节点 → 每路一张卡（状态点、「采用 / 最佳」、短模型名和强度、步骤小点、一句动作或指标）→ 汇合节点（按门槛择优、联调验收、合成全文、责编汇总） |
+| 串行链 | 只有一路 | 主节点后面一步一张小卡；超过 6 步只留眼前 5 步，两头写「前 N 步」「后 N 步」 |
+| 平行世界 | 这个项目有旧决定的分支 | 只读；检查器里「去 Memory 打开」走 `onOpenWorld`，直接落到那次决定 |
+
+卡片上的步骤、指标、模型、强度都来自 `floors:list(true)` 每路的 `step / steps / summary / metric / chosen / best / factor / checker`，没记下的就不写，别补默认值。`worlds` 只有 `id / title / decision { at, q } / detail / updatedAt`，由 [Worlds.brief](../../../desktop/src/parallel-worlds.js) 给，不带路径和正文。做完的组收成「已完成 N 件」。容器窄到 620px 以下时按阅读顺序竖着叠，模型和强度不截断。
 
 联动：点节点时 WorkflowPane 调 `onSelectNode(target)`，`target` 是 `{ id, role, kind, floor, template, request, lane, module, chapter, round, seed, stepKey }`，原样交给 `ArtifactsPane.focusTarget(target)`；它换到那条任务，按 `placeFor` 选一项（`chapter` 去文稿，`round`、`seed` 去实验，`module` 和其余去执行），展开、亮一下并滚到那一行。两个面板都不碰 `window.superAgent`、不找页面上的固定元素、互不引用，UI-4 的三框工作台直接换个 `host` 挂。现在的接线在 [app.js](../../../desktop/src/renderer/app.js) 的 `mountPanes / loadTeam`：`board:changed`、`floors:changed`、`research:changed`、`work:event`、出错、预算与巡查事件合并刷新（`teamSoon`：上一次还没读完就等它读完再读一次，不并排读，否则先读的总被作废）；换项目时两个面板重新挂。
 

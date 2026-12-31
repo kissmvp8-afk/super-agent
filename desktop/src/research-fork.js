@@ -129,6 +129,21 @@ function mainPass(c, metric, v) {
   return metric.op === '<=' ? v <= metric.target : v >= metric.target;
 }
 
+// What a branch has measured, for the 白板's flow: the same words as result() once it is judged, the bare number while it goes on.
+// '' when nothing was measured.
+function measured(c, metric) {
+  const v = valueOf(c, metric?.key);
+  if (c.done && !c.failed && c.total) return result(c, metric);
+  return v === null ? '' : shortLabel(metric.label || metric.key) + ' ' + fmt(v) + (metric.unit ? ' ' + metric.unit : '');
+}
+// The numbers of a branch's round, kept on its line: { metrics, verdict, passed, met, total }.
+function scores(round) {
+  const verdict = Array.isArray(round?.verdict) ? round.verdict : [];
+  return { passed: Boolean(round?.passed), met: verdict.filter(t => t.pass).length, total: verdict.length, metrics: round?.data?.metrics || null,
+    // the judged numbers too (a summed per-seed threshold such as the lowest seed's return is not in data.metrics)
+    verdict: verdict.map(t => ({ key: t.key, value: Number.isFinite(t.value) ? t.value : null, pass: Boolean(t.pass) })) };
+}
+
 // One line per branch for the log and the page.
 function summary(children, metric = null) {
   return children.map(c => '「' + c.title + '」' + (c.chosen ? '（采用）' : '') + '：' + (c.failed ? '没做完，' + String(c.failed).slice(0, 60)
@@ -158,4 +173,4 @@ function trace(c, now = Date.now()) {
   if ((c.done || c.failed) && !c.endedAt) c.endedAt = now;
 }
 
-module.exports = { trace, snapshot, eligible, plans, childId, childState, winner, summary, alternatives, result, valueOf, validationValue, MAX };
+module.exports = { measured, scores, trace, snapshot, eligible, plans, childId, childState, winner, summary, alternatives, result, valueOf, validationValue, MAX };

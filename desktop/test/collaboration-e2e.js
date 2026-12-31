@@ -10,6 +10,7 @@ const { reviewSwarm } = require('../src/review-swarm');
 const { compose } = require('../src/paper-review-panel');
 const { collaboration } = require('../src/collaboration');
 const { ModelChoices } = require('../src/model-choices');
+const { forked, serial, worlds } = require('./pane-floors');
 
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
@@ -30,7 +31,7 @@ async function main() {
         .map(([provider, model, positive, votes, seconds, passed, checks, price]) =>
           ({ provider, model, positive, votes, ms: seconds * votes * 1000, checks, passed, runs: votes, cents: price * votes, kind: 'coder', sources: 3 }));
       window.artifacts = window.ArtifactsPane.mount(document.querySelector('#board-artifacts'), { nameOf, onOpen: id => { window.opened = id; } });
-      window.workflow = window.WorkflowPane.mount(document.querySelector('#board-workflow'), { nameOf, onSelectNode: t => { window.target = t; window.artifacts.focusTarget(t); }, onOpenEvidence: t => { window.opened = t.request; } });
+      window.workflow = window.WorkflowPane.mount(document.querySelector('#board-workflow'), { nameOf, onSelectNode: t => { window.target = t; window.artifacts.focusTarget(t); }, onOpenEvidence: t => { window.opened = t.request; }, onOpenWorld: w => { window.opened = w; } });
     });
     const { seats } = compose([], '公交线路优化与换乘时间');
     let now = new Date(2026, 1, 3, 10, 24).getTime();
@@ -86,7 +87,7 @@ async function main() {
     const flow = page.locator('#board-workflow'), out = page.locator('#board-artifacts');
     const press = (where, name) => where.getByRole('button', { name, exact: true }).click();
 
-    // 1. Three columns, and a person on it takes the pane below to the same task
+    // 1. The lead, the tasks and the tools, and a person on it takes the pane below to the same task
     assert.deepEqual((await flow.locator('.wp-names > span').allTextContents()).map(t => t.replace(/\d+$/, '')), ['Lead', 'Agents', 'Tools']);
     const busy = flow.locator('.wp-node.is-agent.s-working').first();
     await busy.click();
@@ -169,7 +170,7 @@ async function main() {
     for (const [width, colorScheme] of [[1260, 'light'], [760, 'dark'], [390, 'light']]) {
       await page.setViewportSize({ width, height: 840 });
       await page.emulateMedia({ colorScheme });
-      for (const [where, label] of [[flow, '证据链'], [flow, '拓扑'], [out, '执行'], [out, '文稿'], [out, '回放']]) {
+      for (const [where, label] of [[flow, '证据链'], [flow, '流程'], [out, '执行'], [out, '文稿'], [out, '回放']]) {
         await press(where, label);
         for (const pane of ['.wp-pane', '.ap-pane', '.ap-body']) assert.ok(await page.locator(pane).evaluate(n => n.scrollWidth <= n.clientWidth + 1), pane + label + width);
         await capture(label + '-' + width);
@@ -188,6 +189,45 @@ async function main() {
     assert.match(await out.locator('.co-record').innerText(), /已汇总意见/);
     await render([]);
     assert.doesNotMatch(await page.locator('#board-full').innerText(), /城市公交换乘/);
+
+    // 7. The flow: three plans side by side and where they meet, a task done in order, and 平行世界
+    const shown = { project: { name: '识别精度' }, floors: [forked(), serial()], worlds };
+    const flowNode = id => flow.locator('.wp-node[data-id="' + id + '"]'), at = async id => flowNode(id).boundingBox();
+    await page.evaluate(snap => { window.workflow.update(snap); window.artifacts.update(snap); }, shown);
+    for (const [width, colorScheme] of [[1420, 'light'], [1420, 'dark']]) {
+      await page.setViewportSize({ width, height: 1040 });
+      await page.emulateMedia({ colorScheme });
+      await capture('flow-' + colorScheme);
+    }
+    const ways = [0, 1, 2].map(i => 'q|fork:r2c' + i), boxes = await Promise.all(ways.map(at));
+    const [lead, head, gather] = await Promise.all(['lead', 'q|fork:2|head', 'q|gather:fork:2'].map(at));
+    assert.ok(lead.x + lead.width < head.x && boxes.every(b => head.x + head.width < b.x && b.x + b.width < gather.x), 'it reads from left to right');
+    assert.ok(boxes[0].y < boxes[1].y && boxes[1].y < boxes[2].y);
+    assert.deepEqual(await flow.locator('.is-agent[data-id*="fork:"] .wp-node-meta').allInnerTexts().then(all => all.map(t => t.replace(/\s+/g, ' '))), ['Opus 5.6 · 强度高', 'gpt-6.3-astra · 强度中', 'gemini-4-neon']);
+    assert.deepEqual(await flow.locator('.is-agent[data-id*="fork:"] .wp-node-now').allInnerTexts(), ['审改动', '跑训练 · mAP 0.742', 'mAP 0.761，全部达标']);
+    await flowNode(ways[1]).click();
+    assert.deepEqual(await page.evaluate(() => [window.target.request, window.target.lane]), ['q', 'fork:r2c1']);
+    assert.match(await out.locator('.ap-title').innerText(), /提高识别精度/);
+    assert.match(await flow.locator('.wp-side').innerText(), /换损失函数.*思考强度 中.*focal loss，gamma 2/s);
+    await flowNode('q|gather:fork:2').click();
+    assert.match(await flow.locator('.wp-side').innerText(), /按门槛择优.*1 \/ 3 路交回/s);
+    const line = ['z|main', 'z|step:定路线图', 'z|step:step:change', 'z|step:step:review', 'z|step:跑训练'], row = await Promise.all(line.map(at));
+    assert.ok(row.every((b, i) => !i || (row[i - 1].x + row[i - 1].width < b.x && Math.abs(b.y - row[0].y) < 1)), 'the steps stand in one row, in order');
+    await flowNode('z|step:step:change').click();
+    assert.match(await out.locator('.ap-title').innerText(), /学习率/);
+    assert.equal(await out.locator('.ap-row.is-target').count(), 1);
+    await flowNode('world:world-1').click();
+    assert.match(await flow.locator('.wp-side').innerText(), /来自决定\s*包邮吗/);
+    await flow.getByRole('button', { name: '去 Memory 打开' }).click();
+    assert.deepEqual(await page.evaluate(() => window.opened), { id: 'world-1', at: 123 });
+    await page.setViewportSize({ width: 390, height: 840 });
+    await page.emulateMedia({ colorScheme: 'light' });
+    const cut = await flow.locator('.wp-field .wp-node-model, .wp-field .wp-node-effort').evaluateAll(all => all.filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.textContent));
+    assert.deepEqual(cut, [], 'no model and no effort is cut at 390px');
+    assert.ok(await flow.locator('.wp-node-effort').count() >= 4);
+    for (const box of ['.wp-pane', '.wp-body', '.wp-map']) assert.ok(await flow.locator(box).evaluate(n => n.scrollWidth <= n.clientWidth + 1), box + ' at 390px');
+    await capture('flow-390');
+    if (process.env.SUPER_AGENT_E2E_SHOTS) { await flowNode('z|main').scrollIntoViewIfNeeded(); await flowNode('z|step:step:analyze').scrollIntoViewIfNeeded(); await capture('flow-390-steps'); }
 
     // At a narrow width the model and its effort both fit, with the vendor still in the inspector.
     const build = { id: 'build', name: '开发层', template: 'build', rooms: [] };

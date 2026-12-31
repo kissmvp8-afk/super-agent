@@ -1,4 +1,5 @@
-/* 工作流面板（workflow-pane.js，UI-3）：左边三列拓扑，右边检查器。中性灰阶、1px 发丝线，选中的只比旁边亮一档，不用蓝紫、不用光晕。
+/* 工作流面板（workflow-pane.js）：左边横向分层分叉流程图，右边检查器。中性灰阶、1px 发丝线，选中的只比旁边亮一档，不用蓝紫、不用光晕。
+   每张卡的位置由脚本写在 --x --y --w --h 上；窄了就不画线，按读的顺序一张张往下排。
    宽窄跟着容器走（container query），所以挂在悬浮窗或 UI-4 的上框里都一样。 */
 .wp-pane { position: relative; container: wp / inline-size; box-sizing: border-box; height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-l);
   background: var(--panel); color: var(--text); font: 400 var(--fs-s)/1.5 var(--font-sans); --wp-hold: color-mix(in srgb, var(--text) 5%, var(--panel)); --wp-pick: color-mix(in srgb, var(--text) 30%, var(--panel)); }
@@ -27,32 +28,53 @@
 .wp-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(212px, 26%); }
 .wp-pane[data-mode=evidence] .wp-body { display: block; overflow: auto; }
 .wp-map { min-width: 0; overflow: auto; padding: 0 16px 12px; scrollbar-width: thin; }
-.wp-names { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 26% 11% 26% 11% 26%; padding-bottom: 6px; background: var(--panel); font-size: var(--fs-xs); color: var(--muted); }
-.wp-names span:nth-child(2) { grid-column: 3; }
-.wp-names span:nth-child(3) { grid-column: 5; }
+.wp-names, .wp-field { min-width: 800px; }
+.wp-names { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 17% 69% 14%; padding-bottom: 6px; background: var(--panel); font-size: var(--fs-xs); color: var(--muted); }
+.wp-names.no-tools { grid-template-columns: 20.4% 1fr auto; }
 .wp-names i { margin-left: 6px; padding: 0 5px; border-radius: var(--r-xs); background: var(--surface-1); font-style: normal; font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
-.wp-field { position: relative; }
+.wp-field { position: relative; height: var(--h); }
 .wp-wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .wp-wire { fill: none; stroke: color-mix(in srgb, var(--text) 15%, var(--panel)); stroke-width: 1; }
 .wp-wire.is-on { stroke: color-mix(in srgb, var(--text) 52%, var(--panel)); stroke-width: 1.5; }
-.wp-col { position: absolute; top: 0; bottom: 0; width: 26%; }
-.wp-col:nth-of-type(1) { left: 0; }
-.wp-col:nth-of-type(2) { left: 37%; }
-.wp-col:nth-of-type(3) { left: 74%; }
-.wp-node { position: absolute; left: 0; width: 100%; height: 52px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 9px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); text-align: left; }
+.wp-field > button { position: absolute; left: var(--x); top: 0; width: var(--w); height: var(--h); translate: 0 var(--y); }
+.wp-node { box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 9px 0 8px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); text-align: left; }
+.wp-node .wp-icon { width: 24px; height: 24px; }
+.wp-node:is(.is-head, .is-gather) { background: var(--surface-1); }
+.wp-node.is-gather { border-radius: var(--r-pill); padding: 0 14px; }
+.wp-node.is-world { border-style: dashed; }
 .wp-node:hover { background: var(--surface-1); }
 .wp-node.is-on { background: var(--wp-hold); border-color: var(--wp-pick); }
 .wp-node-text { flex: 1; min-width: 0; display: grid; line-height: 1.2; }
 .wp-node-text b, .wp-node-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wp-node-text b { font-weight: 500; }
+.wp-node-text b { min-width: 0; font-weight: 500; }
 .wp-node-text small { font-size: var(--fs-2xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.wp-node-name, .wp-node-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.wp-node-line { gap: 8px; margin-top: 3px; }
+.wp-node-text .wp-node-line .wp-node-now { min-width: 0; color: var(--ink-soft); }
+.wp-badge { flex: none; padding: 0 5px; border: 1px solid var(--wp-pick); border-radius: var(--r-xs); font-style: normal; font-size: var(--fs-2xs); line-height: 1.4; }
 .wp-node-meta { display: flex; flex-wrap: wrap; column-gap: 4px; min-width: 0; }
+/* a direction's steps as dots on a hairline: done is filled, the one it is on is the larger one, to come is a ring */
+.wp-track { flex: none; display: inline-flex; align-items: center; }
+.wp-track i { box-sizing: border-box; width: 6px; height: 6px; border: 1px solid var(--off); border-radius: 50%; }
+.wp-track i + i { margin-left: 7px; position: relative; }
+.wp-track i + i::before { content: ''; position: absolute; right: calc(100% + 1px); top: 50%; width: 7px; height: 1px; translate: 0 -50%; background: var(--line); }
+.wp-track i.is-done { background: var(--muted); border-color: var(--muted); }
+.wp-track i.is-doing { width: 8px; height: 8px; background: var(--text); border-color: var(--text); }
+.wp-track i.is-failed { background: var(--danger); border-color: var(--danger); }
+/* one step of a task done in order */
+.wp-node.is-step { padding: 0 6px 0 8px; }
+.wp-node.is-step .wp-node-name { gap: 5px; }
+.wp-node.is-step b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }   /* a longer name takes a second line, and its row is taller (layout) */
+.wp-node.is-step .wp-node-effort { flex-basis: 100%; }
+.wp-node.is-step.s-todo { border-style: dashed; color: var(--muted); }
+.wp-pane .wp-rest { padding: 0; border: 0; background: none; color: var(--muted); font-size: var(--fs-2xs); white-space: nowrap; }
+.wp-pane .wp-rest:hover { color: var(--text); }
 .wp-node-meta > small { max-width: 100%; }
 .wp-dot, .ap-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--off); }
-:is(.s-working, .s-doing) > :is(.wp-dot, .ap-dot) { background: var(--text); }
-.s-wait > :is(.wp-dot, .ap-dot) { background: var(--wait); }
-.s-stuck > :is(.wp-dot, .ap-dot) { background: var(--danger); }
-.s-done > :is(.wp-dot, .ap-dot) { background: var(--done-line); }
+:is(.s-working, .s-doing) > :is(.wp-dot, .ap-dot), .is-step.s-working .wp-dot { background: var(--text); }
+.s-wait > :is(.wp-dot, .ap-dot), .is-step.s-wait .wp-dot { background: var(--wait); }
+.s-stuck > :is(.wp-dot, .ap-dot), .is-step.s-stuck .wp-dot { background: var(--danger); }
+.s-done > :is(.wp-dot, .ap-dot), .is-step.s-done .wp-dot { background: var(--done-line); }
 .wp-pane .wp-more { margin-top: 6px; padding: 3px 0; border: 0; background: none; color: var(--muted); font-size: var(--fs-xs); }
 .wp-pane .wp-more:hover { color: var(--text); }
 .wp-empty { margin: 8px 0 0; font-size: var(--fs-xs); color: var(--muted); }
@@ -74,6 +96,22 @@
 .wp-task { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .wp-pane .wp-open { margin-top: 10px; padding: 3px 11px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--panel); font-size: var(--fs-xs); }
 .wp-pane .wp-open:hover { background: var(--surface-1); }
+.wp-steps { list-style: none; margin: 10px 0 0; padding: 0; }
+.wp-steps li { display: flex; }
+.wp-step-line { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; padding: 3px 0; border: 0; background: none; text-align: left; font-size: var(--fs-xs); }
+.wp-step-line .wp-dot { align-self: center; }
+.wp-step-line b { flex: 1 1 auto; font-weight: 400; overflow-wrap: anywhere; }
+.wp-step-line small { flex: 0 1 auto; font-size: var(--fs-2xs); color: var(--muted); text-align: right; overflow-wrap: anywhere; }
+.wp-steps .s-working .wp-dot { background: var(--text); }
+.wp-steps .s-working b { font-weight: 600; }
+.wp-steps .s-done .wp-dot { background: var(--done-line); }
+.wp-steps .s-wait .wp-dot { background: var(--wait); }
+.wp-steps .s-stuck .wp-dot { background: var(--danger); }
+.wp-steps .s-todo b { color: var(--muted); }
+button.wp-step-line:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.wp-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin: 10px 0 0; font-size: var(--fs-xs); line-height: 1.55; }
+.wp-facts dt { color: var(--muted); }
+.wp-facts dd { margin: 0; overflow-wrap: anywhere; }
 .wp-side h4 { margin: 14px 0 2px; font: 500 var(--fs-xs)/1.5 var(--font-sans); color: var(--muted); }
 .wp-link { box-sizing: border-box; width: 100%; display: flex; align-items: baseline; gap: 8px; padding: 6px 0; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; font-size: var(--fs-xs); }
 .wp-link:last-child { border-bottom: 0; }
@@ -100,15 +138,21 @@ button.wp-link:hover b { text-decoration: underline; text-underline-offset: 3px;
   .wp-body { grid-template-columns: minmax(0, 1fr); overflow: auto; }
   .wp-map, .wp-side { overflow: visible; }
   .wp-side { border-left: 0; border-top: 1px solid var(--line); padding-top: 12px; }
-  .wp-names { position: static; }
   .wp-rate { display: none; }
-  .wp-node { gap: 7px; padding: 0 7px; }
-  .wp-node .wp-icon { width: 24px; height: 24px; }
-  .wp-node.has-model { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 5px; align-content: center; }
-  .wp-node.has-model .wp-icon { width: 18px; height: 18px; }
-  .wp-node.has-model .wp-node-text { display: contents; }
-  .wp-node.has-model .wp-node-meta { grid-area: 2 / 1 / 3 / -1; line-height: 1.2; }
-  .wp-node.has-model > .wp-dot { grid-area: 1 / 3; }
+  /* stacked in the order it is read: a task, its directions or steps under it, where they come together */
+  .wp-names { display: none; }
+  .wp-field { min-width: 0; height: auto; display: flex; flex-direction: column; gap: 6px; }
+  .wp-wires { display: none; }
+  .wp-field > button { position: relative; left: auto; width: auto; height: auto; translate: none; }
+  .wp-field > .wp-node { min-height: 44px; padding: 7px 10px; }
+  .wp-field > .d1 { margin-left: 12px; }
+  .wp-field > .d2 { margin-left: 28px; }
+  .wp-field > .d2::before { content: ''; position: absolute; left: -11px; top: -7px; bottom: -1px; width: 1px; background: var(--line); }
+  .wp-field > .wp-node.is-step { min-height: 0; padding: 5px 10px; }
+  .wp-node.is-step .wp-node-text { flex: 1; display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 10px; }
+  .wp-node.is-step .wp-node-effort { flex-basis: auto; }
+  .wp-pane .wp-rest { text-align: left; padding: 2px 10px; }
+  .wp-node-text .wp-node-model, .wp-node-text .wp-node-now { white-space: normal; overflow-wrap: anywhere; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .wp-switch::before, .ap-tabs::before { transition: left var(--motion-base) var(--ease), width var(--motion-base) var(--ease); }

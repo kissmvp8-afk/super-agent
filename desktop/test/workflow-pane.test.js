@@ -1,11 +1,11 @@
 'use strict';
-// 工作流面板（renderer/workflow-pane.js，UI-3）：三列拓扑只来自真实账目、选中一个节点检查器跟着换并回调、证据链复用 swarm-figures.js。
+// 工作流面板（renderer/workflow-pane.js）：分叉流程图只来自真实账目、选中一个节点检查器跟着换并回调、证据链复用 swarm-figures.js。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createDom } = require('./fake-dom');
-const { snapshot } = require('./pane-floors');
+const { snapshot, forked, serial, worlds } = require('./pane-floors');
 const pane = require('../src/renderer/workflow-pane');
 
 function mounted(callbacks = {}) {
@@ -19,7 +19,7 @@ function mounted(callbacks = {}) {
   return { env, host, view, picked, figures, node: id => host.querySelectorAll('.wp-node').find(n => n.dataset.id === id) };
 }
 
-test('the three columns hold who is really there: the lead, an agent a lane, and the tools somebody used or holds', () => {
+test('the flow holds who is really there: the lead, an agent a lane, and the tools somebody used or holds', () => {
   const t = pane.topology(snapshot());
   assert.deepEqual(t.agents.map(a => a.name + ' ' + a.state), ['实验 wait', '导出 working', '研究层 working', '登录 done', '方法 done']);
   assert.deepEqual(t.tools.map(x => x.kind).sort(), ['experts', 'files', 'github', 'machine', 'papers', 'web']);
@@ -35,16 +35,97 @@ test('the three columns hold who is really there: the lead, an agent a lane, and
   assert.deepEqual(pane.topology({ floors: [] }).tools, [], 'a project with nothing in it shows no tools');
 });
 
-test('it draws them, with a wire for every call and the counts in the head', () => {
-  const { host } = mounted();
-  assert.equal(host.querySelectorAll('.wp-col').length, 3);
+test('it draws them a task at a time, with the counts in the head', () => {
+  const { host, view } = mounted();
   assert.equal(host.querySelectorAll('.wp-node.is-lead').length, 1);
-  assert.equal(host.querySelectorAll('.wp-node.is-agent').length, 3, 'the finished fold away');
+  assert.equal(host.querySelectorAll('.wp-node.is-agent').length, 5, 'a direction that is done stays beside the one still going');
   assert.equal(host.querySelectorAll('.wp-node.is-tool').length, 6);
   assert.match(host.querySelector('.wp-title').textContent, /刹车5 个执行员 · 6 个工具/);
   assert.ok(host.querySelectorAll('.wp-wire').length >= 6);
+  assert.equal(host.querySelector('.wp-more'), null);
+  const done = snapshot();
+  Object.assign(done.floors[0].rooms[0], { done: true, running: false });
+  done.floors[0].rooms[0].collaboration.calls = [];
+  done.floors[0].rooms[0].collaboration.lanes[1].status = 'done';
+  view.update(done);
+  assert.equal(host.querySelectorAll('.wp-node.is-agent').length, 3, 'a task that is over folds away whole');
   host.querySelector('.wp-more').click();
   assert.equal(host.querySelectorAll('.wp-node.is-agent').length, 5);
+});
+
+const flowOf = snap => pane.topology({ now: Date.parse('2026-12-30T10:00:00Z'), ...snap });
+test('three plans side by side: one way each with its own step, model, effort and number, and one place they come together', () => {
+  const { groups: [g] } = flowOf({ floors: [forked()] });
+  assert.equal(g.head.name, '研究层 · 第 2 轮');
+  assert.deepEqual(g.members.map(m => [m.id, m.model, m.effort || null, m.state, m.metric || null]), [
+    ['q|fork:r2c0', 'claude-opus-5-6', 'high', 'working', null], ['q|fork:r2c1', 'gpt-6.3-astra', 'medium', 'working', 'mAP 0.742'], ['q|fork:r2c2', 'gemini-4-neon', null, 'done', 'mAP 0.761，全部达标']]);
+  assert.deepEqual(g.members[0].steps.map(s => s.name + ' ' + s.state), ['改配置 done', '审改动 doing', '跑训练 todo', '写结论 todo', '挑毛病 todo']);
+  assert.deepEqual([g.gather.name, g.gather.state, g.gather.sub], ['按门槛择优', 'todo', '1 / 3 路交回']);
+  const after = flowOf({ floors: [forked({ over: true })] }).groups[0];
+  assert.deepEqual([after.gather.state, after.gather.sub], ['done', '采用「更强的数据增强」']);
+  assert.deepEqual(after.members[1].steps.map(s => s.state), ['done', 'done', 'failed', 'todo', 'todo']);
+});
+
+test('a direction and the place they meet are picked like any node: the inspector and the pane beside follow', () => {
+  const { host, node, view, picked } = mounted();
+  view.update({ project: { name: '识别' }, floors: [forked({ over: true })] });
+  const way = node('q|fork:r2c2');
+  assert.equal(way.querySelector('.wp-badge').textContent, '采用');
+  assert.match(way.querySelector('.wp-node-now').textContent, /mAP 0\.761/);
+  assert.equal(way.querySelectorAll('.wp-track .is-done').length, 5);
+  assert.equal(way.querySelector('.wp-node-effort'), null, 'no effort on record, none shown');
+  node('q|fork:r2c0').click();
+  assert.deepEqual([picked.at(-1).lane, picked.at(-1).round, picked.at(-1).stepKey], ['fork:r2c0', 2, 'fork:0']);
+  assert.match(host.querySelector('.wp-side').textContent, /加大输入分辨率.*claude-opus-5-6.*思考强度 高.*改配置做完了.*输入改到 960，批量减半.*mAP 0\.733.*汇入按门槛择优/s);
+  assert.equal(host.querySelectorAll('.wp-wire.is-on').length, 2, 'from the task and on to where it is weighed');
+  node('q|gather:fork:2').click();
+  assert.equal(picked.at(-1).request, 'q');
+  assert.match(host.querySelector('.wp-side').textContent, /按门槛择优.*采用「更强的数据增强」.*来自加大输入分辨率/s);
+});
+
+test('a task done in order is its worker and its steps, with who did each where that was written down', () => {
+  const { host, node, view, picked } = mounted();
+  view.update({ project: { name: '识别' }, floors: [serial()] });
+  assert.equal(node('z|main').querySelector('b').textContent, '实验层');
+  assert.deepEqual(host.querySelectorAll('.wp-node.is-step').map(n => n.querySelector('b').textContent + ' ' + n.className.match(/ s-(\w+)/)[1]), ['定路线图 done', '改配置 done', '审改动 done', '跑训练 working', '写结论 todo']);
+  assert.equal(host.querySelector('.wp-rest').textContent, '后 2 步');
+  assert.match(node('z|step:step:change').textContent, /gpt-6\.3-astra强度高/);
+  assert.equal(node('z|step:step:review').querySelector('.wp-node-effort'), null);
+  node('z|step:step:change').click();
+  assert.equal(picked.at(-1).stepKey, 'step:change');
+  assert.match(host.querySelector('.wp-side').textContent, /改配置.*Codex · gpt-6\.3-astra.*思考强度 高.*学习率降到 0\.001/s);
+  assert.equal(host.querySelectorAll('.wp-effort-bars .is-on').length, 3);
+  assert.equal(view.selectNode({ request: 'z' }, { silent: true }), true);
+  assert.equal(view.selected.id, 'z|main', 'a task is its worker, not one of the hands on it');
+});
+
+test('a long plan keeps the steps around the one it is on', () => {
+  const steps = at => Array.from({ length: 9 }, (_, i) => ({ name: 's' + i, state: i < at ? 'done' : 'todo' }));
+  const of = at => { const { before, list, after } = pane.shownSteps(steps(at)); assert.equal(before + list.length + after, 9); return [before, list.map(s => s.name).join(' '), after]; };
+  assert.deepEqual(of(0), [0, 's0 s1 s2 s3 s4', 4]);
+  assert.deepEqual(of(4), [1, 's1 s2 s3 s4 s5', 3]);
+  assert.deepEqual(of(9), [4, 's4 s5 s6 s7 s8', 0]);
+});
+
+test('an earlier round that only the history knows does not make this one a fork', () => {
+  const snap = snapshot(), room = snap.floors[2].rooms[0];
+  room.collaboration.lanes = [{ id: 'main', kind: 'main', status: 'working' }, ...[0, 1].map(i => ({ id: 'fork:r1c' + i, kind: 'fork', label: '旧方案 ' + i, provider: 'claude', status: 'done', past: true }))];
+  const t = pane.topology(snap), g = t.groups.find(x => x.id === 'e1');
+  assert.equal(g.kind, 'line');
+  assert.equal(g.main.id, 'e1|main');
+  assert.equal(t.home['e1|fork:r1c0'], 'e1|main');
+});
+
+test('平行世界 are a branch of their own off the lead, looked at here and opened in Memory', () => {
+  const opened = [], { host, node, view } = mounted({ onOpenWorld: w => opened.push(w) });
+  assert.equal(host.querySelector('.is-world'), null);
+  view.update(snapshot({ worlds }));
+  assert.match(node('world:world-1').textContent, /分支 1a2b3c4d来自「包邮吗」1 项实验 · 2 份设计/);
+  assert.ok(host.querySelectorAll('.wp-wire').some(w => w.dataset.id === 'lead worlds'));
+  node('world:world-1').click();
+  assert.match(host.querySelector('.wp-side').textContent, /平行世界.*包邮吗.*1 项实验/s);
+  host.querySelector('.wp-open').click();
+  assert.deepEqual({ ...opened[0] }, { id: 'world-1', at: 123 });
 });
 
 test('cards put the compact model first and show only recorded effort', () => {
@@ -64,7 +145,6 @@ test('cards put the compact model first and show only recorded effort', () => {
   card.click();
   assert.match(host.querySelector('.wp-side').textContent, /ChatGPT \(Codex\) · gpt-6\.3-astra.*思考强度 高/);
   assert.equal(host.querySelectorAll('.wp-effort-bars .is-on').length, 3);
-  host.querySelector('.wp-more').click();
   assert.equal(node('r1|module:0').querySelector('.wp-node-model').textContent, 'Opus 5.6');
   assert.match(node('r1|module:0').title, /claude-opus-5-6 · 思考强度 最高/);
   delete build.calls[0].effort;
@@ -116,7 +196,7 @@ test('证据链 is the figure of swarm-figures.js in the same place, and only wh
   assert.deepEqual(opened, ['e1']);
   view.update(snapshot({ project: { name: '新名字' } }));
   assert.equal(figures.length, 1, 'a refresh keeps the figure, and what was picked in it');
-  button('拓扑').click();
+  button('流程').click();
   assert.equal(figures[0].stopped, 1);
   assert.ok(host.querySelector('.wp-map'));
   view.update(snapshot({ floors: snapshot().floors.slice(0, 1) }));

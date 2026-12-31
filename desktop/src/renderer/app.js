@@ -2037,6 +2037,7 @@
     });
     workflow = window.WorkflowPane.mount(paneHost('workflow'), {
       nameOf, onSelectNode: target => { teamPick = null; artifacts.focusTarget(target); standOn(target.request); }, onOpen: target => leaveBoardFor(target.request), onOpenEvidence: ({ request }) => leaveBoardFor(request),
+      onOpenWorld: ({ at }) => { closeBoard(); void window.MemoryPage.open('personal', '.mem-calls', { folder: state.project.folder, at }); },
       // 「− N路 +」 and 「单路」 for a swarm that still runs
       controls: node => {
         if (node.id === 'lead') return window.ArtifactsPane.decisions(floorsData.asked);   // 请你定夺 answered in the chat
@@ -2065,7 +2066,7 @@
       if (seq !== teamSeq || folder !== state.project?.folder) return;
       teamFloors = result.floors;
       const prs = Object.fromEntries([...requestsById.values()].filter(r => r.pr).map(r => [r.id, r.pr]));
-      workflow.update({ project: { name: state.project.name }, floors: teamFloors, machines: machines || [], github, prs });
+      workflow.update({ project: { name: state.project.name }, floors: teamFloors, machines: machines || [], github, prs, worlds: result.worlds || [] });
       artifacts.update({ floors: teamFloors, prs, threads: backstage.folder === folder ? backstage.threads : [], automatic: state.personalRouting });
       if (!takePick() && fresh) artifacts.focusTarget(workflow.selected);
       if (!threeTask) standOn(workflow.selected?.request || artifacts.request);
