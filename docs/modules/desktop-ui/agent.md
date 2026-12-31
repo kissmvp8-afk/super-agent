@@ -107,6 +107,17 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 
 新加会盖住主区的页面，照 `overPages` 登记，开关才会跟着收起。测试 [three-pane.test.js](../../../desktop/test/three-pane.test.js)、[three-pane-e2e.js](../../../desktop/test/three-pane-e2e.js)（`SUPER_AGENT_E2E_SHOTS` 存截图，`SUPER_AGENT_E2E_DARK=1` 拍深色）。
 
+**其他页面的版式**（2026-12-31，用户「在保证两个主视图不变的情况下我希望你把其他页面的排版的布局仔优化优化」）　盖住主区的页面共用一个外框，归 [pages.css](../../../desktop/src/renderer/pages.css)（只在桌面加载，紧跟 focus-chat.css）：
+
+| 约定 | 说明 |
+| --- | --- |
+| 版心 | `--page-x`、`--page-w`、`--page-top` 三个变量，作品、Memory、负载、排行榜都用它。任务页、研究页、调研文档同用 1240px 外框，「返回」不会左右跳；正文一栏最宽 820px |
+| 标题与关闭 | 标题无衬线、600、`--fs-l`；关闭一律是右上角 `icon-btn page-close` 的叉，保留 `aria-label`。作品封面和 Memory 的原句仍用衬线 |
+| 设置 | 只有一栏，`.cr-sec` 的先后与左边目录相同；新加一节时两处一起加 |
+| 白板按钮 | `BoardDock.mount` 的 `boxes` 要列出所有整页，页面打开时圆按钮收到顶栏，不压内容 |
+
+这里的样式不许碰聚焦和三框（`#chat`、`#ws-*`、`.is-three-pane`）和手机。测试 [pages-layout.test.js](../../../desktop/test/pages-layout.test.js)。
+
 **动效（2026-12-30）**　一套节奏，规矩写在 [motion.css](../../../desktop/src/renderer/motion.css) 开头，时长和曲线只从 [tokens.css](../../../desktop/src/renderer/tokens.css) 取（手机页 `mobile/style.css` 同值，有测试对着）。脚本要动东西用 [motion.js](../../../desktop/src/renderer/motion.js)，别再写自己的弹簧或计时器。
 
 | 要做的 | 用什么 |

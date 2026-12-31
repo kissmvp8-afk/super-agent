@@ -559,8 +559,9 @@
     const head = el('header', 'sload-head');
     const hText = el('div');
     hText.append(el('h2', '', '服务器负载'), el('p', 'sload-sub', '实时观测本机与已接入服务器的 GPU 负载、CPU、内存与在跑项目'));
-    const closeBtn = el('button', 'sload-close', '关闭');
-    closeBtn.type = 'button'; closeBtn.setAttribute('aria-label', '关闭服务器负载页');
+    const closeBtn = el('button', 'icon-btn page-close sload-close');
+    closeBtn.append(window.Icon('x'));
+    closeBtn.type = 'button'; closeBtn.title = '关上（Esc）'; closeBtn.setAttribute('aria-label', '关闭服务器负载页');
     closeBtn.addEventListener('click', () => close());
     head.append(hText, closeBtn);
 
@@ -593,16 +594,15 @@
     manageBtn.title = '到设置里添加或移除 SSH 服务器';
     manageBtn.addEventListener('click', () => { close(); onOpenServers(); });
     actions.append(pauseBtn, refreshBtn, manageBtn);
-    bar.append(targets, actions);
-
     const summary = el('div', 'sload-summary');
     summary.setAttribute('role', 'status');
     summary.setAttribute('aria-live', 'polite');
+    bar.append(targets, summary, actions);   // 三样一行：目标、现在几台、能按的
     const grid = el('div', 'sload-grid');
     const note = el('p', 'sload-note',
       '读数口径：CPU 为两次采样间隔的整机占用；有显卡时一卡一个槽位，无显卡按 CPU 训练槽位展示整机占用；需求负载取显卡平均利用率（有训练占用时取较高者）或 CPU 占用；蓝色「目标承载」线即你选的目标水位。本机每 1.5 秒、远端每 2.5 秒各自独立采样，画面在两次真实读数之间连续过渡，历史图随时间往左走，粒子的疏密和快慢跟着各槽位的负载；只在打开本页时探测，SSH 只跑只读命令。');
 
-    inner.append(head, bar, summary, grid, note);
+    inner.append(head, bar, grid, note);
     root.replaceChildren(inner);
     els = { summary, grid, tBtns, pauseBtn, refreshBtn, note, inner };
   }

@@ -1,5 +1,5 @@
 /* 作品页（works-page.js）：盖在主区上的一整页，和 Memory 页同一种来去。
-   架子是两道细金线，格子大小不一，顶上落一点光；东西自己的样子在 work-face.css。 */
+   格子大小不一，一格一张细线卡，中间留 12px（2026-12-31，原来是双线框）；东西自己的样子在 work-face.css。 */
 .wk { --rail: color-mix(in srgb, var(--gold) 62%, transparent); --niche: color-mix(in srgb, var(--soft) 55%, var(--bg)); --lamp: color-mix(in srgb, var(--gold) 13%, transparent);
   position: absolute; inset: 0; z-index: 20; overflow: hidden; color: var(--text); background: linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
   opacity: 0; }   /* it comes and goes like every page over the main area: motion.css */
@@ -10,20 +10,18 @@
 .wk button:disabled { cursor: default; }
 
 /* the shelves */
-.wk-shelf-page { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden auto; padding: 30px 48px 40px;
+.wk-shelf-page { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden auto; padding: var(--page-top) max(var(--page-x), (100% - var(--page-w)) / 2) 40px;
   transition: opacity var(--motion-base) var(--ease-out), scale var(--motion-slow) var(--ease-out); }
 .wk-shelf-page[inert] { opacity: .25; scale: .985; }
-.wk-head { flex: none; display: flex; align-items: baseline; gap: 30px; min-height: 40px; margin-bottom: 20px; }
-.wk-head h2 { margin: 0; font: 400 var(--fs-hero) var(--font-serif); letter-spacing: .06em; }
-.wk-tabs { display: flex; gap: 22px; }
+.wk-tabs { display: flex; gap: 22px; margin-left: 14px; }
 .wk-tabs button { padding: 3px 0 5px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); font-size: var(--fs-s);
   transition: color var(--motion-fast) var(--ease-out), border-color var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-spring); }
 .wk-tabs button:hover { color: var(--text); }
 .wk-tabs button:active { translate: 0 1px; }
 .wk-tabs .on { color: var(--text); border-color: var(--accent); }
 .wk-shelves { flex: 1; display: flex; flex-direction: column; gap: 28px; min-height: 0; }
-.wk-shelf { flex: none; height: max(100%, 540px); display: grid; grid-template-columns: repeat(12, 1fr); grid-template-rows: 1.02fr .9fr 1.04fr; gap: 5px; padding: 5px; border: 1.5px solid var(--rail); border-radius: 3px; }
-.wk-niche { position: relative; display: block; min-width: 0; min-height: 0; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--rail); border-radius: 2px; color: var(--text); text-align: left;
+.wk-shelf { flex: none; height: max(100%, 540px); display: grid; grid-template-columns: repeat(12, 1fr); grid-template-rows: 1.02fr .9fr 1.04fr; gap: 12px; }
+.wk-niche { position: relative; display: block; min-width: 0; min-height: 0; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-m); color: var(--text); text-align: left;
   background: radial-gradient(90% 60% at 50% 0, var(--lamp), transparent 75%), var(--niche); transition: background-color var(--motion-base) var(--ease-out); }
 .wk-niche.is-moving { overflow: visible; z-index: 1; }
 .wk-niche:is(:hover, :focus-visible):not(.empty) { background-color: color-mix(in srgb, var(--gold) 9%, var(--niche)); }
@@ -31,7 +29,7 @@
 .wk-niche .wf { transition: translate var(--motion-slow) var(--ease-spring), scale var(--motion-slow) var(--ease-spring); }
 .wk-niche:is(:hover, :focus-visible) .wf { translate: 0 -5px; scale: 1.02; }
 .wk-niche:active .wf { translate: 0 -1px; scale: .985; transition-duration: var(--motion-press); }
-.wk-cap { position: absolute; inset: auto 0 0; height: 36px; padding: 0 14px; display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--rail); background: var(--panel); font: 400 var(--fs-m) var(--font-serif); white-space: nowrap; }
+.wk-cap { position: absolute; inset: auto 0 0; height: 36px; padding: 0 14px; display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); background: var(--panel); font: 500 var(--fs-s) var(--font-sans); white-space: nowrap; }
 .wk-cap span { overflow: hidden; text-overflow: ellipsis; }
 .wk-cap small { margin-left: auto; font: var(--fs-xs) var(--font-sans); color: var(--muted); }
 .wk-new { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
@@ -45,7 +43,7 @@
 .wk-op { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; opacity: 0; pointer-events: none; background: linear-gradient(180deg, var(--bg-top), var(--bg-bottom)); transition: opacity var(--motion-exit) var(--ease-in); }
 .wk-op.on { opacity: 1; pointer-events: auto; transition: opacity var(--motion-slow) var(--ease-out); }
 .wk-op-head { flex: none; display: flex; align-items: center; gap: 14px; padding: 14px 28px 12px; white-space: nowrap; }
-.wk-op-head h3 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 400 var(--fs-l) var(--font-serif); letter-spacing: .04em; }
+.wk-op-head h3 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 600 var(--fs-m) var(--font-sans); }
 .wk-op-from { color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; }
 .wk-tools { flex: none; margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .wk-pill { padding: 6px 15px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel); color: var(--text); font-size: var(--fs-s);
@@ -92,7 +90,7 @@
 
 /* share: it opens out of its button */
 .wk-pop { position: absolute; right: 28px; top: 56px; z-index: 6; width: 340px; padding: 18px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shadow-3); font-size: var(--fs-s); transform-origin: 92% 0; }
-.wk-pop h4 { margin: 0 0 12px; font: 400 var(--fs-l) var(--font-serif); }
+.wk-pop h4 { margin: 0 0 12px; font: 600 var(--fs-m) var(--font-sans); }
 .wk-pop p { margin: 0 0 14px; color: var(--muted); line-height: 1.65; }
 .wk-pop > :last-child { margin-bottom: 0; }
 .wk-url { display: flex; gap: 12px; margin-bottom: 12px; padding: 9px 12px; border-radius: var(--r-s); background: var(--soft); font-family: var(--font-num); }
@@ -105,4 +103,4 @@
 .wk-steps :is(.done, .now) i { background: var(--gold); }
 .wk-steps .now { color: var(--text); }
 .wk-steps .now i { animation: wk-breathe var(--motion-tide) var(--ease-flow) infinite; }
-@media (max-width: 1100px) { .wk-shelf-page { padding: 24px 24px 28px; } .wk-op-from { display: none; } }
+@media (max-width: 1100px) { .wk-op-from { display: none; } }

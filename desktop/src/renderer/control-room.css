@@ -1,14 +1,12 @@
 /* ===================================================================================================================
    控制室（control-room.js，2026-12-22 用户：四个抽屉合成一间）：盖在主区上的一整页，左边一条目录，右边先是 AI 班底的额度环，
-   下面两栏：花销、手机 / 点头、笔记，再往下是团队和其他。没有卡片套卡片：一条金线起头，行与行之间一根细线。
+   往下一栏到底：花销、点头、手机、服务器、笔记、团队、其他，次序和目录一样（2026-12-31，原来分两栏，目录对不上页面）。没有卡片套卡片，行与行之间一根细线。
    =================================================================================================================== */
 .cr { position: fixed; z-index: 8; display: flex; min-height: 0; background: var(--bg); background-image: linear-gradient(to bottom, var(--bg-top, var(--bg)), var(--bg-bottom, var(--bg))); }
 .cr[hidden] { display: none; }
 .cr-close { position: absolute; right: 18px; top: 16px; z-index: 2; }
 .cr-body { flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; outline: none; scrollbar-gutter: stable; }
-.cr-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 44px 56px; width: min(920px, 100%); margin: 0 auto; padding: 30px 40px 120px 24px; }
-.cr-page > .wide { grid-column: 1 / -1; }
-.cr-col { display: flex; flex-direction: column; gap: 44px; min-width: 0; }
+.cr-page { display: flex; flex-direction: column; gap: 48px; width: min(824px, 100%); margin: 0 auto; padding: 28px 40px 96px 24px; }
 
 /* the contents: names on a line, the gold bar slides to the one you are reading */
 .cr-nav { --at: 0px; --tall: 38px; flex: none; position: relative; width: 158px; padding: 34px 0 0 28px; display: flex; flex-direction: column; gap: 2px; }
@@ -25,13 +23,17 @@
 .cr-sec > h3, .cr-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 6px; padding-bottom: 9px;
   border-bottom: 1px solid var(--line); }
 .cr-sec > h3, .cr-head h3 { margin: 0; font-family: var(--font-sans); font-size: var(--fs-l); font-weight: 600; letter-spacing: 0; }
-.cr-sec > h3 small { font: 400 var(--fs-xs) var(--font-sans); letter-spacing: 0; color: var(--muted); }
+.cr-head h3 small { margin-left: 10px; }
+:is(.cr-sec > h3, .cr-head h3) small { font: 400 var(--fs-xs) var(--font-sans); letter-spacing: 0; color: var(--muted); }
 .cr-head .summary { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; font-size: var(--fs-xs); color: var(--muted); }
 .cr-head .summary[hidden] { display: none; }
 .cr-head #choices-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cr-line { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .cr-line small { display: block; font-size: var(--fs-xs); }
 .cr .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: var(--fs-s); }
+/* words left, the switch or button right, however long the words are */
+.cr .cr-line .setting-row, .cr .cr-line.setting-row { flex-wrap: nowrap; gap: 24px; }
+.cr .cr-line .setting-row > span, .cr .cr-line.setting-row > span { flex: 1 1 0; min-width: 0; }
 :is(.cr-sec, .cost-part) > .setting-row { padding: 6px 0 12px; border-bottom: 1px solid var(--line); }
 .cr .setting-row input[type="number"] { width: 9em; margin-left: auto; }
 .cr details > summary { cursor: pointer; color: var(--ink-soft); font-size: var(--fs-s); }
@@ -45,7 +47,7 @@
 .cr details label:has(> input[type="checkbox"]) { justify-content: flex-start; align-items: flex-start; line-height: 1.6; }
 .cr details label:has(> input[type="checkbox"]) > input { margin-top: 3px; }
 .cr details:not(.more) > :not(summary) { margin-top: 10px; }
-.cr details .muted, .cr-sec > .muted { font-size: var(--fs-xs); line-height: 1.7; }
+.cr details .muted, .cr-sec > .muted, .servers-body > .muted { font-size: var(--fs-xs); line-height: 1.7; }
 .cr details .link { font-size: var(--fs-s); }
 .cr .bill { padding: 4px 0; border: 0; border-radius: 0; background: none; }
 .cr .bill-empty { font-size: var(--fs-xs); }
@@ -103,8 +105,11 @@
 
 /* ---- 花销：打头是额度和花费的河流图（quota-river.js） ---- */
 .quota-river { min-height: 220px; padding: 6px 0 10px; }
-.cost-more { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px 56px; padding-top: 20px; border-top: 1px solid var(--line); }
+.cost-more { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px 40px; padding-top: 20px; border-top: 1px solid var(--line); }
 .cost-part { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+#cost-providers { gap: 0; }
+#cost-providers > .cost-part { gap: 6px; padding: 14px 0; border-top: 1px solid var(--line); }
+.cost-who { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; }
 @media (max-width: 900px) { .cost-more { grid-template-columns: minmax(0, 1fr); } }
 .spend-gauge { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px 20px; }
 .spend-gauge[hidden] { display: none; }
@@ -148,6 +153,7 @@
 
 /* ---- 手机 ---- */
 .phone-qr-box { display: flex; align-items: center; gap: 20px; min-height: 132px; }
+.phone-qr-box:has(> .phone-qr[hidden]) { min-height: 0; }
 .phone-qr { flex: none; width: 132px; height: 132px; padding: 8px; border-radius: var(--r-s); background: #fff; box-shadow: var(--shadow-1); animation: rise-soft var(--motion-slow) var(--ease-out) both; }
 .phone-qr-words { display: grid; gap: 4px; justify-items: start; }
 .phone-qr-words p { margin: 0; font-size: var(--fs-s); }
@@ -167,10 +173,9 @@
   .cr-nav { width: 56px; padding-left: 10px; }
   .cr-nav::before { left: 6px; }
   .cr-nav button { width: 40px; padding: 0; justify-content: center; font-size: 0; }
-  .cr-page { gap: 36px 34px; padding-inline: 12px 54px; }
+  .cr-page { gap: 40px; padding-inline: 12px 54px; }
   .helper-list { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 }
-@media (max-width: 900px) { .cr-page { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---- motion: the page itself comes like every page over the main area (motion.css); then each part follows, and the rings fill ---- */
 @media (prefers-reduced-motion: no-preference) {

@@ -305,12 +305,12 @@
     const head = make('header', 'lb-head');
     const titles = make('div', 'lb-titles');
     titles.append(make('h2', 'lb-title', '模型排行榜'), make('p', 'lb-sub', '公共评分打底，你的使用说了算'));
-    const x = make('button', 'lb-close');
+    const x = make('button', 'icon-btn page-close lb-close');
     x.type = 'button';
     x.setAttribute('aria-label', '关上排行榜');
     x.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-x"/></svg>';
     x.addEventListener('click', close);
-    head.append(titles, make('div', 'lb-ring'), x);
+    head.append(titles, make('div', 'lb-pages'), make('div', 'lb-ring'), x);
     const controls = make('div', 'lb-controls');
     controls.append(make('div', 'lb-kinds'), make('div', 'lb-sorts'));
     const legend = make('div', 'lb-legend');
@@ -327,7 +327,7 @@
     legend.append(reset);
     const field = make('div', 'lb-field sw sw-ground');
     field.hidden = true;
-    panel.append(head, make('div', 'lb-pages'), make('div', 'lb-roles'), controls, legend, compare, cols, make('ol', 'lb-list'), field);
+    panel.append(head, make('div', 'lb-roles'), controls, legend, compare, cols, make('ol', 'lb-list'), field);
     root.append(make('div', 'lb-scrim'), panel);
     root.querySelector('.lb-scrim').addEventListener('click', close);
     root.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
