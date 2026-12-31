@@ -14,8 +14,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const shelves = require('./library-shelf');
-const { inspectAsset } = require('./library');
-const { assertReference, untrustedData } = require('./paper-integrity');
+const { inspectAsset, PublicCatalog } = require('./library');
+const { assertReference } = require('./paper-integrity');
+const { TRUST, assetKey, classifyTrust, trustPolicy, verifyContent } = require('./core/yugong-lock');
 
 const WAIT_MS = 4000;                    // the most a step waits for the public library
 const RETRY_MS = 5 * 60 * 1000;          // after a sync, how long before the next one is tried
@@ -44,11 +45,12 @@ function moduleText(pkg) {
 }
 
 class LibraryTexts {
-  constructor({ dir, catalog, localLibrary, team = () => [], now = () => Date.now() }) {
-    Object.assign(this, { dir, catalog, localLibrary, team, now, running: null, last: null });
+  constructor({ dir, catalog, localLibrary, team = () => [], now = () => Date.now(), verifySha = false, lock, officialIds, officialShaMap }) {
+    Object.assign(this, { dir, catalog, localLibrary, team, now, verifySha, running: null, last: null });
+    this.trustOptions = { lock, officialIds, officialShaMap };
   }
 
-  shelf() { return shelves.gather({ localLibrary: this.localLibrary, catalog: this.catalog, team: this.team() }); }
+  shelf() { return shelves.gather({ localLibrary: this.localLibrary, catalog: this.catalog, team: this.team(), ...this.trustOptions }); }
 
   file(kind, id) { return path.join(this.dir, kind, id + '.md'); }
 
@@ -60,24 +62,50 @@ class LibraryTexts {
   }
 
   // One entry's full text, or null when it is not on this computer yet.
-  read(kind, entry) { return this.reference(kind, entry)?.text || null; }
+  read(kind, entry, options) { return this.reference(kind, entry, options)?.text || null; }
 
-  reference(kind, entry) {
+  reference(kind, entry, options) {
+    const ref = this.cachedReference(kind, entry, options);
+    return ref?.text === undefined ? null : ref;
+  }
+
+  // A pin always requires verification. Without a pin, verifySha opts in per instance or per read.
+  cachedReference(kind, entry, { verifySha = false } = {}) {
+    const pin = this.trustOptions.lock?.entries[assetKey(kind, entry?.id)];
+    const check = this.verifySha || verifySha || Boolean(pin || (this.trustOptions.officialShaMap && entry?.sha256));
+    const failed = { mismatch: true, trust: TRUST.UNTRUSTED };
     try {
+      // Offline callers may only have the ID. Never replace a conflicting digest from an index.
+      if (pin && entry.sha256 === undefined) entry = { ...entry, sha256: pin.sha256 };
+      const decision = check && classifyTrust({ ...entry, kind }, this.trustOptions);
+      if (decision?.mismatch || entry.mismatch) return failed;
+      let trust = decision?.trust || TRUST.UNTRUSTED;
       if (entry.source === 'local') {
         const pkg = this.localLibrary.get(entry.id);
-        return pkg ? { text: moduleText(pkg), trust: 'untrusted' } : null;
+        if (!pkg) return null;
+        const text = moduleText(pkg);
+        if (check && !verifyContent(pin || entry, text).ok) return failed;
+        return { text, trust };
       }
-      const text = fs.readFileSync(this.file(kind, entry.id), 'utf8');
-      let trust = 'untrusted';
-      if (this.catalog.cached) {
+      const bytes = fs.readFileSync(this.file(kind, entry.id));
+      const text = bytes.toString('utf8');
+      const rawCatalog = this.catalog instanceof PublicCatalog && typeof this.catalog.cached === 'function';
+      if (this.catalog?.cached) {
+        // PublicCatalog checks the original JSON / lesson with submission header against
+        // entry.sha256. The Markdown projection has a different digest, so compare it byte for byte.
         const value = this.catalog.cached(kind, entry);
-        trust = value.trust;
-        if (text !== (kind === 'modules' ? moduleText(value) : value.text)) return null;
+        if (!check || (!pin && rawCatalog)) trust = value.trust;
+        const rendered = kind === 'modules' ? moduleText(value) : value.text;
+        if (check && !bytes.equals(Buffer.from(rendered))) return failed;
+        if (text !== rendered) return null;
       }
+      if (check && !rawCatalog && !verifyContent(pin || entry, bytes).ok) return failed;
       assertReference(text);
       return { text, trust };
-    } catch { return null; }
+    } catch (error) {
+      if (!check || error.code === 'ENOENT') return null;
+      return error.mismatch ? failed : { trust: TRUST.UNTRUSTED };
+    }
   }
 
   size() {
@@ -130,11 +158,14 @@ class LibraryTexts {
     const where = path.join(dir, ...sub.split('/'));
     fs.rmSync(where, { recursive: true, force: true });
     const place = (kind, entry) => {
-      const ref = this.reference(kind, entry);
+      const ref = this.cachedReference(kind, entry);
       if (!ref) return entry;
+      if (ref.text === undefined) return { ...entry, ...ref };
       const rel = kind + '/' + entry.id + '.md';
       fs.mkdirSync(path.join(where, kind), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(path.join(where, rel), untrustedData(ref.text), { mode: 0o400 });
+      const pinned = this.trustOptions.lock?.entries[assetKey(kind, entry.id)];
+      const policy = trustPolicy(pinned ? ref.trust : TRUST.UNTRUSTED);
+      fs.writeFileSync(path.join(where, rel), policy.wrap(ref.text), { mode: 0o400 });
       return { ...entry, trust: ref.trust, file: rel };
     };
     shelves.stage(dir, { ...shelf, modules: shelf.modules.map(m => place('modules', m)), lessons: shelf.lessons.map(l => place('lessons', l)) }, sub);

@@ -20,6 +20,7 @@ const { safeRelative } = require('./workspace');
 const customRoles = require('./custom-roles');
 const submission = require('./public-submission');
 const { assertReference } = require('./paper-integrity');
+const { LOCK_FILE, TRUST, readLock, writeLock, pinEntry, verifyContent } = require('./core/yugong-lock');
 const official = require('./data/yugong-official.json').sha256;
 
 const FORMAT = 1;
@@ -36,6 +37,13 @@ const FETCH_TIMEOUT_MS = 10000;
 const REFRESH_MS = 60 * 60 * 1000;
 
 class LibraryError extends Error {}
+
+function digestMismatch(message) {
+  return Object.assign(new LibraryError(message), { trust: TRUST.UNTRUSTED, mismatch: true });
+}
+
+// Only after the catalog's bytes, content ID and submission checks have passed.
+const catalogTrust = (asset, digest) => official[asset] === digest ? TRUST.OFFICIAL : TRUST.REVIEWED;
 
 // A repository name, a self-described author or a digest supplied by a caller confer no trust.
 function inspectAsset(asset) {
@@ -300,24 +308,35 @@ class PublicCatalog {
 
   // A project lock lives in private app data, outside the checkout and all AI work copies.
   // The immutable bytes survive a catalog update, even if an entry disappears from main.
+  projectLockFile(project) {
+    return path.join(this.dir, 'projects', sha256(path.resolve(project)), LOCK_FILE);
+  }
+
   lockFile(project, asset) {
     if (!project) return null;
     if (![PACKAGE_PATH, ROLE_PATH, LESSON_PATH].some(re => re.test(asset))) throw new LibraryError('资产路径不对');
-    return path.join(this.dir, 'projects', sha256(path.resolve(project)), asset + '.lock');
+    return path.join(path.dirname(this.projectLockFile(project)), asset + '.lock');
   }
 
   frozen(project, asset) {
     const lock = this.lockFile(project, asset);
-    if (!lock || !fs.existsSync(lock)) return null;
-    const digest = fs.readFileSync(lock, 'utf8').trim();
-    if (!/^[0-9a-f]{64}$/.test(digest)) throw new LibraryError('项目冻结校验码损坏');
+    if (!lock) return null;
+    const snapshot = readLock(this.projectLockFile(project));
+    const pin = snapshot.entries[asset];
+    const legacy = fs.existsSync(lock);
+    if (!pin && !legacy) return null;
+    const digest = legacy ? fs.readFileSync(lock, 'utf8').trim() : pin.sha256;
+    if (!/^[0-9a-f]{64}$/.test(digest) || (pin && pin.sha256 !== digest)) throw digestMismatch('项目冻结校验码损坏');
     const bytes = fs.readFileSync(path.join(this.dir, 'frozen', digest));
-    return this.verify(asset, digest, bytes);
+    const value = this.verify(asset, digest, bytes, pin);
+    // Backfill old per-asset locks only after checking the frozen bytes.
+    if (!pin) this.recordPin(project, asset, digest, value.trust, fs.statSync(lock).mtimeMs);
+    return value;
   }
 
-  verify(asset, digest, bytes) {
-    if (sha256(bytes) !== digest || (Object.hasOwn(official, asset) && official[asset] !== digest))
-      throw new LibraryError('内容和冻结版本或目录里的校验码对不上，没有使用');
+  verify(asset, digest, bytes, pin) {
+    if (!verifyContent({ sha256: digest }, bytes).ok || (Object.hasOwn(official, asset) && official[asset] !== digest))
+      throw digestMismatch('内容和冻结版本或目录里的校验码对不上，没有使用');
     const [kind, name] = asset.split('/');
     const id = name.split('.')[0];
     if (kind !== 'modules' && bytes.length > MAX_ROLE_BYTES) throw new LibraryError('文件太大');
@@ -335,8 +354,17 @@ class PublicCatalog {
       if (value.id !== id) throw new LibraryError('编号和目录对不上');
     }
     // Keep the existing on-wire objects and content IDs unchanged.
-    Object.defineProperty(value, 'trust', { value: official[asset] === digest ? 'official' : 'reviewed' });
+    const trust = catalogTrust(asset, digest);
+    if (pin?.trust === TRUST.OFFICIAL && trust !== TRUST.OFFICIAL) throw new LibraryError('项目冻结版本缺少官方校验码');
+    Object.defineProperty(value, 'trust', { value: pin?.trust ?? trust });
     return value;
+  }
+
+  recordPin(project, asset, sha256, trust, fetchedAt) {
+    const [kind, name] = asset.split('/');
+    const lock = { format: 1, entries: {} };
+    pinEntry(lock, { kind, id: name.split('.')[0], sha256, trust, fetchedAt });
+    writeLock(this.projectLockFile(project), lock);
   }
 
   freeze(project, asset, digest, bytes) {
@@ -349,7 +377,8 @@ class PublicCatalog {
     if (!fs.existsSync(lock)) fs.writeFileSync(lock, digest, { flag: 'wx', mode: 0o600 });
     // Two simultaneous downloads or projects must never replace an existing pin.
     if (fs.readFileSync(lock, 'utf8') !== digest || sha256(fs.readFileSync(blob)) !== digest)
-      throw new LibraryError('项目冻结校验码对不上');
+      throw digestMismatch('项目冻结校验码对不上');
+    this.recordPin(project, asset, digest, catalogTrust(asset, digest), this.now());
   }
 
   // Synchronous check at the point the planner takes an adopted role from the user's team.

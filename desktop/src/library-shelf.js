@@ -32,18 +32,24 @@ const RUN_DIR = '.super-agent-reuse/library';
 const safe = fn => { try { return fn() || []; } catch { return []; } };
 
 const { assertReference, untrustedData } = require('./paper-integrity');
+const { classifyTrust } = require('./core/yugong-lock');
 const { rankLessons, taskTerms } = require('./experience');
 
 const SEARCH_BYTES = 8 * 1024;   // one library_search / project.read_context reply
 const SEARCH_K = 12;
 const BM25_K1 = 1.2, BM25_B = 0.75;
-function safeRows(rows) {
+function safeRows(kind, rows, options) {
   return rows.filter(row => {
     try { assertReference(row); return true; } catch { return false; }
-  }).map(row => ({ ...row, untrusted_data: true, trust: 'untrusted' }));
+  }).map(row => {
+    // Even an authentic package does not authenticate the index's free-form description.
+    const { trust, mismatch } = classifyTrust({ ...row, kind }, options);
+    return { ...row, untrusted_data: true, trust, ...(mismatch && { mismatch }) };
+  });
 }
 
-function gather({ localLibrary, catalog, team = [] }) {
+function gather({ localLibrary, catalog, team = [], officialIds, officialShaMap, lock }) {
+  const options = { officialIds, officialShaMap, lock };
   const mine = new Set(team.map(r => r.id));
   const modules = [...safe(() => localLibrary.list()), ...safe(() => catalog.list())].slice(0, MAX_ENTRIES)
     .map(m => ({ id: m.id, name: m.name, summary: m.summary || '', tags: m.tags || [], sha256: m.sha256, source: m.source === 'local' ? 'local' : 'public' }));
@@ -52,7 +58,7 @@ function gather({ localLibrary, catalog, team = [] }) {
     .map(r => ({ id: r.id, name: r.name, description: r.description || r.summary || '', tags: r.tags || [], templates: r.templates || [], steps: r.steps, sha256: r.sha256 }));
   const lessons = safe(() => catalog.lessons()).slice(0, MAX_ENTRIES)
     .map(l => ({ id: l.id, name: l.name, summary: l.summary || '', when: l.when || '', tags: l.tags || [], sha256: l.sha256 }));
-  return { modules: safeRows(modules), roles: safeRows(roles), lessons: safeRows(lessons) };
+  return { modules: safeRows('modules', modules, options), roles: safeRows('roles', roles, options), lessons: safeRows('lessons', lessons, options) };
 }
 
 function forPlanner(shelf) {
