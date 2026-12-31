@@ -148,6 +148,9 @@ jobs:
       # Every window test in test/ runs here (2026-12-01: six of nine had dropped off this list). The building walk runs twice more
       # with all seven AIs connected (test/fake-ai.js checks each program's command line as the real one reads it), once with
       # OpenCode failing at once, so the hand-over to another fast, cheap AI is checked too.
+      - name: Clip-path animations replaced halfway do not take the page down (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npx electron --no-sandbox test/clip-path-e2e.js
       - name: 聚焦 and 三框, one chat in both (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1920x1200x24" node test/three-pane-e2e.js
