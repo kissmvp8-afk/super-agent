@@ -15,7 +15,7 @@
   // 「正」的五笔，按笔顺
   const STROKES = ['M4 4H28', 'M16 4V28', 'M16 15H26', 'M8 14V28', 'M2 28H30'];
   const EFFORT = { low: '低', medium: '中', high: '高', xhigh: '最高' };
-  let api = null, root = null, opener = null, onToggle = () => {}, toast = () => {}, openPermits = null, data = null, scene = '', picked = '', closing = 0;
+  let api = null, root = null, opener = null, onToggle = () => {}, toast = () => {}, openPermits = null, data = null, scene = '', picked = '', unfold = '', closing = 0;
 
   const make = (tag, cls, ...kids) => {
     const n = document.createElement(tag);
@@ -206,6 +206,7 @@
       }
     }
     box.addEventListener('toggle', () => { if (box.open) show().catch(fail); });
+    if (unfold === keyOf(now)) { unfold = ''; box.open = true; }
     return box;
   }
 
@@ -465,8 +466,11 @@
     if (!keepEditor || scope !== 'project') paintScope();
   }
   // initial: 'project' | 'personal'; at: the part to bring into view, e.g. '.mem-who' (from 排行榜「重置个人偏好」)
-  async function open(initial = '', at = '') {
+  // world: { folder, at }, the decision whose 平行世界 is to be open
+  async function open(initial = '', at = '', world = null) {
+    if (world) { picked = keyOf(world); unfold = picked; }
     if (isOpen()) {
+      if (world && data) paint();
       if (initial && data) { scope = initial; paintScope(); show(at); }
       return;
     }

@@ -10,6 +10,9 @@ const { scrubText, privateFile } = require('./redaction');
 const { hidePaths } = require('./stop-reasons');
 const { claimLinks, evidenceIndex } = require('./claim-links');
 const { wordOf: toolWord } = require('./tool-words');
+const { STEP_WORDS } = require('./research');
+const { measured } = require('./research-fork');
+const { primaryMetric } = require('./research-report');
 
 const HOME_PATH_RE = /~\/[^\s"'`<>()（）]+/g;
 const ABS_SYS_PATH_RE = /(?:\bfile:\/\/\/?|(?<![\w/])\/(?:Users|home|root|private|mnt|Volumes|tmp|var|etc|opt|srv|media|workspace|scratch|data)\/|[A-Za-z]:\\)[^\s"'`<>()（）]+/gi;
@@ -17,7 +20,7 @@ const ABS_SYS_PATH_RE = /(?:\bfile:\/\/\/?|(?<![\w/])\/(?:Users|home|root|privat
 const INLINE_SECRET_RE = /(?:(?:password|passwd|pwd|密码)\s*[:=：]\s*["']?|(?:token|api[_-]?key|access[_-]?key|secret)\s*[:=：]\s*["']?(?![\d.,]+(?![\w-])))[!-~]{4,}|\bbearer\s+[\w.~+/-]{16,}/gi;
 const REMOTE_HOST_RE = /\b(?:[\w.-]+@)?(?:[a-z0-9-]+\.)+(?:local|internal|lan|corp|autodl\.com|seetacloud\.com)\b(?::\d+)?/gi;
 
-const MAX_LANES = 6;
+const MAX_LANES = 7;   // the main line and the six a /swarm 6 may open
 const MAX_STREAM = 40;
 
 function makeScrubber(forbid = []) {
@@ -277,10 +280,39 @@ function defaultLaneLabel(id) {
 const effortField = effort => (typeof effort === 'string' && effort.trim() ? { effort: effort.slice(0, 24) } : {});
 const actorOf = a => (a?.provider ? { provider: a.provider, ...(a.model ? { model: a.model } : {}), ...effortField(a.effort) } : null);
 
+// Where one of several lanes is, as the steps its own record can show: { name, state: 'done' | 'doing' | 'todo' | 'failed' }.
+const walkTo = (names, at, now) => names.map((name, i) => ({ name, state: i < at ? 'done' : i === at ? now : 'todo' }));
+const FORK_STAGES = ['change', 'review', 'run', 'analyze', 'critique'];
+function forkSteps(c, status) {
+  const names = FORK_STAGES.map(k => STEP_WORDS[k]);
+  if (c.done) return walkTo(names, names.length);
+  // a branch that stopped keeps the step it stopped at (research-fork.js snapshot), else the last one it was seen to begin
+  const at = Math.max(FORK_STAGES.indexOf(c.step), c.step && c.step !== 'stuck' ? -1 : FORK_STAGES.indexOf(c.log?.at(-1)?.step));
+  return at < 0 ? walkTo(names, 0, 'todo') : walkTo(names, at, status === 'failed' ? 'failed' : status === 'working' ? 'doing' : 'todo');
+}
+function moduleSteps(m, call) {
+  const names = ['写代码', '复核', '验收'];
+  if (m.state === 'done') return walkTo(names, 3);
+  if (m.state === 'accepting') return walkTo(names, 2, 'doing');
+  if (m.state === 'failed') return walkTo(names, m.log?.at(-1)?.kind === 'review' ? 1 : 0, 'failed');
+  return walkTo(names, m.state === 'reviewing' ? 1 : 0, call ? 'doing' : 'todo');
+}
+function chapterSteps(c, status) {
+  const names = ['起草', '核稿'];
+  if (status === 'done') return walkTo(names, 2);
+  if (status === 'working') return walkTo(names, c.runInfo?.phase === 'review' ? 1 : 0, 'doing');
+  if (status === 'failed' || status === 'wait') return walkTo(names, 1, status === 'failed' ? 'failed' : 'doing');
+  return walkTo(names, c.body ? 1 : 0, 'todo');
+}
+// Who checks it, when that was written down
+const checkerOf = (run, verdict) => (run?.provider ? { provider: run.provider, ...(run.model ? { model: run.model } : {}), ...effortField(run.effort), ...(verdict ? { verdict } : {}) } : null);
+const LANE_FACTS = ['step', 'steps', 'summary', 'action', 'metric', 'chosen', 'best', 'factor', 'checker'];
+
 function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, history, workingCount, waiting, waitingSlot, scrub }) {
   const byId = new Map();
   const STATUS_RANK = { working: 5, failed: 4, wait: 3, queued: 2, done: 1 };
   const roundNo = r?.n ?? 0;
+  const metric = s ? primaryMetric(s) : null;
 
   const touch = (id, patch = {}, live = false) => {
     if (!id || id === 'main') return;
@@ -297,6 +329,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
     if (patch.provider) prev.provider = patch.provider;
     if (patch.model) prev.model = patch.model;
     Object.assign(prev, effortField(patch.effort));
+    for (const k of LANE_FACTS) if (patch[k]) prev[k] = typeof patch[k] === 'string' ? scrub(patch[k], 120) : patch[k];
     if (patch.canDrop) {
       prev.canDrop = true;
       if (patch.dropKey) prev.dropKey = patch.dropKey;
@@ -340,6 +373,9 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
         model: m.write_run?.model || undefined,
         effort: m.write_run?.effort,
         status: m.state === 'done' ? 'done' : m.state === 'failed' ? 'failed' : m.state === 'accepting' ? 'wait' : m.state === 'reviewing' ? 'working' : 'queued',
+        steps: moduleSteps(m, calls.some(c => c.lane === 'module:' + m.index)),
+        summary: m.wrote || m.what,
+        checker: checkerOf(m.check_run || { provider: m.reviewer }, { ok: '通过', changes: '退回修改' }[m.checked?.outcome]),
       }, true);
     }
   }
@@ -354,12 +390,14 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
         model: c.runInfo?.model || c.checkerModel || c.authorModel || undefined,
         effort: c.runInfo?.effort || c.effort,
         status: st,
+        steps: chapterSteps(c, st),
+        checker: checkerOf({ provider: c.reviewer || c.checker, model: c.checkerModel }, { ALLOW: '通过', REVIEW: '待人工核对', BLOCK: '证据不足' }[c.proof?.decision]),
       }, true);
     }
   }
   if (Array.isArray(r?.fork?.children) && r.fork.children.length > 1) {
     for (const [i, c] of r.fork.children.entries()) {
-      const st = c.failed ? 'failed' : c.done ? 'done' : c.queued ? 'queued' : (r.step === 'fork' && raw.running) ? 'working' : 'done';
+      const st = c.failed ? 'failed' : c.done ? 'done' : c.queued || r.step === 'fork' && !raw.running ? 'queued' : r.step === 'fork' ? 'working' : 'done';
       touch('fork:r' + roundNo + 'c' + i, {
         label: c.title || ('方案 ' + (i + 1)),
         provider: c.provider || c.who || undefined,
@@ -367,6 +405,12 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
         effort: c.effort,
         status: st,
         lastAt: c.endedAt || c.log?.at(-1)?.at || 0,
+        step: c.step,
+        steps: forkSteps(c, st),
+        summary: c.change?.summary || c.plan?.what,
+        metric: measured(c, metric),
+        chosen: Boolean(c.chosen), best: Boolean(c.best), factor: c.factor,
+        checker: ['review', 'critique'].includes(c.step) && st === 'working' ? checkerOf(c) : null,
       }, true);
     }
   }
@@ -378,6 +422,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
         label: '种子 ' + (Number.isInteger(it.seed) ? it.seed : i),
         status: st,
         lastAt: it.endedAt || it.startedAt || 0,
+        metric: measured({ metrics: it.data?.metrics }, metric),
       }, true);
     }
   }
@@ -396,6 +441,8 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
         canDrop: busy,
         dropKey: busy ? 'ai:' + rawName : undefined,
         lastAt: b.startedAt ? b.startedAt + (b.elapsed || 0) : 0,
+        model: b.model || undefined,
+        summary: Number.isFinite(b.count) ? '交回 ' + b.count + ' 条线索' : b.queries?.join('、'),
       }, true);
     }
   }
@@ -407,6 +454,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
         model: b.model || undefined,
         effort: b.effort,
         status: b.status,
+        summary: b.summary || (Number.isFinite(b.count) ? '提了 ' + b.count + ' 条意见' : b.focus),
       }, true);
     }
     if (review.editor) {
@@ -453,6 +501,7 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
         provider: c.provider || undefined,
         model: c.model || undefined,
         effort: c.effort,
+        action: c.liveAction,
         status: 'working',
         lastAt: c.updatedAt || c.startedAt || 0,
       }, true);
@@ -462,10 +511,11 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
     if (t?.id && t.needsUser) touch('ticket:' + t.id, { status: 'wait', hasPending: true, lastAt: t.at || 0 }, true);
   }
 
-  // Pick top 5 parallel lanes: working > pending/wait/failed > queued > done
+  // Pick the parallel lanes to show: working > pending/wait/failed > queued > done; what is there now before what only the history knows
   const candidates = [...byId.values()].sort((a, b) => {
     const score = x => (x.status === 'working' ? 50 : x.hasPending ? 40 : x.status === 'failed' ? 35 : x.status === 'wait' ? 30 : x.status === 'queued' ? 20 : 10);
     if (score(b) !== score(a)) return score(b) - score(a);
+    if (Boolean(b._live) !== Boolean(a._live)) return b._live ? 1 : -1;
     if (b.lastAt !== a.lastAt) return b.lastAt - a.lastAt;
     return a.id.localeCompare(b.id);
   }).slice(0, MAX_LANES - 1);
@@ -480,6 +530,8 @@ function buildLanes({ raw, view, s, d, r, plan, calls, review, search, tickets, 
     ...effortField(l.effort),
     status: l.status,
     colorSlot: slotOf.get(l.id),
+    ...Object.fromEntries(LANE_FACTS.filter(k => l[k]).map(k => [k, l[k]])),
+    ...(l._live ? {} : { past: true }),   // of an earlier round or run: nothing the task keeps now names it
     ...(l.canDrop ? { canDrop: true, ...(l.dropKey ? { dropKey: l.dropKey } : {}) } : {}),
   }));
 

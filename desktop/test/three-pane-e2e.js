@@ -157,8 +157,34 @@ async function main() {
     // 3. A node above: its own lines in the inspector, and the pane below on that task, that step lit
     const agent = name => flow.locator('.wp-node.is-agent', { hasText: name }).first();
     await agent('调研').click();
-    await flow.locator('.wp-side', { hasText: '调研' }).waitFor();
     await out.locator('.ap-row.s-doing.is-target').waitFor();
+    // the inspector is put away here until asked for; Esc or the same button puts it away again
+    const detail = flow.getByRole('button', { name: '详情', exact: true }), side = flow.locator('.wp-side');
+    assert.equal(await side.count(), 0);
+    const mapWide = (await box(flow.locator('.wp-map'))).w;
+    assert.ok(mapWide > a.w - 4, 'the flow has the whole width');
+    const cut = await flow.locator('.wp-node').evaluateAll(all => all.flatMap(n => [n.getBoundingClientRect().width < 120 && n.dataset.id, ...[...n.querySelectorAll('.wp-node-model, .wp-node-effort, .wp-node-now')].filter(x => x.scrollWidth > x.clientWidth + 1).map(x => x.textContent)]).filter(Boolean));
+    assert.deepEqual(cut, [], 'no card pressed, no model, effort or step cut');
+    await detail.click();
+    await side.filter({ hasText: '调研' }).waitFor();
+    await shot('1a-详情');
+    await page.keyboard.press('Escape');
+    await side.waitFor({ state: 'detached' });
+    assert.equal(await isThree(), true);
+    // what has no task below opens it by itself; a task leaves it shut
+    for (const [node, says] of [['.is-tool', '愚公专家'], ['.is-lead', '项目总管']]) {
+      await flow.locator('.wp-node' + node).first().click();
+      await side.filter({ hasText: says }).waitFor();
+      await page.keyboard.press('Escape');
+      await side.waitFor({ state: 'detached' });
+    }
+    await agent('调研').click();
+    await out.locator('.ap-row.is-target').waitFor();
+    assert.equal(await side.count(), 0);
+    // the flow is narrower than its frame, and stands in the middle of it
+    const [mapBox, fieldBox] = [await box(flow.locator('.wp-map')), await box(flow.locator('.wp-field'))];
+    near(fieldBox.x - mapBox.x, mapBox.right - fieldBox.right, 'the flow is centred', 8);
+    await shot('1b-居中');
     assert.equal(await agent('调研').getAttribute('aria-pressed'), 'true');
     fs.rmSync(slow, { force: true });
     await flow.locator('.wp-node.is-agent.s-wait', { hasText: '研究' }).first().waitFor({ timeout: 60000 });   // by the same live events, nobody pressed anything
@@ -318,7 +344,7 @@ async function main() {
       await page.locator('#crumb-task-menu').getByText(name).click();
       await page.waitForFunction(t => document.querySelector('#ws-artifacts .ap-title')?.textContent.includes(t), name);
       assert.equal(await isThree(), true, ids[i]);
-      assert.match(await flow.locator('.wp-side').innerText(), new RegExp(name));
+      assert.ok((await flow.locator('.wp-node.is-on').getAttribute('data-id')).startsWith(ids[i] + '|'));
       assert.match(await page.locator('#crumb-task').innerText(), new RegExp(name));
     }
     // a task of the other project from 最近任务

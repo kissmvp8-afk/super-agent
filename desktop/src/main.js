@@ -968,6 +968,10 @@ function registerActions() {
   };
   building = floorActions.register({
     heldWork,
+    worldsFor: folder => {
+      const scrub = require('./collaboration').scrubber([folder]);
+      try { return worlds.brief(folder).map(w => ({ ...w, title: scrub(w.title, 40), decision: { at: w.decision.at, q: scrub(w.decision.q, 80) } })); } catch { return []; }
+    },
     trouble: { research: state => troubles?.research(state), document: state => troubles?.document(state) },
     // the project's new files clash with a finished module of this request: it is on its way back to its writer (align.js)
     onOutside: async ({ state, ...clash }) => {
@@ -2068,7 +2072,7 @@ function registerActions() {
   handle('memory:world', async ({ action, folder, at, id, draft, notes, selection }) => {
     if (!folder || folder !== projectInfo()?.folder) throw Error('请先切换到这次决定所在的项目');
     if (action === 'list') return worlds.list(folder, at);
-    if (action === 'fork') return worlds.fork(folder, at);
+    if (action === 'fork') { const made = await worlds.fork(folder, at); send('floors:changed', { folder }); return made; }
     const state = worlds.state(folder, id);
     if (state.decision.at !== at) throw Error('分支和决定不对应');
     if (action === 'open') {
@@ -2080,7 +2084,7 @@ function registerActions() {
     }
     if (action === 'save') return worlds.save(folder, id, draft, notes);
     if (action === 'changes') return worlds.changes(folder, id);
-    if (action === 'cancel') return worlds.cancel(folder, id);
+    if (action === 'cancel') { const kept = worlds.cancel(folder, id); send('floors:changed', { folder }); return kept; }
     if (action === 'merge') return worlds.merge(folder, id, selection, (proposal, diff) =>
       askDialog.showMessageBox(window, {
         folder, category: 'world-merge', proposal, redline: true, fileCount: proposal.files.length,

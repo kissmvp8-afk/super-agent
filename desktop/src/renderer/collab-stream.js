@@ -2,7 +2,7 @@
 // Live multi-lane collaboration stream + inline review queue for 「蜂群协作」.
 // Exposes window.CollabStream in the renderer and pure layout/derivation helpers via module.exports for unit tests.
 (() => {
-  const MAX_LANES = 6;
+  const MAX_LANES = 7, SLOTS = 6;   // the main line and six beside it; six colours, so two of seven may share one
   const MAX_EVENTS = 40;
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -32,7 +32,7 @@
   }
 
   function laneTone(slot) {
-    const idx = ((Number(slot) || 0) % MAX_LANES + MAX_LANES) % MAX_LANES;
+    const idx = ((Number(slot) || 0) % SLOTS + SLOTS) % SLOTS;
     return 'cs-slot-' + idx;
   }
 
@@ -95,7 +95,7 @@
         provider: l.provider || null,
         model: l.model || null,
         status: normalizeStatus(l.status),
-        colorSlot: Number.isInteger(l.colorSlot) ? l.colorSlot % MAX_LANES : i % MAX_LANES,
+        colorSlot: Number.isInteger(l.colorSlot) ? l.colorSlot % SLOTS : i % SLOTS,
         canDrop: Boolean(l.canDrop),
         dropKey: l.dropKey || null,
       }));
@@ -127,7 +127,7 @@
       }];
       const addLane = lane => {
         if (lanes.length >= MAX_LANES || lanes.some(x => x.id === lane.id)) return;
-        lanes.push({ ...lane, colorSlot: lanes.length % MAX_LANES });
+        lanes.push({ ...lane, colorSlot: lanes.length % SLOTS });
       };
       if (data.review?.branches?.length) {
         data.review.branches.forEach((b, i) => addLane({
@@ -197,7 +197,7 @@
           provider: b.provider || null,
           model: b.model || null,
           status: normalizeStatus(b.status),
-          colorSlot: lanes.length % MAX_LANES,
+          colorSlot: lanes.length % SLOTS,
           canDrop: false,
           dropKey: null,
         });
@@ -416,7 +416,7 @@
     const tracks = safeLanes.map((l, idx) => ({
       id: l.id,
       x: Math.round((leftPad + idx * step) * 10) / 10,
-      colorSlot: Number.isInteger(l.colorSlot) ? l.colorSlot % MAX_LANES : idx % MAX_LANES,
+      colorSlot: Number.isInteger(l.colorSlot) ? l.colorSlot % SLOTS : idx % SLOTS,
       status: normalizeStatus(l.status),
       kind: l.kind || (idx === 0 ? 'main' : 'fork'),
     }));

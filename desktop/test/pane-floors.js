@@ -21,4 +21,27 @@ const floors = () => [
 ];
 const snapshot = (x = {}) => ({ project: { name: '刹车' }, floors: floors(), now: T, machines: [{ id: 'm', name: '实验室服务器', kind: 'ssh', gpus: [{ name: 'RTX 4090' }], slots: [{ busy: { request: 'e1' } }, {}] }],
   github: { link: { owner: 'o', repo: 'brake', branch: 'main' } }, prs: { r1: { number: 7, state: 'open' } }, ...x });
-module.exports = { T, floors, snapshot };
+// A round of three plans tried side by side (research.js round.fork.children), as the real projection gives it: one at 审改动, one in training with
+// a first number, one done. `over`: the round went to the best of them.
+const forkState = ({ over = false } = {}) => ({ confirmed: true, status: 'running',
+  roadmap: { goal: '认得更准', by: 'claude', model: 'claude-opus-5-6', effort: 'high', thresholds: [{ key: 'map', label: 'mAP', op: '>=', target: 0.75 }] },
+  rounds: [{ n: 2, title: '同时试 3 个方案', step: over ? 'critique' : 'fork', fork: { children: [
+    { id: 'x-r2c0', title: '加大输入分辨率', plan: { what: '输入从 640 提到 960' }, provider: 'claude', model: 'claude-opus-5-6', effort: 'high', step: 'review', change: { summary: '输入改到 960，批量减半' }, log: [{ step: 'change', at: T - 9000 }, { step: 'review', at: T - 4000 }] },
+    { id: 'x-r2c1', title: '换损失函数', plan: { what: '改用 focal loss' }, provider: 'codex', model: 'gpt-6.3-astra', effort: 'medium', step: 'run', change: { summary: 'focal loss，gamma 2' }, metrics: { map: 0.742 }, ...(over ? { failed: '训练中断' } : {}) },
+    { id: 'x-r2c2', title: '更强的数据增强', plan: { what: '加 mosaic' }, provider: 'antigravity', model: 'gemini-4-neon', step: 'decided', done: true, passed: true, met: 1, total: 1, metrics: { map: 0.761 }, verdict: [{ key: 'map', value: 0.761, pass: true }], ...(over ? { chosen: true } : {}) },
+  ].map(c => (over && c.step === 'review' ? { ...c, step: 'decided', done: true, passed: false, met: 0, total: 1, metrics: { map: 0.733 }, verdict: [{ key: 'map', value: 0.733, pass: false }] } : c)) } }] });
+function forked(x = {}) {
+  const { collaboration } = require('../src/collaboration'), research = forkState(x);
+  const f = { id: 'l', name: '研究层', template: 'research', state: 'active', tickets: [] };
+  const view = { activity: x.over ? [] : [{ request: 'q-r2c1', provider: 'codex', model: 'gpt-6.3-astra', effort: 'medium', step: 'run' }] };
+  return { ...f, rooms: [{ id: 'q', text: '提高识别精度', running: true, collaboration: collaboration(f, { id: 'q', text: '提高识别精度', running: true, research }, view, null, null, T) }] };
+}
+// The same floor on an ordinary round, one step after another
+function serial() {
+  const { collaboration } = require('../src/collaboration');
+  const f = { id: 's', name: '实验层', template: 'research', state: 'active', tickets: [] };
+  const research = { ...forkState(), rounds: [{ n: 1, step: 'run', change: { by: 'codex', model: 'gpt-6.3-astra', effort: 'high', summary: '学习率降到 0.001' }, review: { by: 'claude', model: 'claude-opus-5-6', verdict: 'ok' } }] };
+  return { ...f, rooms: [{ id: 'z', text: '学习率', running: true, collaboration: collaboration(f, { id: 'z', text: '学习率', running: true, research }, {}, null, null, T) }] };
+}
+const worlds = [{ id: 'world-1', title: '分支 1a2b3c4d', decision: { at: 123, q: '包邮吗' }, detail: '1 项实验 · 2 份设计', updatedAt: T }];
+module.exports = { T, floors, snapshot, forked, serial, worlds, forkState };

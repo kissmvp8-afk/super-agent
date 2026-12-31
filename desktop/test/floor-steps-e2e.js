@@ -124,7 +124,7 @@ async function main() {
     const STATES = ['done', 'doing', 'wait', 'stuck', 'todo'];
     const agent = floor => flow.locator('.wp-node.is-agent', { hasText: floor });
     await agent('调研').first().waitFor();
-    assert.deepEqual(await flow.locator('.wp-names span').evaluateAll(all => all.map(n => n.firstChild.textContent)), ['Lead', 'Agents', 'Tools']);
+    assert.match(await flow.locator('.wp-head .wp-title').innerText(), /个执行员 · \d+ 个工具/);
     const steps = work.locator('.ap-row');
     await work.locator('.ap-row.s-doing', { hasText: '独立复核' }).waitFor();
     // offline: the deep research and the papers are skipped, and the steps say so (deep-research.js, field-papers.js)

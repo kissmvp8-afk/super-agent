@@ -120,6 +120,13 @@ class Worlds {
       .map(id => this.state(folder, id));
   }
 
+  // The copies as the 白板 names them: what they are and how much is in them. No draft, no notes, no path.
+  brief(folder) {
+    return this.active(folder).map(s => ({ id: s.id, title: s.title, decision: { at: s.decision.at, q: s.decision.q },
+      detail: [[s.research, ' 项实验'], [s.designs, ' 份设计'], [s.races, ' 组比选']].filter(([x]) => x?.length).map(([x, word]) => x.length + word).join(' · ') || '只有代码副本',
+      updatedAt: Math.round(fs.statSync(path.join(this.dir(folder, s.id), 'state.json')).mtimeMs) }));
+  }
+
   async list(folder, at) {
     await this.busy.get(this.project(folder));
     const file = this.point(folder, at);

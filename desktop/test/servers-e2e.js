@@ -67,9 +67,11 @@ run
     await page.setViewportSize({ width: 1280, height: 820 });
     await page.waitForFunction(() => document.getElementById('ask-dock'));
     await page.locator('#settings-button').click();
-    await page.locator('.cr-nav [data-to="servers-step"]').click();
+    // picked at once, while the parts above it are still being read and grow: it stays where it was called to, and is read
+    await page.evaluate(() => document.querySelector('.cr-nav [data-to="servers-step"]').click());
     const card = page.locator('.sv-card');
     await page.locator('.sv-job', { hasText: '训练第一版模型' }).waitFor();
+    await page.waitForFunction(() => { const top = document.getElementById('servers-step').getBoundingClientRect().top - document.querySelector('.cr-body').getBoundingClientRect().top; return top >= 0 && top < 60; });
     assert.equal(await card.count(), 1);
     assert.match(await card.innerText(), /RTX 4090 ×2/);
     assert.deepEqual(await page.locator('.sv-chip.add').allInnerTexts(), ['office'], 'the hosts of ~/.ssh/config, without the code sites and patterns');
