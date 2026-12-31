@@ -11,35 +11,118 @@
   const FLASH_MS = 5200, NOTE_MS = 2600, LONG = 30, HURRY_MS = 1500, MAX_WAITING = 6;
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
 
-  // the capsule changes size as one object: from the outline it had to the one it has now, on the spring in isle.css
-  function morph(root, change) {
-    const w = root.offsetWidth, h = root.offsetHeight;
-    change();
-    const W = root.offsetWidth, H = root.offsetHeight;
-    if (!w || !W || (w === W && h === H) || !window.Motion) return;
-    const css = getComputedStyle(root);
-    root.classList.add('morphing');
-    const run = window.Motion.animate(root, [{ width: w + 'px', height: h + 'px' }, { width: W + 'px', height: H + 'px' }],
-      { duration: parseFloat(css.getPropertyValue('--isle-open')) || 520, easing: css.getPropertyValue('--isle-spring').trim() || 'out' });
-    const end = () => { root.classList.remove('morphing'); root.dispatchEvent(new Event('isle-settled')); };
-    if (run) run.finished.then(end, end); else end();
+  // ---- 一颗胶囊，一个形状 (2026-12-31) ----
+  // Everything of the island is drawn on one piece of ink, .isle-skin: the capsule, the open sheet and the card are the same shape at another
+  // size. The page takes its new layout at once; the ink springs there (motion.js spring), and turned round halfway it goes on from the size and
+  // speed it has. What stands on it is cut to its outline on the way, and the drop at its right rides on its edge.
+  const EDGE = 8;                       // room a part keeps around itself while it is cut, for its focus ring
+  const shapes = new WeakMap();
+  const popOf = root => [...root.querySelectorAll(':scope > .attention-wrap > .attention-pop')].find(p => !p.hidden) || null;
+  const partsOf = root => [...root.querySelectorAll(':scope > :not(.isle-skin, .attention-wrap, .isle-more), :scope > .attention-wrap > :not(.attention-pop)')];
+  function outline(root) {
+    const pop = popOf(root), css = getComputedStyle(root), px = name => parseFloat(css.getPropertyValue(name)) || 0;
+    const w = pop ? pop.offsetWidth : root.offsetWidth, h = pop ? pop.offsetHeight : root.offsetHeight;
+    const r = pop ? parseFloat(getComputedStyle(pop).borderTopLeftRadius) : px('--isle-r');   // the sheet's own corner: a calc() read off the token is only its text
+    return w && h ? { w, h, top: pop ? pop.offsetTop : 0, r: Math.min(h / 2, r || h / 2) } : null;
+  }
+  function shapeOf(root) {
+    if (shapes.has(root)) return shapes.get(root);
+    let skin = root.querySelector(':scope > .isle-skin');
+    if (!skin) { skin = el('span', 'isle-skin'); skin.setAttribute('aria-hidden', 'true'); root.prepend(skin); }
+    const shape = { skin, cut: [], ghost: null, w: 0 };
+    const inset = (box, v) => {   // box: { l, t, w, h } seen from the capsule's top middle
+      const l = -v.w / 2 - box.l, right = box.l + box.w - v.w / 2, t = v.top - box.t, b = box.t + box.h - v.top - v.h;
+      return 'inset(' + (box.whole ? [t, right, b, l] : [Math.max(-EDGE, t), Math.max(-EDGE, right), Math.max(-EDGE, b), Math.max(-EDGE, l)]).map(n => n.toFixed(2) + 'px').join(' ') + (box.whole ? ' round ' + Math.max(0, v.r).toFixed(2) + 'px)' : ')');
+    };
+    shape.body = window.Motion?.spring('open', v => [
+      [skin, { width: v.w + 'px', height: v.h + 'px', transform: 'translateY(' + v.top + 'px)', borderRadius: v.r + 'px' }],
+      ...shape.cut.map(([n, box]) => [n, { clipPath: inset(box, v) }]),
+      ...(shape.more ? [[shape.more, { transform: 'translateX(' + (v.w - shape.w) / 2 + 'px)' }]] : []),
+    ]);
+    shapes.set(root, shape);
+    if (typeof ResizeObserver === 'function') {
+      const seen = new ResizeObserver(() => reshape(root));
+      seen.observe(root, { box: 'border-box' });
+      for (const p of root.querySelectorAll(':scope > .attention-wrap > .attention-pop')) seen.observe(p, { box: 'border-box' });
+      // a sheet that closes keeps its box while it fades: said by its [hidden], not by its size
+      new MutationObserver(() => reshape(root)).observe(root, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    }
+    return shape;
+  }
+  // A press where the sheet is about to stand, before the ink has got there, belongs to neither: it does not reach the page behind it.
+  if (typeof document !== 'undefined') for (const type of ['pointerdown', 'mousedown', 'click']) document.addEventListener(type, event => {
+    const root = document.getElementById('isle'), pop = root && shapes.get(root)?.body?.moving && popOf(root);
+    if (!pop || !event.clientX || pop.parentElement.contains(event.target)) return;
+    const at = pop.getBoundingClientRect();
+    if (event.clientX < at.left || event.clientX > at.right || event.clientY < at.top || event.clientY > at.bottom) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  // the ink goes to the outline the page has now
+  function reshape(root) {
+    const shape = shapeOf(root), next = root.hidden ? null : outline(root);
+    if (!next) { if (root.hidden) shape.away = true; return; }
+    const was = shape.body?.goal, pop = popOf(root), away = shape.away || !was;
+    shape.away = false;
+    if (was && !away && Object.keys(next).every(k => Math.abs(was[k] - next[k]) < .5)) return;
+    const box = (n, whole = false) => {
+      let x = -root.offsetWidth / 2, y = 0;
+      for (let e = n; e && e !== root; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; }
+      return { l: whole ? -n.offsetWidth / 2 : x, t: y, w: n.offsetWidth, h: n.offsetHeight, whole };
+    };
+    shape.w = root.offsetWidth;
+    shape.more = root.querySelector(':scope > .isle-more:not([hidden])');
+    // shown, or closing and still fading
+    shape.cut = [...[...root.querySelectorAll(':scope > .attention-wrap > .attention-pop')].filter(n => n.offsetWidth).map(n => [n, box(n, true)]),
+      ...partsOf(root).filter(n => !n.hidden && n.offsetWidth).map(n => [n, box(n)])];
+    if (shape.ghost?.isConnected) shape.cut.push([shape.ghost, { l: -shape.ghost.offsetWidth / 2, t: 0, w: shape.ghost.offsetWidth, h: shape.ghost.offsetHeight, whole: true }]);
+    Object.assign(shape.skin.style, { width: next.w + 'px', height: next.h + 'px', transform: 'translateY(' + next.top + 'px)', borderRadius: next.r + 'px' });
+    if (!shape.body) return;
+    if (away && !pop) { shape.body.stop(); shape.body.to(next, { start: next }); return; }   // it comes up whole (isle.css), at its own size
+    shape.body.to(next, { as: pop ? 'open' : was && was.h > next.h + 40 ? 'close' : 'move', ...(away ? { start: { w: root.offsetWidth, h: root.offsetHeight, top: 0, r: Math.min(16, root.offsetHeight / 2) } } : {}) });
   }
 
-  // where the open sheet grows from (isle.css --isle-shut): the capsule's own width, told by the browser after it has laid the page
-  // out. Reading it here made the whole page lay itself out in the middle of every redraw (2026-12-23).
-  const watched = new WeakSet();
-  function watchWidth(root) {
-    if (watched.has(root) || typeof ResizeObserver !== 'function') return;
-    watched.add(root);
-    const keep = w => { if (w && !root.hidden) root.style.setProperty('--isle-w', Math.round(w) + 'px'); };
-    new ResizeObserver(list => { if (!root.classList.contains('morphing')) keep(list.at(-1).borderBoxSize[0].inlineSize); }).observe(root, { box: 'border-box' });
-    root.addEventListener('isle-settled', () => keep(root.offsetWidth));
+  // The capsule says or shows something else: what goes fades where it stood (a still copy lies there for a moment), what stays slides to its new
+  // place, what comes fades in. On the open sheet (root: the sheet) the parts slide and the ink follows its height.
+  const keyOf = n => (n.dataset.key ? n.className.split(' ')[0] + ':' + n.dataset.key : n);
+  function morph(root, change) {
+    const M = window.Motion;
+    if (root.matches('.attention-pop')) return settle(root, change);
+    if (!M || M.calm() || root.hidden || !root.offsetWidth || popOf(root) || root.classList.contains('has-ask')) { change(); reshape(root); return; }
+    const shape = shapeOf(root), shown = () => partsOf(root).map(n => (!n.hidden && n.offsetWidth ? [keyOf(n), n.offsetWidth] : null));
+    const before = shown(), copy = root.cloneNode(true);
+    M.flow(() => partsOf(root).filter(n => !n.hidden && n.offsetWidth), change, { keyOf: n => (before.some(b => b && b[0] === keyOf(n) && Math.abs(b[1] - n.offsetWidth) < 1) ? keyOf(n) : {}), axis: 'x' });
+    if (root.hidden) { reshape(root); return; }
+    const after = shown(), stays = i => before[i] && after[i] && before[i][0] === after[i][0] && Math.abs(before[i][1] - after[i][1]) < 1;
+    if (before.some((b, i) => b && !stays(i))) {
+      partsOf(copy).forEach((n, i) => { n.style.visibility = before[i] && !stays(i) ? '' : 'hidden'; });
+      copy.querySelectorAll(':scope > .isle-skin, .isle-more, .attention-pop').forEach(n => n.remove());
+      for (const n of [copy, ...copy.querySelectorAll('[id]')]) n.removeAttribute('id');
+      copy.classList.add('is-ghost');
+      copy.setAttribute('aria-hidden', 'true');
+      copy.removeAttribute('popover');
+      copy.inert = true;
+      shape.ghost?.remove();
+      shape.ghost = copy;
+      root.after(copy);   // beside it, not inside: what is asked of the island finds only the real one
+      M.animate(copy, [{ opacity: 1 }, { opacity: 0 }], { duration: 'press', easing: 'out', fill: 'forwards' }).finished.then(() => copy.remove(), () => copy.remove());
+    }
+    partsOf(root).forEach((n, i) => { if (after[i] && !stays(i)) M.animate(n, [{ opacity: 0 }, { opacity: 1 }], { duration: 'base', delay: 'stagger', easing: 'out', fill: 'backwards' }); });
+    reshape(root);
+  }
+  // the parts of the open sheet or card slide to where they stand after a change; a row that is drawn anew keeps its place by its name
+  const rows = box => box.querySelectorAll(':scope > *, .isle-card > *, .attention-list > li, .isle-working > *, .isle-projects > *');
+  const nameOf = n => n.dataset.entry || n.querySelector(':scope > [data-entry]')?.dataset.entry || (n.id ? '#' + n.id : n.parentElement?.matches('.isle-card') ? '.' + n.classList[0] : n);
+  function settle(box, change) {
+    const pop = box?.closest?.('.attention-pop') || box;
+    if (!pop || pop.hidden || !window.Motion || !pop.offsetWidth) { change(); return; }
+    window.Motion.flow(() => rows(pop), change, { keyOf: nameOf, axis: 'y' });
   }
 
   // the capsule shows when any of its parts does
   function sync(root) {
     if (!root) return;
-    watchWidth(root);
+    shapeOf(root);
     const parts = root.querySelectorAll(':scope > .chip, :scope > .isle-live, :scope > .isle-held, :scope > .attention-wrap > .chip, :scope > .hands-wrap');
     const any = root.classList.contains('flaring') || root.classList.contains('has-ask') || [...parts].some(n => !n.hidden);
     root.hidden = !any;
@@ -59,7 +142,7 @@
     if (box.dataset.sig === sig) return;
     const same = box.dataset.id === (items[0]?.id || '');
     box.dataset.sig = sig;
-    box.dataset.id = items[0]?.id || '';
+    box.dataset.id = box.dataset.key = items[0]?.id || '';
     morph(root, () => {
       box.hidden = !items.length;
       root.classList.toggle('has-live', items.length > 0);
@@ -116,7 +199,7 @@
     if (!box) return;
     const sig = JSON.stringify(items);
     if (box.dataset.sig === sig) return;
-    box.dataset.sig = sig;
+    box.dataset.sig = box.dataset.key = sig;
     morph(root, () => {
       box.hidden = !items.length;
       if (items.length) {
@@ -146,7 +229,7 @@
 
   // ---- 有话说: one at a time; what waits hurries the one on screen along ----
   const queue = [];
-  let now = null, timer = 0;
+  let now = null, timer = 0, said = 0;
   const icons = {
     send: 'M12 19V5.6M6.8 10.6L12 5.4l5.2 5.2',    ok: 'M6 12.4l4 4 8-8.6', warn: 'M12 6v7.5M12 17.4v.2', swap: 'M5 9h13l-3.4-3.4M19 15H6l3.4 3.4', coin: 'M8 6l4 6 4-6M12 12v6.5M8.6 13h6.8', down: 'M12 5v10.4M7.6 11.4L12 15.8l4.4-4.4M6 19h12',
   };
@@ -179,6 +262,7 @@
       root.classList.toggle('long', Boolean(now) && now.text.length > LONG);
       undo.hidden = !now?.action;
       undo.classList.remove('busy');
+      flash.dataset.key = now ? String(++said) : '';
       if (now) {
         flash.dataset.tone = now.tone || 'note';
         words.textContent = now.text;
@@ -242,7 +326,7 @@
       b.classList.add('on');
       error.textContent = '';
       try { if (await onPick(i, reason) !== 'done') { within.classList.remove('busy'); b.classList.remove('on'); } }
-      catch (e) { within.classList.remove('busy'); b.classList.remove('on'); error.textContent = plain(e); }
+      catch (e) { within.classList.remove('busy'); b.classList.remove('on'); settle(box, () => { error.textContent = plain(e); }); }
     }
     // why: the options turn into reasons to tap, and back
     function askWhy(o, i) {
@@ -256,10 +340,9 @@
       const own = el('button', 'isle-reason own', '我自己写'), back = el('button', 'isle-reason own', '返回');
       own.type = back.type = 'button';
       own.addEventListener('click', () => press(why, own, i));
-      back.addEventListener('click', () => { error.textContent = ''; box.classList.remove('asking-why'); why.replaceWith(row); });
+      back.addEventListener('click', () => { error.textContent = ''; settle(box, () => { box.classList.remove('asking-why'); window.Motion?.leave(why); why.replaceWith(row); }); });
       why.append(el('small', '', o.label + '：哪里不行？'), ...chips, own, back);
-      box.classList.add('asking-why');
-      row.replaceWith(why);
+      settle(box, () => { box.classList.add('asking-why'); window.Motion?.leave(row); row.replaceWith(why); });
       chips[0].focus({ preventScroll: true });
     }
     card.options.forEach((o, i) => {
@@ -294,7 +377,8 @@
       see.setAttribute('aria-expanded', 'false');
       words.inert = true;
       see.addEventListener('click', () => {
-        const on = box.classList.toggle('open');
+        const on = !box.classList.contains('open');
+        settle(box, () => { if (!on) window.Motion?.leave(inner); box.classList.toggle('open', on); });
         words.inert = !on;
         see.textContent = on ? '收起细节' : '看细节';
         see.setAttribute('aria-expanded', String(on));
@@ -308,7 +392,7 @@
   // the card goes back into the capsule; what the capsule itself shows returns once the card is out of the way
   let folding = 0;
   function openAsk(root) { clearTimeout(folding); root.classList.add('has-ask'); }
-  function closeAsk(root) { clearTimeout(folding); folding = setTimeout(() => { root.classList.remove('has-ask'); sync(root); }, window.Motion?.ms('exit') ?? 200); }
+  function closeAsk(root) { clearTimeout(folding); folding = setTimeout(() => { root.classList.remove('has-ask'); sync(root); }, window.Motion?.ms('press') ?? 100); }
 
   // ---- 点开 ----
   // a section of the open sheet: a small heading, then one row per thing. row: { label, sub, kind ('work' | 'ask' | 'done' | 'todo' | 'idle'),
@@ -321,9 +405,10 @@
     const sig = rows.length && rows.every(r => r.id) ? JSON.stringify(rows) : '';
     if (sig && box._sig === sig && box.children.length) return;   // asked again, nothing new: the rows stay
     box._sig = sig;
-    box.replaceChildren(...(title && rows.length ? [el('div', 'isle-sec', title)] : []), ...rows.map(r => {
+    const draw = () => box.replaceChildren(...(title && rows.length ? [el('div', 'isle-sec', title)] : []), ...rows.map(r => {
       const b = el('button', 'isle-row k-' + (r.stopping ? 'stopping' : r.kind || 'work') + (r.here ? ' here' : ''));
       b.type = 'button';
+      if (r.id) b.dataset.entry = r.id;
       const dot = el('span', 'isle-row-dot');
       dot.setAttribute('aria-hidden', 'true');
       const words = el('span', 'isle-row-words');
@@ -341,6 +426,7 @@
       line.append(b, goButton(r.go.label, r.go.run, r.label));
       return line;
     }));
+    settle(sheet, draw);
   }
   // what was told to stop and has not ended yet: the one thing about running work that no figure shows
   const working = (box, rows) => section(box, '正在停下', rows.length > 1 ? rows : []);
@@ -349,7 +435,7 @@
   // every project with where it stands, the one open now first
   const projects = (box, rows) => section(box, '', rows);
 
-  const api = { sync, show, say, flash, learned, held, heldCard, goButton, plain, askCard, wrongOf, openAsk, closeAsk, section, working, paused, projects, morph, FLASH_MS };
+  const api = { sync, show, say, flash, learned, held, heldCard, goButton, plain, askCard, wrongOf, openAsk, closeAsk, section, working, paused, projects, morph, settle, reshape, FLASH_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Isle = api;
 })();

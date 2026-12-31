@@ -107,6 +107,32 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 
 新加会盖住主区的页面，照 `overPages` 登记，开关才会跟着收起。测试 [three-pane.test.js](../../../desktop/test/three-pane.test.js)、[three-pane-e2e.js](../../../desktop/test/three-pane-e2e.js)（`SUPER_AGENT_E2E_SHOTS` 存截图，`SUPER_AGENT_E2E_DARK=1` 拍深色）。
 
+**动效（2026-12-30）**　一套节奏，规矩写在 [motion.css](../../../desktop/src/renderer/motion.css) 开头，时长和曲线只从 [tokens.css](../../../desktop/src/renderer/tokens.css) 取（手机页 `mobile/style.css` 同值，有测试对着）。脚本要动东西用 [motion.js](../../../desktop/src/renderer/motion.js)，别再写自己的弹簧或计时器。
+
+| 要做的 | 用什么 |
+| --- | --- |
+| 出现、消失 | `[hidden]` 加 CSS 过渡和 `@starting-style`。对话框关上后 `Motion.gone(node)`，等退场走完再从页面拿掉 |
+| 大块换位置（左栏收放、聚焦与三框、右侧栏） | [app.js](../../../desktop/src/renderer/app.js) 的 `inScene(change)`：版面一步到位，看得见的框从原处滑过去（`Motion.flow`），只动 transform。中途改主意从眼下的位置和速度接着走 |
+| 几个数一起走（灵动岛的宽高圆角、白板开合） | `Motion.spring(kind, draw)`，`open` 有一点点过头，`move`、`close` 没有 |
+| 一张卡变高变矮 / 一行要拿走 | `Motion.size(card, change)` / `Motion.leave(node)` |
+| 一列列表重画（置顶、筛选、忘掉一条） | `Motion.list(box, 行的选择器, change)`：留下的滑到新位置，新来的淡入，走掉的在原处淡出 |
+| 上下摞着的一栏（设置各节、研究页、任务页大纲、并行过程卡……） | 不用自己写。[steady.js](../../../desktop/src/renderer/steady.js) 看着登记在 `COLUMNS` 里的容器：哪块变高、变矮、来了、走了，后面的都滑过去。新页面的竖排容器加进这张表就行；横排的加进 `ROWS`。聊天室换气泡仍归 talk-in.js，steady 只管一张卡片原地开合 |
+| 分段按钮、标签的底色 | [pick.js](../../../desktop/src/renderer/pick.js) 让底色从上一个滑到这一个 |
+| 灵动岛 | 墨色只有 `.isle-skin` 一块，[isle.js](../../../desktop/src/renderer/isle.js) 的 `reshape` 让它跟着胶囊或打开的那张卡走，里面的字只管淡入淡出。改胶囊里的内容包在 `Isle.morph(root, change)` 里，改打开的卡用 `Isle.settle` |
+| 盖住主区的整页 | Memory、作品、负载、设置共用 motion.css 的一条：底先到，内容从低 12px 处落定 |
+| 重画不算出现 | `Settle` 会跳过原地重画的入场。刚打开的浮层先填内容时叫一声 `Settle.anew(box)`，里面的才算新来的 |
+| 循环 | 只给这会儿真在做的事。等你处理的提示呼吸三次就停 |
+
+淡出中的旧东西是一份副本：`.is-leaving`（灵动岛是 `.is-ghost`），`inert`、`aria-hidden`、没有 id，一百来毫秒后自己拿掉。副本还带 `.is-still`（里面不再入场、不再循环），滚到哪儿就停在哪儿。因为副本没有 id，长相别只写在 `#id` 上，写在类上。测试按类名数个数时写 `:not(.is-leaving)`，或从 id 往下找。
+
+重画的行要带 `data-id`（或 `data-key`）：没有名字就按次序配对，插进一行，后面的会互相穿过去。`<details>` 的展开走 `::details-content` 自己的过渡，`getAnimations()` 看不到它，steady 靠 `open` 属性认出来，所以别再给折叠另写高度动画。
+
+规划页打开、关上时，聊天和右侧各自在原处淡出（`was-aside`，app.js 的 `onLayout`），版面等它们淡完再换。长卷回放（request-scroll.js）里点进度条、按方向键、从头播放都是镜头走过去，拖动才直接跟手。浏览器小窗的栏（browser-bar.js）第二行是同一个位置：换状态时旧的淡出、新的淡入。
+
+负载页里面（server-load.js、server-load-canvas.js）：指标条、点阵和卡片的颜色都是慢慢调过去的，换档、断线、拿走一台都不闪空；情绪的循环走一到三遍就停，只有真忙的卡槽一直亮。
+
+测试 [motion-spring.test.js](../../../desktop/test/motion-spring.test.js)、[motion-tokens.test.js](../../../desktop/test/motion-tokens.test.js)，切换过程在 [three-pane-e2e.js](../../../desktop/test/three-pane-e2e.js)。
+
 **四张图**　主进程 [board-history.js](../../../desktop/src/board-history.js) 的 `History` 与 `laneOf` 记录派发、轨道标识（仅枚举/序号，不存原文或路径）和退出（每段的名字先看调用方给的固定名 `named`，再看步骤 `kinds`；`mode: 'plan'` 只表示只读，不能当成「规划」。新增一种步骤要在这两处登记，否则显示「模型调用」），[swarm-figures.js](../../../desktop/src/renderer/swarm-figures.js) 的 `create` 按 `tabs` 画执行回放、任务关系、实时动态（[collab-stream.js](../../../desktop/src/renderer/collab-stream.js) 的多轨轨道、`现在` 时间线与事件流；不给 `onPick` 就没有「待你处理」）和证据追溯。跨项目的模型体验不属于哪一条任务，2026-12-26 起在顶栏「排行榜」的「研究实测」页（同一文件的 `SwarmFigures.field`，[leaderboard.js](../../../desktop/src/renderer/leaderboard.js) 的 `turn` 挂上），排行榜盖在浮动白板上面。[decision-log.js](../../../desktop/src/decision-log.js) 处理项目级决定，与调用轨道分开。回放视图只读运行状态，不触发模型。证据追溯分「从原句查依据」和「从依据查原句」两向（`claims / cited`），数据是 [claim-links.js](../../../desktop/src/claim-links.js) 的 `evidenceIndex`，经 `collaboration.evidence` 送来，手机不加载。用 [collaboration-e2e.js](../../../desktop/test/collaboration-e2e.js) 检查交互和窄屏。样式在 [swarm-figures.css](../../../desktop/src/renderer/swarm-figures.css)：两个面板里由 workflow-pane.css 把 `--sw-*` 换成中性灰；类名前缀 `co-`（任务记录）、`sw-`（页签与四张图）和 `cs-`（实时动态轨道、审核卡与事件流），`sf-` 属于步骤树 step-flow.css。同一任务同一视图的刷新原地更新（选中、展开的审核卡与草稿、回放游标、气泡位置都保留并过渡），只有换视图或换任务才播放入场；「任务关系」从头到尾是同一批元素（`map` 返回的 `update`，分工变了才重画），所以交回、失败、连线都看得见在动；联网检索右边那张卡按 `collaboration.js` 的 `gathering` 走：核验去重 → 读原文 → 综合判断 → 撞车检查，真窗口检查见 [search-figure-e2e.js](../../../desktop/test/search-figure-e2e.js)；系统开了「减少动态效果」时全部静止。
 
 **出错的「断线」图**　[trouble-figure.js](../../../desktop/src/renderer/trouble-figure.js) 的 `card` 画图、一句话和一个按钮，`mend` 放「接上了」；其余收进「···」。数据是 [trouble-desk.js](../../../desktop/src/trouble-desk.js) 的 `view`，随 `state.troubles`、`trouble:changed`、待你处理的 `trouble` 字段到页面和手机，不带路径。研究层、报告、模块、大纲由 [trouble-actions.js](../../../desktop/src/trouble-actions.js) 接进来。加一种原因：在 [friendly.js](../../../desktop/src/renderer/friendly.js) 的 `CAUSES`、`HEAD`、`GO` 和图的 `DRAW` 里各加一项；`heal` 里的才会自己重试。

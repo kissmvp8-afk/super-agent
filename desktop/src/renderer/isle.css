@@ -6,24 +6,19 @@
   --isle-gold: #d4d4d4; --isle-wait: #c67268; --isle-ok: #5e9b77;
   position: fixed; left: 50%; top: 11px; translate: -50% 0; z-index: 6; box-sizing: border-box;
   display: flex; align-items: center; justify-content: center; gap: 2px; min-height: 32px; width: max-content; max-width: min(560px, calc(100vw - 420px)); padding: 0 4px;
-  border-radius: var(--r-pill); background: rgba(20, 20, 20, .94);
-  color: var(--isle-fg); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
-  box-shadow: var(--shadow-2), inset 0 0 0 1px var(--isle-line);
-  font-size: var(--fs-xs);
-  /* spring k=260 c=24 m=1 (愚公 motion-presets「enter」区间), sampled; about 3% overshoot, settles in ~0.5s */
-  --isle-spring: linear(0, 0.011, 0.042, 0.087, 0.142, 0.205, 0.272, 0.34, 0.409, 0.477, 0.542, 0.603, 0.66, 0.713, 0.761, 0.804, 0.843, 0.877,
-    0.906, 0.932, 0.953, 0.972, 0.987, 0.999, 1.009, 1.016, 1.022, 1.026, 1.028, 1.03, 1.03, 1.03, 1.029, 1.028, 1.026, 1.024, 1.022, 1.02, 1.018,
-    1.016, 1.014, 1.012, 1.01, 1.009, 1.007, 1.006, 1.005, 1.004, 1);
-  --isle-open: 520ms;
-  /* the capsule's outline, seen from inside the open sheet (the sheet sits 4px above it, centred): where it grows from */
-  --isle-shut: inset(4px calc((100% - var(--isle-w, 280px)) / 2) calc(100% - 36px) calc((100% - var(--isle-w, 280px)) / 2) round 16px);
+  border-radius: var(--r-pill); color: var(--isle-fg); font-size: var(--fs-xs);
+  /* the corners of the ink: the capsule's, and the open sheet's (isle.js outline) */
+  --isle-r: 16px; --isle-r-open: calc(var(--r-m) * 2.2);
 }
 @media (prefers-color-scheme: dark) {
-  .isle { --isle-bg: #111111;
-    background: rgba(17, 17, 17, .96);
-    box-shadow: var(--shadow-3), inset 0 0 0 1px rgba(255, 255, 255, .09); }
+  .isle { --isle-bg: #111111; }
+  .isle-skin, .isle-more { box-shadow: var(--shadow-3), inset 0 0 0 1px var(--isle-line); }
 }
 .isle[hidden] { display: none; }
+/* One piece of ink under everything the island shows (2026-12-31): the capsule, the open sheet and the card are this shape at another size. isle.js gives
+   it its size and springs it from the last one; nothing else here has a background of its own, so it never reads as a menu lying over a pill. */
+.isle-skin { position: absolute; left: 50%; top: 0; translate: -50% 0; z-index: 39; box-sizing: border-box; width: 100%; height: 100%;
+  border-radius: var(--isle-r); background: var(--isle-bg); box-shadow: var(--shadow-2), inset 0 0 0 1px var(--isle-line); contain: strict; pointer-events: none; }
 
 /* 平时：one small figure and one number */
 .isle-live { position: relative; z-index: 41; display: inline-flex; align-items: center; gap: 9px; height: 24px; padding: 0 9px 0 8px; border: 0; border-radius: var(--r-pill);
@@ -36,7 +31,7 @@
 .isle-num i { margin-left: 3px; font: 400 var(--fs-2xs) var(--font-num); color: var(--isle-dim); }
 /* a second piece of work: a drop that parts from the capsule */
 .isle-more { position: absolute; left: calc(100% + 6px); top: 0; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
-  background: inherit; box-shadow: inherit; color: var(--isle-fg); font: 500 var(--fs-2xs) var(--font-num); }
+  background: var(--isle-bg); box-shadow: var(--shadow-2), inset 0 0 0 1px var(--isle-line); color: var(--isle-fg); font: 500 var(--fs-2xs) var(--font-num); }
 .isle-more .if { width: 20px; height: 20px; }
 /* with a figure on it the capsule keeps 托管 to its dot; the words come back when the sheet opens */
 .isle.has-live:not(:has(> .attention-wrap > .attention-pop:not([hidden]))) .status-chip :is(.hands-prefix, #hands-label) {
@@ -96,8 +91,8 @@
 .isle > .chip.working { cursor: pointer; }
 .isle > .chip.working:hover, .isle .status-chip:hover { background: rgba(255, 255, 255, .07); }
 .isle > .chip.working:active, .isle .attention-wrap > .chip.attention:active {
-  scale: .94; transition-duration: var(--motion-press); transition-timing-function: var(--ease-spring); }
-.isle > .chip.rest { color: var(--isle-dim); cursor: pointer; transition: color var(--motion-base) var(--ease), scale var(--motion-base) var(--ease); }
+  scale: .94; }
+.isle > .chip.rest { color: var(--isle-dim); cursor: pointer; }
 .isle > .chip.rest:hover { color: var(--isle-fg); background: rgba(255, 255, 255, .07); }
 .isle > .chip.rest:active { scale: .94; }
 .isle > .chip.rest[hidden] { display: none; }
@@ -127,7 +122,6 @@
 .isle-flash-text:enabled { cursor: pointer; }
 .isle-flash-text:enabled::after { content: ' ›'; color: var(--isle-dim); }
 .isle-flash-text:enabled:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--isle-dim); }
-.isle.long { border-radius: calc(var(--r-m) * 1.6); }
 .isle.long .isle-flash { padding: 8px 12px 8px 10px; }
 .isle.long .isle-flash-text { white-space: normal; max-width: 420px; line-height: 1.5; text-wrap: pretty; }
 .isle.long .isle-pulse { align-self: flex-start; margin-top: 5px; }
@@ -142,10 +136,9 @@
 .isle.flaring .isle-flash { display: inline-flex; }
 .isle.flaring > .chip.working, .isle.flaring .hands-wrap, .isle.flaring > :is(.isle-live, .isle-more, .isle-held) { display: none; }
 /* Memory: restrained neutral elevated capsule */
-.isle.learned { background: #1e1e1e; }
+.isle.learned { --isle-bg: #1e1e1e; }
 .isle.learned .isle-pulse { background: #d4d4d4; }
-.isle-undo { flex: none; height: 22px; padding: 0 10px; border: 0; border-radius: var(--r-pill); background: rgba(255, 255, 255, .14); color: inherit; font: inherit; cursor: pointer;
-  transition: background var(--motion-fast) var(--ease-out), scale var(--motion-press) var(--ease-out); }
+.isle-undo { flex: none; height: 22px; padding: 0 10px; border: 0; border-radius: var(--r-pill); background: rgba(255, 255, 255, .14); color: inherit; font: inherit; cursor: pointer; }
 .isle-undo[hidden] { display: none; }
 .isle-undo:hover { background: rgba(255, 255, 255, .24); }
 .isle-undo:active { scale: .94; }
@@ -153,33 +146,25 @@
 .isle-flash[data-tone="ask"] .isle-undo:hover { background: #ffffff; }
 .isle-undo.busy { opacity: .6; cursor: progress; }
 
-/* opened: the list grows out of the capsule, in the same neutral charcoal */
+/* opened: the ink grows and the list stands on it */
 .isle .attention-pop {
   position: absolute; top: -4px; left: 50%; right: auto; translate: -50% 0; z-index: 40; width: 520px; max-width: calc(100vw - 48px);
-  padding: 46px 16px 12px; gap: 6px; border: 0; border-radius: calc(var(--r-m) * 1.5);
-  background: #141414;
-  color: var(--isle-fg); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
-  clip-path: inset(0 round 24px);
-  box-shadow: var(--shadow-3), inset 0 0 0 1px var(--isle-line); }
-@media (prefers-color-scheme: dark) {
-  .isle .attention-pop {
-    background: #111111;
-    box-shadow: var(--shadow-3), inset 0 0 0 1px rgba(255, 255, 255, .09); }
-}
+  padding: 46px 16px 12px; gap: 6px; border: 0; border-radius: var(--isle-r-open); background: none; color: var(--isle-fg); box-shadow: none; }
+.isle:has(> .attention-wrap > .attention-pop:not([hidden])) > .isle-skin { box-shadow: var(--shadow-3), inset 0 0 0 1px var(--isle-line); }
 .isle .attention-head { padding: 0 10px; }
 .isle .attention-head .tag { color: #ffffff; font-size: var(--fs-m); font-weight: 600; }
 .isle .attention-head .note { color: var(--isle-dim); }
 .isle .attention-list { max-height: 360px; gap: 2px; }
 .isle .attention-item, .isle .attention-item.accepting, .isle .attention-item.failed, .isle .attention-item.finished {
   padding: 9px 10px 9px 30px; position: relative; border: 0; border-radius: var(--r-s); background: transparent; color: var(--isle-fg); box-shadow: none;
-  transition: background-color var(--motion-fast) var(--ease), translate var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease); }
+  transition: background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring), opacity var(--motion-base) var(--ease); }
 .isle .attention-item::before { content: ''; position: absolute; left: 11px; top: 14px; width: 7px; height: 7px; border-radius: 50%; background: var(--isle-gold); }
 .isle .attention-item.failed::before { background: var(--isle-wait); }
 .isle .attention-item.finished::before { background: var(--isle-ok); }
 .isle .attention-item.accepting::before { background: #a3a3a3; }
 .isle .attention-item.seen::before { background: rgba(255, 255, 255, .28); }
 .isle .attention-item:hover { background: rgba(255, 255, 255, .06); border: 0; }
-.isle .attention-item:active { scale: .985; transition-duration: var(--motion-press); transition-timing-function: var(--ease-spring); }
+.isle .attention-item:active { scale: .985; }
 .isle .attention-item.seen { opacity: .75; background: transparent; }
 .isle .attention-title { color: #ffffff; font-weight: 600; }
 .isle .attention-meta, .isle .attention-seen { color: var(--isle-dim); }
@@ -197,7 +182,7 @@
 
 /* 等你定: the capsule grown into one card */
 .isle .isle-ask { width: 456px; padding: 18px 20px; }
-.isle.has-ask > :not(.attention-wrap), .isle.has-ask .attention-wrap > .chip { visibility: hidden; }
+.isle.has-ask > :not(.attention-wrap, .isle-skin), .isle.has-ask .attention-wrap > .chip { opacity: 0; visibility: hidden; }
 .isle-card { display: grid; gap: 10px; }
 .isle-card-head { display: flex; gap: 16px; align-items: flex-start; }
 .isle-card-words { flex: 1; min-width: 0; }
@@ -246,14 +231,13 @@
 .if-way-end { fill: rgba(255, 255, 255, .42); }
 .if-way-end.rec { fill: var(--isle-wait); }
 .if .if-goal-word { fill: var(--isle-ok); font: 400 var(--fs-2xs) var(--font-num); }
-.isle.morphing:not(:has(.attention-pop:not([hidden]))) > :is(.isle-live, .isle-flash) { overflow: hidden; }
 .isle-working { display: grid; gap: 2px; }
 .isle-working[hidden] { display: none; }
 .isle-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-s); background: transparent;
   color: var(--isle-fg); font: inherit; text-align: left; cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease), translate var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease-spring), box-shadow var(--motion-fast) var(--ease); }
+  transition: background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
 .isle-row:hover { background: rgba(255, 255, 255, .06); }
-.isle-row:active { scale: .985; transition-duration: var(--motion-press); transition-timing-function: var(--ease-spring); }
+.isle-row:active { scale: .985; }
 .isle-row-dot { flex: none; width: 7px; height: 7px; margin-left: 1px; border-radius: 50%; background: var(--isle-ok); }
 .isle-row.k-stopping .isle-row-dot { background: #b8914b; }
 .isle-row.k-ask .isle-row-dot { background: var(--isle-wait); }
@@ -273,84 +257,65 @@
 .isle-row-words small { font-size: var(--fs-xs); color: var(--isle-dim); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .isle { transition: background-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
-  .isle > .chip.working::before, .isle-row.k-work .isle-row-dot { animation: isle-ping var(--motion-tide) var(--ease-flow) infinite; }
-  .isle .attention-wrap > .chip.attention:not(.all-seen) { animation: isle-ask-glow var(--motion-tide) var(--ease-flow) infinite; }
-  .isle.flaring .isle-pulse:not(.is-icon) { animation: isle-pulse 1.4s var(--ease-out) infinite; }
-  /* opening (愚公 Motion 模块：入场用弹簧，刚度 260、阻尼 24，允许一次轻微过冲；只动 transform、透明度和裁剪，不动宽高):
-     the ink shape grows out of the capsule's exact outline (clip-path, paint only), the whole sheet settles with a small spring
-     overshoot, and only then the rows fade up one after another, so it reads as one object changing shape, not a menu dropping.
-     Closing runs the same path back, quicker (exit always faster than entry). */
-  .isle .attention-pop {
-    transform-origin: 50% 20px;
-    transition: clip-path var(--isle-open) var(--isle-spring), scale var(--isle-open) var(--isle-spring), opacity var(--motion-fast) var(--ease-out),
-      display var(--isle-open) allow-discrete, overlay var(--isle-open) allow-discrete; }
-  @starting-style { .isle .attention-pop:not([hidden]) { clip-path: var(--isle-shut); scale: .97; opacity: 1; } }
-  .isle .attention-pop[hidden] { clip-path: var(--isle-shut); scale: .985; opacity: 0; translate: -50% 0;
-    transition: clip-path var(--motion-exit) var(--ease-in), scale var(--motion-exit) var(--ease-in), opacity var(--motion-exit) var(--ease-in) 60ms,
-      display var(--motion-exit) allow-discrete; }
-  .isle .attention-pop:not([hidden]) > * { animation: isle-row-in var(--motion-slow) var(--ease-out) both; animation-delay: 140ms; }
-  .isle .attention-list > li, .isle-row { animation: isle-row-in var(--motion-slow) var(--ease-out) both; animation-delay: 170ms; }
-  .isle .attention-list > li:nth-child(2) { animation-delay: calc(170ms + var(--stagger) * 1); }
-  .isle .attention-list > li:nth-child(3) { animation-delay: calc(170ms + var(--stagger) * 2); }
-  .isle .attention-list > li:nth-child(n+4), .isle-row { animation-delay: calc(170ms + var(--stagger) * 3); }
-  /* the flare widens the capsule the same way: a spring on the text's reveal */
-  .isle.flaring .isle-flash.in { animation: isle-word-in var(--motion-slow) var(--ease-out) both; }
-  .isle.flaring .isle-flash.in .is-icon path { animation: isle-draw var(--motion-draw, 700ms) var(--ease-out) both; }
-  .isle-live > * { animation: isle-word-in var(--motion-slow) var(--ease-out); }
-  .isle-live.same > *, .isle-live.same .if-line { animation: none; }
-  .isle .still .isle-row, .still .if-line { animation: none; }
-  .if-line { animation: isle-draw var(--motion-draw, 700ms) var(--ease-out) both; }
-  .isle-live .if-now, .isle-row .if-now { animation: isle-beat var(--motion-tide) var(--ease-flow) infinite; }
-  .if-cell.doing { animation: isle-doing var(--motion-tide) var(--ease-flow) infinite; }
-  .isle-more { transition: scale var(--isle-open) var(--isle-spring), translate var(--isle-open) var(--isle-spring), opacity var(--motion-fast) var(--ease-out), display var(--isle-open) allow-discrete; }
-  .isle-more[hidden] { scale: .3; translate: -30px 0; opacity: 0; }
-  @starting-style { .isle-more:not([hidden]) { scale: .3; translate: -30px 0; opacity: 0; } }
-  .isle-detail { transition: grid-template-rows var(--motion-slow) var(--ease-out); }
-  .isle-reasons > * { animation: isle-row-in var(--motion-base) var(--ease-out) backwards; }
-  .isle-reasons > :nth-child(n+3) { animation-delay: var(--motion-stagger, 40ms); }
-  .isle-live, .isle-opt, .isle-reason, .isle-later, .isle-whole { transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease-spring), opacity var(--motion-base) var(--ease); }
-  .isle-held { transition: opacity var(--motion-base) var(--ease), scale var(--isle-open) var(--isle-spring), display var(--motion-base) allow-discrete; }
-  .isle-held[hidden] { opacity: 0; scale: .7; }
-  @starting-style { .isle-held:not([hidden]) { opacity: 0; scale: .7; } }
-  .isle-held-name { transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), padding var(--motion-base) var(--ease), scale var(--motion-press) var(--ease-spring); }
-  .isle-held-name span { transition: max-width var(--motion-slow) var(--ease), opacity var(--motion-base) var(--ease); }
-  .isle button.isle-go, .isle .attention-list li > button.isle-go { transition: background-color var(--motion-base) var(--ease), scale var(--motion-press) var(--ease-spring); }
-  .isle-go svg * { transition: opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--isle-spring), stroke-dashoffset var(--motion-slow) var(--ease-out); }
-  .isle-go.busy .ig-turn { animation: isle-turn .8s linear infinite; }
-  .isle-undo { transition: background-color var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out), scale var(--motion-press) var(--ease-out); }
-  .if-arc { transition: stroke-dasharray var(--motion-slow) var(--ease-out); }
+  /* The ink's own size and the way there are isle.js's (a spring that goes on from where it is when it is turned round). Here is only what stands on it:
+     it fades up while the ink is still arriving, and is gone before the ink has closed. */
+  .isle-skin { transition: background-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
+  .isle .attention-pop { transition: opacity var(--motion-fast) var(--ease-out), display var(--motion-slow) allow-discrete; }
+  .isle .attention-pop[hidden] { opacity: 0; transition: opacity var(--motion-press) var(--ease-out), display var(--motion-slow) allow-discrete; }
+  /* what the capsule itself says gives way to a card and comes back with the ink */
+  .isle > :not(.attention-wrap, .isle-skin, .is-leaving), .isle .attention-wrap > .chip { --t-give: opacity var(--motion-fast) var(--ease-out), visibility var(--motion-fast); }
+  .isle > :is(.isle-flash, .hands-wrap, .isle-held) { transition: var(--t-give); }
+  .isle > .chip, .isle .attention-wrap > .chip { transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring), var(--t-give); }
+  /* the rows of a sheet or a card come up together, a breath apart; one that was already there is not an arrival (.still, settle.js) */
+  .isle .attention-pop:not([hidden]) > *, .isle-card > * { animation: isle-row-in var(--motion-base) var(--ease-out) backwards; animation-delay: calc(var(--stagger) * 1.5); }
+  .isle .attention-pop > .isle-card { animation: none; }
+  .isle-card > :nth-child(2) { animation-delay: calc(var(--stagger) * 2.25); }
+  .isle-card > :nth-child(n+3) { animation-delay: calc(var(--stagger) * 3); }
+  .isle .attention-list > li, .isle-row { animation: isle-row-in var(--motion-base) var(--ease-out) backwards; animation-delay: calc(var(--stagger) * 2); }
+  .isle :is(.attention-list > li, .isle-row, .isle-row-line):nth-child(2) { animation-delay: calc(var(--stagger) * 2.75); }
+  .isle :is(.attention-list > li, .isle-row, .isle-row-line):nth-child(n+3) { animation-delay: calc(var(--stagger) * 3.5); }
+  .isle .still .isle-row, .isle .attention-list > li.still, .still .if-line { animation: none; }
+  .isle.flaring .isle-flash.in .is-icon path { animation: isle-draw var(--motion-slow) var(--ease-out) both; }
+  .isle-live.same .if-line { animation: none; }
+  .if-line { animation: isle-draw var(--motion-draw) var(--ease-out) both; }
+  /* Something new breathes three times and then only stands there; work that is going on keeps one quiet point of light. */
+  .isle .attention-wrap > .chip.attention:not(.all-seen) { animation: isle-ask-glow var(--motion-tide) var(--ease-flow) 3; }
+  .isle.flaring .isle-pulse:not(.is-icon) { animation: isle-ask-glow var(--motion-flow) var(--ease-flow) 2; }
+  .isle > .chip.working::before, .isle-row.k-stopping .isle-row-dot, .isle-live .if-now, .if-cell.doing { animation: isle-breathe var(--motion-tide) var(--ease-flow) infinite; }
+  /* a second piece of work parts from the capsule's edge, and goes back into it */
+  .isle-more { transition: scale var(--motion-slow) var(--ease-out), translate var(--motion-slow) var(--ease-out), opacity var(--motion-fast) var(--ease-out), visibility var(--motion-fast), display var(--motion-exit) allow-discrete; }
+  .isle-more[hidden] { scale: .4; translate: -26px 0; opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+  @starting-style { .isle-more:not([hidden]) { scale: .4; translate: -26px 0; opacity: 0; } }
+  .isle-detail-in { transition: opacity var(--motion-base) var(--ease-out) var(--stagger); }
+  .isle-detail:not(.open) > .isle-detail-in { opacity: 0; transition: none; }
+  .isle-live, .isle-opt, .isle-reason, .isle-later, .isle-whole { transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring), opacity var(--motion-base) var(--ease), visibility var(--motion-fast); }
+  .isle-held-name { transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  .isle button.isle-go, .isle .attention-list li > button.isle-go { transition: background-color var(--motion-base) var(--ease), color var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  .isle-go svg * { transition: opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-out), stroke-dashoffset var(--motion-slow) var(--ease-out); }
+  .isle-go.busy .ig-turn { animation: isle-turn var(--motion-turn) linear infinite; }
+  .isle-undo { transition: background-color var(--motion-fast) var(--ease), opacity var(--motion-fast) var(--ease-out), scale var(--motion-base) var(--ease-spring); }
+  .isle :is(.isle-live, .isle-more, .isle-opt, .isle-reason, .isle-later, .isle-whole, .isle-held-name, .isle-go, .isle-undo, .chip, .isle-row, .attention-item):active { transition-duration: var(--motion-press); transition-timing-function: var(--ease-out); }
+  .if-arc { transition: stroke-dasharray var(--motion-slow) var(--ease); }
+  /* the whole capsule, when there is something to show again and when there is nothing left */
+  .isle { transition: opacity var(--motion-base) var(--ease-out), scale var(--motion-base) var(--ease-out), display var(--motion-exit) allow-discrete; }
+  .isle[hidden] { opacity: 0; scale: .94; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+  @starting-style { .isle:not([hidden], .is-ghost) { opacity: 0; scale: .94; } }
 }
-@media (prefers-reduced-motion: reduce) {
-  .isle .attention-pop { transition: opacity 120ms linear, display 120ms allow-discrete; }
-  @starting-style { .isle .attention-pop:not([hidden]) { opacity: 0; } }
-  .isle .attention-pop[hidden] { opacity: 0; translate: -50% 0; }
-}
-@keyframes isle-ping { 0% { box-shadow: 0 0 0 0 rgba(121, 208, 176, .55); } 70%, 100% { box-shadow: 0 0 0 6px rgba(121, 208, 176, 0); } }
+/* what the capsule said a moment ago, fading where it stood (isle.js morph): nothing in it moves or can be pressed */
+.isle.is-ghost { pointer-events: none; }
+.isle.is-ghost, .isle.is-ghost *, .isle.is-ghost ::before, .isle.is-ghost ::after { animation: none; transition: none; }
 @keyframes isle-ask-glow { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 42%, transparent); } 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent); } }
-@keyframes isle-pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 154, 118, .7); } 100% { box-shadow: 0 0 0 9px rgba(255, 154, 118, 0); } }
-@keyframes isle-word-in { from { opacity: 0; filter: blur(5px); } to { opacity: 1; filter: blur(0); } }
 @keyframes isle-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes isle-turn { to { rotate: 360deg; } }
-@keyframes isle-beat { 0%, 100% { scale: 1; } 50% { scale: 1.45; } }
-@keyframes isle-doing { 0%, 100% { fill: rgba(216, 179, 108, .2); } 50% { fill: rgba(216, 179, 108, .8); } }
+@keyframes isle-breathe { 50% { opacity: .45; } }
 @keyframes isle-row-in { from { opacity: 0; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }
 
 /* narrow windows: less room between the title and the buttons */
 @media (max-width: 900px) { .isle { max-width: calc(100vw - 360px); } }
 
-/* 过渡（2026-12-17）：胶囊里的「正在停下」现在会出现又消失，整颗胶囊也会在没事可说时收起：出现和收起都要有过渡 */
-@media (prefers-reduced-motion: no-preference) {
-  .isle { transition: opacity var(--motion-base) var(--ease), scale var(--motion-base) var(--isle-spring), display var(--motion-base) allow-discrete; }
-  .isle[hidden] { display: none; opacity: 0; scale: .9; }
-  @starting-style { .isle:not([hidden]) { opacity: 0; scale: .9; } }
-  .isle > .chip.working { transition: opacity var(--motion-base) var(--ease), max-width var(--motion-slow) var(--isle-spring), display var(--motion-base) allow-discrete; }
-  .isle > .chip.working[hidden] { display: none; opacity: 0; max-width: 0; }
-  @starting-style { .isle > .chip.working:not([hidden]) { opacity: 0; max-width: 0; } }
-}
 /* dark mode, no blue */
 @media (prefers-color-scheme: dark) {
   .k-bars .if-cell.done { fill: #c4c4c4; }
   .isle .attention-item.accepting::before { background: #a3a3a3; }
-  .isle.learned { background: #1c1c1c; }
+  .isle.learned { --isle-bg: #1c1c1c; }
 }

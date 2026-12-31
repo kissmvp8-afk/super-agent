@@ -189,7 +189,7 @@ function createDom() {
     localStorage,
     getComputedStyle,
     AnswerParts: parts,
-    Motion: { calm: () => true, ms: () => 0, ease: () => 'linear', animate: () => null },
+    Motion: { calm: () => true, ms: () => 0, ease: () => 'linear', animate: () => null, leave: () => null },
     AiFace: { fill: el => el, svg: () => null, nameOf: x => x },
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     addEventListener() {},

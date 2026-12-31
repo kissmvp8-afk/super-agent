@@ -83,6 +83,62 @@ console.log('<<<COORD_JSON\\n' + JSON.stringify({ action: 'answer', reply: '好�
     await expect(page.locator('#crumb-project')).toContainText('乙项目');
     assert.equal(await page.evaluate(() => document.getAnimations().filter(a => /^hs-/.test(a.animationName || '')).length), 0);
 
+    // ---- 5. blocks one under another (steady.js): one grows, the ones after it start from where they were; one is taken out, it fades where it stood ----
+    const column = await page.evaluate(async () => {
+      const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r)));   // after the picture
+      const box = document.createElement('div'), blocks = ['a', 'b', 'c'].map(id => { const n = document.createElement('div'); n.dataset.id = id; n.style.height = '60px'; return n; });
+      box.className = 'rn-sheet';
+      box.style.cssText = 'position: fixed; left: 200px; top: 100px; width: 200px; z-index: 99';
+      box.append(...blocks);
+      document.body.append(box);
+      await frame(); await frame(); await frame();
+      const top = n => Math.round(n.getBoundingClientRect().top), [a, b, c] = blocks, out = { was: top(c), kinds: [] };
+      a.style.height = '160px';
+      await frame();
+      out.grown = top(c); out.laid = c.offsetTop + 100 - out.was;
+      await new Promise(r => setTimeout(r, 1200));
+      out.rests = top(c);
+      b.remove();
+      await frame(); await frame();
+      out.copy = box.querySelectorAll('.is-leaving').length; out.closing = top(c);
+      await new Promise(r => setTimeout(r, 1200));
+      out.after = top(c); out.left = box.children.length;
+      box.remove();
+      return out;
+    });
+    const near = (x, y, what) => assert.ok(Math.abs(x - y) <= 1, what + ' ' + JSON.stringify(column));
+    near(column.laid, 100, 'the page is laid out at once');
+    assert.ok(column.grown < column.was + 60, 'but what is seen starts near where it was: ' + JSON.stringify(column));
+    near(column.rests, column.was + 100, 'it comes to rest');
+    assert.equal(column.copy, 1, JSON.stringify(column));
+    assert.ok(column.closing > column.was + 50, JSON.stringify(column));
+    near(column.after, column.was + 40, 'closed up');
+    assert.equal(column.left, 2, 'the copy is gone');
+
+    // ---- 6. a list asked by :scope, a fold beside a column, and a still copy that was scrolled ----
+    const bits = await page.evaluate(async () => {
+      const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r))), out = {};
+      const put = (css, html, cls = '') => { const n = document.createElement('div'); n.style.cssText = 'position: fixed; left: 200px; top: 100px; width: 200px; z-index: 99;' + css; n.className = cls; n.innerHTML = html; document.body.append(n); return n; };
+      const row = id => '<li data-id="' + id + '" style="height:40px">' + id + '</li>', list = put('', '<ul>' + row('a') + row('b') + '</ul>'), ul = list.firstChild;
+      window.Motion.list(ul, ':scope > li', () => { ul.innerHTML = row('new') + row('a') + row('b'); });
+      const b = ul.querySelector('[data-id=b]');
+      out.glides = b.getAnimations().some(a => a.id === 'spring'); list.remove();
+      // a fold opens to its height on its own transition: the column does not push what stands after it a second time
+      const fold = put('', '<details data-id="f"><summary>a</summary><p style="height:200px">b</p></details><div data-id="after" style="height:40px"></div>', 'rn-sheet');
+      await frame(); await frame();
+      fold.firstChild.open = true; let pushed = 0;
+      for (let i = 0; i < 12; i++) { await frame(); if (fold.querySelector('[data-id=after]').getAnimations().some(a => a.id === 'spring')) pushed++; }
+      out.pushed = pushed; fold.remove();
+      const frameOf = put('', '<div style="height:100px;overflow:auto"><div style="height:900px"></div></div>'), roll = frameOf.firstChild; roll.scrollTop = 300;
+      const copy = window.Motion.leave(roll); out.rolled = copy.scrollTop; out.quiet = copy.classList.contains('is-still'); frameOf.remove();
+      return out;
+    });
+    assert.deepEqual(bits, { glides: true, pushed: 0, rolled: 300, quiet: true });
+
+    // ---- 7. ⌘K takes the keyboard in the same turn: letters typed right after it land in its box ----
+    assert.equal(await page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })); return document.activeElement.id; }), 'palette-input');
+    await page.keyboard.press('Escape');
+
     assert.deepEqual(errors, []);
     console.log('smooth e2e: all passed');
   } finally {

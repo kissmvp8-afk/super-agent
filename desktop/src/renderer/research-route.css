@@ -86,7 +86,7 @@
 .rs-foot > .primary:disabled { opacity: 1; background: var(--soft); border-color: transparent; color: var(--muted); font-weight: 400; box-shadow: none; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .rr-stop.need .rr-ring::after { animation: rr-breathe var(--motion-tide) var(--ease-flow) infinite; }
+  .rr-stop.need .rr-ring::after { animation: rr-breathe var(--motion-tide) var(--ease-flow) 3; }
   .rr-stop.is-settled + .rr-stop::before { animation: rr-road var(--motion-draw) var(--ease-out) both; }
   .rr-stop.is-settled .rr-ring { animation: rr-settle var(--motion-slow) var(--ease-out) both; }
   .rr-slot.is-in > .rr-panel { animation: rr-in var(--motion-slow) var(--ease-out) both; }

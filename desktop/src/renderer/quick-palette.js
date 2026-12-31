@@ -41,6 +41,9 @@ window.createQuickPalette = function ({ ui, el, glide, closeAttention, buildItem
     ui.paletteList.replaceChildren(frag);
   }
 
+  // the panel takes the height of what is found on one spring, also while the person goes on typing
+  const redraw = () => window.Motion.size(ui.palette.firstElementChild, renderPalette);
+
   function openPalette() {
     if (!ui.palette) return;
     closeAttention();
@@ -48,8 +51,9 @@ window.createQuickPalette = function ({ ui, el, glide, closeAttention, buildItem
     paletteIndex = 0;
     renderPalette();
     glide(ui.palette, true);
-    requestAnimationFrame(() => ui.paletteInput.focus());
-    ensureProjects(() => { if (!ui.palette.hidden) renderPalette(); });
+    ui.paletteInput.focus();   // at once: whoever types on right after ⌘K must not lose the first letters to what had the focus before
+    requestAnimationFrame(() => { if (!ui.palette.hidden && document.activeElement !== ui.paletteInput) ui.paletteInput.focus(); });
+    ensureProjects(() => { if (!ui.palette.hidden) redraw(); });
   }
 
   function closePalette() {
@@ -60,7 +64,7 @@ window.createQuickPalette = function ({ ui, el, glide, closeAttention, buildItem
   if (ui.paletteClose) ui.paletteClose.addEventListener('click', closePalette);
   if (ui.palette) ui.palette.addEventListener('click', event => { if (event.target === ui.palette) closePalette(); });
   if (ui.paletteInput) {
-    ui.paletteInput.addEventListener('input', () => { paletteIndex = 0; renderPalette(); });
+    ui.paletteInput.addEventListener('input', () => { paletteIndex = 0; redraw(); });
     ui.paletteInput.addEventListener('keydown', event => {
       if (event.isComposing) return;
       if (event.key === 'ArrowDown') {

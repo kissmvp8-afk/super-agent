@@ -6,7 +6,7 @@
 .project-more i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
 .project-row:hover .project-more, .project-row.menu-open .project-more, .project-more:focus-visible { opacity: 1; }
 .project-more:hover, .project-row.menu-open .project-more { background: color-mix(in srgb, var(--gold) 16%, var(--soft)); color: var(--text); }
-.project-more:active { scale: .92; }
+.project-more:active { scale: .94; }
 .project-more:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* what stood at the end of the line makes room for it */
 .project-row:is(:hover, .menu-open) .project-top > :is(.project-state, .project-count) { opacity: 0; }

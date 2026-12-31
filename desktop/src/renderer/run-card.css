@@ -9,7 +9,7 @@
 .rn-i, .rn-disc, .rn-spin { display: block; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .rn-disc circle { fill: currentColor; stroke: none; }
 .rn-disc path { stroke: var(--panel); stroke-width: 1.8; }
-.rn-spin { stroke-width: 2; animation: rn-turn .9s linear infinite; }
+.rn-spin { stroke-width: 2; animation: rn-turn var(--motion-turn) linear infinite; }
 .rn-spin circle { stroke: var(--line); }
 .rn-later-ring { animation: none; } .rn-later-ring circle { stroke: var(--off); stroke-dasharray: 2.2 2.5; }
 
@@ -98,7 +98,7 @@
 .rn-step .rn-ic { color: var(--muted); }
 .rn-step.is-now .rn-ic { color: var(--wait); }
 .rn-step.is-bad :is(.rn-ic, .rn-tx) { color: var(--danger); }
-.rn-shine .rn-w { background: linear-gradient(100deg, var(--muted) 38%, var(--text) 50%, var(--muted) 62%) 100% 0 / 260% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: rn-shine 1.8s linear infinite; }
+.rn-shine .rn-w { background: linear-gradient(100deg, var(--muted) 38%, var(--text) 50%, var(--muted) 62%) 100% 0 / 260% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: rn-shine var(--motion-tide) linear infinite; }
 /* a step with words behind it: the figure stays, the words open at a tap */
 .rn-tap { cursor: pointer; border-radius: var(--r-s); transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease); }
 .rn-tap:hover { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
@@ -136,7 +136,7 @@
 .rn-talk.is-full .rn-talk-box { mask-image: linear-gradient(transparent, #000 1.7em); }
 .rn-talk.is-read .rn-talk-box { overflow-y: auto; overscroll-behavior: contain; mask-image: none; }
 .rn-card .rn-talk p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.rn-caret { display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -2px; background: var(--accent); animation: rn-blink 1s steps(2) infinite; }
+.rn-caret { display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -2px; background: var(--accent); animation: rn-blink var(--motion-turn) steps(2) infinite; }
 .is-over .rn-caret { display: none; }
 
 /* figures drawn on the card (run-figures.js) */

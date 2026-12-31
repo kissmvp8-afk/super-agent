@@ -57,7 +57,7 @@
 .co-record .co-vote[aria-pressed=true] { background: var(--sw-blue); color: #fff; }
 
 /* ---- figures ---- */
-.sw { min-width: 0; margin-block: 0 18px; }
+.sw { position: relative; min-width: 0; margin-block: 0 18px; }
 .sw-seg { position: relative; display: flex; padding: 2px; border-radius: var(--sw-r-seg); background: var(--sw-fill);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, .05); }
 .sw-pill { position: absolute; left: 0; top: 2px; bottom: 2px; opacity: 0; border-radius: var(--sw-r-in); background: var(--sw-card); pointer-events: none; transform-origin: left center;
@@ -194,31 +194,30 @@
   .sw-halo { transition: opacity var(--motion-fast) var(--ease); }
   .sw-edge, .sw-lane, .sw-node, .sw-wire { transition: color var(--motion-base) var(--ease), opacity var(--motion-fast) var(--ease); }
   .sw-lane-bg { transition: opacity var(--motion-base) var(--ease); }
-  .sw-fill { transition: transform 620ms var(--ease); }
-  .sw-head { transition: transform 620ms var(--ease); }
+  .sw-fill { transition: transform var(--motion-float) var(--ease); }
+  .sw-head { transition: transform var(--motion-float) var(--ease); }
   .sw-fill.is-still, .sw-head.is-still { transition: none; }
   .sw-dot-ring { transition: opacity var(--motion-fast) var(--ease); }
   .sw-dot { transition: opacity var(--motion-fast) var(--ease); }
   .sw-dot-fill { transition: transform var(--motion-fast) var(--ease-spring); transform-box: fill-box; transform-origin: center; }
   .sw-dot:hover .sw-dot-fill { transform: scale(1.08); }
   .sw-wire path { transition: opacity var(--motion-base) var(--ease); }
-  .sw-wire.is-live .sw-comet { opacity: 1; animation: sw-comet 1.8s var(--ease-flow) infinite; animation-delay: calc(var(--i, 0) * -.31s); }
+  .sw-wire.is-live .sw-comet { opacity: 1; animation: sw-comet var(--motion-tide) var(--ease-flow) infinite; animation-delay: calc(var(--i, 0) * -.31s); }
   .sw-spin { transition: opacity var(--motion-base) var(--ease); }
-  .sw-node:is([data-state=working], [data-state=doing]) .sw-spin { animation: sw-spin 1.2s linear infinite; }
+  .sw-node:is([data-state=working], [data-state=doing]) .sw-spin { animation: sw-spin var(--motion-turn) linear infinite; }
   .sw-leg { transition: fill var(--motion-slow) var(--ease), opacity var(--motion-slow) var(--ease); }
   .sw-leg.is-now { animation: sw-leg var(--motion-tide) var(--ease-flow) infinite; }
 
   /* Entrance of a new view: nodes rise in turn, finished wires draw themselves, the rest fades in. */
-  .sw-enter .sw-card { animation: sw-rise 420ms var(--ease-out) backwards; animation-delay: calc(min(var(--i, 0), 6) * 35ms); }
-  .sw-enter .sw-wire.is-solid path:first-child { stroke-dasharray: 1; animation: sw-draw 560ms var(--ease-out) backwards; animation-delay: calc(120ms + min(var(--i, 0), 6) * 35ms); }
-  .sw-enter .sw-wire:not(.is-solid), .sw-enter .sw-wire .sw-tip, .sw-enter .sw-edge { animation: sw-fade 360ms var(--ease-out) backwards; animation-delay: calc(160ms + min(var(--i, 0), 6) * 35ms); }
-  .sw-enter .sw-lane { animation: sw-fade 360ms var(--ease-out) backwards; animation-delay: calc(min(var(--i, 0), 6) * 35ms); }
+  .sw-enter .sw-card { animation: sw-rise var(--motion-slow) var(--ease-out) backwards; animation-delay: calc(min(var(--i, 0), 6) * 35ms); }
+  .sw-enter .sw-wire.is-solid path:first-child { stroke-dasharray: 1; animation: sw-draw var(--motion-float) var(--ease-out) backwards; animation-delay: calc(120ms + min(var(--i, 0), 6) * 35ms); }
+  .sw-enter .sw-wire:not(.is-solid), .sw-enter .sw-wire .sw-tip, .sw-enter .sw-edge { animation: sw-fade var(--motion-slow) var(--ease-out) backwards; animation-delay: calc(160ms + min(var(--i, 0), 6) * 35ms); }
+  .sw-enter .sw-lane { animation: sw-fade var(--motion-slow) var(--ease-out) backwards; animation-delay: calc(min(var(--i, 0), 6) * 35ms); }
   .sw-enter .sw-fill:not(.is-still) { transition: none; }
 
   /* Live multi-lane stream motion */
   .cs-review-wrap, .cs-reason-wrap, .cs-ev-detail-wrap { transition: grid-template-rows var(--motion-base) var(--ease-out), opacity var(--motion-fast) var(--ease); }
   .cs-ev-chev { transition: transform var(--motion-fast) var(--ease-spring); }
-  .cs-rail-pending { animation: cs-dash var(--motion-flow) linear infinite; }
   .cs-rail-pulse { animation: cs-pulse var(--motion-tide) var(--ease-flow) infinite; }
   .cs-now-pill.is-live .cs-now-dot{ animation: co-breathe var(--motion-tide) var(--ease-flow) infinite; }
   .cs-ev.cs-ev-new { animation: cs-slide-in var(--motion-base) var(--ease-out) backwards; }
@@ -251,7 +250,7 @@
 .cs-stage { display: grid; grid-template-columns: clamp(48px, 11%, 96px) minmax(0, 1fr); gap: 4px; position: relative; min-width: 0;
   border-radius: var(--sw-r-l); background: var(--sw-bg); padding: 14px 14px 14px 4px; box-shadow: inset 0 0 0 .5px var(--sw-sep); box-sizing: border-box; }
 .cs-rail { position: relative; min-width: 0; pointer-events: none; overflow: visible; }
-.cs-rail-svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.cs-rail-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }   /* drawn to the rows' height, never adding to it */
 .cs-rail-trunk { fill: none; stroke: color-mix(in srgb, var(--lane-color, var(--sw-3)) 55%, var(--sw-sep)); stroke-width: 2; stroke-linecap: round; }
 .cs-rail-branch { fill: none; stroke: var(--lane-color, var(--sw-blue)); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .82; }
 .cs-rail-branch.is-live { stroke-width: 2.3; opacity: 1; }

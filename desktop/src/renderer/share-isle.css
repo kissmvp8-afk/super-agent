@@ -24,10 +24,5 @@
 .party { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: none; overflow: visible; pointer-events: none; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .isle-go { transition: background var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease-spring), opacity var(--motion-fast) var(--ease); }
-  .isle-share .share-item, .isle-share .share-always { animation: isle-row-in var(--motion-slow) var(--ease-out) both; animation-delay: calc(170ms + var(--stagger) * 2); }
-  .isle-share .share-item:nth-child(2) { animation-delay: calc(170ms + var(--stagger) * 3); }
-  .isle-share .share-item:nth-child(n+3) { animation-delay: calc(170ms + var(--stagger) * 4); }
-  .isle-share.morphing :is(.share-item, .share-always) { animation: none; }
-  .isle-share.morphing { overflow: hidden; }
+  .isle-go { transition: background var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring), opacity var(--motion-fast) var(--ease); }
 }

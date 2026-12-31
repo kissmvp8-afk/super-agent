@@ -13,9 +13,10 @@
        halfway simply turns it round.
      - A redraw is not an arrival: settle.js matches each redrawn element with the one it replaces, skips its entrance and
        animates only what changed on it.
-     - Only opacity and transforms move during a page or drawer change; a panel's width and a fold's height are the only layout
-       that animates, and only while it opens or closes.
-     - Nothing blurs over moving content; nothing bounces; loops are slow and quiet.
+     - Only opacity, transforms and clip-path move during a page, pane or drawer change: the layout goes to its end at once and what
+       is seen glides there (motion.js flow, spring). A fold's height is the only layout that animates, and only while it opens or closes.
+     - Nothing blurs over moving content; nothing bounces; loops are slow and quiet, and only what is being worked on this moment has one.
+     - Turned round halfway, everything goes on from where it is: CSS transitions do so by themselves, springs keep their speed too.
      - With "reduce motion" everything below is off and changes are instant.
    =================================================================================================================== */
 
@@ -50,29 +51,35 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 .home, .chat, .outline, .research-page {
   transition: opacity var(--motion-slow) var(--ease-out), translate var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
 /* the new page starts a beat after the old one starts leaving, so the two never stand on top of each other half-faded */
-.home:not([hidden]), .chat:not([hidden]), .outline:not([hidden]), .research-page:not([hidden]) { transition-delay: calc(var(--motion-exit) * .45); }
+.home:not([hidden]), .chat:not([hidden]), .outline:not([hidden]), .research-page:not([hidden]) { transition-delay: calc(var(--stagger) * 2); }
 @starting-style { .home, .chat, .outline, .research-page { opacity: 0; translate: 0 12px; } }
-.home[hidden], .chat[hidden], .outline[hidden], .research-page[hidden] { position: absolute; inset: 0; margin: 0 auto; opacity: 0; translate: 0 -6px;
-  transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); transition-delay: 0s; }
+.home[hidden], #chat[hidden], .outline[hidden], .research-page[hidden] { position: absolute; inset: 0; margin: 0 auto; opacity: 0; translate: 0 -4px;
+  transition-duration: var(--motion-fast); transition-timing-function: var(--ease-out); transition-delay: 0s; }
 
-/* the side panels open from their edge: the width grows, the content keeps its width and is uncovered */
-.side { transition: width var(--motion-slow) var(--ease), padding var(--motion-slow) var(--ease), opacity var(--motion-base) var(--ease),
-  display var(--motion-slow) allow-discrete; }
-@starting-style { .side { width: 0; padding-inline: 0; opacity: 0; } }
-.side[hidden] { width: 0; padding-inline: 0; opacity: 0;
-  transition-duration: var(--motion-base), var(--motion-base), var(--motion-exit), var(--motion-base); }
+#chat.at-once[hidden] { display: none; transition: none; }
+/* the talk beside the stage: both fade where they stood, the talk does not go to the middle first (app.js onLayout says where and keeps .staged that long) */
+main.staged > #chat.was-aside[hidden] { left: var(--was-x); right: auto; width: var(--was-w); margin: 0; }
+main.staged > .stage.was-aside[hidden] { display: flex !important; position: absolute; top: 0; bottom: 0; left: var(--was-x); width: var(--was-w); max-width: none; opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-out); }
 
-/* a middling window with something on the right of the chat: the list pane collapses to the 48px icon rail and hovers out over the page */
-.side-left.slim:not([hidden]) {
-  transition: width var(--motion-base) var(--ease) var(--motion-fast), margin-right var(--motion-base) var(--ease) var(--motion-fast),
-    box-shadow var(--motion-base) var(--ease) var(--motion-fast); }
+/* the pages laid over the middle (Memory, 作品, 服务器负载, 设置): the sheet itself is there quickly, so what lies under it never shows through what is
+   being read, and what stands on it settles from a little lower. Shut, it only fades. */
+.mem, .wk, .sload, .cr { transition: opacity var(--motion-fast) var(--ease-out), display var(--motion-exit) allow-discrete; }
+:is(.mem, .wk, .sload) > * { translate: 0 12px; transition: translate var(--motion-slow) var(--ease-out); }
+:is(.mem, .wk, .sload).open > * { translate: none; }
+:is(.mem, .wk, .sload):not(.open), .cr[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+:is(.mem, .wk, .sload):not(.open) > * { transition-duration: 0s; transition-delay: var(--motion-exit); }
+@starting-style { .cr:not([hidden]) { opacity: 0; } }
 
 /* a narrow window: panels slide over the page from their edge instead of squeezing it (app.js adds .over) */
 @media (max-width: 999px) {
   .shell { position: relative; }
-  .side-left.over { position: absolute; top: 0; bottom: 0; left: 0; z-index: 7; background: var(--panel); box-shadow: var(--shadow-3); }
-
+  .side-left.over { position: absolute; top: 0; bottom: 0; left: 0; z-index: 7; background: var(--panel); box-shadow: var(--shadow-3);
+    transition: translate var(--motion-slow) var(--ease-out), box-shadow var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
+  @starting-style { .side-left.over { translate: -100% 0; box-shadow: none; } }
+  .side-left.over[hidden] { translate: -100% 0; box-shadow: none; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 }
+/* the list pane beside the page: side-rail.css; the page's own frames glide to their new place (app.js inScene) */
 
 /* the code view: a veil, and a pane that rises from where you clicked (roughly: the lower middle) */
 .code-view { transition: opacity var(--motion-base) var(--ease-out), display var(--motion-slow) allow-discrete; }
@@ -96,32 +103,41 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 @starting-style { .palette { opacity: 0; } .palette .palette-panel { opacity: 0; translate: 0 -8px; scale: .985; } }
 .palette[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 .palette[hidden] .palette-panel { opacity: 0; translate: 0 -6px; scale: .99; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
-.attention-pop, .repo-picker {
-  transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-fast) var(--ease-out), scale var(--motion-fast) var(--ease-out), display var(--motion-fast) allow-discrete; }
-@starting-style {
-  .attention-pop { opacity: 0; translate: 0 -4px; }
-  .repo-picker { opacity: 0; translate: 0 6px; }
-}
-.attention-pop[hidden] { opacity: 0; translate: 0 -4px; transition-timing-function: var(--ease-in); }
-.repo-picker[hidden] { opacity: 0; translate: 0 6px; transition-timing-function: var(--ease-in); }
+/* what hangs from a button or stands over the box you type in: menus, pickers. Quick, a few pixels, from the side of the button; gone sooner */
+.crumb-menu, .slash-pop, .mention-pop, .repo-picker { --from: 0 6px;
+  transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-fast) var(--ease-out), display var(--motion-press) allow-discrete; }
+.crumb-menu { --from: 0 -6px; }
+@starting-style { :is(.crumb-menu, .slash-pop, .mention-pop, .repo-picker):not([hidden]) { opacity: 0; translate: var(--from); } }
+:is(.crumb-menu, .slash-pop, .mention-pop, .repo-picker)[hidden] { opacity: 0; transition-duration: var(--motion-press); }
+
+/* every dialog: the page behind dims, the sheet rises a little; closed, it goes the same way, quicker (Motion.gone takes those out of the page that
+   are made for one use) */
+dialog { opacity: 0; translate: 0 6px; scale: .99;
+  transition: opacity var(--motion-exit) var(--ease-in), translate var(--motion-exit) var(--ease-in), scale var(--motion-exit) var(--ease-in),
+    display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete; }
+dialog[open] { opacity: 1; translate: 0 0; scale: 1; transition-duration: var(--motion-slow); transition-timing-function: var(--ease-out); }
+@starting-style { dialog[open] { opacity: 0; translate: 0 12px; scale: .985; } }
+dialog::backdrop { opacity: 0; transition: opacity var(--motion-exit) var(--ease-in), display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete; }
+dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-base); transition-timing-function: var(--ease); }
+@starting-style { dialog[open]::backdrop { opacity: 0; } }
 
 /* the parts of a page that come and go (the elements the app shows and hides): a card fades in place; a line, a form or a fold
    unfolds to its height and folds away again. Things the app builds afresh arrive by section 3 instead. */
-:is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+:is(#team-card, #empty, #floors-slot, #request-list, #side-recents, #recents-more, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log) {
   transition: var(--t-feedback), opacity var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
-@starting-style { :is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+@starting-style { :is(#team-card, #empty, #floors-slot, #request-list, #side-recents, #recents-more, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log) { opacity: 0; translate: 0 6px; } }
-:is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+:is(#team-card, #empty, #floors-slot, #request-list, #side-recents, #recents-more, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log)[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
-:is(#connect-hint, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { overflow: clip; overflow-clip-margin: 6px;
+:is(#connect-hint, #composer-refs, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { overflow: clip; overflow-clip-margin: 6px;
   transition: var(--t-feedback), height var(--motion-base) var(--ease), padding-block var(--motion-base) var(--ease), margin-block var(--motion-base) var(--ease),
     opacity var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
-@starting-style { :is(#connect-hint, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { height: 0; padding-block: 0; margin-block: 0; opacity: 0; } }
-:is(#connect-hint, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input)[hidden] { height: 0; padding-block: 0; margin-block: 0; opacity: 0; transition-timing-function: var(--ease-in); }
+@starting-style { :is(#connect-hint, #composer-refs, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { height: 0; padding-block: 0; margin-block: 0; opacity: 0; } }
+:is(#connect-hint, #composer-refs, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input)[hidden] { height: 0; padding-block: 0; margin-block: 0; opacity: 0; transition-timing-function: var(--ease-in); }
 
 /* folds (「更多细节」 and the like) open to their height and close the same way */
 details::details-content { height: 0; overflow: clip; opacity: 0;
@@ -178,7 +194,7 @@ details[open]::details-content { height: auto; opacity: 1; }
 /* the card you were taken to glows once, so you can see where you landed */
 @keyframes glow { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 40%, transparent); }
   35% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 16%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
-.card.module.flash { animation: glow 1.2s var(--ease-out); }
+.card.module.flash { animation: glow calc(var(--motion-slow) * 3) var(--ease-out); }
 
 /* a result lands: each state has its own tick, so a change of state plays it again, a redraw does not */
 @keyframes tick-pass { from { opacity: 0; scale: .7; } }
@@ -193,6 +209,10 @@ details[open]::details-content { height: auto; opacity: 1; }
 @keyframes swap-soft { from { opacity: .15; } }
 .changed { animation: swap var(--motion-base) var(--ease-out); }
 :is(span, a, b, strong, em).changed { animation-name: swap-soft; }   /* text in a line cannot move on its own; it only fades */
+
+/* one of a few side by side is picked: the patch behind it slides over (pick.js) */
+:is(.sload-targets, .mem-tabs, .rf-tabs, .wk-tabs, .wk-seg, .ap-tabs) { position: relative; isolation: isolate; }
+.pick-patch { position: absolute; z-index: -1; box-sizing: border-box; transform-origin: 0 0; pointer-events: none; }
 
 /* ---- 4. values move instead of jumping (a redraw keeps the old value first: settle.js) ------------------------------- */
 .ring-fill { transition: stroke-dashoffset var(--motion-slow) var(--ease), stroke var(--motion-base) var(--ease); }
@@ -231,7 +251,13 @@ details[open]::details-content { height: auto; opacity: 1; }
 .palette:not([hidden]) .palette-panel > * { animation: arrive-soft var(--motion-base) var(--ease-out) both; animation-delay: calc(var(--stagger) * 2); }
 .palette:not([hidden]) .palette-panel > :first-child { animation: none; }
 
+.progress-slow:not([hidden]) { animation: arrive-soft var(--motion-base) var(--ease-out); }   /* planning: the note that it is slow comes quietly */
+
+/* a still copy of what has just gone (motion.js still): it only fades; without this everything in it would come in anew while it goes */
+.is-still, .is-still *, .is-still *::before, .is-still *::after { animation: none !important; transition: none !important; }
+
 /* ---- reduce motion: no movement at all; changes are instant ---------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after, ::details-content { animation: none !important; transition: none !important; }
+  dialog::backdrop { transition: none !important; }
 }

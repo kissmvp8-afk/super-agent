@@ -71,10 +71,9 @@
   border: 1px solid var(--line); border-radius: var(--r-s);
   background: var(--panel); color: var(--text);
   font: inherit; font-size: var(--fs-s); letter-spacing: .04em; cursor: pointer;
-  transition: background var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), transform var(--motion-press) var(--ease-spring);
+  transition: background var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), opacity var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring), box-shadow var(--motion-fast) var(--ease);
 }
 .ask-btn:hover:not(:disabled) { border-color: var(--gold); }
-.ask-btn:active:not(:disabled) { transform: scale(.97); }
 .ask-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ask-btn:disabled { cursor: default; opacity: .6; }
 .ask-btn.is-quiet { margin-right: auto; border-color: transparent; background: none; color: var(--muted); }
@@ -87,10 +86,10 @@
 
 /* arriving: it rises out of the chat box; leaving: it folds back into it */
 @media (prefers-reduced-motion: no-preference) {
+  .ask-card > * { animation: arrive-soft var(--motion-base) var(--ease-out); }   /* words and buttons that were there already stay as they are (settle.js) */
+  .ask-card.is-fresh > * { animation: none; }
   .ask-card.is-fresh { animation: ask-rise var(--motion-slow) var(--ease-out) both; }
-  .ask-card.is-fresh::before { animation: ask-unveil calc(var(--motion-slow) * 2) var(--ease-out) both; }
   .ask-card.is-done, .ask-dock.is-leaving .ask-card { animation: ask-fold var(--motion-exit) var(--ease-in) both; }
 }
 @keyframes ask-rise { from { opacity: 0; transform: translateY(10px) scale(.985); } }
-@keyframes ask-unveil { from { background-size: 0 1px, 0 1px; } }
 @keyframes ask-fold { to { opacity: 0; transform: translateY(8px) scale(.985); } }

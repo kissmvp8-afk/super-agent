@@ -14,9 +14,9 @@
   width: var(--side-w);
   padding: 0;
   gap: 0;
-  background: var(--surface-1);
-  border-right: 1px solid var(--line);
-  overflow: clip;   /* not hidden: a focus given back to a row of the folded list would scroll the icons away */
+  background: none;   /* the rail and the pane each have their own */
+  border-right: 0;
+  overflow: visible;
 }
 .side-left > * { min-width: 0; }
 
@@ -24,8 +24,20 @@
 .side-left.rail-only:not(.over) {
   width: var(--rail-w);
 }
-.side-left.rail-only:not(.over) .side-pane {
-  display: none;
+/* 列表栏自己站在图标轨右边：收放时宽度一步到位（页面只排一次版），看得见的那一下由它从图标轨边上揭开、收回（clip-path）。
+   盖在页面上的时候（slim 悬停）连影子一起露出来 */
+.side-left:not(.over) {
+  position: relative;
+  z-index: 2;
+}
+.side-left:not(.over) > .side-pane {
+  position: absolute;
+  inset: 0 auto 0 var(--rail-w);
+  clip-path: inset(0);
+}
+.side-left.rail-only:not(.over) > .side-pane {
+  clip-path: inset(0 100% 0 0);
+  visibility: hidden;
 }
 
 /* 中等窗口（1000-1279px）右侧主区打开时：默认收为图标轨，指针/键盘移入或点击左上切换钮时列表栏浮出不挤主区 */
@@ -36,14 +48,17 @@
 .side-left.slim:not(.over):not([hidden]):not(.pinned):is(.tucked, :not(:hover, :has(:focus-visible))) {
   width: var(--rail-w);
 }
-.side-left.slim:not(.over):not([hidden]):not(.pinned):is(.tucked, :not(:hover, :has(:focus-visible))) .side-pane {
-  opacity: 0;
+.side-left.slim:not(.over):not([hidden]):not(.pinned):is(.tucked, :not(:hover, :has(:focus-visible))) > .side-pane {
+  clip-path: inset(0 100% 0 0);
   visibility: hidden;
   pointer-events: none;
 }
 .side-left.slim:not(.over):not([hidden]):is(.pinned, :is(:hover, :has(:focus-visible)):not(.tucked)) {
   width: var(--side-w);
   margin-right: calc(var(--rail-w) - var(--side-w));
+}
+.side-left.slim:not(.over):not([hidden]):is(.pinned, :is(:hover, :has(:focus-visible)):not(.tucked)) > .side-pane {
+  clip-path: inset(0 -56px 0 0);
   box-shadow: var(--shadow-3);
 }
 
@@ -58,9 +73,6 @@
   gap: 4px;
   background: var(--surface-1);
   border-right: 1px solid var(--line);
-}
-.side-left.rail-only:not(.over) .side-rail {
-  border-right-color: transparent;
 }
 .rail-top, .rail-foot {
   display: flex;
@@ -135,7 +147,9 @@
   min-width: var(--pane-w);
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
   padding: 10px 8px 10px;
+  border-right: 1px solid var(--line);
   background: var(--panel);
   overflow-y: auto;
   overflow-x: hidden;
@@ -562,7 +576,17 @@
   .recents-more .ico {
     transition: transform var(--motion-fast) var(--ease);
   }
-  .side-left:not(.over) {
-    transition: width var(--motion-base) var(--ease);
+  .side-left:not(.over) > .side-pane {
+    transition: clip-path var(--motion-slow) var(--ease-out), box-shadow var(--motion-base) var(--ease), visibility var(--motion-slow);
+  }
+  /* 收回比揭开快；悬停浮出前等一拍，指针路过不会把它带出来 */
+  .side-left:is(.rail-only, .slim):not(.over) > .side-pane {
+    transition-duration: var(--motion-exit), var(--motion-exit), var(--motion-exit);
+    transition-timing-function: var(--ease);
+  }
+  .side-left.slim:not(.over):is(.pinned, :is(:hover, :has(:focus-visible)):not(.tucked)) > .side-pane {
+    transition-duration: var(--motion-slow), var(--motion-base), 0s;
+    transition-timing-function: var(--ease-out);
+    transition-delay: calc(var(--motion-press) * .8);
   }
 }

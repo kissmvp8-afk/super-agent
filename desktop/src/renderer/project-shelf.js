@@ -17,7 +17,7 @@
     f?.setAttribute('aria-expanded', 'false');
     f?.closest('.project-row')?.classList.remove('menu-open');
     m.inert = true;
-    const a = M()?.animate(m, [{ opacity: 1, scale: 1 }, { opacity: 0, scale: .95 }], { duration: 'exit', easing: 'in', fill: 'forwards' });
+    const a = M()?.animate(m, [{ opacity: 1, translate: '0 0' }, { opacity: 0, translate: '0 -4px' }], { duration: 'press', easing: 'out', fill: 'forwards' });
     if (a) a.finished.then(() => m.remove(), () => m.remove()); else m.remove();
     if (back) f?.focus({ preventScroll: true });
   }
@@ -96,7 +96,7 @@
     side.addEventListener('transitionend', function settle(e) {   // opened while the panel was still sliding out
       if (menu !== m) side.removeEventListener('transitionend', settle); else if (e.target === side) place();
     });
-    M()?.animate(m, [{ opacity: 0, scale: .92 }, { opacity: 1, scale: 1 }], { duration: 'base', easing: 'spring' });
+    M()?.animate(m, [{ opacity: 0, scale: .97 }, { opacity: 1, scale: 1 }], { duration: 'fast', easing: 'out' });
     m.querySelector('button').focus({ preventScroll: true });
     m.addEventListener('keydown', e => {
       const all = [...m.querySelectorAll('button:not(:disabled)')], i = all.indexOf(document.activeElement);

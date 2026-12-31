@@ -74,7 +74,7 @@
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), transform var(--motion-press) var(--ease-out);
+  transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), transform var(--motion-base) var(--ease-spring);
 }
 .pf-tool:hover:not(:disabled) {
   background: color-mix(in srgb, var(--gold) 12%, transparent);
@@ -90,7 +90,7 @@
   cursor: default;
 }
 .pf-tool:active:not(:disabled) {
-  transform: scale(.95);
+  scale: .95;
 }
 .pf-stage {
   max-width: 100%;

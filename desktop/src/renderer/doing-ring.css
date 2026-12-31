@@ -25,6 +25,6 @@
 .message .state .doing-ring { margin-right: 6px; vertical-align: middle; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .dr-arc { animation: dr-round calc(var(--motion-tide) * .42) linear infinite; will-change: transform; }
+  .dr-arc { animation: dr-round var(--motion-turn) linear infinite; will-change: transform; }
   @keyframes dr-round { to { transform: rotate(1turn); } }
 }

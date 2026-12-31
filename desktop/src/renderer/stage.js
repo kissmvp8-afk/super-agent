@@ -215,8 +215,8 @@
       if (nextSig !== sig || viewChanged) { sig = nextSig; load(true); }
     }
     function show(on) {
-      host.hidden = !on;
-      ctx.onLayout && ctx.onLayout(on);
+      const turn = () => { host.hidden = !on; ctx.onLayout && ctx.onLayout(on); };
+      if (ctx.scene && host.hidden === on) ctx.scene(turn); else turn();   // the chat beside it glides to the room it now has
     }
     function choose(id) {
       if (!snap) return;

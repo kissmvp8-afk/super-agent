@@ -6,7 +6,7 @@
 .scroll-flow { margin: 10px 2px 0; color: var(--muted); font-size: var(--fs-xs); }   /* 流程统计：被限制拦下几次、问了你几次 */
 .scroll-flow[hidden] { display: none; }
 .scroll-thumb { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-s); background: none; box-shadow: none; cursor: pointer;
-  transition: translate var(--motion-base) var(--ease-out), scale var(--motion-press) var(--ease-out); }
+  transition: translate var(--motion-base) var(--ease-out), scale var(--motion-base) var(--ease-spring); }
 .scroll-thumb canvas { display: block; width: 100%; height: auto; filter: drop-shadow(0 6px 12px rgba(28, 34, 48, .1)); transition: filter var(--motion-base) var(--ease-out); }
 .scroll-thumb:hover { translate: 0 -3px; background: none; }
 .scroll-thumb:hover canvas { filter: drop-shadow(0 14px 22px rgba(28, 34, 48, .18)); }
@@ -42,9 +42,9 @@
 @keyframes juan-tip-in { from { opacity: 0; transform: translateY(5px); } }
 .juan-bar { flex: none; display: flex; align-items: center; gap: 18px; padding: 10px 34px 26px; }
 .juan-play { flex: none; width: 44px; height: 44px; min-height: 0; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--accent-grad); color: var(--accent-text); cursor: pointer;
-  transition: scale var(--motion-press) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out); }
+  transition: scale var(--motion-base) var(--ease-spring), box-shadow var(--motion-fast) var(--ease-out); }
 .juan-play:hover { box-shadow: var(--shadow-2); }
-.juan-play:active { scale: .93; }
+.juan-play:active { scale: .94; }
 .juan-play svg { grid-area: 1 / 1; width: 18px; height: 18px; fill: currentColor; transition: opacity var(--motion-fast) var(--ease-out), scale var(--motion-base) var(--ease-spring); }
 .juan-play svg:last-child, .juan-play.is-playing svg:first-child { opacity: 0; scale: .6; }
 .juan-play.is-playing svg:last-child { opacity: 1; scale: 1; }
