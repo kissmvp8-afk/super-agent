@@ -8,11 +8,10 @@
 #outline-error:empty { display: none; }
 
 /* ---- the summary after delivery ---- */
-.delivery { border-color: color-mix(in srgb, var(--ok) 32%, var(--line)); padding: 20px 24px; display: flex; flex-direction: column; gap: var(--sp-2);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--done-bg) 34%, var(--panel)) 0%, var(--panel) 54%);
+.delivery { padding: 20px 24px; display: flex; flex-direction: column; gap: var(--sp-2);
   animation: surface var(--motion-slow) var(--ease) both; }
 .delivery[hidden] { display: none; }
-.delivery h3 { margin: 0; font-family: var(--font-serif); font-size: var(--fs-l); font-weight: 600; letter-spacing: .015em; }
+.delivery h3 { margin: 0; font-family: var(--font-sans); font-size: var(--fs-l); font-weight: 600; }
 .delivery-goal { color: var(--ink-soft); line-height: 1.7; margin-bottom: var(--sp-1); }
 .delivery .tag { margin-top: var(--sp-2); }
 .delivery-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -24,7 +23,7 @@
 .delivery-list .delivery-others { display: block; padding-left: 26px; color: var(--muted); font-size: var(--fs-s); }
 .delivery-tries { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; line-height: 1.7; }
 .delivery-tries li::marker { color: var(--accent); }
-.delivery-weak { margin: var(--sp-2) 0; padding-left: var(--sp-2); border-left: 2px solid var(--gold); animation: rise var(--motion-base) var(--ease-out) both; }
+.delivery-weak { margin: var(--sp-2) 0; animation: rise var(--motion-base) var(--ease-out) both; }
 .delivery-weak h4 { margin: 0 0 4px; font-size: var(--fs-s); color: var(--ink-soft); }
 .delivery-weak ul { margin: 0; padding-left: 18px; line-height: 1.7; }
 .delivery-weak li::marker { color: var(--gold); }
@@ -32,20 +31,19 @@
 
 /* 做完能直接用: one button that opens it */
 .open-row { display: flex; align-items: center; gap: var(--sp-3, 14px); flex-wrap: wrap; padding: 14px 16px; border-radius: var(--r-l);
-  background: color-mix(in srgb, var(--ok) 8%, var(--panel)); border: 1px solid color-mix(in srgb, var(--ok) 22%, var(--line));
-  box-shadow: var(--rim), var(--shadow-1); }
-.open-row button.big { font-size: var(--fs-m); padding: 10px 22px; border-radius: var(--r-pill); }
+  background: var(--surface-1, var(--soft)); border: 0; }
+.open-row button.big { font-size: var(--fs-s); padding: 9px 18px; }
 .open-words { flex: 1; min-width: 200px; color: var(--ink-soft); font-size: var(--fs-s); line-height: 1.7; }
 .open-words .note { display: block; margin-top: 2px; }
 
 /* 说一句话就能改 */
 .tweak { display: flex; flex-direction: column; gap: 6px; }
-.tweak-line { display: flex; gap: var(--sp-2); align-items: center; padding: 6px 6px 6px 14px; border: 1px solid var(--line); border-radius: var(--r-pill);
-  background: var(--panel); box-shadow: var(--rim);
+.tweak-line { display: flex; gap: var(--sp-2); align-items: center; padding: 5px 5px 5px 12px; border: 1px solid var(--line); border-radius: var(--r-m);
+  background: var(--panel);
   transition: border-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
-.tweak-line:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: var(--rim), var(--glow-focus); }
+.tweak-line:focus-within { border-color: color-mix(in srgb, var(--text) 55%, var(--line)); }
 .tweak-line input { flex: 1; border: 0; outline: none; background: transparent; font: inherit; color: var(--text); min-width: 0; }
-.tweak-line button { border-radius: var(--r-pill); }
+.tweak-line button { border-radius: var(--r-s); }
 .tweak-who { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 26px; padding-left: 14px; color: var(--ink-soft); font-size: var(--fs-s);
   animation: surface var(--motion-base) var(--ease) both; }
 .tweak-who:empty { display: none; }
@@ -59,10 +57,13 @@
 
 /* 花了多少 */
 .cost-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.cost-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-2); line-height: 1.6; }
-.cost-name { font-weight: 600; white-space: nowrap; }
-.cost-words { color: var(--ink-soft); font-size: var(--fs-s); white-space: nowrap; }
-.cost-quota { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; margin-left: auto; }
+/* every AI the same three lines, whatever there is room for: who, what it did, what it took */
+.cost-list { gap: 12px !important; margin-top: 8px !important; }
+.cost-list li { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; column-gap: var(--sp-2); font-size: var(--fs-s); line-height: 1.6; }
+.cost-list .cost-name { font-weight: 500; }
+.cost-list :is(.cost-words, .cost-quota) { grid-column: 2; color: var(--muted); font-size: var(--fs-xs); }
+.cost-list .cost-quota:empty { display: none; }
+.status-words > strong.delivery-goal, .delivery > strong.delivery-goal { margin: 0; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }
 .work-status .cost { margin-top: var(--sp-2); }
 
 .delivery-more summary { cursor: pointer; color: var(--muted); font-size: var(--fs-s); list-style: none; width: max-content; }

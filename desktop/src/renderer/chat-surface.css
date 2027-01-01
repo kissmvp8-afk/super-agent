@@ -1,17 +1,10 @@
-/* Shared chat backdrop: quiet daylight above, warm paper below. All colours come from the existing theme.
-   Paint on the desktop's fixed-size main pane / one phone viewport layer, never on the scrolling messages.
-   No image download, backdrop-filter, animated gradient or extra rendering loop. */
+/* The chat's ground, shared by the desktop and the phone: the page's own flat colour (2027-01-01; it was two soft washes, which read as dirt
+   on a good screen). Painted on the desktop's fixed-size main pane / one phone viewport layer, never on the scrolling messages. */
 :root {
-  --chat-backdrop:
-    radial-gradient(ellipse at 4% 0%, color-mix(in srgb, var(--wait-bg) 85%, transparent), transparent 64%),
-    radial-gradient(ellipse at 100% 100%, color-mix(in srgb, var(--soft) 90%, transparent), transparent 62%),
-    linear-gradient(145deg, var(--panel), var(--bg));
+  --chat-backdrop: none;
   --chat-muted: color-mix(in srgb, var(--muted) 88%, var(--text));
   --chat-input: color-mix(in srgb, var(--panel) 96%, transparent);
 }
-/* dark mode (2026-12-22 用户：「背景颜色改为黑色」): plain black behind the talk, no wash of light over it */
-@media (prefers-color-scheme: dark) { :root { --chat-backdrop: none; } }
-
 /* Desktop: only home / project / floor conversations. Reports, settings and sidebars keep their own surfaces. */
 .shell > main:has(> :is(.home, .chat):not([hidden])) {
   background: var(--chat-backdrop) var(--bg);
@@ -45,7 +38,7 @@ body:has(> :is(.start, .home):not([hidden]))::before {
 
 /* Follow accessibility settings without making the user configure another theme. */
 @media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
-  :root { --chat-backdrop: none; --chat-input: var(--panel); }
+  :root { --chat-input: var(--panel); }
 }
 @media (prefers-contrast: more) {
   :root { --chat-muted: var(--text); }

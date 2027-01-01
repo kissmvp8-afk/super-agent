@@ -115,7 +115,6 @@
     }
     return box;
   }
-  let defSeq = 0;
   function picture(parent, height, label) {
     const wrap = html('div', 'sw-scroll');
     parent.append(wrap);
@@ -124,22 +123,6 @@
   function setDim(el, opacity) {
     if (!el) return;
     el.style.opacity = String(opacity);
-  }
-  function modelDefs(g) {
-    const id = 'sw-' + (++defSeq);
-    const defs = svg(g, 'defs', {});
-    const spec = svg(defs, 'radialGradient', { id: id + '-spec', cx: '32%', cy: '28%', r: '70%' });
-    svg(spec, 'stop', { offset: '0%', 'stop-color': '#fff', 'stop-opacity': '.55' });
-    svg(spec, 'stop', { offset: '48%', 'stop-color': '#fff', 'stop-opacity': '.12' });
-    svg(spec, 'stop', { offset: '100%', 'stop-color': '#000', 'stop-opacity': '.16' });
-    const shadow = svg(defs, 'filter', { id: id + '-dot', x: '-45%', y: '-45%', width: '190%', height: '190%' });
-    svg(shadow, 'feDropShadow', { dx: 0, dy: 2, stdDeviation: 2.6, 'flood-color': '#000', 'flood-opacity': '.18' });
-    const glow = svg(defs, 'filter', { id: id + '-ring', x: '-30%', y: '-30%', width: '160%', height: '160%' });
-    svg(glow, 'feDropShadow', { dx: 0, dy: 1.5, stdDeviation: 3, 'flood-color': '#34c759', 'flood-opacity': '.28' });
-    const ringGrad = svg(defs, 'linearGradient', { id: id + '-arc', x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
-    svg(ringGrad, 'stop', { offset: '0%', style: 'stop-color: var(--sw-green)' });
-    svg(ringGrad, 'stop', { offset: '100%', style: 'stop-color: color-mix(in srgb, var(--sw-green) 76%, #fff)' });
-    return { spec: 'url(#' + id + '-spec)', dotShadow: 'url(#' + id + '-dot)', ringGlow: 'url(#' + id + '-ring)', arcGrad: 'url(#' + id + '-arc)' };
   }
   function modelsSkeleton(parent) {
     const wrap = html('div', 'sw-scroll');
@@ -515,14 +498,6 @@
       const pos = t => 226 + 466 * ((t - first) / (last - first));
       const bottom = 50 + slice.length * 50;
       const g = picture(draw, bottom + 14, '按开始和结束时间排列的执行轨道');
-      const rpId = 'sw-rp-' + (++defSeq);
-      const defs = svg(g, 'defs', {});
-      const sheen = svg(defs, 'linearGradient', { id: rpId + '-sheen', x1: '0%', y1: '0%', x2: '0%', y2: '100%' });
-      svg(sheen, 'stop', { offset: '0%', 'stop-color': '#fff', 'stop-opacity': '.28' });
-      svg(sheen, 'stop', { offset: '55%', 'stop-color': '#fff', 'stop-opacity': '.04' });
-      svg(sheen, 'stop', { offset: '100%', 'stop-color': '#000', 'stop-opacity': '.12' });
-      const hGlow = svg(defs, 'filter', { id: rpId + '-glow', x: '-60%', y: '-20%', width: '220%', height: '140%' });
-      svg(hGlow, 'feDropShadow', { dx: 0, dy: 1, stdDeviation: 2.2, 'flood-color': '#000', 'flood-opacity': '.18' });
       g.parentElement.scrollLeft = left;
       const ticks = [];
       for (let i = 0; i <= 4; i++) {
@@ -546,17 +521,16 @@
         svg(row, 'rect', { x: pos(r.queued), y: y - 1, width: Math.max(2, x - pos(r.queued)), height: 2, rx: 1, class: 'sw-wait' });
         svg(row, 'rect', { x, y: y - 7, width: bw, height: 14, rx: 7, class: 'sw-plan' });
         const fill = svg(row, 'rect', { x, y: y - 7, width: bw, height: 14, rx: 7, class: 'sw-fill' });
-        svg(row, 'rect', { x, y: y - 7, width: bw, height: 14, rx: 7, fill: 'url(#' + rpId + '-sheen)', 'pointer-events': 'none' });
         for (const a of r.actions) svg(row, 'circle', { cx: pos(a.at), cy: y, r: 2.8, class: 'sw-call' });
         pick(row, r.name + ' · ' + who(r), () => seek(events.findLastIndex(a => a.i === n)), false);
         return { r, n, row, sub, fill, x, end };
       });
       const head = svg(g, 'g', { class: 'sw-head' });
-      svg(head, 'line', { x1: 0, y1: 40, x2: 0, y2: bottom, class: 'sw-head-line', style: 'filter: url(#' + rpId + '-glow)' });
+      svg(head, 'line', { x1: 0, y1: 40, x2: 0, y2: bottom, class: 'sw-head-line' });
       svg(head, 'circle', { cx: 0, cy: 40, r: 4.5, class: 'sw-head-knob' });
       const headPill = svg(head, 'g', { 'pointer-events': 'none' });
       svg(headPill, 'rect', { x: -30, y: 12, width: 60, height: 18, rx: 9,
-        style: 'fill: var(--sw-label); filter: url(#' + rpId + '-glow);' });
+        style: 'fill: var(--sw-label);' });
       const headLabel = svg(headPill, 'text', { x: 0, y: 24.5, 'text-anchor': 'middle', class: 'sw-tick',
         style: 'fill: var(--sw-card); font-weight: 600;' }, '');
       const svgX = e => {
@@ -885,7 +859,6 @@
     const i = Math.min(state.model || 0, rows.length - 1), current = rows[i];
     const keyOf = r => r.provider + '|' + r.model;
     const g = picture(p, 282, '横轴为平均调用时间，纵轴为用户满意率，圆面积反映评价数');
-    const defs = modelDefs(g);
     const max = Math.max(10, ...rows.map(r => Math.ceil(r.ms / (r.runs || 1) / 10000) * 10));
     const maxVotes = Math.max(1, ...rows.map(r => r.votes));
     const px = r => r.runs ? 69 + 367 * r.ms / r.runs / 1000 / max : 470;
@@ -976,8 +949,7 @@
       const value = txt(g, 613, 124, ratio == null ? '暂无' : Math.round(100 * ratio) + '%', 'sw-value', 'middle');
       if (ratio != null) {
         const arc = svg(g, 'circle', { cx: 613, cy: 118, r: 50, pathLength: 100, class: 'sw-ring', transform: 'rotate(-90 613 118)',
-          'stroke-dasharray': '100 100', 'stroke-dashoffset': String(100 - 100 * ratio),
-          style: 'stroke: ' + defs.arcGrad + '; filter: ' + defs.ringGlow });
+          'stroke-dasharray': '100 100', 'stroke-dashoffset': String(100 - 100 * ratio) });
         const from = prior == null ? 0 : prior;
         if (from !== ratio) {
           play(arc, [{ strokeDashoffset: 100 - 100 * from }, { strokeDashoffset: 100 - 100 * ratio }], { duration: 640, easing: EASE, fill: 'none' });
@@ -1031,8 +1003,7 @@
       const ring = svg(dot, 'circle', { r: size + 5, class: 'sw-dot-ring',
         style: active ? 'opacity: 1; fill: color-mix(in srgb, var(--tone) 14%, transparent)' : '' });
       if (!calm()) ring.style.transition = 'opacity 180ms ' + EASE + ', transform 220ms ' + SPRING;
-      const fill = svg(dot, 'circle', { r: size, class: 'sw-dot-fill', style: 'filter: ' + defs.dotShadow + (active ? '; opacity: 1' : '; opacity: .86') });
-      svg(dot, 'circle', { r: size, fill: defs.spec, 'pointer-events': 'none' });
+      const fill = svg(dot, 'circle', { r: size, class: 'sw-dot-fill', style: 'opacity: ' + (active ? '.92' : '.7') });
       // The name sits under its bubble, so neighbours on one row never write over each other. Near the axis (the 未评 row, a
       // low score) it goes above instead: at 1280 wide 「ChatGPT（Codex）…」 sat on the 2.5 tick (17th run). Ticks start at y 240.
       const below = y + size + 15 <= AXIS_TOP;

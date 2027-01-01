@@ -7,13 +7,13 @@
    left edge (kept in localStorage 'stage.side.w'); the chat never gets narrower than 420px. */
 .shell > main.staged { background: var(--bg); }
 main.staged > .chat { order: 0; flex: 1 1 auto; min-width: 420px; max-width: none; margin: 0; padding: 12px 28px 14px;
-  background: var(--chat-backdrop) var(--panel); --muted: var(--chat-muted); }
-@media (prefers-color-scheme: dark) { main.staged > .chat { background: var(--bg); } }
+  background: var(--bg); --muted: var(--chat-muted); }
 main.staged > .chat > * { width: 100%; max-width: 860px; margin-left: auto; margin-right: auto; }
 main.staged > .chat > .stage-reopen { width: 26px; margin: 0; }
+main.staged > .chat > .scroll-bottom { width: auto; margin-right: max(12px, (100% - 836px) / 2); }
 main.staged > .stage { order: 1; position: relative; flex: 0 0 var(--stage-side, clamp(440px, 45%, 820px)); max-width: calc(100% - 420px); min-width: 360px;
   display: flex; flex-direction: column; min-height: 0; container: stage / inline-size;
-  border-left: 1px solid color-mix(in srgb, var(--gold, var(--line)) 32%, var(--line)); background: var(--bg); }
+  border-left: 1px solid var(--line); background: var(--bg); }
 .stage-resizer { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; z-index: 12; cursor: ew-resize; touch-action: none; }
 .stage-resizer::after { content: ''; position: absolute; left: 3px; top: 50%; width: 2px; height: 34px; transform: translateY(-50%); border-radius: 2px;
   background: var(--gold, var(--line)); opacity: 0; transition: opacity var(--motion-fast) var(--ease); }
@@ -29,7 +29,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .stage-head { display: flex; align-items: center; gap: 12px; padding: 16px 24px 10px 28px; min-width: 0; }
 .stage-head.t-research { --fc: var(--accent); } .stage-head.t-writing { --fc: var(--pool-1); } .stage-head.t-build { --fc: var(--pool-3); }
 .stage-who { flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
-  font: 700 var(--fs-2xs)/1 var(--font-num); color: var(--panel); background: var(--fc, var(--ink-soft));
+  font: 600 var(--fs-2xs)/1 var(--font-num); color: var(--panel); background: var(--fc, var(--ink-soft));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--fc) 16%, transparent); }
 .stage-head h2 { margin: 0; font-size: var(--fs-l); font-weight: 600; white-space: nowrap; }
 .stage-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-s); }
@@ -62,11 +62,11 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 /* ---- 探究型：实验曲线 ---- */
 .lab { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(184px, 228px) minmax(0, 1fr); grid-template-rows: auto minmax(260px, 1fr) auto;
   gap: 14px 18px; padding: 2px 24px 18px 28px; }
-.lab-claim { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 14px; min-width: 0; padding: 10px 16px; border-left: 3px solid var(--c, var(--ink-soft));
+.lab-claim { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 14px; min-width: 0; padding: 10px 0;
   border-radius: 0 var(--r-s) var(--r-s) 0; background: var(--panel); box-shadow: var(--rim), var(--shadow-1); transition: border-color var(--motion-base) var(--ease); }
 .lab-claim .k { flex: none; font-size: var(--fs-xs); color: var(--muted); }
-.lab-claim .v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 var(--fs-m)/1.5 var(--font-serif); }
-.lab-claim .goal { flex: none; margin-left: auto; padding: 2px 10px; border-radius: var(--r-pill); font-size: var(--fs-xs); color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.lab-claim .v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 var(--fs-m)/1.5 var(--font-sans); }
+.lab-claim .goal { flex: none; margin-left: auto; padding: 2px 10px; border-radius: var(--r-pill); font-size: var(--fs-xs); color: var(--ink-soft); background: var(--surface-2); }
 .lab-lines { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; padding: 2px; margin: -2px; }
 .lab-lines-h { font-size: var(--fs-xs); color: var(--muted); }
 .lab-line { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; padding: 10px 12px 10px 16px; border: 0; border-radius: var(--r-s);
@@ -98,8 +98,8 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .lab-mode button:disabled { opacity: .45; cursor: default; }
 .lab-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .lab-svg .grid { stroke: color-mix(in srgb, var(--line) 70%, transparent); stroke-dasharray: 2 4; }
-.lab-svg .band { fill: color-mix(in srgb, var(--ok) 8%, transparent); }
-.lab-svg .band-line { stroke: var(--ok); stroke-dasharray: 5 4; stroke-width: 1.2; }
+.lab-svg .band { fill: color-mix(in srgb, var(--text) 5%, transparent); }
+.lab-svg .band-line { stroke: var(--muted); stroke-dasharray: 3 4; stroke-width: 1; }
 .lab-svg .lbl { font: var(--fs-2xs) var(--font-num); font-variant-numeric: tabular-nums; fill: var(--muted); }
 .lab-svg .lbl.ok { fill: var(--ok); font-family: var(--font-sans); }
 .lab-svg .ser { transition: opacity var(--motion-base) var(--ease); }
@@ -113,7 +113,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .lab-svg .ser circle.p { fill: var(--panel); stroke: var(--c); stroke-width: 2; }
 .lab-svg .ser circle.p.pass { fill: color-mix(in srgb, var(--c) 30%, var(--panel)); }
 .lab-svg .ser circle.p.best { fill: var(--c); }
-.lab-svg .ser text.v { font: 700 var(--fs-2xs) var(--font-num); font-variant-numeric: tabular-nums; fill: var(--c); }
+.lab-svg .ser text.v { font: 600 var(--fs-2xs) var(--font-num); font-variant-numeric: tabular-nums; fill: var(--c); }
 .lab-svg .ser .small-t { font: 600 var(--fs-xs) var(--font-sans); fill: var(--ink-soft); }
 .lab-svg .tail { fill: none; stroke: var(--c); stroke-width: 1.8; stroke-dasharray: 3 5; animation: stage-march var(--motion-turn) linear infinite; }
 .lab-svg .live .halo { fill: none; stroke: var(--c); stroke-width: 1.4; transform-box: fill-box; transform-origin: center; animation: stage-halo var(--motion-tide) var(--ease-flow) infinite; }
@@ -131,7 +131,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .lab-svg .ser.fresh .fork.rec { animation: stage-fade var(--motion-slow) var(--ease-out) calc(var(--motion-draw) * 2 + var(--at, 0ms)) forwards; }
 
 .lab-ask { position: absolute; z-index: 3; width: 244px; padding: 11px 12px 12px; border-radius: var(--r-m); background: var(--panel);
-  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 38%, var(--line)), 0 16px 36px -18px color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-2);
   animation: stage-rise var(--motion-slow) var(--ease-out) both; }
 .lab-ask.docked { position: absolute; right: 0; top: 36px; }
 .lab-ask .k { font-size: var(--fs-2xs); font-weight: 600; color: var(--accent); }
@@ -153,16 +153,15 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .lab-recs-h { align-self: start; padding-top: 6px; font-size: var(--fs-xs); color: var(--muted); line-height: 1.6; }
 .lab-recs-h b { display: block; color: var(--text); font-size: var(--fs-s); }
 .lab-recs-h .link { padding: 0; font-size: var(--fs-xs); }
-.lab-rec { min-width: 0; padding: 10px 12px; border-radius: var(--r-s); background: var(--panel); box-shadow: var(--rim), var(--shadow-1); border-top: 2px solid transparent;
+.lab-rec { min-width: 0; padding: 10px 12px; border-radius: var(--r-s); background: var(--panel); box-shadow: var(--rim), var(--shadow-1); 
   animation: stage-rise var(--motion-slow) var(--ease-out) both; animation-delay: calc(var(--i, 0) * var(--stagger) * 2); }
 .lab-rec .h { display: flex; justify-content: space-between; gap: 6px; font-size: var(--fs-2xs); color: var(--muted); }
 .lab-rec > b { display: block; margin: 3px 0 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-s); }
 .lab-rec .r { font: 600 var(--fs-m)/1.3 var(--font-num); font-variant-numeric: tabular-nums; }
 .lab-rec .r small { margin-left: 4px; font: 400 var(--fs-xs) var(--font-sans); color: var(--muted); }
 .lab-rec .delta { font-size: var(--fs-xs); color: var(--muted); }
-.lab-rec .delta.up { color: var(--ok); } .lab-rec .delta.down { color: var(--danger); }
-.lab-rec.best { border-top-color: var(--c); }
-.lab-rec.next { background: transparent; box-shadow: none; border: 1.5px dashed var(--line); color: var(--muted); font-size: var(--fs-xs); line-height: 1.6; }
+.lab-rec .delta.up { color: var(--gain); } .lab-rec .delta.down { color: var(--danger); }
+.lab-rec.next { background: transparent; box-shadow: none; border: 1px dashed var(--line); color: var(--muted); font-size: var(--fs-xs); line-height: 1.6; }
 .lab-rec.next b { color: var(--ink-soft); }
 
 /* ---- 写作型：稿件 + 页边批注 ---- */
@@ -172,7 +171,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .pap-ch { display: grid; gap: 2px; width: 100%; margin-bottom: 4px; padding: 8px 10px; border: 0; border-radius: var(--r-s); background: transparent; text-align: left; color: var(--text); cursor: pointer;
   transition: background var(--motion-fast) var(--ease); }
 .pap-ch:hover { background: color-mix(in srgb, var(--panel) 60%, transparent); }
-.pap-ch b { font: 500 var(--fs-s)/1.4 var(--font-serif); }
+.pap-ch b { font: 500 var(--fs-s)/1.4 var(--font-sans); }
 .pap-ch span { font-size: var(--fs-xs); color: var(--muted); }
 .pap-ch .fill { height: 3px; margin-top: 4px; border-radius: 2px; background: var(--soft); overflow: hidden; }
 .pap-ch .fill i { display: block; height: 100%; background: var(--pool-1); transition: width var(--motion-slow) var(--ease); }
@@ -183,7 +182,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .pap-ch.s-todo b { color: var(--muted); }
 .pap-wrap { min-height: 0; overflow-y: auto; padding: 2px 6px 24px; }
 .pap-sheet { position: relative; max-width: 640px; min-height: calc(100% - 8px); margin: 0 auto; padding: 40px 56px 56px; background: var(--panel);
-  box-shadow: 0 1px 0 var(--line), 0 20px 40px -28px rgba(40, 30, 20, .4); font: 400 var(--fs-m)/1.95 var(--font-serif); letter-spacing: .02em; color: var(--text);
+  box-shadow: 0 1px 0 var(--line), var(--shadow-2); font: 400 var(--fs-m)/1.95 var(--font-serif); letter-spacing: .02em; color: var(--text);
   animation: stage-rise var(--motion-slow) var(--ease-out) both; }
 .pap-sheet .sec { font: 600 var(--fs-xs)/1 var(--font-sans); letter-spacing: .04em; color: var(--muted); }
 .pap-sheet h2 { margin: 8px 0 20px; font: 600 var(--fs-hero)/1.3 var(--font-serif); }
@@ -199,15 +198,14 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .pap-sheet .pap-err { text-indent: 0; color: var(--danger); font: var(--fs-xs)/1.6 var(--font-sans); }
 .pap-sheet .wc { position: absolute; left: 0; right: 0; bottom: 18px; text-align: center; font: var(--fs-xs) var(--font-sans); color: var(--muted); }
 .pap-margin { position: relative; z-index: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 30px 20px 16px 12px; }
-.pap-note { position: relative; padding: 9px 11px; border-left: 2px solid var(--wait); border-radius: var(--r-s); background: var(--panel); box-shadow: var(--shadow-1); font-size: var(--fs-xs); line-height: 1.55;
+.pap-note { position: relative; padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--panel); box-shadow: var(--shadow-1); font-size: var(--fs-xs); line-height: 1.55;
   animation: stage-slide var(--motion-slow) var(--ease-out) both; animation-delay: calc(var(--i, 0) * var(--stagger) * 3 + var(--motion-base)); transition: box-shadow var(--motion-fast) var(--ease), transform var(--motion-fast) var(--ease); }
 .pap-note.lit { box-shadow: var(--shadow-2); transform: translateX(-3px); }
 .pap-sheet .hl.lit { background: color-mix(in srgb, var(--wait) 26%, transparent); }
 .pap-sheet .hl.k-block.lit { background: color-mix(in srgb, var(--danger) 20%, transparent); }
 .pap-lead path.lit { stroke-dasharray: none; stroke-width: 1.5; opacity: 1; }
-.pap-note.k-block { border-left-color: var(--danger); } .pap-note.k-review { border-left-color: var(--pool-1); } .pap-note.k-mine { border-left-color: var(--accent); }
 .pap-note .by { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; color: var(--muted); }
-.pap-note .by i { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font: 700 var(--fs-2xs)/1 var(--font-sans); font-style: normal; color: var(--panel); background: var(--pool-1); }
+.pap-note .by i { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font: 600 var(--fs-2xs)/1 var(--font-sans); font-style: normal; color: var(--panel); background: var(--pool-1); }
 .pap-note.k-mine .by i { background: var(--accent); }
 .pap-note .by b { color: var(--ink-soft); }
 .pap-note p { margin: 0; }
@@ -263,17 +261,18 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 
 /* ---- 设计版本墙：每一版是一张有边注的稿，最新版在同一条水平时间线上放大 ---- */
 .dw-body { overflow: auto; min-height: 0; padding: 0 24px 24px; }
-.dw-toolbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 12px 0; background: var(--bg); }
-.dw-toolbar select { min-width: 110px; max-width: 210px; margin-right: auto; }
+.dw-toolbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px; padding: 12px 0; background: var(--bg); }
+.dw-toolbar select { flex: 0 1 210px; min-width: 88px; margin-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dw-toolbar .primary { margin-left: auto; white-space: nowrap; }
-.dw-tab { border: 0; background: transparent; color: var(--muted); padding: 8px; font-size: var(--fs-s); }
-.dw-tab.on { color: var(--text); border-bottom: 2px solid var(--accent); }
+.dw-tab { flex: none; padding: 6px 10px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--muted); font-size: var(--fs-s); white-space: nowrap; }
+.dw-tab:hover { color: var(--text); }
+.dw-tab.on { color: var(--text); background: var(--soft); }
 .dw-rail { display: flex; align-items: flex-start; gap: 28px; overflow-x: auto; padding: 26px 8px 24px; scroll-snap-type: x proximity; }
 .dw-version { flex: 0 0 240px; min-width: 0; opacity: .76; scroll-snap-align: start; transition: opacity var(--motion-fast) var(--ease); }
 .dw-version:hover, .dw-version:focus-within { opacity: 1; }
 .dw-version.latest { flex-basis: 390px; opacity: 1; }
 .dw-version-head { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 12px 0 10px; }
-.dw-version-head b { font: 600 var(--fs-l)/1 var(--font-num); }
+.dw-version-head b { font: 600 var(--fs-m)/1.3 var(--font-num); }
 .dw-version-head input { margin-left: auto; width: 18px; height: 18px; accent-color: var(--accent); }
 .dw-figure { margin: 0 0 12px; }
 .dw-picture { position: relative; width: 100%; background: var(--panel); box-shadow: var(--shadow-1); cursor: crosshair; }
@@ -291,7 +290,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
   transition: border-color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease); }
 .dw-pin-editor textarea::placeholder { color: var(--muted); }
 .dw-pin-editor textarea:hover { border-color: var(--muted); }
-.dw-pin-editor textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+.dw-pin-editor textarea:focus { outline: none; border-color: color-mix(in srgb, var(--text) 55%, var(--line)); }
 .dw-loupe { position: absolute; pointer-events: none; right: 10px; bottom: 10px; width: 160px; height: 140px; object-fit: none; border: 2px solid var(--panel); box-shadow: var(--shadow-2); background: var(--panel); }
 .dw-specs { padding: 24px 6px; }
 .dw-specs p { border-bottom: 1px solid var(--line); padding: 12px 0; }

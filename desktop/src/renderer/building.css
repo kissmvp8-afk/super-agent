@@ -8,7 +8,7 @@
   box-shadow: var(--rim, inset 0 1px 0 rgba(255, 255, 255, .45)), var(--shadow-2, 0 6px 20px rgba(28, 34, 48, .07)); }   /* it is as wide as its place, at every moment: the place is what glides */
 .bd { position: absolute; left: 0; top: 0; width: 868px; transform-origin: 0 0; }
 .bd-room { position: absolute; border: 2px solid color-mix(in srgb, var(--line, #e6e1d8) 60%, #c9b49a); border-radius: var(--r-s); cursor: pointer;
-  background: repeating-conic-gradient(color-mix(in srgb, var(--soft, #f1ebe2) 55%, var(--panel, #fdfcfa)) 0 25%, var(--panel, #fdfcfa) 0 50%) 0 26px / 16px 16px, var(--panel, #fdfcfa);
+  background: repeating-conic-gradient(color-mix(in srgb, var(--soft, #f1ebe2) 26%, var(--panel, #fdfcfa)) 0 25%, var(--panel, #fdfcfa) 0 50%) 0 26px / 16px 16px, var(--panel, #fdfcfa);
   box-shadow: 0 1px 3px rgba(60, 45, 30, .05);
   transition: border-color var(--motion-base, 280ms) var(--ease, ease), box-shadow var(--motion-base, 280ms) var(--ease, ease); }
 .bd-lobby-desks { position: absolute; box-sizing: border-box; }
@@ -50,7 +50,7 @@
 .bd-seats .bd-tag { top: 0; }
 
 /* the corridor, the way in */
-.bd-hall-name { position: absolute; left: 18px; font-size: var(--fs-2xs); color: var(--muted, #77726a); letter-spacing: 1px; pointer-events: none; }
+.bd-hall-name { position: absolute; left: 18px; font-size: var(--fs-2xs); color: var(--muted, #77726a); pointer-events: none; }
 .bd-exit { position: absolute; bottom: -2px; left: 50%; width: 56px; height: 6px; margin-left: -28px; border-radius: 3px 3px 0 0;
   background: color-mix(in srgb, var(--soft, #f1ebe2) 70%, var(--bg, #f7f5f0)); }
 .bd-exit-name { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); font-size: var(--fs-2xs); color: var(--muted, #77726a); white-space: nowrap; }

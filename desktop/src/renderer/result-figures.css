@@ -2,7 +2,7 @@
 .rf { --rf-c: var(--rs-s1, var(--accent)); display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .rf-read { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; min-height: 1.6em; color: var(--muted); font-size: var(--fs-s); }
 .rf-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rf-value { flex: none; color: var(--text); font-family: var(--font-serif); font-size: var(--fs-l); font-weight: 400; font-variant-numeric: tabular-nums; }
+.rf-value { flex: none; color: var(--text); font-family: var(--font-sans); font-size: var(--fs-l); font-weight: 400; font-variant-numeric: tabular-nums; }
 .rf-value small { margin-left: 4px; font-size: var(--fs-s); color: var(--muted); }
 .rf-stage { position: relative; height: 236px; border-radius: var(--r-m); outline: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
 .rf-stage:focus-visible { box-shadow: 0 0 0 3px var(--focus); }

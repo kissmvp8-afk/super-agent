@@ -15,7 +15,7 @@
 .wb-full:focus { outline: none; }   /* the window takes the keyboard when it opens; nothing in it was chosen yet */
 .wb-bar { display: flex; align-items: center; gap: 14px; padding: 10px 14px 10px 20px; border-bottom: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
   background: color-mix(in srgb, var(--panel) 86%, transparent); backdrop-filter: blur(8px); }
-.wb-title { font-family: var(--font-serif); font-size: var(--fs-l, 17px); font-weight: 600; color: var(--text); }
+.wb-title { font-family: var(--font-sans); font-size: var(--fs-l, 17px); font-weight: 600; color: var(--text); }
 .wb-hint { font-size: var(--fs-xs); color: var(--muted); }
 .wb-tools { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 3px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--soft) 80%, transparent); }
 .wb-tool { min-width: 30px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ink-soft); font: inherit; font-size: var(--fs-s); cursor: pointer; }

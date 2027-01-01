@@ -2,12 +2,12 @@
 .trouble { position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); padding: var(--sp-5) var(--sp-5) 20px;
   color: var(--text); background: var(--panel); border: 1px solid color-mix(in srgb, var(--gold) 55%, var(--line)); border-radius: var(--r-m); }
 .rs .trouble { margin-bottom: var(--sp-4); }
-.trouble-say { margin: 0; font-family: var(--font-serif); font-size: var(--fs-l); font-weight: 400; letter-spacing: .06em; line-height: 1.5; text-align: center; }
+.trouble-say { margin: 0; font-family: var(--font-sans); font-size: var(--fs-l); font-weight: 400; line-height: 1.5; text-align: center; }
 .trouble-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--sp-2) var(--sp-3); }
 .trouble-tip { margin: 0; color: var(--muted); font-size: var(--fs-s); line-height: 1.6; text-align: center; overflow-wrap: anywhere; }
 .trouble-plan { color: var(--muted); font-size: var(--fs-s); }
 .trouble-raw { width: 100%; font-size: var(--fs-s); }
-.trouble-raw > summary { position: absolute; top: 8px; right: 10px; padding: 2px 8px; border-radius: var(--r-s); color: var(--muted); letter-spacing: .12em; cursor: pointer; list-style: none;
+.trouble-raw > summary { position: absolute; top: 8px; right: 10px; padding: 2px 8px; border-radius: var(--r-s); color: var(--muted); cursor: pointer; list-style: none;
   transition: background var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease); }
 .trouble-raw > summary::-webkit-details-marker, .trouble-raw > summary::after, .trouble .trouble-raw > summary::before { display: none; content: none; }
 .trouble-raw > summary:hover { color: var(--text); background: var(--soft); }

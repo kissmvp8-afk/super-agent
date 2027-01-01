@@ -15,7 +15,7 @@
 .leaf-spine:hover:not(:disabled) { background: var(--surface-1); translate: none; box-shadow: none; }
 .leaf-spine:active:not(:disabled) { background: var(--surface-2); scale: 1; }
 .leaf-spine:focus-visible { outline-offset: -8px; }
-.leaf-name { writing-mode: vertical-rl; font: 500 var(--fs-m)/1 var(--font-sans); letter-spacing: .06em; flex: none; max-height: 62%; overflow: clip; text-overflow: ellipsis; white-space: nowrap; transition: translate var(--motion-base) var(--ease-out); }
+.leaf-name { writing-mode: vertical-rl; font: 500 var(--fs-m)/1 var(--font-sans); flex: none; max-height: 62%; overflow: clip; text-overflow: ellipsis; white-space: nowrap; transition: translate var(--motion-base) var(--ease-out); }
 .leaf-spine:hover:not(:disabled) .leaf-name { translate: 0 4px; }
 .leaf-sum { display: flex; flex-direction: column; align-items: center; gap: 8px; --seal: 38px; }
 .leaf-words { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -84,8 +84,7 @@
 .lane-who { position: absolute; top: 0; left: var(--at); translate: -50% 0; z-index: 1; }
 .lane-who .sf-face { width: 24px; height: 24px; box-shadow: 0 0 0 3px var(--panel); }
 .lane-end { justify-self: end; text-align: right; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; }
-.lane[data-state=done] .lane-fill { background: var(--done-line); }
-.lane[data-state=done] .lane-end { color: var(--ok); }
+.lane[data-state=done] .lane-fill { background: color-mix(in srgb, var(--text) 42%, var(--panel)); }
 .lane[data-state=todo] .lane-name b { color: var(--muted); }
 .lane[data-state=accepting] .lane-end, .lane[data-state=failed] .lane-end { color: var(--accent); }
 .lane.again .lane-fill { background: repeating-linear-gradient(90deg, var(--ink-soft) 0 7px, transparent 7px 11px); }
@@ -141,7 +140,7 @@
 .rs-head-right { justify-self: end; }
 .rs-book .leaf-page > .card { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; padding: 18px 0 4px; }
 .rs-book .leaf-page > .leaf-head + .card { border-top: 0; padding-top: 0; }
-.leaf.is-best > .leaf-spine .leaf-words { color: var(--ok); font-weight: 600; }
+.leaf.is-best > .leaf-spine .leaf-words { color: var(--text); font-weight: 600; }
 .leaf.is-best > .leaf-spine .leaf-words::after { content: '最好'; display: block; margin-top: 3px; text-align: center; font-weight: 400; }
 .rs-round.is-own { border: 0; border-radius: 0; background: none; box-shadow: none; }
 .is-own > .rs-round-head { display: grid; grid-template-columns: 1fr auto; gap: 4px 20px; padding: 0 0 18px; cursor: default; }

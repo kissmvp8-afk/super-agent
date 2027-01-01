@@ -1,11 +1,11 @@
 /* 一轮的成绩（round-card.js）：一个数字、一条从基线到目标的线。细节里越靠右越好，过了目标的那一段铺一层淡绿，一颗点是一个种子。 */
 .rc { --rc-c: var(--text); --rc-name: 5.6em; --rc-num: 5em; display: flex; flex-direction: column; gap: 22px; }
-.rc.k-better { --rc-c: var(--ok); }
+.rc.k-better { --rc-c: var(--gain); }
 .rc.k-worse { --rc-c: var(--accent); }
-.rc.k-unsure { --rc-c: var(--wait); }
+.rc.k-unsure { --rc-c: var(--text); }   /* that it cannot be told yet is said by the dashes */
 .rc-metric.is-met { --rc-c: var(--ok); } .rc-metric.is-back { --rc-c: var(--accent); } .rc-metric.is-plain { --rc-c: var(--text); }
 .rc-top { display: flex; align-items: center; justify-content: space-between; gap: 14px 30px; flex-wrap: wrap; }
-.rc-big { display: flex; align-items: baseline; gap: 8px; font-family: var(--font-serif); color: var(--rc-c); }
+.rc-big { display: flex; align-items: baseline; gap: 8px; font-family: var(--font-sans); color: var(--rc-c); }
 .rc-big b { font-size: calc(var(--fs-hero) * 2); font-weight: 400; line-height: 1; font-variant-numeric: tabular-nums; }
 .rc-big span { font-size: var(--fs-l); color: var(--muted); }
 .rc-pips { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -58,7 +58,7 @@
 .k-this > .rc-track > .rc-band { background: color-mix(in srgb, var(--rc-c) 17%, transparent); }
 .k-this > .rc-track > .rc-dot { background: color-mix(in srgb, var(--rc-c) 60%, transparent); }
 .k-this > .rc-track > .rc-dot.on { background: var(--gold); }
-.rc-gain { position: absolute; top: calc(50% - 1px); height: 2px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--rc-c) 75%, transparent)); }
+.rc-gain { position: absolute; top: calc(50% - 1px); height: 2px; background: color-mix(in srgb, var(--rc-c) 60%, transparent); }
 .rc-gain.back { background: linear-gradient(270deg, transparent, color-mix(in srgb, var(--rc-c) 75%, transparent)); }
 
 .rc-slot:empty { display: none; }
@@ -94,7 +94,7 @@
 .rep-card.round .rep-head { display: flex; align-items: baseline; gap: 12px; }
 .rep-card.round .rep-head em { font-size: var(--fs-hero); font-weight: 400; line-height: 1.2; }
 .rep-card.round .rep-head span { font: 400 var(--fs-s)/1.4 var(--font-sans); color: var(--muted); }
-.rep-card.round.k-better .rep-head em { color: var(--ok); }
+.rep-card.round.k-better .rep-head em { color: var(--gain); }
 .rep-card.round.k-worse .rep-head em { color: var(--accent); }
 .rep-card.round.k-unsure .rep-head em { color: var(--wait); }
 .rep-card.round .rs-readout { opacity: 0; transition: opacity var(--motion-fast) var(--ease); }

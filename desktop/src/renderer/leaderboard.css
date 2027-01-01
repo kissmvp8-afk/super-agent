@@ -32,7 +32,7 @@
 .lb-ring circle { fill: none; stroke-width: 4; }
 .lb-ring-track { stroke: color-mix(in srgb, var(--gold) 30%, transparent); }
 .lb-ring-arc { stroke: var(--accent); stroke-linecap: round; transition: stroke-dasharray var(--motion-slow) var(--ease-spring) calc(var(--stagger) * 2); }
-.lb-ring-num { font-family: var(--font-num, var(--serif)); font-size: var(--fs-l); line-height: 1; font-variant-numeric: tabular-nums; }
+.lb-ring-num { font-size: var(--fs-l); line-height: 1; font-variant-numeric: tabular-nums; }
 .lb-ring-word { color: var(--muted); font-size: var(--fs-xs); }
 
 .lb-seg { position: relative; display: inline-flex; gap: 2px; padding: 3px; margin-top: 14px; align-self: flex-start;
@@ -59,12 +59,12 @@
 .lb-note { margin-left: auto; color: var(--muted); text-align: right; }
 
 .lb-cols, .lb-row { display: grid; grid-template-columns: 34px minmax(150px, 1.25fr) 96px 84px minmax(150px, 2fr) 44px; align-items: center; gap: 12px; }
-.lb-cols { padding: 6px 10px; color: var(--muted); font-size: var(--fs-xs); letter-spacing: .06em; border-bottom: 1px solid var(--line); }
+.lb-cols { padding: 6px 10px; color: var(--muted); font-size: var(--fs-xs); border-bottom: 1px solid var(--line); }
 .lb-col-score { text-align: right; }
 .lb-list { list-style: none; margin: 0; padding: 4px 0 6px; overflow-y: auto; min-height: 0; }
 .lb-row { padding: 8px 10px; border-radius: var(--r-m); transition: background var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), translate var(--motion-fast) var(--ease-out); }
 .lb-row.top { background: color-mix(in srgb, var(--gold) 5%, transparent); }
-.lb-row.top-1 { background: color-mix(in srgb, var(--accent) 5%, var(--panel)); box-shadow: inset 3px 0 0 var(--accent); }
+.lb-row.top-1 { background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
 .lb-row:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
 @media (prefers-reduced-motion: no-preference) {
   .lb-row:hover { translate: 2px 0; }
@@ -72,8 +72,8 @@
 }
 @keyframes lb-bar-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .lb-row.off { opacity: .5; }
-.lb-rank { font-family: var(--font-num, var(--serif)); font-size: var(--fs-m); color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
-.lb-row.top .lb-rank { font-family: var(--font-serif, var(--serif)); font-size: var(--fs-l); color: var(--gold); }
+.lb-rank { font-size: var(--fs-m); color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+.lb-row.top .lb-rank { font-weight: 600; color: var(--text); }
 .lb-row.top-1 .lb-rank { color: var(--accent); }
 .lb-who { display: flex; flex-direction: column; min-width: 0; }
 .lb-model { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -89,7 +89,7 @@
 .lb-bar-pub { background: color-mix(in srgb, var(--gold) 55%, transparent); }
 .lb-bar-own { background: var(--accent-grad, var(--accent)); }
 .lb-list.grown .lb-bar > span { width: var(--w); }
-.lb-score { text-align: right; font-family: var(--font-num, var(--serif)); font-size: var(--fs-l); font-variant-numeric: tabular-nums; }
+.lb-score { text-align: right; font-size: var(--fs-l); font-variant-numeric: tabular-nums; }
 .lb-row.top .lb-score { color: var(--accent); }
 .lb-empty { padding: 30px; text-align: center; }
 
@@ -131,7 +131,7 @@
 .lb-compare-name { display: flex; align-items: center; gap: 6px; font-size: var(--fs-s); min-width: 0; }
 .lb-compare-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lb-compare-tag { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-text, #fff); font-size: var(--fs-2xs); font-weight: 600; flex: none; }
-.lb-compare-score { margin-left: auto; font-family: var(--font-num, var(--serif)); font-size: var(--fs-m); font-variant-numeric: tabular-nums; }
+.lb-compare-score { margin-left: auto; font-size: var(--fs-m); font-variant-numeric: tabular-nums; }
 .lb-compare-sub { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* 两页：派活排名和研究实测。换到研究实测时排名那一套收起来，原样留着。 */

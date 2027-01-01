@@ -77,9 +77,11 @@
 .crumb-btn[aria-expanded="true"] .ico {
   transform: rotate(180deg);
 }
+/* short of room the request gives way first; the project keeps a name you can read */
+.crumb-btn:not(.is-task) { flex-shrink: .25; }
 .crumb-btn.is-task {
   color: var(--ink-soft);
-  font-weight: 450;
+  font-weight: 400;
 }
 .crumb-btn.is-task:hover,
 .crumb-btn.is-task[aria-expanded="true"] {
@@ -121,7 +123,7 @@
   color: var(--ink-soft);
   font-family: var(--font-sans);
   font-size: var(--fs-s);
-  font-weight: 450;
+  font-weight: 400;
   text-align: left;
   cursor: pointer;
 }
@@ -224,24 +226,29 @@
   line-height: 1.6;
   color: var(--muted);
 }
+/* a line of words you can press, not one more box */
 .welcome-guide .home-nudge {
   align-self: flex-start;
-  padding: 5px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-s);
-  background: var(--surface-1);
-  color: var(--ink-soft);
+  margin: -6px 0 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text);
   font-family: var(--font-sans);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-s);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--text) 24%, transparent);
+  text-underline-offset: 4px;
+  transition: text-decoration-color var(--motion-fast) var(--ease);
   cursor: pointer;
 }
 .welcome-guide .home-nudge:hover {
-  background: var(--soft);
-  color: var(--text);
+  text-decoration-color: var(--text);
 }
 .welcome-guide #direct-start {
   width: 100%;
-  padding: 10px 12px;
+  padding: 11px 12px;
   border: 1px solid var(--line);
   border-radius: var(--r-m);
   background: var(--panel);
@@ -252,8 +259,7 @@
   cursor: pointer;
 }
 .welcome-guide #direct-start:hover {
-  border-color: var(--text);
-  background: var(--soft);
+  border-color: color-mix(in srgb, var(--text) 26%, var(--line));
   color: var(--text);
 }
 .welcome-actions {
@@ -264,6 +270,9 @@
   margin-top: 4px;
 }
 .welcome-actions > button {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
   height: 36px;
   padding: 0 14px;
   border-radius: var(--r-s);
@@ -277,8 +286,8 @@
   color: var(--bg);
   border: 1px solid var(--text);
 }
-.welcome-actions > button.primary:hover {
-  opacity: .9;
+.welcome-actions > button.primary:hover:not(:disabled) {
+  background: var(--accent-2);
 }
 .welcome-actions > button.secondary {
   background: var(--panel);
@@ -432,18 +441,17 @@ dialog.proj-dialog {
 }
 
 /* ---- 5. 聚焦聊天主区：用户气泡、AI 无框正文、输入框与空状态 ---------------------------------------------------------- */
-/* 用户消息：右对齐克制灰阶圆角块，1px 极淡边，无强阴影 */
+/* 用户消息：右对齐的一块浅灰，只有底色，没有边也没有阴影 */
 #project-hub .hub-msg.user {
-  padding: 10px 14px;
-  border: 1px solid var(--line);
+  padding: 9px 14px;
+  border: 0;
   border-radius: var(--r-m);
-  background: var(--soft);
+  background: var(--surface-2);
   color: var(--text);
   box-shadow: none;
   line-height: 1.65;
 }
 #project-hub .hub-msg.user:hover {
-  border-color: color-mix(in srgb, var(--text) 18%, var(--line));
   box-shadow: none;
 }
 #project-hub .hub-msg.user.cont {
@@ -468,10 +476,11 @@ dialog.proj-dialog {
   color: var(--muted);
   letter-spacing: 0;
 }
-.room-ava {
+.room-ava,
+.room-ava.coord {
   background: var(--soft);
   color: var(--ink-soft);
-  border: 1px solid var(--line);
+  border: 0;
   box-shadow: none;
 }
 #project-hub .hub-msg.drafting .hub-msg-text::after {
@@ -524,9 +533,6 @@ dialog.proj-dialog {
   color: var(--text);
   box-shadow: inset 0 0 0 1px var(--text);
 }
-#chat #composer .composer-stop-ring {
-  background: conic-gradient(from 0deg, transparent 0 70%, var(--muted) 92%, transparent 100%);
-}
 #composer-doing .doing-row {
   font-size: var(--fs-xs);
   color: var(--muted);
@@ -573,10 +579,34 @@ dialog.proj-dialog {
   font-weight: 600;
   color: var(--text);
 }
+/* 复制、钉住：就是两颗图标，落在两条消息之间本来就有的空里，不另占一行 */
 .msg-acts {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-1);
+  height: 24px;
+  margin: 2px 0 -26px -7px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.msg-acts .msg-act,
+.msg-acts .room-pin {
+  width: 28px;
+  height: 24px;
+  border-radius: var(--r-s);
+}
+.msg-acts .ico {
+  width: 15px;
+  height: 15px;
+}
+#project-hub .hub-stream {
+  gap: 28px;
+  padding-bottom: 30px;
+}
+/* said right after the one above by the same one: no name again, and no empty line where it would stand */
+#project-hub .hub-msg.has-ava.cont > .hub-msg-head { min-height: 0; }
+#project-hub .hub-stream > .hub-msg.cont,
+#project-hub .hub-stream > .hub-msg.has-ava.cont {
+  margin-top: -4px;
 }
 .msg-acts .msg-act.done,
 .msg-acts .room-pin.done {
@@ -585,12 +615,12 @@ dialog.proj-dialog {
 
 /* ---- 6. 工具与步骤轨迹（聊天内 .rn-card 静默单行灰字 + 克制展开卡） -------------------------------------------------- */
 #chat .rn-card {
-  background: transparent;
   border-color: var(--line);
   border-radius: var(--r-m);
 }
 #chat .rn-card.is-folded {
   border-color: transparent;
+  background: transparent;
 }
 #chat .rn-card.is-folded .rn-one {
   height: 30px;
@@ -603,34 +633,10 @@ dialog.proj-dialog {
   background: var(--soft);
   color: var(--text);
 }
-#chat .rn-card .rn-badge {
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-s);
-  background: var(--surface-1);
-  color: var(--ink-soft);
-}
-#chat .rn-card .rn-badge .rn-i {
-  width: 15px;
-  height: 15px;
-  stroke-width: 1.5;
-}
-#chat .rn-card .rn-sheet {
-  background: var(--surface-1);
-  border: 1px solid var(--line);
-  box-shadow: none;
-}
-#chat .rn-card .rn-chip {
-  height: 24px;
-  padding: 0 9px;
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
-}
-#chat .rn-card .rn-act {
-  background: var(--text);
-  color: var(--bg);
-}
+/* 停下 is there when it is needed and does not ask for it; 接着做 on a card that has stopped is the thing to press */
+#chat .rn-card .rn-act { background: none; color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+#chat .rn-card .rn-act:hover { background: var(--surface-1); filter: none; }
+#chat .rn-card:is([data-state=stopped], [data-state=failed]) .rn-act { background: var(--accent); color: var(--accent-text); box-shadow: none; }
 
 /* ---- 7. 代码改动 / Diff 摘要卡（1px 发丝线圆角卡 + 低饱和增删统计 + 文件行可点开 code-viewer.js） --------------------- */
 .diff-summary-card {
@@ -672,7 +678,7 @@ dialog.proj-dialog {
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
-.diff-stat-add { color: var(--ok); }
+.diff-stat-add { color: var(--gain); }
 .diff-stat-del { color: var(--danger); }
 
 .diff-summary-card .parts {
@@ -719,4 +725,58 @@ dialog.proj-dialog {
   .crumb-btn .ico {
     transition: transform var(--motion-fast) var(--ease);
   }
+}
+
+/* ---- 8. 聊天里的几处细节（2027-01-01） ---------------------------------------------------------------------------- */
+/* 提醒一行：浅底、正文字号，不做成一条重灰横幅 */
+#chat > .hint {
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-size: var(--fs-s);
+}
+#chat > .hint .link {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--text) 24%, transparent);
+  text-underline-offset: 4px;
+}
+/* 「新消息」：一条发丝线，和别的分隔线同一种（手机页仍是波浪线） */
+#project-hub .talk-break.talk-new {
+  color: var(--muted);
+}
+#project-hub .talk-break.talk-new::before,
+#project-hub .talk-break.talk-new::after {
+  height: 1px;
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  -webkit-mask: none;
+  mask: none;
+}
+/* 开工前那张卡：标签、控件、说明都对在同一条线上 */
+.prep-card {
+  padding: 16px;
+  gap: 12px;
+}
+.prep-row {
+  grid-template-columns: 88px 1fr;
+}
+.prep-row:has(> .note) .prep-label {
+  align-self: start;
+  line-height: 34px;
+}
+.prep-check {
+  align-items: center;
+}
+.prep-check input {
+  margin: 0;
+}
+.prep-card .hub-suggest-actions {
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.hub-suggest-actions .note {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
 }

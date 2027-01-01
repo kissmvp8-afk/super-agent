@@ -516,7 +516,7 @@
       const extra = n.request || n.role === 'lead' ? controls?.(n) : null;   // a tool or a 平行世界 has no task to steer
       if (extra) box.append(...[].concat(extra).filter(Boolean));
       const lines = connections(topo, n.id);
-      box.append(el('h4', '', 'Connections'));
+      box.append(el('h4', '', '上下游'));
       if (!lines.length) box.append(el('p', 'wp-say', '还没有调用记录。'));
       for (const c of lines.slice(0, 14)) {
         const row = c.id ? button('wp-link', null, () => select(c.id)) : el('div', 'wp-link');
@@ -547,9 +547,11 @@
     function drawBody() {
       if (mode === 'evidence') return drawEvidence();
       figures?.stop?.(); figures = null;
-      const map = body.querySelector('.wp-map'), x = map?.scrollLeft || 0, y = map?.scrollTop || 0, down = body.querySelector('.wp-side')?.scrollTop || 0;
+      const map = body.querySelector('.wp-map'), had = body.querySelector('.wp-side'), x = map?.scrollLeft || 0, y = map?.scrollTop || 0, down = body.querySelector('.wp-side')?.scrollTop || 0;
       const at = body.contains(document.activeElement) ? document.activeElement?.dataset?.id : null;
       body.replaceChildren(drawMap(), ...(sideOn() ? [drawInspector()] : []));
+      // 详情 comes in from the edge it stands at, while the cards make room for it (their own glide, workflow-pane.css); put away, they take the room back
+      if (map && !had && sideOn()) window.Motion?.animate(body.querySelector('.wp-side'), [{ opacity: 0, translate: '14px 0' }, { opacity: 1, translate: '0 0' }], { duration: 'base', easing: 'out' });
       if (x) body.querySelector('.wp-map').scrollLeft = x;
       if (y) body.querySelector('.wp-map').scrollTop = y;
       if (down && sideOn()) body.querySelector('.wp-side').scrollTop = down;

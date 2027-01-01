@@ -28,7 +28,7 @@
     box-shadow var(--motion-base) var(--ease), filter var(--motion-fast) var(--ease), transform var(--motion-base) var(--ease),
     scale var(--motion-base) var(--ease-spring), translate var(--motion-base) var(--ease), background-size var(--motion-base) var(--ease);
 }
-button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, .card, .branch, .project-item, .decision-link, .message, .composer, .role-chip, .step-chip, .team-draft, .opinion-list .adopt, .opinion-list .suggestion, .assistant-link, .assistant-hint, .assistant-send, .assistant-form, .nav-item, .project-open, .home-nudge, .hub-tab, .repo-pill, .repo-row, .dial-option, input, select, textarea {
+button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, .card, .branch, .decision-link, .message, .composer, .role-chip, .step-chip, .team-draft, .opinion-list .adopt, .opinion-list .suggestion, .assistant-link, .assistant-hint, .assistant-send, .assistant-form, .nav-item, .project-open, .home-nudge, .hub-tab, .repo-pill, .repo-row, .dial-option, input, select, textarea {
   transition: var(--t-feedback), opacity var(--motion-base) var(--ease);
 }
 /* a press sinks at once and springs back when let go */
@@ -185,12 +185,11 @@ details[open]::details-content { height: auto; opacity: 1; }
 /* the outline whiteboard draws itself once; afterwards a card that moves glides to its new place and its lines follow */
 @keyframes float-in { from { opacity: 0; translate: 0 10px; scale: .98; } }
 @keyframes line-in { from { opacity: 0; } }
-@keyframes flow { to { stroke-dashoffset: -28; } }
 .board-node { animation: float-in var(--motion-float) var(--ease-out) var(--delay, 0s) both;
   transition: left var(--motion-slow) var(--ease), top var(--motion-slow) var(--ease), transform var(--motion-base) var(--ease),
     box-shadow var(--motion-base) var(--ease), border-color var(--motion-fast) var(--ease); }
 .board-line { transition: d var(--motion-slow) var(--ease);
-  animation: line-in var(--motion-draw) var(--ease-out) var(--delay, 0s) both, flow var(--motion-flow) linear infinite; }
+  animation: line-in var(--motion-draw) var(--ease-out) var(--delay, 0s) both; }
 /* the card you were taken to glows once, so you can see where you landed */
 @keyframes glow { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 40%, transparent); }
   35% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 16%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
@@ -211,7 +210,7 @@ details[open]::details-content { height: auto; opacity: 1; }
 :is(span, a, b, strong, em).changed { animation-name: swap-soft; }   /* text in a line cannot move on its own; it only fades */
 
 /* one of a few side by side is picked: the patch behind it slides over (pick.js) */
-:is(.sload-targets, .mem-tabs, .rf-tabs, .wk-tabs, .wk-seg, .ap-tabs) { position: relative; isolation: isolate; }
+:is(.sload-targets, .mem-tabs, .rf-tabs, .wk-tabs, .wk-seg, .ap-tabs, .stage-tabs, .dw-toolbar, .dw-compare-tabs, .mem-filters, .eo-filters) { position: relative; isolation: isolate; }
 .pick-patch { position: absolute; z-index: -1; box-sizing: border-box; transform-origin: 0 0; pointer-events: none; }
 
 /* ---- 4. values move instead of jumping (a redraw keeps the old value first: settle.js) ------------------------------- */

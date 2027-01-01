@@ -5,25 +5,17 @@
   --sw-font: var(--font-sans);
   --sw-label: var(--text); --sw-2: var(--muted); --sw-3: var(--line);
   --sw-fill: var(--soft); --sw-sep: var(--line); --sw-card: var(--panel); --sw-bg: var(--soft);
-  --sw-green: #34c759; --sw-blue: #007aff; --sw-red: #ff3b30;
-  --sw-gold: #ff9500; --sw-purple: #5856d6; --sw-pink: #ff2d55; --sw-gray: var(--sw-2);
-  /* Coloured words on white use Apple's accessible variants, so small text keeps 4.5:1. */
-  --sw-green-ink: #248a3d; --sw-blue-ink: #0062cc; --sw-red-ink: #d70015; --sw-gold-ink: #b25000; --sw-purple-ink: #3634a3; --sw-pink-ink: #d30f45;
-  --sw-shadow: 0 0 0 .5px rgba(0, 0, 0, .04), 0 1px 2px rgba(0, 0, 0, .05), 0 6px 16px -6px rgba(0, 0, 0, .10);
-  --sw-shadow-up: 0 0 0 .5px rgba(0, 0, 0, .05), 0 2px 4px rgba(0, 0, 0, .06), 0 14px 30px -10px rgba(0, 0, 0, .18);
+  /* one grey scale, the same everywhere a figure stands; colour is left for what waits on you (gold) and what failed (red) */
+  --sw-green: color-mix(in srgb, var(--text) 62%, var(--panel)); --sw-blue: var(--text); --sw-red: var(--danger);
+  --sw-gold: var(--wait); --sw-purple: color-mix(in srgb, var(--text) 78%, var(--panel)); --sw-pink: color-mix(in srgb, var(--text) 46%, var(--panel)); --sw-gray: var(--sw-2);
+  --sw-green-ink: var(--ink-soft); --sw-blue-ink: var(--text); --sw-red-ink: var(--danger); --sw-gold-ink: var(--wait); --sw-purple-ink: var(--ink-soft); --sw-pink-ink: var(--ink-soft);
+  --sw-shadow: inset 0 0 0 1px var(--line); --sw-shadow-up: inset 0 0 0 1px var(--off);
   --sw-r: 12px; --sw-r-s: 8px; --sw-r-l: 14px; --sw-r-seg: 9px; --sw-r-in: 7px; --sw-r-field: 10px;
   --sw-fs-h: 22px; --sw-fs-value: 30px; --sw-fs-name: 14px;
   --cs-lane-0: var(--sw-purple); --cs-lane-1: var(--sw-blue); --cs-lane-2: var(--sw-green);
-  --cs-lane-3: var(--sw-gold); --cs-lane-4: var(--sw-pink); --cs-lane-5: #30b0c7;
+  --cs-lane-3: var(--sw-gold); --cs-lane-4: var(--sw-pink); --cs-lane-5: var(--sw-2);
 }
 @media (prefers-color-scheme: dark) {
-  .sw-ground {
-    --sw-pink: #ff375f;
-    --sw-green-ink: var(--sw-green); --sw-blue-ink: #e6c98a; --sw-red-ink: #ff6961; --sw-gold-ink: #ffb340; --sw-purple-ink: #dcbb78; --sw-pink-ink: #ff6482;
-    --sw-shadow: 0 0 0 .5px rgba(255, 255, 255, .07), 0 1px 2px rgba(0, 0, 0, .4), 0 8px 18px -8px rgba(0, 0, 0, .7);
-    --sw-shadow-up: 0 0 0 .5px rgba(255, 255, 255, .12), 0 2px 4px rgba(0, 0, 0, .45), 0 18px 36px -12px rgba(0, 0, 0, .85);
-    --cs-lane-5: #a9cdb9;
-  }
   .sw-ground { --sw-card-2: #2c2c2c; }
 }
 .sw-ground .sw-green{ --tone: var(--sw-green); --ink: var(--sw-green-ink); }
@@ -37,7 +29,7 @@
 /* ---- what was written down about a task (collaboration.js record) ---- */
 .co-record { min-width: 0; color: var(--sw-label); font: 400 var(--fs-s)/1.55 var(--sw-font); overflow-wrap: anywhere; }
 .sw-ground button { font: inherit; cursor: pointer; border: 0; background: transparent; color: inherit; -webkit-tap-highlight-color: transparent; }
-.sw-ground :focus-visible { outline: 3px solid color-mix(in srgb, var(--sw-blue) 50%, transparent); outline-offset: 2px; }
+.sw-ground :focus-visible { outline: 2px solid color-mix(in srgb, var(--sw-blue) 48%, transparent); outline-offset: 2px; }
 .sw-ground svg [tabindex]:is(:focus, :focus-visible) { outline: none; }
 
 .co-line { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; }
@@ -54,16 +46,15 @@
 .co-rating b { margin-right: auto; font-weight: 500; }
 .co-record .co-vote { border-radius: var(--r-pill); padding: 4px 12px; font-size: var(--fs-xs); font-weight: 500; background: var(--sw-fill); }
 .co-record .co-vote:hover { background: color-mix(in srgb, var(--sw-label) 12%, transparent); }
-.co-record .co-vote[aria-pressed=true] { background: var(--sw-blue); color: #fff; }
+.co-record .co-vote[aria-pressed=true] { background: var(--sw-blue); color: var(--panel); }
 
 /* ---- figures ---- */
 .sw { position: relative; min-width: 0; margin-block: 0 18px; }
-.sw-seg { position: relative; display: flex; padding: 2px; border-radius: var(--sw-r-seg); background: var(--sw-fill);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .05); }
+.sw-seg { position: relative; display: flex; padding: 2px; border-radius: var(--sw-r-seg); background: var(--sw-fill); }
 .sw-pill { position: absolute; left: 0; top: 2px; bottom: 2px; opacity: 0; border-radius: var(--sw-r-in); background: var(--sw-card); pointer-events: none; transform-origin: left center;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .75), 0 0 0 .5px rgba(0, 0, 0, .04), 0 3px 8px rgba(0, 0, 0, .12), 0 1px 2px rgba(0, 0, 0, .06); }
+  box-shadow: 0 0 0 .5px var(--sw-sep); }
 @media (prefers-color-scheme: dark) {
-  .sw-pill{ background: #636363; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 2px 6px rgba(0, 0, 0, .35); }
+  .sw-pill{ background: #636363; }
 }
 .sw-seg .sw-button { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 12px; border-radius: var(--sw-r-in);
   font-size: var(--fs-s); font-weight: 500; color: var(--sw-2); white-space: nowrap; }
@@ -86,12 +77,12 @@
   box-shadow: inset 0 0 0 .5px var(--sw-sep), inset 0 1px 2px rgba(0, 0, 0, .03); }
 .sw-chart { display: block; width: 100%; min-width: 585px; font-variant-numeric: tabular-nums; overflow: visible; }
 .sw-chart text { font-family: var(--sw-font); font-size: var(--fs-xs); fill: var(--sw-label); }
-.sw-chart .sw-title { font-size: var(--fs-m); font-weight: 700; letter-spacing: -.01em; }
+.sw-chart .sw-title { font-size: var(--fs-m); font-weight: 600; letter-spacing: -.01em; }
 .sw-chart .sw-strong { font-size: var(--fs-s); font-weight: 600; }
 .sw-chart .sw-sub, .sw-chart .sw-caption { fill: var(--sw-2); }
-.sw-chart .sw-caption { font-size: var(--fs-2xs); font-weight: 600; letter-spacing: .06em; }
+.sw-chart .sw-caption { font-size: var(--fs-2xs); font-weight: 600; }
 .sw-chart .sw-tick { font-size: var(--fs-2xs); }
-.sw-chart .sw-value { font-size: var(--sw-fs-value); font-weight: 700; letter-spacing: -.02em; }
+.sw-chart .sw-value { font-size: var(--sw-fs-value); font-weight: 600; letter-spacing: -.02em; }
 .sw-chart .sw-big-name { font-size: var(--sw-fs-name); }
 .sw-rule { stroke: var(--sw-sep); stroke-width: 1; }
 .sw-rule.is-faint { stroke-dasharray: 2 4; }
@@ -146,8 +137,8 @@
 .sw-head-knob { fill: currentColor; stroke: var(--sw-bg); stroke-width: 2; }
 
 .sw-guide { stroke: var(--sw-3); stroke-dasharray: 3 4; fill: none; }
-.sw-ring-track { fill: none; stroke: var(--sw-fill); stroke-width: 9; }
-.sw-ring { fill: none; stroke: var(--sw-green); stroke-width: 9; stroke-linecap: round; }
+.sw-ring-track { fill: none; stroke: var(--sw-3); stroke-width: 4; }
+.sw-ring { fill: none; stroke: var(--sw-label); stroke-width: 4; stroke-linecap: round; }
 .sw-dot { color: var(--tone); }
 .sw-dot-fill { fill: currentColor; opacity: .92; }
 .sw-dot-ring { fill: none; stroke: currentColor; stroke-width: 1.5; opacity: 0; transform-box: fill-box; transform-origin: center; }
@@ -266,18 +257,18 @@
 .cs-col { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .cs-pending { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .cs-pending-head { display: flex; align-items: center; gap: 8px; padding: 0 2px; }
-.cs-pending-title { font-size: var(--fs-xs); font-weight: 600; color: var(--sw-2); letter-spacing: .04em; }
+.cs-pending-title { font-size: var(--fs-xs); font-weight: 600; color: var(--sw-2); }
 .cs-pending-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 6px; border-radius: var(--r-pill);
-  font-size: var(--fs-2xs); font-weight: 700; font-variant-numeric: tabular-nums; background: var(--sw-gold); color: #fff; }
+  font-size: var(--fs-2xs); font-weight: 600; font-variant-numeric: tabular-nums; background: var(--sw-gold); color: var(--panel); }
 .cs-pending-empty { margin: 0; padding: 6px 10px; border-radius: var(--sw-r-s); font-size: var(--fs-xs); color: var(--sw-2);
   background: color-mix(in srgb, var(--sw-card) 55%, transparent); }
 .cs-pending-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 
 .cs-pcard { min-width: 0; border-radius: var(--sw-r); background: var(--sw-card);
-  box-shadow: var(--sw-shadow), inset 3px 0 0 var(--lane-color, var(--sw-gold)); overflow: hidden; }
+  box-shadow: var(--sw-shadow); overflow: hidden; }
 .cs-pcard-head { display: flex; align-items: center; gap: 9px; padding: 10px 12px; min-width: 0; flex-wrap: wrap; }
 .cs-pip { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--lane-color, var(--sw-gold)); }
-.cs-avatar { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-2xs); font-weight: 700;
+.cs-avatar { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-2xs); font-weight: 600;
   background: color-mix(in srgb, var(--lane-color, var(--sw-blue)) 16%, var(--sw-fill)); color: var(--sw-label); }
 .cs-avatar.has-mark { background: transparent; }
 .cs-pcard-title { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -328,7 +319,7 @@
 .co-record .cs-btn:disabled { opacity: .55; cursor: default; }
 .co-record .cs-btn-secondary { background: var(--sw-fill); color: var(--sw-label); }
 .co-record .cs-btn-secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--sw-label) 14%, transparent); }
-.co-record .cs-btn-warn { background: var(--sw-gold); color: #fff; }
+.co-record .cs-btn-warn { background: var(--sw-gold); color: var(--panel); }
 .co-record .cs-btn-warn:hover:not(:disabled) { filter: brightness(1.06); }
 .co-record .cs-btn-ghost { color: var(--sw-2); }
 .co-record .cs-btn-ghost:hover { color: var(--sw-label); background: var(--sw-fill); }
@@ -364,7 +355,7 @@
 .cs-events-empty { margin: 0; padding: 10px 12px; font-size: var(--fs-xs); color: var(--sw-2); }
 .cs-events-list { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .cs-ev { min-width: 0; border-radius: var(--sw-r-s); background: var(--sw-card); box-shadow: 0 0 0 .5px var(--sw-sep); }
-.cs-ev.is-working { box-shadow: inset 2px 0 0 var(--lane-color, var(--sw-blue)), 0 0 0 .5px color-mix(in srgb, var(--lane-color, var(--sw-blue)) 32%, var(--sw-sep)); }
+.cs-ev.is-working { box-shadow: 0 0 0 .5px color-mix(in srgb, var(--lane-color, var(--sw-blue)) 32%, var(--sw-sep)); }
 .cs-ev-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .co-record .cs-ev-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--sw-r-s); text-align: left; }
 .co-record .cs-ev-btn:hover { background: color-mix(in srgb, var(--sw-label) 4%, transparent); }

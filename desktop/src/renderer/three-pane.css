@@ -43,7 +43,7 @@ main.is-three-pane > #chat { box-sizing: border-box; width: auto; max-width: non
 #room-pins > .wb-pins { padding: 8px 0 0; }
 .is-three-pane #chat-scroll { background-image: none; }
 .is-three-pane #project-hub { background: none; }
-.is-three-pane #scroll-bottom { position: relative; z-index: 1; margin: -38px 4px 8px; }   /* over the last line instead of a row of its own */
+.is-three-pane #scroll-bottom { position: relative; z-index: 1; margin: -36px 4px 8px; }   /* over the last line instead of a row of its own */
 
 /* 交接和幕后：居中一行「谁 ─── 谁」，下面一行小字；点开还是原来的全文 */
 .is-three-pane #project-hub :is(.room-handoff, .room-backstage) { padding-left: 0; }

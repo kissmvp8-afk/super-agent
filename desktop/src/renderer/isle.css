@@ -27,7 +27,7 @@
 .isle-live:hover { background: rgba(255, 255, 255, .07); }
 .isle-live:active, .isle-more:active { scale: .94; }
 .isle-floor { font: 500 var(--fs-2xs) var(--font-num); color: var(--isle-gold); }
-.isle-num { font: 400 var(--fs-m) var(--font-serif); line-height: 1; }
+.isle-num { font: 500 var(--fs-m) var(--font-sans); line-height: 1; }
 .isle-num i { margin-left: 3px; font: 400 var(--fs-2xs) var(--font-num); color: var(--isle-dim); }
 /* a second piece of work: a drop that parts from the capsule */
 .isle-more { position: absolute; left: calc(100% + 6px); top: 0; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
@@ -42,13 +42,13 @@
 .if-now { fill: var(--isle-gold); transform-box: fill-box; transform-origin: center; }
 .if-cell { fill: rgba(255, 242, 214, .17); }
 .if-cell.done { fill: var(--isle-gold); }
-.k-bars .if-cell.done { fill: #8fb0d6; }
+.k-bars .if-cell.done { fill: var(--isle-fg); }
 .if-track { fill: none; stroke: rgba(255, 242, 214, .16); stroke-width: 3; }
 .if-arc { fill: none; stroke: var(--isle-gold); stroke-width: 3; stroke-linecap: round; }
 .k-ring.t-ask .if-arc { stroke: var(--isle-wait); }
 .k-ring.t-done .if-arc { stroke: var(--isle-ok); }
 .isle-more .if :is(.if-track, .if-arc) { stroke-width: 5; }
-.if text { fill: var(--isle-fg); font: 400 var(--fs-xs) var(--font-serif); }
+.if text { fill: var(--isle-fg); font: 400 var(--fs-xs) var(--font-sans); }
 
 /* 停着的 + 继续 (isle.js held, goButton): two bars and a name, then one gold button. Beside other things the name folds away. */
 .isle-held { position: relative; z-index: 41; display: inline-flex; align-items: center; gap: 4px; padding: 0 0 0 2px; }
@@ -104,7 +104,8 @@
 .isle .hands-wrap { position: relative; }
 .isle .status-chip { color: var(--isle-dim); }
 .isle .status-chip .auto-dot { color: var(--isle-dim); }
-.isle .status-chip.on, .isle .status-chip.on .auto-dot { color: var(--isle-ok); }
+.isle .status-chip.on { color: var(--isle-fg); background: none; border-color: transparent; }
+.isle .status-chip.on .auto-dot { color: var(--isle-ok); }
 .isle > .chip.working:not([hidden]) ~ .attention-wrap:has(> .chip:not([hidden])),
 .isle > :is(.chip.working:not([hidden]), .attention-wrap:has(> .chip:not([hidden]))) ~ .hands-wrap:not([hidden]) {
   padding-left: 5px; background: linear-gradient(var(--isle-line), var(--isle-line)) left center / 1px 14px no-repeat; }
@@ -172,7 +173,7 @@
 .isle .attention-list .note { color: var(--isle-dim); }
 .isle .attention-list button:not(.attention-item) { border-color: rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .07); color: var(--isle-fg); }
 .isle .attention-list button.primary:not(.attention-item) { background: var(--isle-fg); color: var(--isle-bg); border-color: transparent; }
-.isle-sec { margin: 10px 0 2px 10px; font-size: var(--fs-2xs); letter-spacing: .1em; color: var(--isle-dim); }
+.isle-sec { margin: 10px 0 2px 10px; font-size: var(--fs-2xs); color: var(--isle-dim); }
 .isle-row-fig { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .isle-row:has(.k-ring) .isle-row-words { flex: 1; }
 .isle-row:has(.k-ring) .isle-row-words small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

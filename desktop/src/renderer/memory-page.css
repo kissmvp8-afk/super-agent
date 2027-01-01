@@ -1,10 +1,10 @@
-/* Memory 页（2026-12-22，memory-page.js）：盖在主区上的一整页。底色、金线、宋体标题和别的页一样；
-   只有样品背后有一团淡霞雾（紫、粉、青、杏），用户：「以整体软件风格为基准，加一点梦幻式的色彩」。 */
-.mem { --mist-1: #f3c3b4; --mist-2: #c9bfe6; --mist-3: #b5dbe0; --mist-4: #f2dcae; --mist: .62; --deep: #c98a9c;
+/* Memory 页（2026-12-22，memory-page.js）：盖在主区上的一整页。底色、线和标题和别的页一样；
+   只有样品背后有一团很淡的霞雾（紫、粉、青、杏），用户：「以整体软件风格为基准，加一点梦幻式的色彩」；2027-01 收淡，还没说过喜好时不画。 */
+.mem { --mist-1: #f3c3b4; --mist-2: #c9bfe6; --mist-3: #b5dbe0; --mist-4: #f2dcae; --mist: .24; --deep: #c98a9c;
   position: absolute; inset: 0; z-index: 20; overflow: hidden auto; color: var(--text);
-  background: linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
+  background: var(--bg);
   opacity: 0; }   /* it comes and goes like every page over the main area: motion.css */
-@media (prefers-color-scheme: dark) { .mem { --mist-1: #7d4560; --mist-2: #5c4252; --mist-3: #3f5a4c; --mist-4: #7a5b3a; --mist: .6; --deep: #c39aa6; } }
+@media (prefers-color-scheme: dark) { .mem { --mist-1: #7d4560; --mist-2: #5c4252; --mist-3: #3f5a4c; --mist-4: #7a5b3a; --mist: .22; --deep: #c39aa6; } }
 .mem[hidden] { display: none; }
 .mem.open { opacity: 1; }
 .mem-inner { container-type: inline-size; max-width: calc(var(--page-w) + 2 * var(--page-x)); margin: 0 auto; padding: var(--page-top) var(--page-x) 72px; }
@@ -39,6 +39,7 @@
     radial-gradient(closest-side at 56% 76%, var(--mist-3), transparent), radial-gradient(closest-side at 86% 66%, var(--mist-4), transparent); }
 .mem-stage > * { position: relative; z-index: 1; }
 .mem-stage.none .mem-sample { opacity: .45; }
+.mem-stage.none::before { content: none; }   /* nothing said yet: the colour comes with the first thing you like */
 .mem-sample { --hue: #a9a49a; --paper: #fff; --ink: #1e2a3a; --soft-ink: #6b7480; --r: var(--r-m); position: relative; height: 336px; color: var(--ink); }
 .mem-sample.dark { --paper: #161616; --ink: #f1f0ee; --soft-ink: #a8a6a2; }
 .mem-sample.round { --r: calc(var(--r-m) * 2.2); }
@@ -46,7 +47,7 @@
 .mem-sample.serif strong { font-family: var(--font-serif); font-weight: 400; }
 .mem-sample :is(.mem-window, .mem-phone, .mem-poster, .mem-paper) { position: absolute; overflow: hidden; background: var(--paper); }
 .mem-window { left: 0; top: 0; width: 84%; height: 290px; border-radius: var(--r); border: 1px solid color-mix(in srgb, var(--paper) 75%, transparent);
-  box-shadow: 0 22px 50px -14px color-mix(in srgb, var(--mist-2) 70%, #4b4a78 30%), 0 2px 8px rgba(28, 34, 48, .06); }
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-2); }
 .mem-window::before { content: ''; display: block; height: 26px; background: radial-gradient(circle 4px at 15px 50%, var(--dots) 98%, transparent), radial-gradient(circle 4px at 28px 50%, var(--dots) 98%, transparent),
     radial-gradient(circle 4px at 41px 50%, var(--dots) 98%, transparent), color-mix(in srgb, var(--hue) 12%, var(--paper)); --dots: color-mix(in srgb, var(--hue) 36%, var(--paper)); }
 .mem-in { padding: 22px 20px; }
@@ -66,14 +67,14 @@
 .mem-phone .mem-bars { height: 78px; gap: 5px; }
 .mem-phone .mem-lines { display: none; }
 .mem-phone u { display: block; height: 26px; margin-top: 18px; border-radius: var(--r-pill); background: var(--hue); }
-.mem-poster { left: 14%; top: 0; width: 232px; height: 326px; border-radius: calc(var(--r) / 2); padding: 26px 24px; box-shadow: 0 22px 50px -14px color-mix(in srgb, var(--mist-2) 70%, #4b4a78 30%); }
+.mem-poster { left: 14%; top: 0; width: 232px; height: 326px; border-radius: calc(var(--r) / 2); padding: 26px 24px; box-shadow: 0 0 0 1px var(--line), var(--shadow-2); }
 .mem-poster i { position: absolute; right: -54px; top: -40px; width: 220px; height: 220px; border-radius: 50%; background: var(--hue); }
 .mem-sample.round .mem-poster i { border-radius: 42% 58% 60% 40% / 55% 44% 56% 45%; }
 .mem-poster strong { position: absolute; left: 24px; bottom: 58px; width: 2.2em; font-size: calc(var(--fs-hero) * 1.7); line-height: 1.08; }
 .mem-poster small { position: absolute; left: 24px; bottom: 24px; }
 .mem-sample.bold .mem-poster { background: var(--hue); --ink: #fff; --soft-ink: rgba(255, 255, 255, .8); color: #fff; }
 .mem-sample.bold .mem-poster i { background: color-mix(in srgb, #fff 26%, var(--hue)); }
-.mem-paper { left: 10%; top: 0; width: 262px; height: 326px; border-radius: 3px; padding: 30px 28px; box-shadow: 0 22px 50px -14px color-mix(in srgb, var(--mist-2) 70%, #4b4a78 30%); }
+.mem-paper { left: 10%; top: 0; width: 262px; height: 326px; border-radius: 3px; padding: 30px 28px; box-shadow: 0 0 0 1px var(--line), var(--shadow-2); }
 .mem-paper strong { display: block; margin-bottom: 14px; font: 400 var(--fs-l) var(--font-serif); letter-spacing: .1em; }
 .mem-paper i { display: block; height: 5px; margin-bottom: 10px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--soft-ink) 26%, transparent); }
 .mem-plot { margin-top: 24px; padding: 8px 0; border-bottom: 1px solid var(--soft-ink); }
@@ -82,7 +83,7 @@
 .mem-plot path.b { opacity: .4; }
 .mem-tags { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 .mem-tags li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-s); line-height: 1.4; }
-.mem-tags li::before { content: ''; flex: none; width: 26px; height: 1px; background: linear-gradient(90deg, transparent, var(--gold)); transition: width var(--motion-base) var(--ease-out); }
+.mem-tags li::before { content: ''; flex: none; width: 14px; height: 1px; background: var(--off); transition: width var(--motion-base) var(--ease-out); }
 .mem-tags li:hover::before { width: 34px; }
 .mem-tags span { min-width: 0; overflow-wrap: anywhere; }
 .mem-dot { flex: none; width: 14px; height: 14px; border-radius: 50%; }
@@ -147,26 +148,25 @@
 .mem-project .mem-primary { color: var(--accent-text); background: var(--accent); padding: 8px 14px; }
 .mem-project .mem-primary:hover { background: var(--accent-2); color: var(--accent-text); }
 .mem-project .mem-danger { color: var(--danger); }
-.mem-summary { position: sticky; top: 24px; min-width: 0; padding: 20px; border: 1px solid var(--line); border-radius: var(--r-m);
-  background: radial-gradient(ellipse at top left, color-mix(in srgb, var(--mist-4) 31%, transparent), transparent 65%), var(--panel); }
+.mem-summary { --mem-now: color-mix(in srgb, var(--text) 42%, var(--panel)); position: sticky; top: 24px; min-width: 0; padding: 20px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); }
 .mem-summary h3 { display: flex; justify-content: space-between; gap: 10px; align-items: center; overflow-wrap: anywhere;
   font: 600 var(--fs-m) var(--font-sans); margin: 0; }
 .mem-summary button { flex: none; font-family: var(--font-sans); }
 .mem-summary p { padding-top: 14px; border-top: 1px solid var(--line); }
 .mem-chart { display: flex; gap: 16px; align-items: center; margin: 18px 0; }
 .mem-ring { width: clamp(92px, 11cqw, 132px); flex: none; aspect-ratio: 1; display: grid; align-content: center; justify-items: center;
-  background: radial-gradient(closest-side, var(--panel) 79%, transparent 81%),
-    conic-gradient(var(--accent) var(--pinned), var(--ok) var(--pinned) var(--active), var(--line) var(--active)); border-radius: 50%; }
+  background: radial-gradient(closest-side, var(--panel) 87%, transparent 88.5%),
+    conic-gradient(var(--accent) var(--pinned), var(--mem-now) var(--pinned) var(--active), var(--line) var(--active)); border-radius: 50%; }
 .mem-ring b { font: 600 var(--fs-hero) var(--font-sans); font-variant-numeric: tabular-nums; }
 .mem-project small { font-size: var(--fs-xs); color: var(--muted); }
 .mem-filters { flex: 1; min-width: 90px; display: grid; gap: 4px; }
 .mem-filters button { display: flex; align-items: center; gap: 6px; padding: 6px 8px; color: var(--ink-soft); }
-.mem-filters [aria-pressed=true] { background: var(--soft); font-weight: 600; }
+.mem-filters [aria-pressed=true] { background: var(--soft); font-weight: 500; }
 .mem-filters span { margin-left: auto; font-variant-numeric: tabular-nums; }
 .mem-filters button::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
 .mem-filters .is-pin::before { background: var(--accent); }
-.mem-filters .is-current::before { background: var(--ok); }
-.mem-filters .is-all::before { background: conic-gradient(var(--accent) 30%, var(--ok) 30% 65%, var(--line) 65%); }
+.mem-filters .is-current::before { background: var(--mem-now); }
+.mem-filters .is-all::before { background: conic-gradient(var(--accent) 30%, var(--mem-now) 30% 65%, var(--line) 65%); }
 .mem-tools, .mem-ops { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .mem-tools input, .mem-editor textarea { box-sizing: border-box; min-width: 0; width: 100%; background: var(--panel);
   font: inherit; font-size: var(--fs-s); padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-s); color: var(--text); }

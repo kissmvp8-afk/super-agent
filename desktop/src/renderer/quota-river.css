@@ -1,8 +1,8 @@
 /* 额度和花费的「河流」图（quota-river.js）。电脑和手机共用：线条、文字用两边都有的变量，只有各家的颜色是自己的；深色里不用蓝。 */
-.qr { --q-claude: #c8694a; --q-codex: #4b5160; --q-antigravity: #5f86a8; --q-deepseek: #7d6ba0; --q-kimi: #8a7f70; --q-grok: #6d7466; --q-glm: #4f8a86; --q-minimax: #b65a72; --q-else: #8d8a84;
+.qr { --q-claude: #b3765f; --q-codex: #5c5f66; --q-antigravity: #71899d; --q-deepseek: #82779a; --q-kimi: #878078; --q-grok: #70756c; --q-glm: #648583; --q-minimax: #a66f7e; --q-else: #8c8c8c;
   min-width: 0; color: var(--text); }
 @media (prefers-color-scheme: dark) {
-  .qr { --q-claude: #d9805f; --q-codex: #cfc6b4; --q-antigravity: #d4b06a; --q-deepseek: #b98a9e; --q-kimi: #978f83; --q-grok: #a3a894; --q-glm: #a9895c; --q-minimax: #c9788c; --q-else: #8a8782; }
+  .qr { --q-claude: #bd8671; --q-codex: #b9b9b9; --q-antigravity: #b8a272; --q-deepseek: #a68a97; --q-kimi: #918c85; --q-grok: #9a9d92; --q-glm: #9c8768; --q-minimax: #b07f8b; --q-else: #888; }
 }
 .qr .q-claude { --c: var(--q-claude); } .qr .q-codex { --c: var(--q-codex); } .qr .q-antigravity { --c: var(--q-antigravity); } .qr .q-deepseek { --c: var(--q-deepseek); }
 .qr .q-kimi { --c: var(--q-kimi); } .qr .q-grok { --c: var(--q-grok); } .qr .q-glm { --c: var(--q-glm); } .qr .q-minimax { --c: var(--q-minimax); } .qr .q-else { --c: var(--q-else); }
@@ -16,9 +16,9 @@
 .is-blind > .qr-tank { fill: none; stroke: var(--off); stroke-dasharray: 3 4; }
 .qr-water { fill: none; stroke: var(--c); stroke-width: 1.5; }
 .is-blind > .qr-water { display: none; }
-.qr-flow { fill: var(--c); opacity: .4; }
+.qr-flow { fill: var(--c); opacity: .26; }
 .qr-flow.is-past { opacity: .16; }
-.qr-flow.is-need { opacity: .62; }
+.qr-flow.is-need { opacity: .48; }
 .qr-stream { stroke: var(--c); stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 2 26; opacity: .9; }
 .qr-dry { stroke: var(--danger); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 3 6; }
 .qr-block { fill: var(--c); }
@@ -29,17 +29,17 @@
   transition: top var(--motion-slow) var(--ease-out), opacity var(--motion-base) var(--ease), background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
 .qr-ai:active, .qr-item:active { scale: .98; transition-duration: var(--motion-press); }
 .qr-ai:hover, .qr-item:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
-.qr-ai:focus-visible, .qr-item:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.qr-ai:focus-visible, .qr-item:focus-visible { outline: 2px solid color-mix(in srgb, var(--text) 48%, transparent); outline-offset: 1px; }
 .qr-ai { left: 0; grid-template-columns: 26px minmax(0, 1fr); gap: 0 10px; padding: 0 8px 0 0; align-items: center; }
 .qr-face { width: 26px; height: 26px; }
 .qr-name { overflow: hidden; font-size: var(--fs-s); white-space: nowrap; text-overflow: ellipsis; }
-.qr-left { grid-column: 2; font: 600 var(--fs-l)/1.35 var(--font-serif); font-variant-numeric: tabular-nums; }
+.qr-left { grid-column: 2; font: 500 var(--fs-m)/1.45 var(--font-sans); font-variant-numeric: tabular-nums; }
 .qr-left.is-low { color: var(--danger); }
 .qr-reset { grid-column: 2; overflow: hidden; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis; }
 .qr-item { right: 0; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 0 4px 0 8px; align-items: baseline; }
 .qr-title, .qr-from { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .qr-title { font-size: var(--fs-m); }
-.qr-yuan { font: 600 var(--fs-l)/1.35 var(--font-serif); font-variant-numeric: tabular-nums; }
+.qr-yuan { font: 500 var(--fs-m)/1.45 var(--font-sans); font-variant-numeric: tabular-nums; }
 .qr-yuan { justify-self: end; }
 .qr-yuan::before { content: '≈ '; color: var(--muted); font-size: .75em; }
 .qr-from, .qr-state { color: var(--muted); font-size: var(--fs-xs); }

@@ -20,7 +20,7 @@
 .tw-dots :is(.wait, .stuck) { background: var(--ask); border-color: var(--ask); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ask) 24%, transparent); }
 .tw-now { min-width: 0; font-size: var(--fs-s); color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tw-line-end { display: inline-flex; align-items: center; gap: 14px; }
-.tw-score { min-width: 64px; font: 400 var(--fs-l) var(--font-serif); text-align: right; font-variant-numeric: tabular-nums; }
+.tw-score { min-width: 64px; font: 500 var(--fs-l) var(--font-sans); text-align: right; font-variant-numeric: tabular-nums; }
 .is-lead .tw-score { color: var(--gold); }
 .r-line:not(.is-lead) .lc-spark :is(path, circle) { opacity: .6; }
 .tw-line-end .is-live { color: var(--gold); }
@@ -36,7 +36,7 @@
 .sf-lines { flex-basis: 100%; }
 .sf-line-i { display: inline-flex; align-items: center; gap: 8px; max-width: 280px; padding: 6px 14px; border: 1px solid var(--line); border-radius: var(--r-pill); background: transparent; color: var(--ink-soft); font: inherit; font-size: var(--fs-s); cursor: pointer; }
 .sf-line-i span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sf-line-i b { font: 400 var(--fs-m) var(--font-serif); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sf-line-i b { font: 500 var(--fs-m) var(--font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sf-line-i.is-lead b { color: var(--gold); }
 .sf-line-i i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: color-mix(in srgb, var(--muted) 45%, transparent); }
 .sf-line-i.is-doing i { background: var(--gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 26%, transparent); }
@@ -48,7 +48,7 @@
 .sf-line-i:active { scale: .97; }
 
 /* 蛛网缩小时只剩圆点，几个方向的名字还得认得出 */
-.wb[data-zoom="far"] .wb-map.is-web .wb-node.is-line::after { content: attr(data-title); position: absolute; left: 50%; top: calc(50% + 12px * var(--inv, 1)); translate: -50% 0; max-width: 200%; color: var(--text); font: 400 calc(var(--fs-s) * var(--inv, 1)) var(--font-serif); white-space: nowrap; }
+.wb[data-zoom="far"] .wb-map.is-web .wb-node.is-line::after { content: attr(data-title); position: absolute; left: 50%; top: calc(50% + 12px * var(--inv, 1)); translate: -50% 0; max-width: 200%; color: var(--text); font: 400 calc(var(--fs-s) * var(--inv, 1)) var(--font-sans); white-space: nowrap; }
 .sf-sheet-head.has-lines .sf-back { top: 14px; translate: 0; }
 
 /* ---- 研究页：切换和对照图 ---- */
@@ -59,13 +59,13 @@
 .rp-chart > div { min-height: 0; overflow: hidden; }
 .rp-chart.is-shut { grid-template-rows: 0fr; visibility: hidden; }
 .lc-chart { display: block; width: 100%; height: auto; }
-.lc-chart text { font: 400 var(--fs-m) var(--font-serif); fill: var(--c, var(--text)); }
-.lc-chart .lc-goal { stroke: var(--gold); stroke-width: 1; stroke-dasharray: 5 5; }
+.lc-chart text { font: 500 var(--fs-m) var(--font-sans); fill: var(--c, var(--text)); }
+.lc-chart .lc-goal { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 5 5; }
 .lc-chart .lc-goal-t { font: 400 var(--fs-s) var(--font-sans); fill: var(--muted); }
-.lc-line { --c: var(--gold); cursor: pointer; outline: none; }
-.lc-line.c1 { --c: var(--accent); } .lc-line.c2 { --c: var(--ok); } .lc-line.c3 { --c: #8a6480; } .lc-line.c4 { --c: var(--text); } .lc-line.c5 { --c: var(--muted); }
-/* 夜里主色也是金色，和第一条分不开：换成朱红和浅紫；「等你」的灯也是 */
-@media (prefers-color-scheme: dark) { .rp { --ask: #d4523c; } .lc-line.c1 { --c: #d9705a; } .lc-line.c3 { --c: #c39ab4; } }
+.lc-line { --c: #a8783a; cursor: pointer; outline: none; }
+.lc-line.c1 { --c: var(--text); } .lc-line.c2 { --c: #4b7f78; } .lc-line.c3 { --c: #8a6480; } .lc-line.c4 { --c: #b25a45; } .lc-line.c5 { --c: var(--muted); }
+/* 几条线要分得开，这里才用颜色；夜里各提亮一档 */
+@media (prefers-color-scheme: dark) { .rp { --ask: #d4523c; } .lc-line { --c: #c79a5c; } .lc-line.c2 { --c: #7fb0a8; } .lc-line.c3 { --c: #c39ab4; } .lc-line.c4 { --c: #d9826c; } }
 .lc-line .lc-path { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .lc-line .lc-hit { fill: none; stroke: transparent; stroke-width: 18; pointer-events: stroke; }
 .lc-line circle { fill: var(--c); }
