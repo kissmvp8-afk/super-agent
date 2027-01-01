@@ -4,8 +4,8 @@
   else root.HelpersDrawer = factory;
 })(globalThis, { mount: function mount(services) {
   const { chosen, show, ui, providerEdits, el, api, $, showToast, plainError, nameOf, renderAttention, loadProjects,
-    teamChanged, renderDocument, renderHeader, renderFloors, renderNudge, roleShares, remembered,
-    pickedFloor, remember, openFloorBoard, talkDraft, afterMotion, openSettings, goTo, closeOver, openRanking, openPart, githubLoggedIn,
+    teamChanged, renderDocument, renderHeader, renderFloors, renderNudge, roleShares,
+    remember, talkDraft, afterMotion, openSettings, goTo, closeOver, openRanking, openPart, githubLoggedIn,
     mendAfter } = services;
 
   // ---- ① which AI services ---------------------------------------------------------------------------------------------------
@@ -247,20 +247,17 @@
     return (services.state && services.state.providers || []).filter(p => p.ready && LIVE_QUOTA.has(p.id));
   }
 
-  // One ring per AI; an AI whose quota comes in separate pools (Antigravity: one per group of models) gets one ring per pool.
-  function ringsOf(p, q) {
+  // One ring per AI; separate pools (Antigravity: one per group of models) are circles of their own colour, inside one another.
+  function ringOf(p, q) {
     const short = p.name.replace(/（.*）$/, '');
-    if (q.status !== 'ok' || !q.windows.length) return [{ id: p.id, name: short, who: short, windows: [], message: q.message }];
     const groups = new Map();
     for (const w of q.windows) {
       const key = w.group || '';
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(w);
     }
-    if (groups.size === 1 && groups.has('')) return [{ id: p.id, name: short, who: short, windows: q.windows }];
-    // Separate pools: one ring with a circle of its own colour per pool, inside one another.
-    const pools = [...groups].map(([group, windows]) => ({ name: group || short, windows }));
-    return [{ id: p.id, name: short, who: short, windows: q.windows, pools }];
+    const ring = { id: p.id, name: short, who: short, windows: q.windows };
+    return groups.size === 1 && groups.has('') ? ring : { ...ring, pools: [...groups].map(([group, windows]) => ({ name: group || short, windows })) };
   }
 
   function tightest(windows) { return windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)); }
@@ -282,7 +279,6 @@
     const ring = el('button', 'ring');
     ring.type = 'button';
     ring.dataset.id = r.id;
-    if (r.pool) ring.dataset.pool = r.pool;
     const pic = ringSvg('svg', { viewBox: '0 0 24 24', width: r.pools ? 24 : 22, height: r.pools ? 24 : 22, 'aria-hidden': 'true' });
     pic.append(ringSvg('circle', { cx: 12, cy: 12, r: RING_R, class: 'ring-track' }));
     const keys = [];
@@ -316,7 +312,7 @@
       ring.className = 'ring pools' + levelOf(left);
       text = left + '%';
       ring.setAttribute('aria-label', r.who + ' 剩余额度：' + r.pools.map(pool => pool.name + ' ' + (100 - tightest(pool.windows).usedPercent) + '%').join('，'));
-    } else if (r.windows.length) {
+    } else {
       const tight = tightest(r.windows);
       const left = 100 - tight.usedPercent;
       ring.className = 'ring' + levelOf(left);
@@ -326,11 +322,6 @@
       // One circle: each line in the colour its own ring would have (green, yellow when under 30%, red under 10%).
       tip.append(el('span', 'tip-head', r.who + ' 剩余额度'), ...byLength(r.windows).map(w => tipLine(w, 'lvl' + (levelOf(100 - w.usedPercent) || ' ok'))));
       ring.setAttribute('aria-label', r.who + ' 剩余额度 ' + left + '%（' + tight.label + '）');
-    } else {
-      ring.className = 'ring off';
-      text = '—';
-      tip.append(el('span', 'tip-head', r.who), el('span', 'tip-line', r.message || '暂时读不到剩余额度'));
-      ring.setAttribute('aria-label', r.who + ' 剩余额度读不到');
     }
     tip.append(el('span', 'tip-foot', '点一下看够不够做完'));
     ring.append(pic, el('span', 'ring-name', r.name), ...(keys.length ? [el('span', 'pool-keys')] : []), el('span', 'ring-text', text), tip);
@@ -339,10 +330,13 @@
     return ring;
   }
 
+  // Only what runs short is said here (2027-01-01): an AI with less than three tenths left in one of its windows. Otherwise the line is not
+  // there; what is left of every AI, and why one cannot be read, is in 设置 → 花销.
+  const runsShort = q => Boolean(q && q.status === 'ok' && q.windows.length && 100 - tightest(q.windows).usedPercent < 30);
   function renderRings() {
-    const shown = ringProviders().filter(p => liveQuota.has(p.id));
+    const shown = ringProviders().filter(p => runsShort(liveQuota.get(p.id)));
     show(ui.rings, shown.length > 0);
-    ui.rings.replaceChildren(...shown.flatMap(p => ringsOf(p, liveQuota.get(p.id)).map(ringView)));
+    ui.rings.replaceChildren(...shown.map(p => ringView(ringOf(p, liveQuota.get(p.id)))));
   }
 
   // Read each connected AI's quota (the app keeps it 5 minutes; a failed read waits for "刷新额度"), then draw the rings.
@@ -795,12 +789,6 @@
     await papersDo('diagnose');
   };
   api.onCleaningChanged(v => { services.state.cleaner = v; renderCleaning(); loadProjects(); });
-  // UI-1: 专业模式与按楼层专业模式开关已下线，避免界面干扰；后端接口仍保留兼容
-  function professionalOffer(id) {
-    const box = $(id);
-    if (box) { box.hidden = true; box.replaceChildren(); }
-  }
-  function renderProfessionalSettings() {}
   function renderCost() {
     renderCleaning();
     show(ui.costStep, true);
@@ -957,6 +945,8 @@
       station.append(body);
       return station;
     }));
+    // what used to stand under the team card in the chat: who reads each outline, and a job whose AI is not connected
+    $('team-bench').replaceChildren(...(services.state.teamGaps || []).map(g => el('div', 'team-gap', g.text)), ...(chosen().length ? [criticLine(plannerId())] : []));
     const role = roles.find(r => r.id === openRole);
     const card = Boolean(role) && !services.roleDraft && !team;   // one thing open at a time
     show(ui.roleDetail, card);
@@ -1010,121 +1000,13 @@
     return card;
   }
 
-  // ---- the team as a picture, outside the drawer --------------------------------------------------------------------------------
-  // What each job does when no role is given (the app's built-in requirements), in the user's words.
-  const BUILT_IN = { plan: '把需求拆成模块，写清每个模块怎么算做好', write: '按大纲写这个模块', review: '逐条对照验收标准检查，有问题就退回重写' };
-  let teamFolded = remembered('team.folded', true);   // one line; 「看看团队」 said to the assistant opens it (2026-12-02: no 看看 button)
-
-  // The main conversation: who is on the team and what each one is for, along the way a module goes. Shown once the user has a role.
-  let teamCardSig = '';
-  // Each duty and the seat jobs (floor-office.js) that fill it. On the research floor astra plans the experiments, Claude decides
-  // the algorithm and code (2026-11-27, the user), the runner prepares them and another AI reviews.
-  const FLOOR_DUTIES = {
-    research: [['规划实验', ['规划']], ['算法设计', ['算法']], ['做实验', ['实验']], ['复核结果', ['点评', '检查']]],
-    survey: [['确定调研方向', ['规划']], ['做调研', ['调研']], ['复核出处和结论', ['点评', '检查']]],
-    writing: [['确定写作大纲', ['规划']], ['写论文', ['写论文']], ['复核引用和数据', ['点评', '检查']]],
-    build: [['规划', ['规划']], ['执行', ['写']], ['复核', ['点评', '检查']]],
-  };
-  function teamFloors() {
-    const floors = services.floorsData.floors || [], current = pickedFloor();
-    if (current) return current.template === 'build' ? [] : [current];
-    return floors.some(f => f.template !== 'build') ? floors : [];
-  }
-  function floorTeamWords(f) {
-    const team = (f.rooms || []).flatMap(room => room.team || []);
-    return (FLOOR_DUTIES[f.template] || FLOOR_DUTIES.build).map(([job, jobs]) => {
-      const people = new Set(team.filter(t => jobs.includes(t.job)).map(shortAi));
-      return [job, [...people].join('、')].filter(Boolean).join(' ');
-    }).join(' · ');
-  }
-  function teamLine(roles) {
-    const floors = services.state.project && !services.atHome ? teamFloors() : [];
-    if (floors.length) return floors.length === 1 ? floorTeamWords(floors[0]) : floors.map(f => f.name).join(' → ');
-    const who = [['plan', '规划'], ['write', '执行'], ['review', '复核']].map(([id, words]) => {
-      const ai = setAi(id);
-      return ai ? words + ' ' + shortAi({ provider: ai }) : null;
-    }).filter(Boolean);
-    const mine = roles.length ? ['角色 ' + roles.map(r => r.name).slice(0, 3).join('、') + (roles.length > 3 ? ' 等 ' + roles.length + ' 个' : '')] : [];
-    return [...who, ...mine].join(' · ') || '规划 → 执行 → 复核';
-  }
-  function renderTeamCard() {
-    const roles = services.state.customRoles || [];
-    const rules = services.state.rules || [];
-    show(ui.teamCard, Boolean(services.state.project));
-    if (!services.state.project) { teamCardSig = ''; return; }
-    const sig = JSON.stringify([
-      services.state.project.folder, teamFolded, services.state.planRole, services.state.critics, services.state.rules, services.state.teamGaps, services.state.research,
-      services.selectedFloor, (services.floorsData.floors || []).map(f => [f.id, f.name, f.template, (f.rooms || []).map(r => r.team)]),
-      services.state.planningNow, services.state.critiquingNow, services.state.working, services.state.roles,
-      (offices.get('chat') || {}).picked || null,
-      (services.state.providers || []).map(p => [p.id, p.chosen, p.ready]),
-      roles.map(r => [r.id, r.name, r.steps, r.ai, r.parts]),
-    ]);
-    if (sig === teamCardSig && ui.teamCard.childElementCount) return;
-    teamCardSig = sig;
-    const head = el('div', 'team-card-head');
-    const openFold = () => { teamFolded = !teamFolded; remember('team.folded', teamFolded); renderTeamCard(); };
-    // (2026-12-02) the one quiet line has no 「看看」 button: say 「看看团队」 to the assistant to open it
-    if (teamFolded) {
-      ui.teamCard.classList.add('folded');
-      head.append(el('span', 'team-card-title', '你的团队'), el('span', 'note', teamLine(roles)));
-      ui.teamCard.replaceChildren(head);
-      return;
-    }
-    const floors = teamFloors(), customized = roles.length || rules.length;
-    ui.teamCard.classList.remove('folded');
-    head.append(el('span', 'team-card-title', '你的团队'));
-    if (!floors.length) head.append(el('span', 'note', customized ? '规划定下目标，执行按大纲做，复核逐项检查'
-      : '团队会自动分工。你也可以给某个岗位加上自己的要求。'));
-    // roles are picked and kept in 设置 → 团队 only (2026-12-26): here is the way there
-    if (customized) head.append(services.link('管理', () => openTeam()));
-    else head.append(services.link('挑几个常用的', () => openTeam(true)));
-    head.append(services.link('收拢', openFold));
-    const parts = [head];
-    if (floors.length) {
-      for (const f of floors) {
-        const line = el('div', 'team-rule-line');
-        line.append(services.link(f.name, () => openFloorBoard(f.id)), el('span', 'note', floorTeamWords(f)));
-        parts.push(line);
-      }
-      const floor = pickedFloor() || floors.find(f => f.template === 'research') || floors[0];
-      const planner = floor.gate || (['research', 'survey'].includes(floor.template) ? services.state.research?.provider : setAi('plan'));
-      parts.push(criticLine(planner));
-    } else {
-      const activity = chatActivity(), rooms = officeRooms(roles, activity), planner = rooms[0].planner;
-      parts.push(officeView('chat', rooms, activity.working));
-      if (customized) parts.push(el('div', 'office-legend', (planner?.name || '规划 AI') + ' 拆分模块、定验收标准。'
-        + '大纲确认后，各模块按分工执行和复核。点小人可以看它负责什么。'));
-      parts.push(criticLine(planner?.provider));
-    }
-    for (const g of services.state.teamGaps || []) parts.push(el('div', 'team-gap', g.text));
-    if (rules.length) {
-      const list = el('div', 'team-rule-line');
-      list.append(el('span', 'map-step', '团队规矩（每个岗位都照做）'), ...rules.map(r => el('span', 'rule-chip', r)));
-      parts.push(list);
-    }
-    ui.teamCard.replaceChildren(...parts);
-  }
-
-  // What the AIs are doing now, in any request: the steps running (by job) and whether a request is being planned.
-  function chatActivity() {
-    const working = [];
-    for (const a of services.state.working || []) {
-      const item = services.requestsById.get(a.request);
-      for (const st of a.steps || []) working.push({ step: st.kind, provider: st.provider, key: a.request + ':' + st.module,
-        text: '正在' + (st.kind === 'write' ? '写' : '检查') + '模块 ' + (st.module + 1) + (item ? '（' + item.text.slice(0, 16) + '）' : '') });
-    }
-    return { working, planning: (services.state.planningNow || []).length > 0, critiquing: (services.state.critiquingNow || []).map(c => c.provider) };
-  }
-
   // ---- the 点评席 ------------------------------------------------------------------------------------------------------------------
-  // In a room the lead AI does the job (it walks, asks, writes); AIs on the 点评席 look at what it made and say what they would change.
-  // The planning room's 点评席: connected AIs the user seated there, never the planning AI itself.
+  // Connected AIs the user picked to look at every outline as soon as it is written, never the planning AI itself. Picked in 设置 → 团队.
   const autoCritics = planner => (services.state.critics || []).filter(id => id !== planner && services.state.providers.some(p => p.id === id && p.chosen && p.ready));
   function criticLine(planner) {
     const line = el('div', 'critic-line');
     const others = services.state.providers.filter(p => p.chosen && p.ready && p.id !== planner);
-    line.append(el('span', 'map-step', '规划室点评席'));
+    line.append(el('span', 'map-step', '大纲写完请谁点评'));
     if (!others.length) {
       line.append(el('span', 'note', '连接第二家 AI 后，就能安排独立点评。'));
       return line;
@@ -1138,8 +1020,8 @@
       chip.addEventListener('click', async () => {
         const next = new Set(services.state.critics || []);
         if (next.has(p.id)) next.delete(p.id); else next.add(p.id);
-        try { services.state = await api.setCritics([...next]); } catch (error) { ui.error.textContent = plainError(error); }
-        renderTeamCard();
+        try { services.state = await api.setCritics([...next]); } catch (error) { ui.customError.textContent = plainError(error); }
+        renderCustomRoles();
       });
       line.append(chip);
     }
@@ -1147,124 +1029,13 @@
     return line;
   }
 
-  // ---- the office (office.js) -----------------------------------------------------------------------------------------------------
-  // Each room is an office with its own name; the job it is for goes beside the name.
-  const ROOM_NAMES = { plan: '规划室', write: '开发室', act: '补充工坊', review: '检查室', check: '复查室' };
-  // Who does a job by default: the AI set for planning, writing or checking; the extra jobs (补充, 复查) go to another AI than the one
-  // that writes (a second pair of eyes), the checking AI when it is another, else any other connected one.
   const setAi = id => { const r = (services.state.roles || []).find(x => x.id === id); return r && r.provider ? r.provider : null; };
-  const defaultAi = step => {
-    if (step !== 'act' && step !== 'check') return setAi({ plan: 'plan', write: 'write', review: 'review' }[step]);
-    const writer = setAi('write'), checker = setAi('review');
-    if (checker && checker !== writer) return checker;
-    const other = services.state.providers.find(p => p.chosen && p.ready && p.id !== writer);
-    return other ? other.id : writer || checker;
+  // the AI that plans: the one the role in use names, while it is connected, else the one set for planning
+  const plannerId = () => {
+    const role = services.state.customRoles.find(r => r.id === services.state.planRole && r.steps.includes('plan'));
+    return role && roleAi(role, 'plan') && !gapOf(role, 'plan') ? roleAi(role, 'plan').provider : setAi('plan');
   };
   const strengthsOf = id => ((services.state.providers || []).find(p => p.id === id) || {}).strengths || '';
-  // The rooms of the user's team: the planning room (the experts, the planning AI) and a room for each job that has someone in it.
-  // activity: {working: [{step, provider, role?, text}], planning, marks: [{step, role?, provider, state, text}]}
-  function officeRooms(roles, activity = {}) {
-    const planRole = roles.find(r => r.id === services.state.planRole && r.steps.includes('plan'));
-    const planFixed = planRole && roleAi(planRole, 'plan') && !gapOf(planRole, 'plan') ? roleAi(planRole, 'plan').provider : null;
-    const plannerId = planFixed || defaultAi('plan');
-    const rooms = [{ step: 'plan', name: ROOM_NAMES.plan, job: '做规划', walking: Boolean(activity.planning),
-      figures: roles.filter(r => r.steps.includes('plan')).map(r => ({ key: r.id + ':plan', kind: 'person', name: r.name,
-        duty: roleTask(r, 'plan') || r.summary, who: r.id === services.state.planRole ? '规划时给规划 AI 提要求' : '在团队里，现在规划时没用它' })),
-      planner: plannerId ? { key: 'planner', kind: 'ai', provider: plannerId, name: shortAi({ provider: plannerId }),
-        colour: services.AI_COLOURS[plannerId], duty: '写整份大纲：拆模块（前端、后端都在里面）、定验收标准、给每个模块派 AI 和角色',
-        who: shortAi({ provider: plannerId }) + ' 担任' + (planRole ? '，照「' + planRole.name + '」的要求' : ''),
-        state: activity.planning ? 'working' : null, recent: activity.planning ? '正在写大纲，边写边想要问你的问题' : '' } : null,
-      // the 点评席: the AIs that give a second opinion on each outline (one room may have a lead and reviewers; docs/desktop-roles.md)
-      critics: autoCritics(plannerId).map(provider => ({ key: 'critic:' + provider, kind: 'ai', seat: 'critic', provider,
-        name: shortAi({ provider }), colour: services.AI_COLOURS[provider],
-        duty: '点评：' + shortAi({ provider: plannerId }) + ' 每写完一版大纲，它马上看一遍，挑出问题和建议，你在大纲页一条条决定采不采纳',
-        who: shortAi({ provider }) + ' 坐点评席（在团队卡片下面可以换人）',
-        state: (activity.critiquing || []).includes(provider) ? 'working' : null,
-        recent: (activity.critiquing || []).includes(provider) ? '正在给大纲挑毛病' : '' })) }];
-    for (const step of FLOW.filter(x => x !== 'plan' && (!STEP_HINTS[x] || roles.some(r => r.steps.includes(x))))) {
-      // the experts (roles) sit at desks; the room's AIs are drawn once each, however many experts they work for
-      const here = roles.filter(r => r.steps.includes(step)).map(r => {
-        const fixed = roleAi(r, step), gap = gapOf(r, step), provider = (fixed && !gap ? fixed.provider : null) || defaultAi(step);
-        return { key: r.id + ':' + step, kind: 'person', provider, role: r.name, name: r.name,
-          duty: roleTask(r, step) || r.summary,
-          who: fixed ? (gap ? shortAi(fixed) + ' 还没连上，先由 ' + shortAi({ provider }) + ' 做' : shortAi(fixed) + ' 担任')
-            : '规划时分给合适的 AI' + (provider ? '（平时是 ' + shortAi({ provider }) + '）' : '') };
-      });
-      const providers = [...new Set(here.map(f => f.provider).filter(Boolean))];
-      if (!providers.length && defaultAi(step)) providers.push(defaultAi(step));
-      const ais = providers.map(provider => {
-        const mine = here.filter(f => f.provider === provider);
-        return { key: step + ':' + provider, kind: 'ai', provider, name: shortAi({ provider }), colour: services.AI_COLOURS[provider],
-          duty: mine.length ? '在' + ROOM_NAMES[step] + '按' + mine.map(f => '「' + f.name + '」').join('、') + '的要求' + STEP_NAMES[step]
-            : '按内置要求' + STEP_NAMES[step] + '：' + (BUILT_IN[step] || ''),
-          who: shortAi({ provider }) + (mine.length ? ' 担任' : ' 担任（可以按模块换）')
-            + ((step === 'act' || step === 'check') && provider !== defaultAi('write') ? '；和写代码的不是同一家，换一双眼睛' : '') };
-      });
-      rooms.push({ step, name: ROOM_NAMES[step], job: STEP_NAMES[step], extra: Boolean(STEP_HINTS[step]), figures: here, ais });
-    }
-    // what is happening, drawn on the figures: the one doing it types; waiting for the user, a "!"; sent back, a red card
-    // the state goes on the room's AI (it does the work); what happened is also noted on the expert it worked for
-    const note = (f, text) => { f.recent = (f.recent ? f.recent.split('；') : []).concat(text).slice(-3).join('；'); };   // the last three things
-    const place = (mark, state) => {   // a "!" or red card also remembers its module, so a click can open it
-      const room = rooms.find(r => r.step === mark.step);
-      if (!room || room.step === 'plan') return;
-      const ai = room.ais.find(x => x.provider === mark.provider) || room.ais[0];
-      const expert = mark.role && room.figures.find(x => x.role === mark.role);
-      if (expert) note(expert, mark.text);
-      if (!ai) return;
-      if (state && (!ai.state || state === 'working' || (state === 'alert' && ai.state === 'red'))) {
-        ai.state = state;
-        if (mark.module !== undefined && state !== 'working') ai.module = mark.module;
-      }
-      note(ai, mark.text);
-    };
-    for (const m of activity.marks || []) place(m, m.state);
-    for (const w of activity.working || []) place(w, 'working');
-    return rooms;
-  }
-
-  // One office per place (the conversation, a request's page), kept while nothing changed, so a redraw never restarts what moves;
-  // a module that went on to another room sends a paper plane there.
-  const offices = new Map();   // place -> {key, node, picked, at: Map(module key -> room)}
-  // hooks (a request's page): pick(figure or null) after a click, more(figure) the popover's extra lines.
-  function officeView(place, rooms, moving, hooks = {}) {
-    const seen = offices.get(place) || { key: '', node: null, picked: null, at: new Map() };
-    const key = JSON.stringify([rooms, seen.picked, hooks.key || '']);
-    const everyone = r => r.figures.concat(r.ais || [], r.planner ? [r.planner] : [], r.critics || []);
-    const redraw = () => { seen.key = ''; place === 'chat' ? renderTeamCard() : renderWorkTeam(); };
-    if (seen.key !== key || !seen.node) {
-      const wrap = el('div', 'office-wrap');
-      wrap.append(window.Office.render({ rooms, picked: seen.picked, picture: services.mascotPicture,
-        onPick: k => {
-          seen.picked = seen.picked === k ? null : k;
-          if (hooks.pick) hooks.pick(seen.picked && rooms.flatMap(everyone).find(x => x.key === seen.picked) || null);
-          redraw();
-        } }));
-      const f = seen.picked && rooms.flatMap(everyone).find(x => x.key === seen.picked);
-      if (f) {
-        const pop = el('div', 'office-pop');
-        const head = el('div', 'office-pop-head');
-        const where = rooms.find(r => everyone(r).includes(f)) || {};
-        head.append(el('span', 'name', f.name), el('span', 'note', (where.name || '') + (where.job ? ' · ' + where.job : '')),
-          services.link('关上', () => { seen.picked = null; if (hooks.pick) hooks.pick(null); redraw(); }));
-        pop.append(head, el('div', 'member-duty', '负责：' + (f.duty || '')), el('div', 'note', '由谁来做：' + (f.who || '')),
-          ...(f.kind === 'ai' && strengthsOf(f.provider) ? [el('div', 'note office-pop-strengths', '擅长：' + strengthsOf(f.provider))] : []),
-          el('div', 'note', '最近：' + (f.recent || '没在做事')), ...(hooks.more ? hooks.more(f) : []));
-        wrap.append(pop);
-      } else if (seen.picked) { seen.picked = null; if (hooks.pick) hooks.pick(null); }
-      seen.node = wrap;
-      seen.key = key;
-    }
-    const next = new Map((moving || []).map(m => [m.key, m.step]));
-    const office = seen.node.querySelector('.office');
-    for (const [k, step] of next) {
-      const before = seen.at.get(k);
-      if (before && before !== step) requestAnimationFrame(() => window.Office.fly(office, before, step));
-    }
-    seen.at = next;
-    offices.set(place, seen);
-    return seen.node;
-  }
 
   // A common role picked in 设置 → 团队 joins the team (it is then the user's own to change).
   async function addStarter(r) {
@@ -1752,8 +1523,8 @@
   });
   ui.teamImport?.addEventListener('click', () => { team = { text: '' }; services.roleDraft = null; ui.customError.textContent = ''; renderCustomRoles(); });
   let drawerStarters = false;
-  async function openTeam(starters = false) {
-    if (starters || !chosen().length) { drawerStarters = true; renderCustomRoles(); }   // before any AI is connected 团队 has only the common roles to show
+  async function openTeam() {
+    if (!chosen().length) { drawerStarters = true; renderCustomRoles(); }   // before any AI is connected 团队 has only the common roles to show
     await openPart('custom-roles-step');
   }
   ui.customStarters?.addEventListener('click', () => { drawerStarters = !drawerStarters; renderCustomRoles(); });
@@ -1784,7 +1555,7 @@
       services.editing, services.detected, [...updating.entries()],
       (services.state.providers || []).map(p => [p.id, p.chosen, p.ready]),
       services.state.roles, services.state.recommendation, services.state.keychain, services.state.usage, services.state.budget,
-      services.state.customRoles, services.state.planRole, services.state.rules, services.state.teamGaps,
+      services.state.customRoles, services.state.planRole, services.state.critics, services.state.teamGaps,
     ]);
   }
   function renderDrawer(force = false) {
@@ -2063,12 +1834,12 @@
   ui.closeTerminal.addEventListener('click', closeTerminal);
   ui.connectNow.addEventListener('click', openHelpers);
 
-  return { renderHabits, renderTeamCard, button, openHelpers, openTeam, jumpToModule, openCosts, renderProfessionalSettings,
-    get teamFolded() { return teamFolded; }, set teamFolded(value) { teamFolded = value; }, docMemberPanel,
+  return { renderHabits, button, openHelpers, openTeam, jumpToModule, openCosts,
+    docMemberPanel,
     renderMemberPanel, refreshMemberConnection, refreshRings, loadHelpers, get river() { return river; },
     set river(value) { river = value; }, readRiver, loadRiver, directPanel, directKey,
     get helpersOpenSeq() { return helpersOpenSeq; }, set helpersOpenSeq(value) { helpersOpenSeq = value; },
-    closeTerminal, papersDo, renderCost, renderRoles, professionalOffer, effortOf, modelLabel, extraOf, roleTask,
+    closeTerminal, papersDo, renderCost, renderRoles, effortOf, modelLabel, extraOf, roleTask,
     whoLabel, roleAi, aiWords, STEP_NAMES, writerLabel, scoreKind, renderWorkTeam, strengthsOf, autoCritics,
     messageList, shareInto, shareStatus, openTerminal, riverChanged, shortAi, partList, liveQuota, LIVE_QUOTA,
     renderRings, startUpdates };

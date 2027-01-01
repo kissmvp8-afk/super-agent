@@ -196,10 +196,6 @@
 #project-hub .hub-tab { border-color: transparent; background: transparent; color: var(--muted); padding: 2px 8px; font-size: var(--fs-xs); }
 #project-hub .hub-tab.on { border-color: transparent; background: color-mix(in srgb, var(--soft) 80%, transparent); color: var(--ink-soft); }
 
-/* quota rings: the one running low stays; the rest wait until you are at the box */
-#chat .composer-aux .ring:not(.low) { opacity: 0; transition: opacity var(--motion-base) var(--ease); }
-#chat:has(#composer:focus-within, #composer:hover, .composer-aux:hover) .composer-aux .ring { opacity: 1; }
-
 /* ---- 2026-12-11 质感（用户：还是简陋，参考热门聊天软件；动效多一点但要克制、舒服）----
    Borrowed from the chat apps people live in: the other side speaks in bubbles too, a speaker's run of messages is one group
    (face and name once, tails only on the first), the time sits quietly inside the bubble, the room has a faint wallpaper of its

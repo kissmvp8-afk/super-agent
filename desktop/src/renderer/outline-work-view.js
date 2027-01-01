@@ -4,7 +4,7 @@
   else root.OutlineWorkView = factory;
 })(globalThis, { mount: function mount(services) {
   const { floorOf, renderMain, renderDocument, openResearch, ui, $, show, api, troubleCard, plainError, el, refresh,
-    professionalOffer, nameOf, renderOutlineRefs, adopted, effortOf, modelLabel, extraOf, roleTask, whoLabel, roleAi,
+    nameOf, renderOutlineRefs, adopted, effortOf, modelLabel, extraOf, roleTask, whoLabel, roleAi,
     aiWords, STEP_NAMES, renderHeader, writerLabel, scoreKind, reducedMotion, openShot, showToast, button,
     openProjectFolder, costBlock, PERMIT_LEARN_AFTER, weakBlock, renderAttention, renderDelivery, renderWorkTeam,
     strengthsOf, autoCritics, reviewDrafts, retryDrafts, messageList, glide, shares, shareInto, shareStatus, room,
@@ -110,7 +110,6 @@
   }
   function renderOutline() {
     const s = services.outlineState;
-    professionalOffer('professional-offer-outline', s.invitation && !s.approval);
     const latest = s.latest;
     const approved = Boolean(s.approval);
     const plannerName = nameOf(s.planner) || '负责规划的 AI';
@@ -123,20 +122,6 @@
     ui.outlineStart.textContent = connected ? '开始规划' : '设置规划助手';
     if (ui.outlineFast) {
       ui.outlineFast.disabled = !(services.agentList && services.agentList.length);
-      ui.outlineFast.hidden = s.professionalMode;
-    }
-    const inputs = $('professional-draft');
-    inputs.hidden = !s.professionalMode || Boolean(latest);
-    if (inputs.dataset.request !== services.current.id) {
-      inputs.dataset.request = services.current.id; inputs.open = false;
-      inputs.querySelector('div').replaceChildren();
-    }
-    if (!inputs.hidden && !inputs.querySelector('textarea')) {
-      for (const [key, name] of Object.entries(window.ProfessionalView.fields)) {
-        const label = el('label', 'tag', name), input = el('textarea');
-        input.dataset.field = key; input.maxLength = 20000; input.placeholder = '留给 AI 拟定';
-        label.append(input); inputs.querySelector('div').append(label);
-      }
     }
     renderOutlineRefs((services.workState && services.workState.attachments) || s.attachments || []);
     ui.outlineMeta.textContent = latest
@@ -1459,38 +1444,14 @@
 
   // The outline, kept light: the goal, the whiteboard (which is the list of modules), the one module picked on it, the questions,
   // and the other AIs' suggestions in one list.
-  function professionalOutline(o, approved) {
-    const card = el('section', 'card');
+  // What was confirmed with an outline of the former 专业模式; read only, its work is still checked against it.
+  function confirmedConstraints(o) {
+    const card = el('section', 'card'), view = window.ProfessionalView;
     card.setAttribute('aria-label', '专业约束');
-    const view = window.ProfessionalView;
-    const model = o.professional;
-    if (!model) {
-      card.append(el('p', null, '这版大纲还没有专业约束。'), button('让 AI 补齐四栏', 'secondary small', () => runPlanner('revise')));
-      return card;
-    }
-    const edit = services.editingCard === 'professional' && !approved;
-    if (!approved && !edit) card.append(editLink(() => { services.editingCard = 'professional'; renderOutline(); }));
-    const inputs = {};
     for (const [key, name] of Object.entries(view.fields)) {
-      const label = el('label', 'tag', name + ' · ' + view.label(model[key].source, approved));
-      if (edit) {
-        const input = el('textarea');
-        input.value = model[key].text;
-        input.maxLength = 20000;
-        input.setAttribute('aria-label', name);
-        inputs[key] = input;
-        label.append(input);
-      } else label.append(el('p', 'evidence', model[key].text));
-      card.append(label);
+      const label = el('div', 'tag', name + ' · ' + view.label(o.professional[key].source));
+      card.append(label, el('p', 'evidence', o.professional[key].text));
     }
-    if (edit) card.append(formButtons(() => {
-      const next = clone(o);
-      for (const [key, input] of Object.entries(inputs)) {
-        if (!input.value.trim()) { input.focus(); ui.outlineError.textContent = '请写下决定，或保留 AI 的建议。'; return; }
-        if (input.value.trim() !== model[key].text) next.professional[key] = { text: input.value.trim(), source: 'user' };
-      }
-      return saveOutline(next);
-    }));
     return card;
   }
 
@@ -1512,7 +1473,7 @@
       card.append(el('div', 'tag', '一句话目标'), el('div', 'goal', o.goal));
       return card;
     })());
-    if (services.outlineState.professionalMode) cards.push(professionalOutline(o, approved));
+    if (approved && o.professional) cards.push(confirmedConstraints(o));
     for (const card of cards) card.dataset.place = 'top';
     if (services.boardPick !== null && services.boardPick >= Math.max(o.modules.length, services.outlineState.dials?.modules.length || 0)) services.boardPick = null;
     const big = scaleCard(o, approved);
@@ -2046,11 +2007,6 @@
     return card;
   }
 
-  function draftDecisions() {
-    if (!services.outlineState?.professionalMode || services.outlineState.latest) return undefined;
-    return Object.fromEntries([...$('professional-draft').querySelectorAll('textarea')].filter(input => input.value.trim())
-      .map(input => [input.dataset.field, input.value.trim()]));
-  }
   async function runPlanner(kind) {
     if (!services.current || !services.outlineState || services.outlineState.running) return;
     const request = services.current.id;
@@ -2061,7 +2017,7 @@
       : '正在启动规划';
     renderOutline();
     try {
-      await api.runPlanner(request, kind, kind === 'revise' ? revisionNote() : '', null, draftDecisions(), ui.outlineNote.value.trim());
+      await api.runPlanner(request, kind, kind === 'revise' ? revisionNote() : '', null, ui.outlineNote.value.trim());
       if (services.current && services.current.id === request && kind === 'revise') { ui.outlineNote.value = ''; adopted.clear(); }
     } catch (error) {
       if (!services.current || services.current.id !== request) return;   // the user went on to another request meanwhile
@@ -2080,7 +2036,7 @@
   // What starts by itself when a request is opened for the first time: a small change the coordinator sent to 小改动快车道 is written
   // once and checked once (the usual start approval still applies); everything else is planned as before.
   async function startPlanning() {
-    if (services.outlineState && services.outlineState.lane === 'fast' && !services.outlineState.professionalMode) {
+    if (services.outlineState && services.outlineState.lane === 'fast') {
       const request = services.current && services.current.id;
       try {
         const res = await api.fastStart(request);
@@ -2112,7 +2068,7 @@
     try {
       // 1. Draft outline
       markBusy('省心托管（1/4）：正在生成大纲……');
-      const draftRes = await api.runPlanner(reqId, 'draft', '', null, draftDecisions());
+      const draftRes = await api.runPlanner(reqId, 'draft', '');
       if (!stillHere()) return;
       stepsDone.push(draftRes && draftRes.switchedTo ? '自动切至 ' + nameOf(draftRes.switchedTo) + ' 生成大纲' : '生成大纲');
       await loadOutline();
@@ -2144,7 +2100,7 @@
         if (vagueCount) {
           noteLines.push('另外：请把不好检查的模糊验收标准改写成具体、能用 auto 自动测试检查的标准，减少开发途中打断用户。');
         }
-        const revRes = await api.runPlanner(reqId, 'revise', noteLines.join('\n'), null, null, null);
+        const revRes = await api.runPlanner(reqId, 'revise', noteLines.join('\n'), null, null);
         if (!stillHere()) return;
         stepsDone.push(suggestions.length ? '自动采纳 ' + suggestions.length + ' 条建议修订' : '细化模糊验收标准');
         if (revRes && revRes.switchedTo) stepsDone.push('切至 ' + nameOf(revRes.switchedTo));

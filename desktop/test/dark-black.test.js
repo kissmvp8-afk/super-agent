@@ -44,7 +44,7 @@ test('no colour written for dark mode is blue', () => {
 
 test('the blues of the AIs and the pixel drawings have a night colour', () => {
   const night = darkBlocks(read('renderer/tokens.css'))[0];
-  for (const file of ['app.js', 'building.js', 'floors.js', 'office.js', 'mascots.js', 'building.css', 'water.css'].map(f => 'renderer/' + f)) {
+  for (const file of ['app.js', 'building.js', 'floors.js', 'mascots.js', 'building.css', 'water.css'].map(f => 'renderer/' + f)) {
     const text = read(file);
     for (const [, name] of text.matchAll(/var\((--(?:ai|art)-[\w-]+), #/g)) assert.ok(night.includes(name + ':'), file + ' ' + name);
     if (file.endsWith('.js')) assert.deepEqual(colours(text.replace(/var\(--[\w-]+, #\w+\)/g, '')).filter(blue).map(c => c.text), [], file);

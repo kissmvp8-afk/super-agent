@@ -315,7 +315,6 @@ function outlineView(state) {
       parts: parts(m.parts), reuse: (m.reuse || []).slice(0, 10).map(r => String(r.name || '')).filter(Boolean),
     })),
     ...(o.professional ? { professional: o.professional } : {}),
-    ...(state.professionalMode && !o.professional ? { needsProfessionalPlan: true } : {}),
     questions: (o.questions || []).map(q => String(typeof q === 'string' ? q : (q && q.text) || '')).filter(Boolean).slice(0, 10),
   };
 }

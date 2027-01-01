@@ -115,16 +115,6 @@
 .rail-btn.on::before, .rail-btn[aria-current="page"]::before {
   display: none;
 }
-.rail-brand {
-  margin-bottom: 6px;
-  background: var(--soft);
-  color: var(--text);
-  border: 1px solid var(--line);
-}
-.rail-brand:hover {
-  background: var(--soft);
-  color: var(--text);
-}
 
 /* 通知/待处理：仅单颗极小未读点 */
 .rail-dot {
@@ -160,8 +150,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-height: 26px;
   padding: 2px 4px 8px 8px;
+  transition: opacity var(--motion-fast) var(--ease-out) var(--motion-press);   /* the list has moved down first */
 }
+/* 平时没有这一行，下面的列表顶到最上；开着 Memory、作品、负载时写页名，窄窗里留给收起按钮（2027-01-01） */
+.side-pane-head:not(.is-named, :has(> .side-pane-actions > button:not([hidden]))) { display: none; }
+@starting-style { .side-pane-head { opacity: 0; } }
 .side-pane-title {
   margin: 0;
   min-width: 0;

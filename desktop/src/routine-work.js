@@ -8,8 +8,8 @@
 //   * working only in the app's own work copy; the result only ever goes to GitHub as a pull request (the project must be on GitHub);
 //   * continuing that same request later (it is "adopted" by the approval).
 // What it never covers: merging (asked every time), putting work into the project folder, the red lines (deleting, writing outside the
-// project, paying, accounts and keys: permits.js RED), an outline with a question for the person or a disagreement to settle, a
-// project in 专业模式, and a new run while the last one is still open.
+// project, paying, accounts and keys: permits.js RED), an outline with a question for the person or a disagreement to settle,
+// and a new run while the last one is still open.
 
 const crypto = require('node:crypto');
 const { pending } = require('./planning-review');
@@ -39,10 +39,9 @@ function blockedBefore({ permit, floor, linked, lastRun }) {
 }
 
 // What in the planner's outline needs the person, or null.
-function blockedOutline(state, professional) {
+function blockedOutline(state) {
   const latest = state && state.latest;
   if (!latest) return '大纲没有写出来';
-  if (professional) return '这个项目开着专业模式，大纲要你亲自确认';
   const asks = (latest.outline.questions || []).filter(q => q && !q.answer);
   if (asks.length) return '大纲里有 ' + asks.length + ' 个问题要你拿主意，例如：' + String(asks[0].text || '').slice(0, 80);
   if ((latest.outline.review?.items || []).some(pending)) return '大纲有关键分歧，要你选定方向';
@@ -63,7 +62,6 @@ function requestText(floor, findings) {
 //   submit(text)                the new request ({ id })
 //   draft(request)              plans it (resolves when the outline is stored)
 //   outline(request)            outline state ({ latest, approval })
-//   professional(request)       whether 专业模式 is on for it
 //   adopt(permit, request)      the approval now covers this request too
 //   approve(request, permit)    confirms the outline and starts the work under the approval
 // Returns { request?, blocked? }: blocked is the reason it stopped, in plain words.
@@ -80,7 +78,7 @@ async function startRun(deps, floor, { findings = '', signal = null } = {}) {
   try {
     await deps.draft(request);
     if (signal?.aborted) return { request, blocked: '已暂停' };
-    const why = blockedOutline(await deps.outline(request), deps.professional(request));
+    const why = blockedOutline(await deps.outline(request));
     if (why) return { request, blocked: why };
     const result = await deps.approve(request, permit);
     if (!result || !result.approved) return { request, blocked: '没能开工' };

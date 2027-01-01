@@ -28,7 +28,7 @@
     workClosing: $('work-closing'), workStatus: $('work-status'), workLog: $('work-log'),
     detail: $('module-detail'),
     techBox: $('tech-box'), techToggle: $('tech-toggle'), techBody: $('tech-body'),
-    teamCard: $('team-card'), workTeam: $('work-team'), habitChat: $('habit-chat'), habitWork: $('habit-work'),
+    workTeam: $('work-team'), habitChat: $('habit-chat'), habitWork: $('habit-work'),
     customStarters: $('custom-role-starters'), starterRoles: $('starter-roles'), customStep: $('custom-roles-step'), teamFlow: $('team-flow'), roleDetail: $('role-detail'), customActions: $('custom-role-actions'),
     customForm: $('custom-role-form'), customNew: $('custom-role-new'), customError: $('custom-role-error'), customPublic: $('custom-role-public'),
     publicRoles: $('public-roles'), teamImport: $('team-import'), teamBox: $('team-box'),
@@ -241,9 +241,10 @@
   const handsOf = () => HANDS.find(h => h.id === (state && state.handsOff)) || HANDS[0];
   function renderAutopilot() {
     if (!ui.autopilotButton) return;
-    const level = handsOf();
-    ui.autopilotButton.classList.toggle('on', level.id !== 'watch');
-    if (ui.handsLabel) ui.handsLabel.textContent = level.name;
+    // 我盯着 is how it is unless the person said otherwise, so the island says nothing of it (2027-01-01)
+    const level = handsOf(), said = level.id !== 'watch' && !atHome;
+    const change = () => { show(ui.handsWrap, said); ui.autopilotButton.classList.toggle('on', level.id !== 'watch'); if (said) ui.handsLabel.textContent = level.name; };
+    if (ui.handsWrap.hidden === said || (said && ui.handsLabel.textContent !== level.name)) inIsle(() => { change(); window.Isle?.sync($('isle')); }); else change();
   }
   async function setHands(level) {
     if (level === handsOf().id) return;
@@ -266,7 +267,6 @@
     show($('direct-start'), !chosen().some(p => p.ready));
     renderAutopilot();
     renderHabits();
-    renderTeamCard();
     markPages();
     show(ui.connectHint, Boolean(state.project) && !state.providers.some(p => p.chosen && p.ready));
     renderAttention();
@@ -486,7 +486,6 @@
   let projectFiles = null;
   function renderMain() {
     projectFiles?.render();
-    renderTeamCard();
     const home = !state.project;
     atHome = home;
     glide(ui.home, home);
@@ -494,7 +493,7 @@
     glide(ui.outline, !home && Boolean(current) && !researchOpen && !documentOpen);
     glide($('document-page'), !home && Boolean(current) && Boolean(documentOpen));
     glide($('research-page'), !home && Boolean(current) && researchOpen);
-    show(ui.handsWrap, !home);
+    renderAutopilot();
     renderIsle();
     markPages();
     renderNudge();
@@ -1407,20 +1406,15 @@
     if (state.project) ui.input?.focus({ preventScroll: true });
   }
   ui.navHome.addEventListener('click', goHome);
-  $('rail-brand')?.addEventListener('click', goHome);
   $('rail-search')?.addEventListener('click', () => { closeCrumbMenus(false); closeOver(); openPalette(); });
-  $('side-new-task')?.addEventListener('click', startNewTaskInProject);
   $('side-experts')?.addEventListener('click', () => { closeCrumbMenus(false); closeOver(); openExperts('all'); });
 
   // Memory (memory-page.js): a page over the main area. While it is open the left panel and the title say so; going anywhere else closes it.
   // 作品 (works-page.js) is the other one like it; opening either closes the other.
   const overPages = [{ nav: $('nav-memory'), page: window.MemoryPage, name: 'Memory' }, { nav: $('nav-works'), page: window.WorksPage, name: '作品' },
-    { nav: $('load-open'), page: window.ServerLoadPage, name: '服务器负载' }];
+    { nav: $('side-load'), page: window.ServerLoadPage, name: '服务器负载' }];
   function closePages() { for (const p of overPages) p.page.close(); }
   function markPages() {
-    const loadOn = window.ServerLoadPage.isOpen();
-    $('side-load')?.classList.toggle('on', loadOn);
-    if (loadOn) $('side-load')?.setAttribute('aria-current', 'page'); else $('side-load')?.removeAttribute('aria-current');
     let activeName = '';
     for (const { nav, page, name } of overPages) {
       const on = page.isOpen();
@@ -1435,7 +1429,9 @@
     renderBreadcrumb(activeName);
     renderViewMode();
     const paneTitle = $('side-pane-title');
-    if (paneTitle) paneTitle.textContent = activeName || (state.project?.name || '工作台');
+    const head = $('side-pane-head'), rename = () => { paneTitle.textContent = activeName; head.classList.toggle('is-named', Boolean(activeName)); };
+    if (head.classList.contains('is-named') === Boolean(activeName)) rename();
+    else window.Motion.flow(() => [...$('side-pane').children].filter(n => n.offsetHeight && n !== head), rename, { axis: 'y' });   // the list makes room, or closes up
   }
   const turned = page => () => {
     if (page.isOpen()) { room.close(); for (const p of overPages) if (p.page !== page) p.page.close(); }
@@ -1445,12 +1441,11 @@
   window.WorksPage.mount({ api, root: $('works-page'), opener: $('nav-works'), onToggle: turned(window.WorksPage), toast: showToast, plain: plainError, enterSends,
     goTo: (folder, request) => goTo(folder, request), github: () => { closePages(); openGithub(true); } });
   window.ServerLoadPage.mount({ api, root: $('load-page'), onToggle: () => {
-    $('load-open').setAttribute('aria-expanded', String(window.ServerLoadPage.isOpen()));
+    $('side-load').setAttribute('aria-expanded', String(window.ServerLoadPage.isOpen()));
     turned(window.ServerLoadPage)();
   }, onOpenServers: () => openPart('servers-step') });
   const toggleLoadPage = () => { closeOver(); if (window.ServerLoadPage.isOpen()) window.ServerLoadPage.close(); else window.ServerLoadPage.open(); };
-  $('load-open').addEventListener('click', toggleLoadPage);
-  $('side-load')?.addEventListener('click', toggleLoadPage);
+  $('side-load').addEventListener('click', toggleLoadPage);
   document.addEventListener('click', event => {
     if (event.target.closest?.('#projects-list button, #recents-list button, #attention-pop button, #palette button')) closePages();
   }, true);
@@ -1902,7 +1897,6 @@
     if (same) return;
     renderFloors();   // the conversation too
     if (!state.project) renderProjectHub();   // no project: only takes it away
-    renderProfessionalSettings();
     renderMentionChips();
     syncStage();
     if (researchOpen) researchView?.peers();
@@ -2208,7 +2202,6 @@
     ui.input.placeholder = f ? '直接和「' + f.name + '」说：要做什么、问进度都行' : base;   // short enough to fit; examples live in the empty page
     $('chat').classList.toggle('on-floor', Boolean(f));
     renderProjectHub();
-    renderTeamCard();
     if (lastItems) renderMessages(floorItems(lastItems));
   }
   // The picked floor's own conversation (floor-talk.js on the computer): what was said to it and its answers, under its requests;
@@ -2609,7 +2602,7 @@
       else if (a.do === 'experts') await openExperts();
       else if (a.do === 'office' && a.floor) openFloorBoard(a.floor);
       else if (a.do === 'settings') await openSettings();
-      else if (a.do === 'team') { helpersDrawer.teamFolded = false; remember('team.folded', false); renderTeamCard(); ui.teamCard.scrollIntoView?.({ block: 'nearest' }); }
+      else if (a.do === 'team') await openTeam();
       else if (a.do === 'helpers') await openHelpers();
       else if (a.do === 'replay') replayRequest(a.goal || '');
       else if (a.do === 'export-brief') {
@@ -3285,9 +3278,9 @@
     get terminalId() { return terminalId; }, set terminalId(value) { terminalId = value; },
     get githubLoginWatch() { return githubLoginWatch; }, githubLoggedIn, mendAfter
   });
-  const { renderHabits, renderTeamCard, button, openHelpers, openTeam, jumpToModule, openCosts, renderProfessionalSettings,
+  const { renderHabits, button, openHelpers, openTeam, jumpToModule, openCosts,
     docMemberPanel, renderMemberPanel, refreshMemberConnection, refreshRings, loadHelpers, readRiver, loadRiver,
-    directPanel, directKey, closeTerminal, papersDo, renderCost, renderRoles, professionalOffer, effortOf,
+    directPanel, directKey, closeTerminal, papersDo, renderCost, renderRoles, effortOf,
     modelLabel, extraOf, roleTask, whoLabel, roleAi, aiWords, STEP_NAMES, writerLabel, scoreKind, renderWorkTeam,
     strengthsOf, autoCritics, messageList, shareInto, shareStatus, openTerminal, riverChanged, shortAi, partList,
     liveQuota, LIVE_QUOTA, renderRings, startUpdates } = helpersDrawer;
@@ -3523,7 +3516,7 @@
     get workLogBuffer() { return workLogBuffer; }, set workLogBuffer(value) { workLogBuffer = value; },
     get outlineLogBuffer() { return outlineLogBuffer; }, set outlineLogBuffer(value) { outlineLogBuffer = value; },
     ui, $, show, api, get agentList() { return agentList; }, set agentList(value) { agentList = value; },
-    get troubleOf() { return troubleOf; }, troubleCard, plainError, el, refresh, professionalOffer, nameOf,
+    get troubleOf() { return troubleOf; }, troubleCard, plainError, el, refresh, nameOf,
     renderOutlineRefs, get adoptedVersion() { return adoptedVersion; },
     set adoptedVersion(value) { adoptedVersion = value; }, adopted, get editingWho() { return editingWho; },
     set editingWho(value) { editingWho = value; }, get state() { return state; },
@@ -3685,20 +3678,20 @@
       history.append(li);
     }
     const backupList = el('ul', 'backup-list');
-    for (const b of backups.slice(0, 8)) {
+    const earlier = backups.slice(0, 8).filter(b => b !== latestBackup);   // the newest has its button above
+    for (const b of earlier) {
       const li = el('li');
       li.append(el('span', null, dayTime(b.at) + ' · ' + b.label + '（' + b.fileCount + ' 个文件）'));
       if (b.rolledBackAt) li.append(el('span', 'note', '已退回'));
       else li.append(link('退回这版之前', () => act(() => api.rollbackWork(current.id, b.id))));
       backupList.append(li);
     }
-    more.append(el('summary', null, '改了什么、怎么试' + (tweaks.length ? ' · 后来改过 ' + tweaks.length + ' 次' : '') + (backups.length ? ' · 可退回版本 ' + backups.length + ' 个' : '')),
+    more.append(el('summary', null, '改了什么、怎么试' + (tweaks.length ? ' · 后来改过 ' + tweaks.length + ' 次' : '') + (earlier.length ? ' · 更早的版本 ' + earlier.length + ' 个' : '')),
       el('div', 'tag', '改了什么'), changed,
       ...(tries.children.length ? [el('div', 'tag', '怎么试'), tries] : []),
       ...(tweaks.length ? [el('div', 'tag', '后来一句话改的'), history] : []),
-      ...(backups.length ? [el('div', 'tag', '版本记录（可随时退回）'), backupList] : []),
-      el('div', 'delivery-paths', w.applied_files.join('\n')),
-      el('div', 'note', '每次放进项目前软件都会记下快照，随时可以一键退回。'));
+      ...(earlier.length ? [el('div', 'tag', '更早的版本'), backupList] : []),
+      el('div', 'delivery-paths', w.applied_files.join('\n')));
     parts.push(more);
     ui.delivery.replaceChildren(...parts);
   }
@@ -4252,7 +4245,7 @@
     get requestsById() { return requestsById; }, refresh, openOutline, loadRepoStrip, api, syncStage,
     get designFolder() { return designFolder; }, set designFolder(value) { designFolder = value; },
     get designData() { return designData; }, set designData(value) { designData = value; },
-    get designIssue() { return designIssue; }, set designIssue(value) { designIssue = value; }, professionalOffer,
+    get designIssue() { return designIssue; }, set designIssue(value) { designIssue = value; },
     el, undoX, plainError, get district() { return district; }, mendNow, folderOfCard, link, markSeen, openAttention,
     goOnWith, decideOnBoard, loadProjects, goTo, get outlineState() { return outlineState; }, runAutopilotPlan,
     runPlanner, answerNode, get projectsCache() { return projectsCache; }, designContext, button,

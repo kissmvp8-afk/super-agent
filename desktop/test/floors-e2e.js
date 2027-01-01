@@ -42,12 +42,7 @@ const technicalPlan = {
     dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: 'gpt-6.2-sol' } } }],
   professional: { architecture: '使用一个函数', interfaces: '提供 POST /items', data: '返回对象', stack: '使用 JavaScript' },
 };
-const technicalReview = valid => ({
-  verdict: 'ok', problems: [], criteria: [{ index: 1, result: 'pass', evidence: '检查了 items.js' }],
-  constraints: Object.keys(technicalPlan.professional).map(k => ({ id: k + '.1', result: k === 'interfaces' && !valid ? 'fail' : 'pass',
-    file: 'modules/items/items.js', quote: 'createItem', evidence: k === 'interfaces' && !valid ? 'POST /items 的返回值缺少 id' : '核对 createItem 的返回对象' })),
-  report: { added: 'POST /items', changed: '无', removed: '无', covered: '检查了返回对象', uncovered: '并发请求未测' },
-});
+const technicalReview = { verdict: 'ok', problems: [], criteria: [{ index: 1, result: 'pass', evidence: '检查了 items.js' }] };
 
 const idea = { kind:'idea', title:'机器人上楼梯', research:true, reply:'先做上楼梯实验，记录是否稳定，你看这样可以吗？',
   facts:{problem:{value:'机器人能不能自己上楼梯',quote:'机器人能不能自己上楼梯'}},
@@ -64,9 +59,9 @@ case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
   case "$input" in *IDEA_JSON*) ${say(['<<<IDEA_JSON','IDEA_JSON>>>'],idea)}; exit 0 ;; esac
   case " $* " in
     *" acceptEdits "*)
-      case "$input" in *"已确认的专业约束"*)
+      case "$input" in *"实现 POST /items"*)
           mkdir -p modules/items
-          if [ -f modules/items/items.js ]; then echo 'const createItem = () => ({id: 1});' > modules/items/items.js; else echo 'const createItem = () => ({});' > modules/items/items.js; fi
+          echo 'const createItem = () => ({id: 1});' > modules/items/items.js
           ${say(M.change, {summary:'现在可以保存条目。',how_to_try:'调用 createItem'})} ;;
         *"第 0 轮（基线）"*) echo "# 读 TensorBoard 日志，输出 super_agent_metrics.json" > super_agent_eval.py
           ${say(M.change, { summary: '写好了评估脚本 super_agent_eval.py：读最新一次训练的 TensorBoard 日志，跑 20 次 1 米/秒刹车，输出刹车距离和平均奖励。训练配置没动。' })} ;;
@@ -86,8 +81,7 @@ case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
           *) ${say(M.document, { chosen: '控制初速度', options: [{ title: '控制初速度', tradeoff: '便于复现实验' }, { title: '提高力矩', tradeoff: '设备限制' }], reason: '已有测量可复核', sources: ['制动周报'] })} ;;
           esac ;;
         *ROADMAP_JSON*) case "$input" in *制动周报*) echo "read survey handoff" >> '${log}' ;; esac
-          case "$input" in *"专业模式已开启"*) ${say(M.roadmap, {...ROADMAP, professional: technicalPlan.professional})} ;;
-            *) ${say(M.roadmap, ROADMAP)} ;; esac ;;
+          ${say(M.roadmap, ROADMAP)} ;;
         *CONCLUSION_JSON*) ${say(M.analyze, { conclusion: '刹车距离比上一轮短了，平均奖励也在涨，但还没到门槛。只跑了一个随机种子，下一轮最好换两个种子确认。',
           options: [{ title: '再加大刹车奖励', what: '把 BRAKE 再加 0.5，预计刹车距离再短 20% 左右' }, { title: '加一个侧翻惩罚', what: '防止刹车太猛翻车，刹车距离可能略变长' }], recommended: 0 })} ;;
         *) echo "好的" ;;
@@ -101,7 +95,7 @@ if [ "$1" = "exec" ]; then input=$(cat); echo "codex $*" >> '${log}'
   case "$input" in *IDEA_JSON*) ${say(['<<<IDEA_JSON','IDEA_JSON>>>'],idea)}; exit 0 ;; esac
   case "$input" in *PAPER_REVIEW_JSON*|*SEAT_REVIEW_JSON*) printf '%s' "$input" | python3 ${sq(path.join(__dirname, 'fixtures', 'paper-review.py'))}; exit 0 ;; esac
   case "$input" in
-    *"已确认的专业约束"*) if grep -q 'id: 1' modules/items/items.js; then ${say(M.review,technicalReview(true))}; else ${say(M.review,technicalReview(false))}; fi ;;
+    *"实现 POST /items"*) ${say(M.review, technicalReview)} ;;
     *DOCUMENT_JSON*) case "$input" in
       *"目标：写一份制动试验报告"*)
         floor=$(printf '%s\\n' "$input" | sed -nE 's/.*(f-[0-9a-f]{12}) 调研层.*/\\1/p' | head -1)
@@ -293,12 +287,6 @@ async function main() {
     await page.waitForTimeout(400);
 
     // 3. On the research floor, the goal in one sentence: the roadmap is drafted at once (no training runs before you confirm).
-    // The research roadmap stays in its original format when this floor overrides the project's professional mode.
-    await page.evaluate(async folder => {
-      const api = window.superAgent, data = await api.listFloors();
-      await api.setProfessional(folder, null, true);
-      await api.setProfessional(folder, data.floors.find(f => f.template === 'research').id, false);
-    }, project);
     await pickFloor('research');
     // (2026-12-11) one chat room: picking a floor puts its @ at the start of the box, and what follows goes to that floor
     assert.match(await page.locator('#input').inputValue(), /^@\d+F研究层 $/);
@@ -435,8 +423,7 @@ async function main() {
     await doc.getByRole('button', { name: '返回项目' }).click();
     await submitOn('research', '按调研结论设计复核实验');
     await page.locator('.rs-ask .tag', { hasText: '实验路线图' }).waitFor();
-    await page.locator('.rr-stop[data-stop=base]').click();
-    await page.locator('.rs-ask').getByText('接口 · AI 定的，等你确认').waitFor();
+    assert.equal(await page.locator('.rs-ask').getByText(/^接口 · /).count(), 0, 'no second set of decisions beside the roadmap');
     assert.ok(fs.readFileSync(log, 'utf8').includes('read survey handoff'));
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
     await addFloor('写作层', '给设备使用者整理结论');
@@ -552,8 +539,7 @@ async function main() {
       await page.waitForTimeout(500);
       assert.equal(await page.locator('.message').filter({hasText:goal}).count(), 1, 'an older reading of the list does not take the new request away');
       const request = await page.evaluate(async text => (await window.superAgent.listRequests()).find(r => r.text === text).id, goal);
-      // UI-1 retired the frontend professional-mode toggle while keeping backend professional mode intact.
-      await page.evaluate(f => window.superAgent.setProfessional(f, null, true), proProject);
+      // the planning AI still hands over the fields of the former 专业模式 here: they are left out, and the outline is an ordinary one
       await page.evaluate(id => window.superAgent.runPlanner(id,'draft',''),request);
       const district = (await page.evaluate(() => window.superAgent.listProjects(true))).district;
       const split = district.items.find(i => i.kind === 'review-split' && i.request === request);
@@ -574,21 +560,14 @@ async function main() {
       assert.ok(!(await (await post('projects', { district: true }, token)).json()).district.items.some(i => i.id === split.id));
       const professionalItem = page.locator('.message').filter({hasText:goal});
       await professionalItem.getByRole('button').first().click();
-      const card = page.getByRole('region',{name:'专业约束'});
-      await card.getByText('架构 · AI 定的，等你确认').waitFor();
-      assert.equal((await page.evaluate(id => window.superAgent.autoStartOutline(id),request)).approved,false);
-      await card.getByRole('button',{name:'改',exact:true}).click();
-      await card.getByRole('textbox',{name:'接口',exact:true}).fill('POST /items 必须返回 id');
-      await card.getByRole('button',{name:'保存',exact:true}).click();
-      await card.getByText('接口 · 你定的').waitFor();
+      await page.locator('#outline-approve').waitFor();
+      assert.ok(!('professional' in chosenOutline));
+      assert.equal(await page.getByText('专业约束').count(),0);
+      assert.ok(!(await page.evaluate(id => window.superAgent.outlineState(id),request)).approval,'still waits for the person');
       await app.evaluate(({dialog}) => { dialog.showMessageBox = async () => ({response:0}); });
       await page.locator('#outline-approve').click();
       const verified = await waitState(id => window.superAgent.workState(id),request,s => s?.modules[0].state === 'done',60000);
-      const module = verified.modules[0];
-      assert.ok(module.steps.some(s=>s.outcome==='changes' && s.summary.includes('接口约束第 1 条') && s.summary.includes('缺少 id')));
-      assert.match(module.professional.diff,/\+const createItem/);
-      assert.deepEqual(module.professional.files,['modules/items/items.js']);
-      assert.equal(module.professional.uncovered,'并发请求未测');
+      assert.ok(!verified.modules[0].professional);
     }
     const takeoverProject=path.join(work,'接手训练');fs.mkdirSync(takeoverProject);
     fs.writeFileSync(path.join(takeoverProject,'train.py'),"import pathlib, sys\nassert pathlib.Path(sys.argv[1]).read_text() == 'best'\nassert pathlib.Path(sys.argv[2]).is_file()\n");

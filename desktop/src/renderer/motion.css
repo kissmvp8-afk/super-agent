@@ -123,14 +123,14 @@ dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-base); tr
 
 /* the parts of a page that come and go (the elements the app shows and hides): a card fades in place; a line, a form or a fold
    unfolds to its height and folds away again. Things the app builds afresh arrive by section 3 instead. */
-:is(#team-card, #empty, #floors-slot, #request-list, #side-recents, #recents-more, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+:is(#empty, #floors-slot, #request-list, #side-recents, #recents-more, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log) {
   transition: var(--t-feedback), opacity var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
-@starting-style { :is(#team-card, #empty, #floors-slot, #request-list, #side-recents, #recents-more, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+@starting-style { :is(#empty, #floors-slot, #request-list, #side-recents, #recents-more, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log) { opacity: 0; translate: 0 6px; } }
-:is(#team-card, #empty, #floors-slot, #request-list, #side-recents, #recents-more, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+:is(#empty, #floors-slot, #request-list, #side-recents, #recents-more, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log)[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 :is(#connect-hint, #composer-refs, #work-closing, #npm-missing, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { overflow: clip; overflow-clip-margin: 6px;
@@ -181,7 +181,7 @@ details[open]::details-content { height: auto; opacity: 1; }
 .doing-dot { animation: doing-breathe var(--motion-tide) var(--ease-flow) infinite; }
 .composer-doing:not([hidden]) { animation: arrive-soft var(--motion-base) var(--ease-out) both; }
 @keyframes doing-breathe { 0%, 100% { opacity: .35; scale: .8; } 50% { opacity: 1; scale: 1; } }
-.outline-body.settled > .card, .helper, #role-detail, #team-card { animation: none; }
+.outline-body.settled > .card, .helper, #role-detail { animation: none; }
 /* the outline whiteboard draws itself once; afterwards a card that moves glides to its new place and its lines follow */
 @keyframes float-in { from { opacity: 0; translate: 0 10px; scale: .98; } }
 @keyframes line-in { from { opacity: 0; } }

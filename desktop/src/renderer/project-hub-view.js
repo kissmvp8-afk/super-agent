@@ -4,7 +4,7 @@
   else root.ProjectHubView = factory;
 })(globalThis, { mount: function mount(services) {
   const { ui, $, show, narrow, reducedMotion, floorItems, roomFloorEntries, refresh, openOutline, loadRepoStrip, api,
-    syncStage, professionalOffer, el, undoX, plainError, mendNow, folderOfCard, link, markSeen, openAttention,
+    syncStage, el, undoX, plainError, mendNow, folderOfCard, link, markSeen, openAttention,
     goOnWith, decideOnBoard, loadProjects, goTo, runAutopilotPlan, runPlanner, answerNode, designContext, button,
     openGithub, showToast, renderAutopilot, loadFloors, prepCard, landedChip, choiceCard, roomRecords, pinButton,
     pendingCoordinatorBubbles, roomHistoryFor, loadOlderRoom, roomFoldNode, roomFloorNode,
@@ -102,7 +102,6 @@
     const hadDesign = services.designData.length > 0;
     services.designFolder = folder; services.designData = nextDesigns; services.designIssue = nextIssue;
     // An unrelated chat refresh must not invalidate a curve/manuscript fetch already in flight.
-    professionalOffer('professional-offer-chat', projectHub?.professional?.pending);
     return designChanged && Boolean(hadDesign || services.designData.length || services.designIssue || /设计|海报|标志|画册|界面/.test(services.state.project?.name || ''));
   }
 

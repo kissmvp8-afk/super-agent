@@ -1,5 +1,5 @@
 'use strict';
-// Both screens render the reviewed module from the same read-only report.
+// 专业模式 is gone (2027-01-01); work confirmed under it before is still shown with its report. Both screens render the reviewed module from the same read-only report.
 window.ProfessionalView = (() => {
   const fields = { architecture: '架构', interfaces: '接口', data: '数据结构', stack: '技术选型' };
   function node(tag, text) {
@@ -51,8 +51,6 @@ window.ProfessionalView = (() => {
       button.textContent = '暂时读不到，点此重试';
     } finally { button.disabled = false; }
   }
-  function label(source, approved) {
-    return source === 'user' ? '你定的' : approved ? 'AI 定的，已确认' : 'AI 定的，等你确认';
-  }
+  function label(source) { return source === 'user' ? '你定的' : 'AI 定的，已确认'; }
   return { fields, label, report, nextPart };
 })();

@@ -120,9 +120,6 @@ test('an outline that needs the person waits for them instead of starting', asyn
   split.outline.latest.outline.review = { items: [{ key: 'k', stance: 'disagree', reply: 'reject' }] };
   run = await work.startRun(split.d, floor);
   assert.match(run.blocked, /关键分歧/);
-  const pro = deps({ professional: () => true });
-  run = await work.startRun(pro.d, floor);
-  assert.match(run.blocked, /专业模式/);
   const failing = deps({ draft: async () => { throw new Error('请先在“AI 助手”里连接至少一个 AI'); } });
   run = await work.startRun(failing.d, floor);
   assert.equal(run.request, 'r1');

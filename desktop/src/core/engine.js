@@ -3,7 +3,7 @@ const { OFFLINE } = require('../heard-first');
 function create(services) {
   const { callIn, intents, send, projectHubView, appState, HANDS_OFF, tellPhone, swarmPlan, openForRouting, swarmMark, across,
     doing, snooze, snoozeTurn, pendingCards, pendingScopeOf, ideas, projectId, stopReasons, pendingTurn,
-    pendingCardsOf, coordinator, path, expertTastes, rememberFeedback, submitRequest, offerProfessional, askAcross,
+    pendingCardsOf, coordinator, path, expertTastes, rememberFeedback, submitRequest, askAcross,
     quickAnswer, coordinatorJobFor, acrossTurn, handover, districtInquiry, floorFor, requestSplit,
     projectOverview, agents, standInTold, providers, coordRunning, projectBrief, teamRules, listProjectFilesShallow,
     guideExperts, stopWork, replyWithRelay, runAI, chatReferenceOptions, secretOf, CHAT_MS, standInWords,
@@ -214,14 +214,6 @@ function create(services) {
       send('coordinator:changed', { folder: project.folder });
       return { hub: await projectHubView(project.folder), reply, created: null, state: appState() };
     }
-    if (!attachmentKey && services.projectStore.projects[project.folder]?.professional.pending && /^(?:不要|不用|不开|先不|打开|开启)(?:专业模式)?[。！!\s]*$/.test(cleanText)) {
-      const enabled = /^打|^开/.test(cleanText);
-      services.projectStore.setProfessional(project.folder, enabled);
-      services.projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
-      const reply = services.projectStore.appendMessage(project.folder, { role: 'coordinator', text: enabled ? '这个项目已打开专业模式。' : '这个项目保持原来的方式。' });
-      send('coordinator:changed', { folder: project.folder });
-      return { reply };
-    }
     const lastTaste = services.building.experts.data.lastTaste?.[require('../experts').hash(project.folder)];
     const keepTaste = !attachmentKey && lastTaste && expertTastes.KEEP_LAST.test(cleanText) && await really('记住以后都按刚才那个口味做');
     if (keepTaste && keepTaste !== true) return keepTaste;
@@ -255,7 +247,6 @@ function create(services) {
         send('coordinator:changed',{folder:project.folder});return {reply};
       }
     }
-    offerProfessional(project.folder, floor, cleanText);
     const withImages = Array.isArray(images) && images.length > 0;
     let quickTuning = attachmentKey ? { pureCommand: false, patch: {}, rules: [], memoryDecisions: [], descriptions: [] } : coordinator.parseTuning(cleanText);
     // 「记住：…」「团队规矩：…」 say themselves what they are

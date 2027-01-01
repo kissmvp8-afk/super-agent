@@ -43,7 +43,7 @@ function setup(t, { verdict = NO, answer, wait, machines = [{ id: 'mac', name: '
     snooze: require('../src/request-snooze'), pendingCards: require('../src/pending-cards'), floorTalk: require('../src/floor-talk'),
     building: { research: lab, experts: { data: {}, projectLabel: noop }, early: { preference: noop }, offices: { job: () => ({ provider: 'kimi' }) },
       floors: { data: { projects: { [folder]: { floors: [floor] } } }, list: () => [floor], floor: () => floor, floorOf: () => floor, say: (_f, _id, m) => { const x = { id: 'm' + floor.chat.length, ...m }; floor.chat.push(x); return x; } } },
-    offerProfessional: noop, projectHubView: noop, appState: noop, send: noop, calmNotify: noop, tellPhone: noop, ideas: { pending: noop }, projectId: noop,
+    projectHubView: noop, appState: noop, send: noop, calmNotify: noop, tellPhone: noop, ideas: { pending: noop }, projectId: noop,
     across: { names: () => [], directory: noop }, handover: noop, openForRouting: (_f, all) => all, floorFor: () => 'f-0123456789ab', floorTemplate: () => 'research',
     callIn: async () => requests, projectOverview: async () => ({ requests, overview: { buckets: {} } }), agents: () => [], floorLevel: () => 1, realFloor: () => floor,
     coordinatorJobFor: () => ({ provider: 'kimi' }), quickFloorJob: () => ({ provider: 'kimi' }), providers: { provider: () => ({ name: 'Kimi' }), PROVIDERS: [] }, coordRunning: new Set(), teamRules: () => [],

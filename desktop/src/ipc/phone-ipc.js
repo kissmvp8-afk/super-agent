@@ -2,7 +2,7 @@
 function register(services) {
   const { mergeWith, cardAct, send, handle, tellPhone, markSeen, districtView, questionsNow, chatAsk, researchPivot, reviewChoice, districtInputs,
     ideaAction, districtInquiry, quotaMap, districtReport, activityState, projectInfo, directoryExists, path,
-    projectId, projectBrief, districtBrief, requireBackend, offerProfessional, submitRequest, coordinatorTurn,
+    projectId, projectBrief, districtBrief, requireBackend, submitRequest, coordinatorTurn,
     answerParts, decisionLog, callIn, experimentCard, goAhead, answerExperiment, outlineFor, planningProgress,
     startWords, approveWith, phoneDecides, reportDiff, coordinatorJobFor, githubOf, attachReports, startWith,
     stopPressed, goOn, answerCard, sayHeldReports, projectMessages, roomPageView, routeChoice, HANDS_OFF,
@@ -92,7 +92,6 @@ function register(services) {
     submitRequest: async (text, folder) => {
       const project = folder ? { folder } : projectInfo();
       if (!project) throw new Error('电脑上还没有选项目文件夹，请先在电脑上选一个');
-      offerProfessional(project.folder, null, text);
       const item = await submitRequest(project.folder, text, null);
       send('phone:changed', { kind: 'requests', request: item.id });
       return item;

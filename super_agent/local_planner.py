@@ -10,7 +10,7 @@ import re
 import string
 from pathlib import Path
 
-from . import professional, step_templates
+from . import step_templates
 from .local_score import prepare_labels
 from .model_reply import MAX_OUTPUT, MarkedReply
 from .outline_plans import (CHECK_WORDS, LESSON_ID, LIMITS, MAX_PARTS, MAX_SUGGESTIONS, ROLE_ID, ROLE_PROMPT, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
@@ -590,17 +590,14 @@ def outline_object(output):
     return value
 
 
-def parse_outline(output, offered=(), rules=(), *, professional_mode=False, previous=None, prospective=False, cut=None):
+def parse_outline(output, offered=(), rules=(), *, prospective=False, cut=None):
     """The planning AI's outline. It names roles by id; the copies of the roles are the app's (offered), never the AI's, except the
     roles it made for this request (new_roles), which the user sees marked and can keep or drop. The team's rules are the app's."""
     value = PLAN_REPLY.read(output, OUTLINE_START, OUTLINE_END)
     if type(value) is not dict:
         raise OutlineError('AI 返回的内容格式不对，请再试一次')
     prepare_labels(value, prospective=prospective, cut=cut)
-    if professional_mode:
-        value['professional'] = professional.sections(value.get('professional'), OutlineError, planner=True, previous=previous)
-    else:
-        value.pop('professional', None)
+    value.pop('professional', None)
     made = _new_roles(value, offered)
     if offered or made:
         value['roles'] = list(offered) + made

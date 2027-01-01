@@ -98,13 +98,13 @@ exit 0
     page.on('pageerror', e => errors.push(e.message));
     page.setDefaultTimeout(20000);
     await page.setViewportSize({ width: 1360, height: 900 });
-    await page.waitForSelector('#load-open', { state: 'visible' });
+    await page.waitForSelector('#side-load', { state: 'visible' });
     await page.waitForFunction(() => Boolean(window.ServerLoadPage && document.querySelector('#load-page .sload-inner')));
 
-    // 1. Top-bar entry opens the page; local + 2 SSH machines render real slots and metrics.
-    await page.locator('#load-open').click();
-    await page.waitForFunction(() => document.getElementById('load-open').getAttribute('aria-expanded') === 'true');
-    assert.equal(await page.locator('#load-open').getAttribute('aria-expanded'), 'true');
+    // 1. The entry in the list pane opens the page; local + 2 SSH machines render real slots and metrics.
+    await page.locator('#side-load').click();
+    await page.waitForFunction(() => document.getElementById('side-load').getAttribute('aria-expanded') === 'true');
+    assert.equal(await page.locator('#side-load').getAttribute('aria-expanded'), 'true');
     await page.locator(`.sl-card[data-id="${gpu.id}"] .sl-slot-label`).first().waitFor();
 
     const gpuCard = page.locator(`.sl-card[data-id="${gpu.id}"]`);
@@ -248,7 +248,7 @@ exit 0
     await page.locator('.sload-tbtn[data-target="50"]').click();
     await page.locator('.sload-close').click();
     await page.waitForFunction(() => document.getElementById('load-page').hidden);
-    assert.equal(await page.locator('#load-open').getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.locator('#side-load').getAttribute('aria-expanded'), 'false');
     assert.equal(await page.evaluate(() => window.ServerLoadPage.animating()), false, 'closing page cancels requestAnimationFrame loop at once');
     const frozenText = await page.evaluate(id => document.querySelector(`.sl-card[data-id="${id}"] .sl-metric strong`)?.textContent, gpu.id);
     await page.waitForTimeout(650);
@@ -261,7 +261,7 @@ exit 0
     assert.equal(afterWait, beforeClose, 'closing the page stops background SSH polling completely');
 
     // Reopen with keyboard Escape closes cleanly too
-    await page.locator('#load-open').click();
+    await page.locator('#side-load').click();
     await page.waitForFunction(() => !document.getElementById('load-page').hidden);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.getElementById('load-page').hidden);
