@@ -83,7 +83,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .custom-role .sub { color: var(--muted); font-size: var(--fs-s); word-break: break-word; }
 .custom-role .note { color: var(--muted); font-size: var(--fs-xs); }
 .custom-role .actions { display: flex; gap: 14px; justify-content: flex-end; }
-:is(.custom-role, .grown-role, .module-top, .office-pop-head, .team-card-head, .status-row, .status-words, .card) .link { font-size: var(--fs-s); }
+:is(.custom-role, .grown-role, .module-top, .office-pop-head, .status-row, .status-words, .card) .link { font-size: var(--fs-s); }
 .pill.role-step { padding: 0; border: 0; color: var(--muted); }
 .custom-role-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .role-form { display: flex; flex-direction: column; gap: 8px; }

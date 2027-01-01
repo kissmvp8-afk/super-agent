@@ -597,7 +597,6 @@ function appState() {
   const custom = roleStore ? roleStore.list() : [];
   return {
     ...activity,
-    professional: projectStore?.projects[settings.project]?.professional || { enabled: false, floors: {} },
     autopilot: settings.autopilot,
     directApi: settings.directApi,
     providers: providers.PROVIDERS.map(p => ({
@@ -962,7 +961,6 @@ function registerActions() {
       submit: text => submitRequest(folder, text, null, null, text, null, 'plan'),
       draft: request => runOutline(request, 'draft', null, null, folder),
       outline: request => outlineFor(folder, request),
-      professional: request => modeFor(folder, request),
       adopt: (permit, request) => permits.adopt(permit.id, request),
       approve: (request, permit) => approveWith(request, async () => permit, undefined, folder),
     }, f, { findings, signal }),
@@ -1026,7 +1024,6 @@ function registerActions() {
     confirmExternal, openArtifact: async file => { const error = await shell.openPath(file); if (error) throw new Error(error); },
     expertServices: {
       supplements: (folder, request) => projectStore?.supplementContext(folder, request, { forAI: true }) || '',
-      isProfessional: (folder, floor) => projectStore.professionalMode(folder, floor?.id || 'f-default'),
       projectGoal: folder => projectStore?.standing(folder).goal,
       askTaste: async (expert, choices, project) => {
         const answer = await askDialog.showMessageBox(window, { type: 'question', message: '这次还是' + choices[0] + '吗？',
@@ -1195,7 +1192,7 @@ function registerActions() {
     set updateQueue(value) { updateQueue = value; }, followed, get quittingMidUpdate() { return quittingMidUpdate; },
     stopWatching
   });
-  const { callIn, submitRequest, runOutline, outlineFor, modeFor, approveWith, researchPivot, reviewChoice, offerProfessional,
+  const { callIn, submitRequest, runOutline, outlineFor, approveWith, researchPivot, reviewChoice,
     startWords, phoneDecides, reportDiff, startWith, goOn, answerCard, pointFeedback, backendCall, askScope,
     START_RULES, begin, rememberFeedback, floorFor, teamRules } = require('./ipc/work-outline-ipc').register({
     handle, projectInfo, requireBackend, get building() { return building; },
@@ -1227,7 +1224,7 @@ function registerActions() {
     ideaAction, districtInquiry, get quotaPlan() { return quotaPlan; }, quotaMap, districtReport,
     get budget() { return budget; }, activityState, projectInfo, directoryExists, path, projectId, projectBrief,
     districtBrief, get shelf() { return shelf; }, requireBackend, get projectStore() { return projectStore; },
-    get prState() { return prState; }, offerProfessional, submitRequest, coordinatorTurn, answerParts, decisionLog,
+    get prState() { return prState; }, submitRequest, coordinatorTurn, answerParts, decisionLog,
     callIn, experimentCard, goAhead, answerExperiment, outlineFor, planningProgress, startWords, approveWith,
     phoneDecides, reportDiff, get worker() { return worker; }, coordinatorJobFor, githubOf, attachReports, startWith,
     stopPressed, goOn, answerCard, get troubles() { return troubles; }, sayHeldReports, projectMessages,
@@ -2528,7 +2525,7 @@ function registerActions() {
     held: heldWork, requests: folder => stillOpen(folder), floorFor: (folder, id) => floorFor(folder, id), template: (folder, id) => floorTemplate(folder, id),
     building: () => building, worker, troubles: () => troubles, ask: options => askDialog.showMessageBox(window, options), tell: tellFloor,
     keep: (folder, id, text) => projectStore.attachSupplement(folder, id, { id: require('node:crypto').randomUUID(), text }),
-    planning: { of: planningOf, run: (folder, request, a) => { runOutline(request, a.kind, a.note, a.who, folder, a.decisions, a.userWords).catch(() => {}); } },   // failing is reported by the planner (troubles)
+    planning: { of: planningOf, run: (folder, request, a) => { runOutline(request, a.kind, a.note, a.who, folder, a.userWords).catch(() => {}); } },   // failing is reported by the planner (troubles)
     office: { of: (folder, id) => [...requestRuns].filter(r => r.request === id), halt: (folder, id) => { for (const r of requestRuns) if (r.request === id) r.controller.abort(); } },
     goOnBuild: async (folder, request) => {
       const outline = await callIn(folder, 'outline.state', { request });
@@ -3016,7 +3013,7 @@ function registerActions() {
     get projectStore() { return projectStore; }, send, projectHubView, appState, HANDS_OFF, tellPhone, swarmPlan,
     openForRouting, swarmMark, get github() { return github; }, get budget() { return budget; }, across, doing,
     snooze, snoozeTurn, pendingCards, pendingScopeOf, ideas, projectId, stopReasons, pendingTurn, pendingCardsOf,
-    coordinator, path, expertTastes, rememberFeedback, submitRequest, offerProfessional, askAcross, quickAnswer,
+    coordinator, path, expertTastes, rememberFeedback, submitRequest, askAcross, quickAnswer,
     coordinatorJobFor, acrossTurn, handover, districtInquiry, floorFor, requestSplit,
     get attachments() { return attachments; }, get worker() { return worker; },
     get habitStore() { return habitStore; }, projectOverview, agents, standInTold, providers, coordRunning,

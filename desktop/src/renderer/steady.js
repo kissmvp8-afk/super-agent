@@ -10,7 +10,7 @@
     '.eo-body, .eo-list, .eo-card-body, .fl-intake, .fl-intake-group',                                   // 专家公寓、立项
     '.ap-body, .ap-rows, .ap-more, .wbd, .wp-side',                                                     // 右侧的工作流和成果
     '.projects-list, .recents-list',
-    '#team-card, .office-wrap, #outline-body, #module-detail, #decisions, #work-team, #role-detail, #helper-list, #custom-role-form, #custom-roles-step, .dw-body',   // 任务页、帮手
+    '#outline-body, #module-detail, #decisions, #work-team, #role-detail, #helper-list, #custom-role-form, #custom-roles-step, #team-bench, .dw-body',   // 任务页、帮手
     '.mem-inner, .mem-main, .mem-summary',                                                               // 记忆
     '.rn-sheet, .rn-box'].join(', ');                                                                    // 并行过程卡
   const ROWS = '.project-bar, .ref-strip', TALK = '.hub-stream, #chat-scroll';   // ROWS: one beside another, the same thing sideways. TALK: talk-in.js moves the bubbles when the room is drawn again; here only a card in it that opens or shuts

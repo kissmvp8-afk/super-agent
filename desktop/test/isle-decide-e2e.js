@@ -19,7 +19,7 @@ function stub() {
   const held = id => ({ paused: w.held.includes(id) });
   const known = {
     state: async () => ({ project: { folder: '/demo/a', name: '向量库选型' }, providers: [{ id: 'claude', name: 'Claude', chosen: true, ready: true, account: '', strengths: [] }], roles: [], rules: [], preferences: [], gotchas: [], customRoles: [],
-      starters: [], critics: [], critiquingNow: [], usage: {}, usageKinds: [], bill: null, professional: { enabled: false, floors: {} }, handsOff: 'watch', active: [], troubles: [] }),
+      starters: [], critics: [], critiquingNow: [], usage: {}, usageKinds: [], bill: null, handsOff: 'watch', active: [], troubles: [] }),
     listRequests: async () => [], listFloors: async () => ({ floors: [], templates: {}, lobby: [] }), projectHub: async () => ({ folder: '/demo/a', brief: {}, messages: [] }), status: async () => ({ plain: '' }), backstage: async () => [],
     listProjects: async () => ({ projects: [project('a', '向量库选型', [room('r1', '选哪个向量数据库', held('r1'))]), project('b', '城市热岛调研', [room('r2', '热岛成因综述', held('r2')), room('r3', '遥感数据对比', held('r3'))])],
       district: { name: '小区', items: w.items, cards: w.cards } }),

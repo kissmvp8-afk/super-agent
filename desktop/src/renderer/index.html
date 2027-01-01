@@ -89,14 +89,12 @@
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6.5A2.5 2.5 0 0 0 13 4H6.5A2.5 2.5 0 0 0 4 6.5V13a2.5 2.5 0 0 0 2.5 2.5h2"/></symbol>
     <symbol id="i-pin" viewBox="0 0 24 24"><path d="M8.5 4h7l-1 6 3.5 4H6l3.5-4zM12 14v6.5"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M6.5 5h11A2.5 2.5 0 0 1 20 7.5v6.5a2.5 2.5 0 0 1-2.5 2.5H12L7.5 20v-3.5h-1A2.5 2.5 0 0 1 4 14V7.5A2.5 2.5 0 0 1 6.5 5z"/></symbol>
-    <symbol id="i-brand" viewBox="0 0 24 24"><path d="M12 4.5l1.9 5.6L19.5 12l-5.6 1.9L12 19.5l-1.9-5.6L4.5 12l5.6-1.9z"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M4.5 10.5L12 4.5l7.5 6V19a1.5 1.5 0 0 1-1.5 1.5h-4.5v-5h-3v5H6A1.5 1.5 0 0 1 4.5 19z"/></symbol>
     <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 15.5V10a6 6 0 1 0-12 0v5.5L4.5 17.5h15zM9.8 19.5a2.4 2.4 0 0 0 4.4 0"/></symbol>
     <symbol id="i-works" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="15" rx="2"/><path d="M4 11h8M12 4.5v15M12 14h8"/></symbol>
     <symbol id="i-memory" viewBox="0 0 24 24"><circle cx="7" cy="7" r="2.2"/><circle cx="17" cy="7" r="2.2"/><circle cx="12" cy="17" r="2.2"/><path d="M7 9.2v2.3a2.5 2.5 0 0 0 2.5 2.5h5a2.5 2.5 0 0 0 2.5-2.5V9.2M12 14v.8"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4L18 18M6 18l1.6-1.6M16.4 7.6L18 6"/></symbol>
-    <symbol id="i-compose" viewBox="0 0 24 24"><path d="M12.5 5H6.5A2 2 0 0 0 4.5 7v10.5a2 2 0 0 0 2 2H17a2 2 0 0 0 2-2v-6M14.5 5.5l4 4L11 17H7v-4z"/></symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3.5L5.5 13h6l-1 7.5L18.5 11h-6z"/></symbol>
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M4.5 5.5h5.5a2.5 2.5 0 0 1 2 1v12.5a2 2 0 0 0-2-1H4.5zM19.5 5.5H14a2.5 2.5 0 0 0-2 1v12.5a2 2 0 0 1 2-1h5.5z"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
@@ -114,15 +112,12 @@
       <div id="crumb-task-menu" class="crumb-menu" role="menu" aria-label="切换任务" hidden></div>
     </nav>
     <div class="spacer"></div>
-    <!-- 服务器负载：顶栏一步到「负载」页，实时看本机与各服务器的 CPU、显卡槽位与负载曲线 (server-load.js) -->
     <div id="view-tools" class="view-tools">
     <!-- (2026-12-30 UI-4) 主区两种摆法：聚焦聊天，或上 1 下 2 三框工作台 (three-pane.js) -->
     <div id="view-mode-switch" class="wp-switch view-mode" role="group" aria-label="主区摆法" title="切换聚焦聊天和三框工作台（⌘\ / Ctrl+\）" hidden>
       <button type="button" data-mode="focus" aria-pressed="true">聚焦</button>
       <button type="button" data-mode="three" aria-pressed="false">三框</button>
     </div>
-    <button id="load-open" class="chip lb-open" type="button" aria-controls="load-page" aria-expanded="false" title="实时看本机和各服务器的 CPU、显卡、内存与工作负载">
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19v-5M9.5 19V6M15 19v-8M20.5 19V9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>负载</button>
     </div>
   </header>
   <!-- (2026-12-13) 灵动岛: what is working, what waits for you and how much you hand over, in one capsule at the top centre.
@@ -162,7 +157,6 @@
   <aside id="side-left" class="side side-left" aria-label="主导航与项目列表">
     <nav class="side-rail" aria-label="主导航">
       <div class="rail-top">
-        <button id="rail-brand" class="rail-btn rail-brand" type="button" title="Super Agent" aria-label="Super Agent"><svg class="ico" aria-hidden="true"><use href="#i-brand"/></svg></button>
         <button id="rail-search" class="rail-btn" type="button" title="搜索与全局跳转（⌘K）" aria-label="搜索与全局跳转"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg></button>
         <button id="nav-home" class="rail-btn on" type="button" aria-current="page" title="工作台" aria-label="工作台"><svg class="ico" aria-hidden="true"><use href="#i-home"/></svg></button>
         <button id="rail-bell" class="rail-btn" type="button" aria-controls="attention-pop" aria-expanded="false" title="通知与待处理" aria-label="通知与待处理"><svg class="ico" aria-hidden="true"><use href="#i-bell"/></svg><span id="rail-bell-dot" class="rail-dot" hidden></span></button>
@@ -174,15 +168,15 @@
       </div>
     </nav>
     <div id="side-pane" class="side-pane">
-      <div class="side-pane-head">
-        <h2 id="side-pane-title" class="side-pane-title">工作台</h2>
+      <!-- Memory、作品、负载开着时写页名；平时项目名在顶栏和下面的列表里，这里不再写一遍 -->
+      <div id="side-pane-head" class="side-pane-head">
+        <h2 id="side-pane-title" class="side-pane-title"></h2>
         <div class="side-pane-actions">
-          <button id="side-new-task" class="icon-btn" type="button" title="新建任务或新建项目" aria-label="新建任务或新建项目"><svg class="ico" aria-hidden="true"><use href="#i-compose"/></svg></button>
           <button id="left-close" hidden class="icon-btn" type="button" title="收起左栏" aria-label="收起左栏"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-left"/></svg></button>
         </div>
       </div>
       <div class="side-shortcuts" aria-label="全局快捷入口">
-        <button id="side-load" class="side-shortcut" type="button" aria-controls="load-page"><svg class="ico" aria-hidden="true"><use href="#i-bolt"/></svg><span>负载</span></button>
+        <button id="side-load" class="side-shortcut" type="button" aria-controls="load-page" aria-expanded="false" title="实时看本机和各服务器的 CPU、显卡、内存与工作负载"><svg class="ico" aria-hidden="true"><use href="#i-bolt"/></svg><span>负载</span></button>
         <button id="side-experts" class="side-shortcut" type="button"><svg class="ico" aria-hidden="true"><use href="#i-book"/></svg><span>专家公寓</span></button>
       </div>
       <hr class="side-sep">
@@ -240,15 +234,13 @@
       <!-- one scroll for the top line, the building, requests and the full Project Assistant conversation;
            only the input box stays put -->
       <div id="chat-scroll" class="chat-scroll">
-        <!-- one quiet line on top: how work goes, where it is kept, who is on the team (2026-11-29: the page was crowded) -->
+        <!-- one quiet line on top: how work goes, where it is kept (2026-11-29: the page was crowded) -->
         <div class="project-bar">
           <div id="status-note" class="note"></div>
           <div id="repo-strip" class="repo-strip" hidden></div>
-          <div id="team-card" class="team-card" hidden aria-label="你的团队"></div>
           <!-- 窄屏从聊天打开设计稿，主区已有版本墙。 -->
           <button id="design-entry" class="wb-entry" type="button" aria-haspopup="dialog" hidden>设计稿</button>
         </div>
-        <div id="professional-offer-chat" class="habit-card" hidden></div>
         <div id="habit-chat" class="habit-card" hidden role="status"></div>
         <div id="floor-note" class="fl-note" hidden></div>
         <details id="request-list" class="more" hidden>
@@ -321,10 +313,8 @@
         <section data-fold="plan" data-name="大纲"><div class="leaf-page">
           <header class="leaf-head"><h3>大纲</h3><span class="leaf-floor">开发层</span><span class="leaf-stamp"></span></header>
           <span id="outline-meta" class="note"></span>
-          <div id="professional-offer-outline" class="habit-card" hidden></div>
           <div id="outline-empty" class="card" hidden>
             <p id="outline-empty-text" class="muted"></p>
-            <details id="professional-draft" hidden><summary>先写下你已经定好的约束</summary><div></div></details>
             <div class="outline-empty-actions">
               <button id="outline-start" class="primary">开始规划</button>
               <button id="outline-fast" class="secondary" title="小改动不用走多模块大纲，直接在隔离沙盒里改好、自动体检并可先试玩">小改动，直接动手</button>
@@ -570,6 +560,7 @@
       <h3>团队<small>不管也会自动分工</small></h3>
       <div id="team-flow" class="team-flow" aria-label="规划、执行和复核的岗位"></div>
       <div id="role-detail" class="role-detail" hidden></div>
+      <div id="team-bench" class="team-bench"></div>
       <div id="custom-role-form" class="card form" hidden></div>
       <div id="team-box" class="card form team-box" hidden></div>
       <div id="custom-role-actions" class="custom-role-actions">
@@ -771,7 +762,6 @@
   <script src="friendly.js"></script>
   <script src="trouble-figure.js"></script>
   <script src="halt-line.js"></script>
-  <script src="office.js"></script>
   <script src="trial-steps.js"></script>
   <script src="building.js"></script>
   <script src="activity.js"></script>

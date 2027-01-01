@@ -31,7 +31,7 @@ function setup(t, { light = 'no', answer = say('知道了，那边没受影响�
     building: { research: null, takeover: { preview: async () => {} }, experts: { data: { lastTaste: { [require('../src/experts').hash(folder)]: { request: 'lab' } } }, projectLabel: noop }, early: { preference: noop }, offices: { job: () => null },
       floors: { data: { projects: { [folder]: { floors: [floor] } } }, save: noop, add: (_f, list) => { did.push('floor ' + list[0].template); return ['x']; }, list: () => [{ ...floor, level: 1 }], floorOf: () => floor,
         say: (_f, _id, m) => { const x = { id: 'm' + floor.chat.length, ...m }; floor.chat.push(x); return x; } } },
-    offerProfessional: noop, projectHubView: noop, appState: noop, send: noop, calmNotify: noop, tellPhone: noop, ideas: { pending: noop }, projectId: noop,
+    projectHubView: noop, appState: noop, send: noop, calmNotify: noop, tellPhone: noop, ideas: { pending: noop }, projectId: noop,
     across: { names: () => [], directory: noop }, openForRouting: (_f, all) => all, floorFor: () => floor.id,
     callIn: async () => requests, projectOverview: async () => ({ requests, overview: { buckets: {} } }), agents: () => [], floorLevel: () => 1, realFloor: () => floor,
     coordinatorJobFor: () => ({ provider: 'kimi' }), quickFloorJob: () => ({ provider: 'kimi' }), providers: { provider: () => ({ name: 'Kimi' }), PROVIDERS: [] }, coordRunning: new Set(), teamRules: () => [],

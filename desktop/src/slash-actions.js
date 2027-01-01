@@ -876,12 +876,7 @@ function make(deps) {
       projectStore.setPacing(folder, { proposeFirst: on });
       return answer(folder, ctx.raw, '「开工前先列建议」已' + (on ? '开启' : '关闭') + '。', {}, ctx.floor);
     }
-    if (sub === 'pro') {
-      const on = rest.toLowerCase() !== 'off';
-      projectStore.setProfessional(folder, on, ctx.floor || null);
-      return answer(folder, ctx.raw, (ctx.floor ? '这一层的' : '本项目的') + '专业模式已' + (on ? '开启' : '关闭') + '。', {}, ctx.floor);
-    }
-    return answer(folder, ctx.raw, '模式命令支持：watch / easy / full / notify <quiet|action|all> / brief / detailed / propose <on|off> / pro <on|off>。', {}, ctx.floor);
+    return answer(folder, ctx.raw, '模式命令支持：watch / easy / full / notify <quiet|action|all> / brief / detailed / propose <on|off>。', {}, ctx.floor);
   }
 
   // ---- /snooze /pr /swarm-status /help ----------------------------------------------------------------------------------------------

@@ -20,30 +20,17 @@ function register(services) {
   });
 
   const floorFor = (folder, request) => services.building.floors.floorOf(folder, request)?.id || 'f-default';
-  const modeFor = (folder, request) => services.projectStore.professionalMode(folder, floorFor(folder, request));
   const teamRules = () => services.habitStore.rules.filter(text => /必须|一律|底线/.test(text) || expertTastes.PRINCIPLE.test(text) || !expertTastes.preference(text));
 
-  function offerProfessional(folder, floor, words) {
-    if (!services.projectStore.offerProfessional(folder, floor || 'f-default', words)) return;
-    send('coordinator:changed', { folder });
-  }
-  handle('professional:set', async (expectedFolder, floor, value) => {
-    const folder = projectInfo()?.folder;
-    if (!folder || folder !== expectedFolder) throw new Error('项目已切换，请重新打开设置');
-    if (floor !== null && floor !== 'f-default' && !services.building.floors.floor(folder, floor)) throw new Error('楼层已变化');
-    services.projectStore.setProfessional(folder, value, floor);
-    return appState();
-  });
   handle('requests:submit', async (text, images, floor = null) => {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
     if (typeof text !== 'string') throw new Error('请先写下你想做什么');
     if (floor !== null && typeof floor !== 'string') throw new Error('refused');
-    offerProfessional(project.folder, floor, text);
     return submitRequest(project.folder, text, images, floor, text, null, 'auto');
   });
 
-  // 小改动快车道 without a click: only for a plain build request in a project that already has files, outside 专业模式, with two AIs
+  // 小改动快车道 without a click: only for a plain build request in a project that already has files, with two AIs
   // connected (one writes, another checks). lane: 'auto' (the words alone decide, no AI), 'fast' or 'plan' (what the coordinator
   // judged; its "fast" still has to pass coordinator.fastAllowed). Anything else, or any doubt, keeps the full planning.
   function laneFor(folder, item, text, lane) {
@@ -52,7 +39,7 @@ function register(services) {
     const small = lane === 'fast'
       ? (pilot ? coordinator.mediumAllowed(text) : coordinator.fastAllowed(text))
       : (pilot ? coordinator.mediumChange(text) : coordinator.smallChange(text));
-    if (!small || (item.place && item.place.template !== 'build') || modeFor(folder, item.id)) return 'plan';
+    if (!small || (item.place && item.place.template !== 'build')) return 'plan';
     const list = agents(pinnedOn('write', 'review'));
     if (list.length < 2 || coordinator.namedEmployee(text, list) || !listProjectFilesShallow(folder, 5).length) return 'plan';
     return 'fast';
@@ -117,13 +104,13 @@ function register(services) {
 
   async function outlineFor(folder, request) {
     const state = await callIn(folder, 'outline.state', { request });
-    const pro = modeFor(folder, request);
-    if (state.latest?.outline.professional && !state.approval && !pro && !state.latest.outline.review?.items.some(planningReview.pending)) {
+    // an outline planned under the former 专业模式 and never confirmed goes on as an ordinary one; what was confirmed stays as confirmed
+    if (state.latest?.outline.professional && !state.approval && !state.latest.outline.review?.items.some(planningReview.pending)) {
       const { professional, ...outline } = state.latest.outline;
-      await callIn(folder, 'outline.edit', { request, outline, version: state.latest.version, leave_professional: true });
-      return { ...(await callIn(folder, 'outline.state', { request })), professionalMode: false };
+      await callIn(folder, 'outline.edit', { request, outline, version: state.latest.version });
+      return callIn(folder, 'outline.state', { request });
     }
-    return { ...state, invitation: services.projectStore.projects[folder]?.professional.pending === true, professionalMode: state.approval ? Boolean(state.latest?.outline.professional) : pro };
+    return state;
   }
   // 大纲页的转轮 (outline-dials.js): which AI does each stage, and what turning one changes
   const outlineDials = require('../outline-dials');
@@ -212,7 +199,7 @@ function register(services) {
   }
 
   // Planning runs one at a time per request; second opinions ("挑毛病") can be asked of several AIs at once, each under its own key.
-  async function runOutline(request, kind, note, who, folder, decisions, userWords = note) {
+  async function runOutline(request, kind, note, who, folder, userWords = note) {
     if (typeof request !== 'string' || !['draft', 'revise', 'critique', 'refine'].includes(kind)) throw new Error('refused');
     if (kind === 'refine') return refineArea(request, who, folder || projectInfo()?.folder);
     const busy = planning.has(request) || [...planning.keys()].some(k => k.startsWith(request + '\u0000'));
@@ -229,13 +216,11 @@ function register(services) {
     const lists = { agents: agents(), candidates: [], roles: offeredRoles(folder), rules: teamRules() };
     const project = folder ? { folder } : projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
-    lists.professional = modeFor(project.folder, request);
-    if (lists.professional && decisions && kind === 'draft') lists.decisions = decisions;
     if (kind === 'revise' && userWords !== null && typeof note === 'string') noteWishes(note, request);
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
     const controller = new AbortController();
     controller.folder = project.folder;
-    controller.args = { kind, note, who, decisions, userWords };   // written again as asked after 「停下」 and 「继续」
+    controller.args = { kind, note, who, userWords };   // written again as asked after 「停下」 and 「继续」
     planning.set(key, controller);   // taken before the preparation, so a second click cannot start a second planner
     const progress = planningProgress.begin(project.folder, request, key, kind);
     try {
@@ -300,7 +285,7 @@ function register(services) {
           const tiers = specified || services.settings.pinnedRoles.write ? {} : writerTiers();
           Object.assign(lists, { tiers, difficulty_limits: services.settings.difficultyLimits });
           const { modules } = await callIn(project.folder, 'outline.review_input', {
-            request, output, score_for: kind, professional: lists.professional, roles: lists.roles, tiers, difficulty_limits: lists.difficulty_limits,
+            request, output, score_for: kind, roles: lists.roles, tiers, difficulty_limits: lists.difficulty_limits,
           });
           const all = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
           const choices = providers.standing(all.map(job => ({ ...job, id: job.provider }))).map(({ id: _, ...job }) => job);
@@ -346,10 +331,10 @@ function register(services) {
         } catch { delete lists.scores; /* the planning ledger still validates the original output */ }
       };
       // 检查按难度: an outline of one or two simple modules is not argued over by two AIs first; each module is still checked by another
-      // AI once written. The person's own critics and the professional mode keep the hearing.
+      // AI once written. The person's own critics keep the hearing.
       const simpleOutline = async output => {
-        if (lists.professional || services.settings.critics.length) return false;
-        const { modules } = await itsFault(callIn(project.folder, 'outline.review_input', { request, output, score_for: kind, professional: false,
+        if (services.settings.critics.length) return false;
+        const { modules } = await itsFault(callIn(project.folder, 'outline.review_input', { request, output, score_for: kind,
           roles: lists.roles, tiers: {}, difficulty_limits: services.settings.difficultyLimits }));
         return modules.length <= 2 && modules.every(m => m.difficulty === 'light');
       };
@@ -360,7 +345,6 @@ function register(services) {
       });
       const storeOutline = async output => {
         if (kind !== 'critique') await itsFault(callIn(project.folder, 'outline.review_input', { request, output }));
-        if (kind !== 'critique' && lists.professional !== modeFor(project.folder, request)) throw new Error('规划期间专业模式设置已变化，请重新规划');
         const reviewed = kind === 'critique' || await simpleOutline(output) ? {output}
           : await reviewOutline(project.folder, request, usedJob, output, item.text, controller.signal, progress);
         await scoreFor(reviewed.output);
@@ -392,14 +376,14 @@ function register(services) {
       return usedId !== id ? { ...stored, switchedFrom: id, switchedTo: usedId } : stored;
     } catch (error) {
       if (kind !== 'critique' && !controller.signal.aborted)
-        services.troubles?.outline({ folder: project.folder, request, provider: id, error, kind, note: typeof note === 'string' ? note : null, who, decisions, userWords });
+        services.troubles?.outline({ folder: project.folder, request, provider: id, error, kind, note: typeof note === 'string' ? note : null, who, userWords });
       throw error;
     } finally {
       planning.delete(key);
       progress.finish();
     }
   }
-  handle('outline:run', (request, kind, note, who, decisions, userWords) => goAhead(request) || runOutline(request, kind, note, who, null, decisions, userWords));
+  handle('outline:run', (request, kind, note, who, userWords) => goAhead(request) || runOutline(request, kind, note, who, null, userWords));
 
   // 小改动快车道 (Warp-style adaptive ceremony): skips heavyweight multi-module planning while keeping full sandbox isolation,
   // zero-token preflight checks, cross-AI review, native confirmation, and rollback.
@@ -409,7 +393,7 @@ function register(services) {
     const list = agents(pinnedOn('write', 'review'));
     // A saved fast lane or the manual shortcut must respect complex work and the user's named team too.
     const allowed = services.settings.devTools === true ? coordinator.mediumAllowed(item.text, list) : coordinator.fastAllowed(item.text, list);
-    if (modeFor(projectInfo().folder, request) || !allowed) {
+    if (!allowed) {
       await runOutline(request, 'draft');
       return { approved: false };
     }
@@ -521,7 +505,6 @@ function register(services) {
     const project = folder ? { folder } : projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
     const state = await outlineFor(project.folder, request);
-    if (state.professionalMode && !state.latest?.outline.professional) throw new Error('请先让 AI 补齐四项专业约束，再确认大纲');
     if (!state.latest) throw new Error('还没有大纲');
     if (version !== undefined && version !== state.latest.version) throw new Error('大纲刚改过，请先看一眼新的这一版');
     if (state.approval) throw new Error('这一版大纲已经确认过了');
@@ -532,7 +515,6 @@ function register(services) {
     const detail = '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(state.latest.outline, request) + '\n\n' + START_RULES;
     const permit = await decide({ folder: project.folder, message, detail, covering: services.permits.covering(project.folder, request) });
     if (!permit) return { approved: false };
-    if (modeFor(project.folder, request) !== state.professionalMode) throw new Error('项目设置已变化，请重新看一眼大纲');
     const approval = await callIn(project.folder, 'outline.approve', { request, version: state.latest.version, digest: state.latest.digest });
     services.memory.noteAnswers(state.latest.outline.questions);
     await begin(project.folder, request, permit);
@@ -542,7 +524,7 @@ function register(services) {
   // 全交给 AI: a polished outline starts by itself, but only inside an approval the person already gave for this project (its 7 days).
   // Without one nothing starts: the outline waits for 开工 like at the other levels, and that question offers the 7 days.
   handle('outline:auto-start', async request => {
-    if (services.settings.handsOff !== 'full' || modeFor(projectInfo().folder, request)) return { approved: false };
+    if (services.settings.handsOff !== 'full') return { approved: false };
     if (tuningOf(request)?.planOnly) return { approved: false };   // /plan: the outline waits for 开工 even here
     return approveWith(request, async ({ covering }) => covering || null);
   });
@@ -877,7 +859,7 @@ function register(services) {
     return { vault, dir: written.dir, count: written.files.length };
   });
 
-  return { callIn, submitRequest, runOutline, outlineFor, modeFor, approveWith, researchPivot, reviewChoice, offerProfessional,
+  return { callIn, submitRequest, runOutline, outlineFor, approveWith, researchPivot, reviewChoice,
     startWords, phoneDecides, reportDiff, startWith, goOn, answerCard, pointFeedback, backendCall, askScope,
     START_RULES, begin, rememberFeedback, floorFor, teamRules };
 }

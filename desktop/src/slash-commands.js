@@ -108,8 +108,8 @@
       keywords: '记住 偏好 决策 memory',
       note: '快捷写入一条项目决策记忆（等同 /memory add）' },
     { name: 'mode', kind: 'action', group: 'workspace', title: '托管与节奏', hint: '/mode notify action',
-      keywords: '托管 模式 通知 汇报 专业模式 建议 watch easy full notify brief detailed propose pro',
-      note: '细调协作节奏：watch/easy/full 托管 · notify 通知 · brief/detailed 汇报 · propose 先列建议 · pro 专业模式' },
+      keywords: '托管 模式 通知 汇报 建议 watch easy full notify brief detailed propose',
+      note: '细调协作节奏：watch/easy/full 托管 · notify 通知 · brief/detailed 汇报 · propose 先列建议' },
     { name: 'watch', short: true, kind: 'say', group: 'workspace', say: '我盯着', title: '我盯着', keywords: '托管 确认', note: '每一步都等你确认' },
     { name: 'easy', short: true, kind: 'say', group: 'workspace', say: '省心托管', title: '省心托管', keywords: '托管 省心', note: '小事 AI 自己定，大事问你' },
     { name: 'full', short: true, kind: 'say', group: 'workspace', say: '全交给 AI', title: '全交给 AI', keywords: '托管 自动', note: '除了花钱，都让 AI 定' },
@@ -423,7 +423,6 @@
         { value: 'brief', title: 'brief · 简短汇报', note: '总管回复更精炼', send: true },
         { value: 'detailed', title: 'detailed · 详细汇报', note: '总管回复包含更多过程细节', send: true },
         { value: 'propose', title: 'propose · 先列建议', note: '开工前先出建议清单（on / off）' },
-        { value: 'pro', title: 'pro · 专业模式', note: '开启或关闭严格科研/工程规范（on / off）' },
       ],
       second: {
         notify: { title: '设置通知频率', items: [
@@ -434,10 +433,6 @@
         propose: { title: '先列建议再开工', items: [
           { value: 'on', title: 'on · 开启', note: '开工前先列建议等你挑', send: true, on: true },
           { value: 'off', title: 'off · 关闭', note: '直接进入正常流程', send: true },
-        ] },
-        pro: { title: '专业模式', items: [
-          { value: 'on', title: 'on · 开启', note: '严格门禁与证据标准', send: true, on: true },
-          { value: 'off', title: 'off · 关闭', note: '常规模式', send: true },
         ] },
       },
     },

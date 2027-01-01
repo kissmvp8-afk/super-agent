@@ -1,4 +1,4 @@
-"""A confirmed contract travels through the same outline versions and work ledger as a simple plan."""
+"""Work confirmed under the former professional mode is finished and checked by its contract; nothing new gets one (2027-01-01)."""
 import copy
 import json
 from pathlib import Path
@@ -17,33 +17,28 @@ class ProfessionalTests(unittest.TestCase):
         self.base['modules'] = self.base['modules'][:1]
         self.choices = {'architecture': '分层服务', 'interfaces': 'POST /items 返回 id', 'data': 'id 是整数', 'stack': 'SQLite'}
 
-    def draft(self, prior=None, enabled=True):
-        outline = {**self.base, 'professional': self.choices}
-        output = local_planner.OUTLINE_START + json.dumps(outline) + local_planner.OUTLINE_END
-        return local_planner.parse_outline(output, professional_mode=enabled, previous=prior)
+    def draft(self):
+        output = local_planner.OUTLINE_START + json.dumps({**self.base, 'professional': self.choices}) + local_planner.OUTLINE_END
+        return local_planner.parse_outline(output)
 
-    def test_user_edit_survives_ai_revision_and_freezes_with_approval(self):
-        self.assertNotIn('professional', self.draft(enabled=False))
+    def confirmed(self):
+        """An outline as it was stored when the mode still existed."""
+        return {**self.draft(), 'professional': {k: {'text': v, 'source': 'ai'} for k, v in self.choices.items()}}
+
+    def test_a_new_outline_never_carries_the_contract(self):
+        self.assertNotIn('professional', self.draft())
+
+    def test_a_stored_outline_still_opens_and_keeps_what_was_confirmed(self):
         with tempfile.TemporaryDirectory() as tmp:
             book = OutlineLedger(Path(tmp) / 'outlines.sqlite')
             self.addCleanup(book.close)
-            plan = self.draft()
-            first = book.add_version('r', plan, author='ai')
-            self.assertEqual(plan['professional']['stack']['source'], 'ai')
-            plan['professional']['interfaces'] = {'text': 'POST /items 必须返回整数 id', 'source': 'user'}
-            second = book.add_version('r', plan, author='user', expected=1)
-            self.assertNotEqual(second['digest'], first['digest'])
-            revised = self.draft(plan['professional'])
-            self.assertEqual(revised['professional']['interfaces'], plan['professional']['interfaces'])
-            with self.assertRaises(OutlineError):
-                book.add_version('r', revised, author='ai', expected=1)
-            with self.assertRaises(OutlineError):
-                book.approve('r', first['version'], first['digest'])
-            book.approve('r', second['version'], second['digest'])
+            plan = self.confirmed()
+            version = book.add_version('r', plan, author='ai')
+            book.approve('r', version['version'], version['digest'])
+            self.assertEqual(book.version('r')['outline']['professional'], plan['professional'])
 
     def test_wrong_return_value_and_missing_proof_reopen_the_module(self):
-        plan = self.draft()
-        plan['professional']['interfaces']['source'] = 'user'
+        plan = self.confirmed()
         with tempfile.TemporaryDirectory() as tmp:
             ledger = WorkLedger(Path(tmp) / 'work.sqlite')
             self.addCleanup(ledger.close)

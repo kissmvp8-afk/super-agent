@@ -403,11 +403,12 @@ read answer
     await page.getByText('还没有连接 AI 助手。').waitFor();
     await page.getByText('每条需求先规划：你确认大纲、同意开工后，AI 才会动手；随时可以停下。').waitFor();
     assert.equal(await page.locator('.message .state').first().textContent(), '已记下');
-    // The team is one line until it is opened.
-    await page.locator('#team-card.folded .note', { hasText: '规划 → 执行 → 复核' }).waitFor();
+    // (2027-01-01) no second way in anywhere on the page: one house, one 负载, no team line over the conversation, nothing said about 我盯着
+    assert.equal(await page.locator('#team-card, #load-open, #side-new-task, .rail-brand').count(), 0);
+    assert.equal(await page.locator('#side-pane-head').isVisible(), false, 'the project is named in the top bar, not again over the list');
+    assert.equal(await page.locator('#hands-wrap').isVisible(), false, '我盯着 is the usual: not shown');
+    assert.equal(await page.locator('#quota-rings .ring').count(), 0);
     await shot('2-request.png');
-    // (2026-12-02) the team stays one quiet line, with no buttons on it
-    assert.equal(await page.locator('#team-card button').count(), 0);
     // The first request brings one 开工前准备 card: floors, 托管, 派活, the spending cap and GitHub, guessed and filled in
     const prep = page.locator('.prep-card');
     await prep.waitFor();
@@ -416,17 +417,13 @@ read answer
     await shot('2a-prep.png');
     await prep.getByRole('button', { name: '就这样' }).click();
     await page.locator('.route-done', { hasText: '准备好了' }).waitFor();
-    await say('看看团队');   // (2026-12-02) no 看看 button: said to the assistant
-    // No roles yet: the team card says what happens anyway and offers a few common roles to start from.
-    const emptyTeam = page.locator('#team-card');
-    await emptyTeam.getByText('团队会自动分工。你也可以给某个岗位加上自己的要求。').waitFor();
-    // The team is a small pixel office: from the start a planning room, a room for writing and one for checking.
-    assert.deepEqual(await emptyTeam.locator('.office-room').evaluateAll(rs => rs.map(r => r.dataset.step)), ['plan', 'write', 'review']);
-    // (2026-12-26) common roles are picked in 设置 → 团队 only: the card leads there, also before any AI is connected
-    await emptyTeam.getByRole('button', { name: '挑几个常用的' }).click();
+    await say('看看团队');   // opens 设置 → 团队 (2027-01-01)
+    await page.locator('#settings').waitFor({ state: 'visible' });
+    await page.locator('#custom-roles-step').waitFor();
+    assert.equal(await page.locator('#team-bench .critic-line').count(), 0, 'nobody to ask for an opinion before an AI is connected');
+    // (2026-12-26) common roles are picked in 设置 → 团队 only, also before any AI is connected
     await page.locator('#starter-roles .public-role', { hasText: '界面设计师' }).waitFor();
     assert.equal(await page.locator('#starter-roles .public-role').count(), 6);
-    assert.equal(await emptyTeam.locator('.starter-chip').count(), 0);
     await shot('2a-starters.png');
     await page.locator('#starter-roles').getByRole('button', { name: '收起' }).click();
     await page.locator('#settings-close').click();
@@ -566,43 +563,18 @@ read answer
 
     // 6. Planning: the request gets an outline written by the planning AI (fake Claude), in an empty temporary folder.
     await page.evaluate(() => window.superAgent.setConnected('codex', true));   // Codex signed in the same way (shown above for Claude)
+    // who looks at every outline is picked beside the team; the planning AI itself is never offered
     await page.locator('#settings-close').click();
-    // The main conversation shows the team as a picture: each member's duty on its job.
-    const teamCard = page.locator('#team-card');
-    // A room per job: the experts sit at the planning room's table with the planning AI; each desk is one who does that job.
-    const room = step => teamCard.locator('.office-room[data-step="' + step + '"]');
-    await room('plan').locator('.office-fig', { hasText: '架构师' }).waitFor();
-    await room('plan').locator('.office-walker .office-fig', { hasText: 'Claude' }).waitFor();
-    assert.equal(await room('plan').locator('.office-walker.walking').count(), 0, 'still unless it is planning');
-    await room('act').locator('.office-fig', { hasText: '测试员' }).waitFor();
-    // The planning room's 点评席: empty until the user seats an AI there; the planning AI itself is never offered.
-    await room('plan').locator('.office-bench.empty', { hasText: '空着' }).waitFor();
-    assert.equal(await teamCard.locator('.critic-chip[data-id="claude"]').count(), 0, 'the planning AI does not review itself');
-    await teamCard.locator('.critic-chip[data-id="codex"]').click();
-    await room('plan').locator('.office-bench .office-fig', { hasText: 'ChatGPT' }).click();
-    await teamCard.locator('.office-pop', { hasText: '每写完一版大纲，它马上看一遍' }).waitFor();
+    await openHelpers();
+    const bench = page.locator('#team-bench');
+    await bench.locator('.critic-chip[data-id="codex"]').waitFor();
+    assert.equal(await bench.locator('.critic-chip[data-id="claude"]').count(), 0, 'the planning AI does not review itself');
+    await bench.locator('.critic-chip[data-id="codex"]').click();
+    await bench.locator('.critic-chip[data-id="codex"][aria-pressed="true"]').waitFor();
     assert.deepEqual((await page.evaluate(() => window.superAgent.state())).critics, ['codex']);
-    await shot('2c-office-bench.png');
-    await room('plan').locator('.office-bench .office-fig', { hasText: 'ChatGPT' }).click();
-    // the extra job goes to another AI than the one that writes; a click on it says what it is good at
-    await room('act').locator('.office-aisle .office-fig', { hasText: 'ChatGPT' }).click();
-    await teamCard.locator('.office-pop', { hasText: '和写代码的不是同一家，换一双眼睛' }).locator('.office-pop-strengths', { hasText: '擅长：' }).waitFor();
-    await shot('2a-office-act.png');
-    await room('act').locator('.office-aisle .office-fig', { hasText: 'ChatGPT' }).click();
-    await room('review').locator('.office-desk.empty', { hasText: '内置要求' }).waitFor();   // no expert: the built-in checks
-    assert.equal(await room('review').locator('.office-aisle .office-fig').count(), 1, 'one figure for the checking AI');
-    for (const which of ['write', 'act', 'review']) {   // each AI is drawn once in a room, however many experts it works for
-      const names = await room(which).locator('.office-aisle .office-tag').allTextContents();
-      assert.equal(new Set(names).size, names.length, which + ': no AI drawn twice');
-    }
-    await room('write').locator('.office-fig', { hasText: '前端设计师' }).click();   // a click says what it is for
-    await teamCard.locator('.office-pop', { hasText: '负责：做页面：无障碍、配色统一' }).waitFor();
-    await teamCard.locator('.office-legend', { hasText: 'Claude 拆分模块、定验收标准' }).waitFor();
-    await shot('2b-team-card.png');
-    await teamCard.getByRole('button', { name: '收拢' }).click();   // folds to one line (remembered)
-    await teamCard.locator('.office').waitFor({ state: 'detached' });
-    assert.equal(await teamCard.locator('button:not(.is-leaving *)').count(), 0);   // the copy that fades does not count
-    await say('看看团队');
+    await bench.scrollIntoViewIfNeeded();
+    await shot('2c-team-bench.png');
+    await page.locator('#settings-close').click();
     await page.locator('.message .plan button', { hasText: '开始规划' }).click();   // one click: the outline page opens and planning starts
     await page.locator('.board-node[data-index="0"]', { hasText: '记一笔账' }).waitFor();
     await page.getByText('第 1 版 · 由 Claude 整理').waitFor();
@@ -1036,6 +1008,9 @@ read answer
     await delivered.locator('.cost-list li', { hasText: 'ChatGPT（Codex）' }).getByText(/检查了 \d+ 次/).waitFor();
     await delivered.scrollIntoViewIfNeeded();
     await shot('9-delivered.png');
+    // 退回 is said once: the button; a list only when there are older versions to go back to (2027-01-01)
+    assert.equal(await delivered.getByText('退回').count(), 1);
+    assert.equal(await delivered.getByText('更早的版本').count(), 0);
     await delivered.locator('.delivery-more summary').click();
     assert.equal(await delivered.locator('.delivery-list li:not(.delivery-others)').count(), 3);
     await delivered.locator('.delivery-list li', { hasText: '记一笔账（含删除）' }).getByText('2 个文件').waitFor();
@@ -1093,6 +1068,10 @@ read answer
     if (process.env.SUPER_AGENT_E2E_DUAL_DELIVERY) await raceDelivery(app, page, userData, applyTweak);
     else await applyTweak.click();
     await delivered.getByText('改好了，可以用了').waitFor();
+    await delivered.locator('.delivery-more summary', { hasText: '更早的版本 1 个' }).click();
+    assert.equal(await delivered.locator('.backup-list li').count(), 1, 'the newest is not listed again');
+    await shot('9c-older.png');
+    await delivered.locator('.delivery-more summary').click();
     assert.match(fs.readFileSync(path.join(project, 'modules', 'excel-export', 'index.txt'), 'utf8'), /照用户的话改了一处/);
     const tweakRuns = fs.readFileSync(plannerLog, 'utf8').split('已经交付给用户用了');
     assert.equal(tweakRuns.length, 2, 'one write for the sentence');
@@ -1210,7 +1189,7 @@ read answer
     const handsState = await page.evaluate(() => window.superAgent.state());
     assert.deepEqual([handsState.handsOff, handsState.autopilot], ['easy', true]);
     await say('我盯着');   // back to 我盯着 (so step 8c tests the manual trouble card)
-    await page.locator('#hands-label', { hasText: '我盯着' }).waitFor();
+    await page.locator('#hands-wrap').waitFor({ state: 'hidden' });   // the usual level again: nothing to say
     assert.equal((await page.evaluate(() => window.superAgent.state())).handsOff, 'watch');
     await shot('9b-finished-projects.png');
     // UI-2: top-bar two-segment breadcrumb (project / task), keyboard nav, task switching, and #nav-home returning to the active project.
@@ -1378,23 +1357,15 @@ read answer
     assert.match(roleShared, new RegExp('gh argv: .*\\[repos/[^/]+/Yu-Gong/contents/roles/' + sharedId + '\\.json\\]'));
     assert.ok(!roleShared.match(/gh argv:.*(前端设计师|无障碍)/), 'nothing the user wrote is on a command line');
     assert.equal((await app.evaluate(() => globalThis.__asked)).pop(), '把这个角色分享给大家？');
+    // a job given to an AI that is not connected is said beside the team
+    await page.locator('#team-bench .team-gap', { hasText: '「前端规划师」“审核前端”指定了 Antigravity' }).waitFor();
     await page.locator('#settings-close').click();
-    // The main conversation's team card shows the split role on each of its jobs, with its own AI.
-    if (!(await teamCard.locator('.office').count())) await say('看看团队');
-    const split = teamCard.locator('.office-fig', { hasText: '前端规划师' });
-    assert.equal(await split.count(), 3, 'at the planning table, in 检查代码 and in 再查一遍');
-    await teamCard.locator('.office-room[data-step="review"] .office-fig', { hasText: '前端规划师' }).click();
-    await teamCard.locator('.office-pop', { hasText: '负责：审核前端' }).getByText(/Gemini 还没连上，先由 .+ 做/).waitFor();
-    await teamCard.locator('.office-room[data-step="check"] .office-fig', { hasText: '前端规划师' }).click();
-    await teamCard.locator('.office-pop', { hasText: '负责：检查接口' }).getByText('由谁来做：ChatGPT 担任').waitFor();
-    await teamCard.locator('.team-gap', { hasText: '「前端规划师」“审核前端”指定了 Antigravity' }).waitFor();
-    await shot('2c-team-card-split.png');
-    await teamCard.getByRole('button', { name: '收拢' }).click();
 
-    // The rings under the message box: Claude's tightest window (this week, 8% left), the details on hover; a click opens the drawer.
+    // The rings under the message box: only an AI with less than 30% left. Claude's tightest window (this week, 8%), the details on hover; a click opens the drawer.
     const ring = page.locator('#quota-rings .ring[data-id="claude"]');
     await ring.locator('.ring-text', { hasText: /^8%$/ }).waitFor();
     assert.match(await ring.getAttribute('class'), /\blow\b/);
+    assert.deepEqual(await page.locator('#quota-rings .ring').evaluateAll(rs => rs.map(r => r.dataset.id)), ['claude'], 'an AI with enough left shows none');
     await ring.hover();
     const tip = ring.locator('.ring-tip');
     await tip.waitFor();
@@ -1483,7 +1454,7 @@ read answer
       'resolveFloorReopen', 'restoreProject', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokeCounterexample', 'revokePermit', 'revokeRule', 'rollbackWork', 'roomPage', 'routeChoice', 'routine',
       'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'saveStory', 'sendCoordinator',
       'sendModuleMessage', 'setBlindReview', 'setBudget', 'setConnected', 'setCounterexamples', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
-      'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'shareModule', 'shareRole', 'onShareNews', 'onTroubleNews', 'onTroubles', 'troubleCancel', 'troubleFix', 'troubleSolved', 'troubleStorage', 'shareAuto', 'onShareAuto',
+      'setMachineToken', 'setPlanRole', 'setRole', 'setSwarm', 'shareLesson', 'shareModule', 'shareRole', 'onShareNews', 'onTroubleNews', 'onTroubles', 'troubleCancel', 'troubleFix', 'troubleSolved', 'troubleStorage', 'shareAuto', 'onShareAuto',
       'quotaMap', 'publicLibrary', 'publicLesson', 'publicShares', 'pushwardDemo', 'pushwardOn', 'pushwardRemoveKey', 'pushwardSetKey', 'pushwardStatus', 'pushwardTest', 'retryShare', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
       'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'turnOutline', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState', 'world', 'skillEval'].sort());
     // Memory (left panel, above 设置): the words sent back in this run are there, and one of them is forgotten for good.

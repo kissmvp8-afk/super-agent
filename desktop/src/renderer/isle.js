@@ -92,10 +92,8 @@
     const shape = shapeOf(root), shown = () => partsOf(root).map(n => (!n.hidden && n.offsetWidth ? [keyOf(n), n.offsetWidth] : null));
     const before = shown(), copy = root.cloneNode(true);
     M.flow(() => partsOf(root).filter(n => !n.hidden && n.offsetWidth), change, { keyOf: n => (before.some(b => b && b[0] === keyOf(n) && Math.abs(b[1] - n.offsetWidth) < 1) ? keyOf(n) : {}), axis: 'x' });
-    if (root.hidden) { reshape(root); return; }
-    const after = shown(), stays = i => before[i] && after[i] && before[i][0] === after[i][0] && Math.abs(before[i][1] - after[i][1]) < 1;
-    if (before.some((b, i) => b && !stays(i))) {
-      partsOf(copy).forEach((n, i) => { n.style.visibility = before[i] && !stays(i) ? '' : 'hidden'; });
+    const lay = (gone, frames, timing) => {   // the still copy, with the parts that go
+      partsOf(copy).forEach((n, i) => { n.style.visibility = gone(i) ? '' : 'hidden'; });
       copy.querySelectorAll(':scope > .isle-skin, .isle-more, .attention-pop').forEach(n => n.remove());
       for (const n of [copy, ...copy.querySelectorAll('[id]')]) n.removeAttribute('id');
       copy.classList.add('is-ghost');
@@ -105,8 +103,15 @@
       shape.ghost?.remove();
       shape.ghost = copy;
       root.after(copy);   // beside it, not inside: what is asked of the island finds only the real one
-      M.animate(copy, [{ opacity: 1 }, { opacity: 0 }], { duration: 'press', easing: 'out', fill: 'forwards' }).finished.then(() => copy.remove(), () => copy.remove());
+      M.animate(copy, frames, { ...timing, fill: 'forwards' }).finished.then(() => copy.remove(), () => copy.remove());
+    };
+    if (root.hidden) {   // nothing follows: the last words go together with the ink they stand on (isle.css), not before it (2027-01-01)
+      lay(i => before[i], [{ opacity: 1, scale: 1 }, { opacity: 0, scale: .94 }], { duration: 'exit', easing: 'in' });
+      reshape(root);
+      return;
     }
+    const after = shown(), stays = i => before[i] && after[i] && before[i][0] === after[i][0] && Math.abs(before[i][1] - after[i][1]) < 1;
+    if (before.some((b, i) => b && !stays(i))) lay(i => before[i] && !stays(i), [{ opacity: 1 }, { opacity: 0 }], { duration: 'press', easing: 'out' });
     partsOf(root).forEach((n, i) => { if (after[i] && !stays(i)) M.animate(n, [{ opacity: 0 }, { opacity: 1 }], { duration: 'base', delay: 'stagger', easing: 'out', fill: 'backwards' }); });
     reshape(root);
   }

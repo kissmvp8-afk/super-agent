@@ -31,11 +31,11 @@ class SelfFixTests(unittest.TestCase):
     def test_professional_decisions_are_kept_as_written_however_many(self):
         lines = ['决定%d。' % n for n in range(30)]
         long = '；'.join('约束%d' % n for n in range(400))
-        plan = professional.sections({'architecture': '\n'.join(lines), 'interfaces': long, 'data': 'id', 'stack': 'SQLite'}, OutlineError, planner=True)
+        stored = {'architecture': '\n'.join(lines), 'interfaces': long, 'data': 'id', 'stack': 'SQLite'}
+        plan = professional.sections({k: {'text': v, 'source': 'ai'} for k, v in stored.items()}, OutlineError)
         rows = plan['architecture']['text'].splitlines()
         self.assertEqual((rows, plan['interfaces']['text']), (lines, long))
-        again = professional.sections(plan, OutlineError)   # stored and read back under the ordinary rules
-        self.assertEqual(again, plan)
+        self.assertEqual(professional.sections(plan, OutlineError), plan)   # read back again
         with self.assertRaisesRegex(OutlineError, '现在 20001 字，最多 20000 字'):
             professional.entry('字' * 20001, 'user', '架构', OutlineError)
 

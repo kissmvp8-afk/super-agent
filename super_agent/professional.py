@@ -1,12 +1,6 @@
-"""The four decisions frozen with a professional outline, and the check of that exact contract."""
+"""The four decisions frozen with an outline confirmed under the former professional mode (gone since 2027-01-01), and the check of
+that exact contract. No new outline gets one: this is what work confirmed before is still finished and checked with."""
 FIELDS = {'architecture': '架构', 'interfaces': '接口', 'data': '数据结构', 'stack': '技术选型'}
-
-PLANNING = (
-    '\n专业模式已开启。在大纲 JSON 中加入 professional 对象，恰好含 architecture、interfaces、data、stack 四个字符串。'
-    '分别给出这个项目具体的架构、接口、数据结构、技术选型，每条决定单独一行。逐字保留用户指定的约束，'
-    '由你补齐其他决定，写清可检查的结果。一项确实不涉及时写明原因。已有的用户决定不能改。'
-)
-
 
 REVIEW = ('在同一 REVIEW_JSON 中加入 constraints 数组，逐项给出 {id,result,evidence}。'
           '从当前固定版本的代码或实测核对每条约束，result 为 pass 或 fail。pass 必须附 file（相对路径）和 quote（文件中连续的原文，最多 600 字）。'
@@ -27,31 +21,15 @@ def entry(text, source, label, error):
     return {'text': '\n'.join(lines), 'source': source}
 
 
-def authored(value, error):
-    if not isinstance(value, dict) or set(value) - set(FIELDS):
-        raise error('专业约束的栏目不对')
-    return {key: entry(text, 'user', FIELDS[key], error) for key, text in value.items()}
-
-
-def sections(value, error, *, planner=False, previous=None):
-    supplied = {k for k, v in (previous or {}).items() if v.get('source') == 'user'} if planner else set()
-    if not isinstance(value, dict) or set(value) - set(FIELDS) or (set(value) | supplied) != set(FIELDS):
-        raise error('请让规划 AI 补齐架构、接口、数据结构和技术选型，再确认大纲')
+def sections(value, error):
+    if not isinstance(value, dict) or set(value) != set(FIELDS):
+        raise error('专业约束不完整')
     result = {}
     for key, label in FIELDS.items():
-        prior = (previous or {}).get(key)
-        if planner and prior and prior['source'] == 'user':
-            result[key] = prior
-            continue
         item = value[key]
-        if planner:
-            text = item.get('text') if isinstance(item, dict) else item
-            source = 'ai'
-        elif isinstance(item, dict) and set(item) == {'text', 'source'}:
-            text, source = item['text'], item['source']
-        else:
+        if not isinstance(item, dict) or set(item) != {'text', 'source'}:
             raise error(label + '的内容不完整')
-        result[key] = entry(text, source, label, error)
+        result[key] = entry(item['text'], item['source'], label, error)
     return result
 
 

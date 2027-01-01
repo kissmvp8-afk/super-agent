@@ -188,7 +188,7 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
     } else {
       const x = rec.extra || {};
       if (plan) mender.prepare(rec, plan, { step: x.kind || 'draft' });
-      runOutline(request, x.kind || 'draft', x.note, x.who, folder, x.decisions, x.userWords).catch(() => {});   // failing again is reported by the planner
+      runOutline(request, x.kind || 'draft', x.note, x.who, folder, x.userWords).catch(() => {});   // failing again is reported by the planner
     }
     return true;
   }

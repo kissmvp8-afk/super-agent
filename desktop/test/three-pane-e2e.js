@@ -142,8 +142,12 @@ async function main() {
     near(a.x - m.x, 10, 'left margin'); near(a.y - m.y, 10, 'top margin'); near(m.right - a.right, 10, 'right margin'); near(m.bottom - c.bottom, 10, 'bottom margin');
     near(b.y - a.bottom, 10, 'gap between the rows'); near(c.x - b.right, 10, 'gap between the columns'); near(b.y, c.y, 'one row');
     near(a.h / (a.h + b.h), .38, 'upper share', .005); near(b.w / (b.w + c.w), .5, 'left share', .005);
-    const [isle, sws, load, crumbs] = [await box(page.locator('.isle')), await box(sw), await box(page.locator('#load-open')), await box(page.locator('.crumb-nav'))];
-    assert.ok(crumbs.right <= isle.x && isle.right <= sws.x && sws.right <= load.x && load.right <= 1320, 'the top bar has room for all: ' + JSON.stringify({ crumbs, isle, sws, load }));
+    // at 我盯着 with nothing going on the capsule is not there (2027-01-01): a word of its own brings it out to be measured
+    await page.evaluate(() => { window.Isle.say(document.getElementById('isle'), { text: '设计稿已经更新到第 3 版，可以看了' }); });
+    await page.locator('.isle').waitFor({ state: 'visible' });
+    await page.waitForTimeout(600);
+    const [isle, sws, crumbs] = [await box(page.locator('.isle')), await box(sw), await box(page.locator('.crumb-nav'))];
+    assert.ok(crumbs.right <= isle.x && isle.right <= sws.x && sws.right <= 1320, 'the top bar has room for all: ' + JSON.stringify({ crumbs, isle, sws }));
     // under 1440 the list pane is a 48px rail
     near((await box(page.locator('.side-left'))).w, 48, 'the rail');
     // the room's head, and the box you write in on one line with everything still on it

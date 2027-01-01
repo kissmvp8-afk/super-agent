@@ -15,7 +15,7 @@ function register({ handle, tools, store, machines, setup, listHosts = hosts, re
       hosts: listHosts().filter(h => !known.some(m => m.host === h.host)), ...tools.view() };
   };
   handle('servers:list', async () => view());
-  // 顶栏「负载」页的实时工作负载（server-load.js）：本机总在列，外加已配的 SSH 服务器；只读探测，页面关了就不再轮询。
+  // 左栏「负载」页的实时工作负载（server-load.js）：本机总在列，外加已配的 SSH 服务器；只读探测，页面关了就不再轮询。
   handle('servers:load', async (input = {}) => monitor.view({
     target: input && typeof input === 'object' ? input.target : undefined,
     ids: input && typeof input === 'object' && Array.isArray(input.ids) ? input.ids : undefined,

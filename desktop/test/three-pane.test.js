@@ -22,7 +22,6 @@ test('a share is kept inside its limits, and is the usual one when nothing sensi
 test('one chat, one set of panes: 三框 has places for them, not copies', () => {
   const html = read('index.html');
   for (const id of ['chat', 'project-hub', 'composer', 'input', 'ws-workflow', 'ws-artifacts', 'view-mode-switch']) assert.equal(html.split('id="' + id + '"').length, 2, id);
-  assert.ok(html.indexOf('id="view-mode-switch"') < html.indexOf('id="load-open"'), 'left of 负载');
   assert.doesNotMatch(read('three-pane.js'), /cloneNode|innerHTML/);
 });
 

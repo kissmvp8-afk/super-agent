@@ -26,7 +26,7 @@ test('a tool has one name everywhere', () => {
 test('one form adds a machine, one box adds material, one drawing is a person', () => {
   for (const name of ['renderer/servers.js', 'renderer/research.js']) assert.match(read(name), /MachineForm\.create/, name);
   for (const name of ['renderer/app.js', 'renderer/research.js']) assert.match(read(name), /MaterialSupply\.box/, name);
-  for (const name of ['renderer/building.js', 'renderer/office.js']) { assert.match(read(name), /\.person\(/, name); assert.doesNotMatch(read(name), /function person\(/, name); }
+  for (const name of ['renderer/building.js']) { assert.match(read(name), /\.person\(/, name); assert.doesNotMatch(read(name), /function person\(/, name); }
   const html = read('renderer/index.html');
   for (const part of ['machine-form.js', 'material-supply.js']) assert.ok(html.indexOf(part) > 0 && html.indexOf(part) < html.indexOf('"research.js"'), part);
 });
@@ -39,7 +39,8 @@ test('the entries that moved are where they are said to be', () => {
   assert.match(html, /id="side-pane"/);
   assert.match(html, /id="recents-list"/);
   const header = html.slice(html.indexOf('<header class="bar">'), html.indexOf('</header>'));
-  assert.match(header, /id="load-open"/, '负载 stays in the top bar');
+  assert.doesNotMatch(header, /负载/, '负载 has one way in on the page: the list pane');
+  assert.equal(html.split('>负载<').length, 2);
   assert.doesNotMatch(header, /id="rank-open"/, '排行榜 moved out of the top bar');
   const cost = html.slice(html.indexOf('id="cost-step"'), html.indexOf('</section>', html.indexOf('id="cost-step"')));
   assert.match(cost, /id="rank-open"/, '排行榜 lives inside 花销');

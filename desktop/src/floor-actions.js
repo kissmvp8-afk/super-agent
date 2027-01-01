@@ -500,10 +500,9 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if (result.declined) cancelHandoff(state.folder,origin);
       return { floor: target, request: result.followup?.request || null };
     },
-    professional: (folder, request) => expertServices.isProfessional?.(folder, homeFloor(folder, request)) === true,
     contract: (state, action, args = {}) => backend().request('professional.' + action, { folder: state.folder, request: state.request, ...args }),
     prepareTaste,
-    context: (folder, req, goal='', pro = manager.professional(folder,req)) => {
+    context: (folder, req, goal='', pro = false) => {
       const type=identity(folder,req,goal);
       const supplement = expertServices.supplements?.(folder, req);
       return (supplement ? supplement + '\n执行以已批准的大纲和授权为限；补充超出范围时，先报告需要变更的内容。' : '')
@@ -516,7 +515,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         +(pro ? '\n请用专业术语说明判断。专家清单每条给出证据，指出违反的标准、具体接口或文件及原因。' : '')
         +'\n首次需要陌生领域知识时，可随汇报附 expertCandidate:{name,url}，url 填对应工具的官方文档。';
     },
-    inspect: (folder,request,scope,attempt,evidence,checks,goal='') => experts.inspect({folder,request,...identity(folder,request,goal),scope,attempt,evidence,checks,professional: evidence.professional ?? manager.professional(folder, request)}),
+    inspect: (folder,request,scope,attempt,evidence,checks,goal='') => experts.inspect({folder,request,...identity(folder,request,goal),scope,attempt,evidence,checks,professional: evidence.professional === true}),
     buildReport(folder, request, step, output) {
       return output.replace(/<<<(RESULT_JSON|CHECK_JSON|REVIEW_JSON)\s*([\s\S]*?)\s*\1>>>/g, (original, tag, text) => {
         let result;

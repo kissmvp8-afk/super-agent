@@ -75,24 +75,23 @@ test('legacy tastes prompt before being bound, and a handwritten note remains by
   assert.equal(fs.readFileSync(file,'utf8'),header + START + '\n- 场合：工具类软件 · 少用动画 · 用于：A\n' + END + tail);
 });
 
-test('mode is off on install, an invitation is durable, and floor overrides can go back to inheritance', t => {
+test('a project that had 专业模式 on opens as an ordinary one: what was stored for it is left out, the rest stays', t => {
   const dir = root(t), file = path.join(dir,'projects.json');
-  let store = new ProjectStore(file);
-  assert.equal(store.professionalMode('A','f-one'),false);
-  assert.equal(store.offerProfessional('A','f-one','做一张海报'),false);
-  assert.equal(store.offerProfessional('A','f-one','设计数据库表'),true);
-  store.setProfessional('A',false);
-  store = new ProjectStore(file);
-  assert.equal(store.offerProfessional('A','f-one','要设计接口'),false);
-  store.setProfessional('A',true);
-  store.setProfessional('A',false,'f-research');
-  store = new ProjectStore(file);
-  assert.equal(store.professionalMode('A','f-build'),true);
-  assert.equal(store.professionalMode('A','f-research'),false);
-  assert.equal(store.professionalMode('B','f-build'),false);
-  store.setProfessional('A',null,'f-research');
-  assert.equal(store.professionalMode('A','f-research'),true);
-  const memory = new Memory(path.join(dir,'memory.json'));
+  const store = new ProjectStore(file);
+  store.appendMessage('A',{ from: 'user', text: '做一个接口' });
+  const stored = JSON.parse(fs.readFileSync(file,'utf8'));
+  Object.assign(stored.A ||= {}, { professional: { enabled: true, asked: true, pending: false, floors: { 'f-build': false } }, messages: stored.A?.messages });
+  fs.writeFileSync(file,JSON.stringify(stored));
+  const again = new ProjectStore(file);
+  assert.equal(again.get('A').messages.length,1);
+  again.appendMessage('A',{ from: 'user', text: '再做一个' });
+  assert.equal(new ProjectStore(file).get('A').messages.length,2);
+  again.setBrief('A',{ goal: '做一个接口' });
+  assert.ok(!('professional' in JSON.parse(fs.readFileSync(file,'utf8')).A));
+});
+
+test('a taste learnt in one project is not read out in another', t => {
+  const memory = new Memory(path.join(root(t),'memory.json'));
   memory.noteRequest('我喜欢蓝色和简洁的界面');
   assert.doesNotMatch(memory.forPlanning('B',[],{scopedTastes:true}).join('\n'),/蓝色|简洁/);
 });

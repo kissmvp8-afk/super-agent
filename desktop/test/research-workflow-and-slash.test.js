@@ -329,7 +329,6 @@ test('Fine-grained research slash actions: /exp, /paper, /rebuttal, /export, /su
       memoryView: store.memoryView.bind(store),
       get: store.get.bind(store),
       setPacing: (_f, p) => pacing.push(p),
-      setProfessional: () => {},
     },
     habitStore: { rules, keep: t => rules.push(t) },
     settings: { setSurveyDepth: d => depths.push(d) },

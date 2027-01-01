@@ -741,6 +741,8 @@ class Research extends FloorRuns {
   _hydrate(state) {
     state.cycles = direction.cycles(state);
     state.pivotSettings ??= direction.settings();
+    // a roadmap drawn under the former 专业模式 and not confirmed yet goes on as an ordinary one; a confirmed one keeps what was confirmed
+    if (state.roadmap?.professional && !state.confirmed && !state.rounds?.length) delete state.roadmap.professional;
     if(this.manager?.roomState){for(const key of ['models','slot','spent'])Object.defineProperty(state,key,{configurable:true,get:()=>this.manager.roomState(state)[key]});}
     return state;
   }
@@ -1161,14 +1163,6 @@ class Research extends FloorRuns {
     }
     if (rm.expectsCheckpoint && !rm.checkpoint) throw new ResearchError('请确认训练脚本保存模型的相对路径');
     const editRoom=['direction','shared','affects'].some(k=>Object.hasOwn(patch,k));
-    if (rm.professional && patch.professional) {
-      if (state.confirmed) throw new ResearchError('这份专业路线图已经确认');
-      rm.professional = Object.fromEntries(Object.entries(rm.professional).map(([k, current]) => {
-        const value = patch.professional[k];
-        if (typeof value !== 'string' || !value.trim() || value.length > WORDS) throw new ResearchError('专业约束每栏都要写，最多 ' + WORDS + ' 字');
-        return [k, value.trim() === current.text ? current : { text: value.trim(), source: 'user' }];
-      }));
-    }
     if (patch.hypothesis !== undefined) { const h = hypothesisOf(patch.hypothesis); if (h) rm.hypothesis = h; else delete rm.hypothesis; }
     if (patch.optimization !== undefined) {
       if (patch.optimization === null) delete rm.optimization;
@@ -2242,17 +2236,14 @@ class Research extends FloorRuns {
     const ws = await this._workspace(state);
     const snap = await ws.snapshot(await ws.head());
     try {
-      const pro = this.manager?.professional?.(state.folder, state.request);
-      const hint = pro ? (await this.manager.contract(state, 'instructions')).plan : '';
       const exp = typeof this.experienceFor === 'function' ? (this.experienceFor(state.folder, state.goal, 'research') || '') : '';
       const known = (this.knownPapers?.(state.folder, state.request) || []).slice(0, 30);
       const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '',
-        papers: known.length ? '调研里读过的论文（comparators 只能从这里挑）：\n' + known.map(p => '- ' + p.title + ' ' + p.link).join('\n') : '' }) + hint + exp;
+        papers: known.length ? '调研里读过的论文（comparators 只能从这里挑）：\n' + known.map(p => '- ' + p.title + ' ' + p.link).join('\n') : '' }) + exp;
       let got;
       const check = async raw => {
         normalizeRoadmap(raw);
         if (raw.checkpoint) require('./model-files').checkpoint(raw.checkpoint);
-        if (pro) await this.manager.contract(state, 'plan', { sections: raw.professional });
       };
       try { got = await this._ai('roadmap', prompt, { cwd: snap, signal, state, check }); }
       catch (e) {
@@ -2269,7 +2260,6 @@ class Research extends FloorRuns {
       if(raw.checkpoint) roadmap.checkpoint=require('./model-files').checkpoint(raw.checkpoint);
       if(raw.expectsCheckpoint===true) roadmap.expectsCheckpoint=true;
       Object.assign(roadmap,this.manager?.roomMeta?.(state,raw));
-      if (pro) roadmap.professional = await this.manager.contract(state, 'plan', { sections: raw.professional });
       if(state.resume?.thresholds.length) roadmap.thresholds=state.resume.thresholds;
       if(state.resume?.n>=0) roadmap.notes='接着第 '+state.resume.n+' 轮的最好结果。'+(roadmap.notes||'');
       if (choices) roadmap.notes = (roadmap.notes + '\n文献复核：' + choices.map(c=>c.reason).join('；')).slice(0, 600);

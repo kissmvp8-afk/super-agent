@@ -173,7 +173,7 @@ test('从项目聊天入口发问，寒暄零调用，连续查到的资料只�
   const { processTurn } = require('../src/core/engine').create({
     ...source, path, settings: { projects: [folder] }, doing: require('../src/doing'), coordinator: require('../src/coordinator'),
     intents: require('../src/assistant-intents'), snooze: require('../src/request-snooze'), pendingCards: require('../src/pending-cards'),
-    offerProfessional: noop, projectHubView: noop, appState: noop, send: noop, calmNotify: noop, ideas: { pending: noop }, projectId: noop,
+    projectHubView: noop, appState: noop, send: noop, calmNotify: noop, ideas: { pending: noop }, projectId: noop,
     across: { names: () => [], directory: noop }, handover: noop, openForRouting: () => [],
     callIn: async (_, action) => { assert.equal(action, 'request.list'); return source.requests; },
     projectOverview: async () => ({ requests: source.requests, overview: {} }), agents: () => [],

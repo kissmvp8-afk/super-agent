@@ -254,7 +254,7 @@
       }
 
       // 达标：门槛、要证明什么、怎么量
-      // (2026-12-01) plain words for everyone; the metric's code name only in 专业模式
+      // (2026-12-01) plain words for everyone; the metric's code name only in a roadmap confirmed under the former 专业模式
       const table = el('div', 'rs-thresholds');
       draft.thresholds.forEach((t, i) => {
         const row = el('div', 'rs-th' + (pro ? '' : ' plain'));

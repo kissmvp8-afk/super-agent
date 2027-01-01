@@ -81,7 +81,6 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   // the building (floor-actions.js): floors, research floors, training machines
   researchTopic: (action, input) => ipcRenderer.invoke('floors:topic', action, input),
   reportDiff: (request, part, index, revision, offset) => ipcRenderer.invoke('professional:diff', request, part, index, revision, offset),
-  setProfessional: (folder, floor, value) => ipcRenderer.invoke('professional:set', folder, floor, value),
   expertOffice: (action, input = {}) => ipcRenderer.invoke('experts:office', action, input),
   routine: (floor,action) => ipcRenderer.invoke('floors:routine', floor,action),
   listFloors: detailed => ipcRenderer.invoke('floors:list', detailed === true),
@@ -195,7 +194,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   removeAttachment: (request, id) => ipcRenderer.invoke('attachments:remove', String(request), String(id)),
   status: () => ipcRenderer.invoke('status:get'),
   outlineState: request => ipcRenderer.invoke('outline:state', String(request)),
-  runPlanner: (request, kind, note, who, decisions, userWords) => ipcRenderer.invoke('outline:run', String(request), String(kind), String(note || ''), who ? String(who) : null, decisions, userWords),
+  runPlanner: (request, kind, note, who, userWords) => ipcRenderer.invoke('outline:run', String(request), String(kind), String(note || ''), who ? String(who) : null, userWords),
   fastStart: request => ipcRenderer.invoke('outline:fast', String(request)),
   cancelPlanner: request => ipcRenderer.invoke('outline:cancel', String(request)),
   editOutline: (request, outline, version) => ipcRenderer.invoke('outline:edit', String(request), outline, version),
