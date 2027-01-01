@@ -68,6 +68,7 @@ function tokenCost(tokens, prices) {
 }
 // 流程对照报告 only. Exact input/output list prices quoted above (¥/million, $1 = ¥6.7).
 // No per-minute fallback or default model. Unlisted cache prices cannot be inferred from input.
+const CNY_PER_USD = 6.7;
 const TOKEN_PRICES = new Map([
   ['claude:sonnet', { input: 13.4, output: 67 }],
   ['claude:opus', { input: 26.8, output: 134 }],
@@ -523,5 +524,6 @@ function weeklyBill(runs, scorecard, { now = Date.now(), names = {} } = {}) {
 
 pickQuickJob.HANDOFF = HANDOFF;
 module.exports = { tokenCost, equivalentCost, MODES, MODE_WORDS, DEFAULT_MODE, BILLING, PRICES, KINDS, KIND_NAME, TOP_RATE, MIN_SAMPLES, priceOf, tierOf, rateOf, billingOf, effectiveRate,
+  CNY_PER_USD, median,
   useQuotaUsage, quotaBurn, QUOTA_PRIOR, BURN_REF,
   expectedCost, helperOrders, recommend, pickQuickJob, escalateWrite, escalateWriteModel, classify, sampleOf, Scorecard, quotaOf, quotaUrgency, quality, orderHelpers, fastLevels, costNote, policy, weeklyBill };

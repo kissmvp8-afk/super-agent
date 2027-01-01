@@ -39,6 +39,7 @@
 
 ## 单需求流程报告
 
+- F1 离线盲评按[基线第六节](../../evolution-baseline.md)执行。[fromFlowReport / serializeJsonl](../../../desktop/src/core/run-trace.js) 用同题共用的 `taskId`、脱敏 `projectKey` 和 `meta` 中的首结果时间、交付后退回数及用户盲评冻结两组记录。运行 [node desktop/scripts/eval-compare.js](../../../desktop/scripts/eval-compare.js) `--input runs.jsonl` 或 `--baseline a.jsonl --candidate b.jsonl`，用 `--stage auto|screen|final` 和 `--format md|json` 选择阶段和格式。见[判定规则](../../../desktop/src/core/eval-compare.js)、[轨迹测试](../../../desktop/test/run-trace.test.js)和[对照测试](../../../desktop/test/eval-compare.test.js)。
 - `wallMs` 从最早的关联调用、排队或开工到放进项目（未放进时到完工）。`modelMs` 是模型调用的时间并集，含重试。两者都用毫秒，不能相加。
 - `phaseMs` 中重叠的毫秒依次归给格式修复、校验（含模型检查和本地体检）、执行、规划、通道排队、等待用户（人工恢复或验收卡）。没有记录的空档归 `unattributedMs`。项目级聊天卡不能定位需求，不推算等待。只统计本机留存记录（用量 60 天，体检和排队合计最多 2000 条），旧记录不补猜。
 - [costs.equivalentCost](../../../desktop/src/costs.js) 优先用直连调用已核算的金额，其他型号按文件注明的公开单价由 `tokenCost` 折成人民币。缺用量或相应单价时 `equivalentCny` 为 `unknown`，另列已知小计 `knownCny` 和未知次数 `unknownRuns`。不参与派单、扣费或社区上报。
