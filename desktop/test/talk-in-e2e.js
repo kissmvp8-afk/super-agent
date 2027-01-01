@@ -42,7 +42,9 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     await page.waitForFunction(async () => (await window.superAgent?.state())?.providers.some(p => p.id === 'claude' && p.ready));
     await page.waitForLoadState('load');
     await page.locator('#crumb-project', { hasText: '对话测试' }).waitFor();
-    await page.locator('#chat .chat-drop-hint').waitFor({ state: 'attached' });
+    // The breadcrumb appears before loadFloors has read the hub. The empty conversation
+    // marks the first render, which also establishes the baseline for outgoing animations.
+    await page.locator('#chat #empty').waitFor();
     const install = () => page.evaluate(() => {
       window.motionCalls = [];
       const animate = Element.prototype.animate;
