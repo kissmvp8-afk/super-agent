@@ -54,6 +54,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     if (!p) return false;
     pending.delete(id);
     clearTimeout(p.timer);
+    p.signal?.removeEventListener('abort', p.cancel);
     p.resolve({ response, checkboxChecked: false, ...extra });
     changed();
     return true;
@@ -83,7 +84,10 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     return new Promise(resolve => {
       const timer = proposal && setTimeout(() => settle(id, cancelId, { expired: true }), proposal.expiresAt - at);
       timer?.unref();
-      pending.set(id, { view, resolve, cancelId, red, createdAt: at, timer, folder: typeof opts.folder === 'string' ? opts.folder : null });
+      const signal = opts.signal, cancel = () => settle(id, cancelId);
+      pending.set(id, { view, resolve, cancelId, red, createdAt: at, timer, signal, cancel, folder: typeof opts.folder === 'string' ? opts.folder : null });
+      if (signal?.aborted) return cancel();
+      signal?.addEventListener('abort', cancel, { once: true });
       changed();
       const w = win(), from = b === undefined ? null : a;
       if (onDesk()) return;   // the capsule on the desktop is out: the question is there, nothing has to come forward

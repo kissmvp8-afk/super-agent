@@ -32,6 +32,11 @@ class Secrets {
     }
   }
 
+  names(prefix) {
+    return Object.entries(this._load()).filter(([id, value]) => id.startsWith(prefix) && typeof value === 'string')
+      .map(([id]) => id.slice(prefix.length));
+  }
+
   has(id) {
     return typeof this._load()[id] === 'string';
   }
@@ -40,7 +45,10 @@ class Secrets {
     if (!this.available()) throw new SecretError('这台电脑没有可用的系统钥匙串，无法安全保存 Key');
     if (typeof key !== 'string') throw new SecretError('请粘贴 Key');
     const trimmed = key.trim();
-    if (trimmed.length < MIN || trimmed.length > (id === 'drive-refresh' ? 4096 : MAX) || /\s/.test(trimmed) || !/^[\x21-\x7e]+$/.test(trimmed)) {
+    // MCP headers use the entire value (e.g. "Bearer …"). Never allow line breaks.
+    const mcp = id.startsWith('mcp:');
+    if (trimmed.length < MIN || trimmed.length > (mcp || id === 'drive-refresh' ? 4096 : MAX)
+        || !(mcp ? /^[\x20-\x7e]+$/ : /^[\x21-\x7e]+$/).test(trimmed)) {
       throw new SecretError('这看起来不是一个完整的 Key，请重新复制粘贴');
     }
     const all = this._load();

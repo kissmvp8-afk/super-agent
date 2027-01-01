@@ -180,15 +180,26 @@
     for (const item of items) {
       const mine = agentsOf(item), history = item.data.history || [];
       agents.push(...mine);
-      groups.push(...groupsOf(item, mine, home));
+      const taskGroups = groupsOf(item, mine, home);
+      groups.push(...taskGroups);
       rows.push(...history);
       calls.push(...item.calls);
       const byLane = h => (mine.length === 1 ? mine[0] : mine.find(a => a.lane === h.lane && a.lane !== 'main') || mine.find(a => a.lane === 'main' && a.provider === h.provider));
       for (const a of mine) link('lead', a.id, history.filter(h => byLane(h) === a).length);
       for (const h of history) {
         const a = byLane(h);
-        for (const act of a ? h.actions || [] : []) {
-          const w = wordOf(act.name), n = act.count || 1;
+        for (const act of h.actions || []) {
+          const n = act.count || 1;
+          if (/^mcp:[a-z0-9_-]{1,32}$/.test(act.name)) {
+            const t = tool(act.name, 'mcp', 'MCP · ' + act.name.slice(4), '', { count: 0, summary: '本项目的外部工具调用记录，含未成功的调用。' });
+            t.count += n;
+            t.sub = '调用 ' + t.count + ' 次';
+            // A historical lane may have folded back into the task by now.
+            link((a || taskGroups[0].main || taskGroups[0].head).id, t.id, n);
+            continue;
+          }
+          if (!a) continue;
+          const w = wordOf(act.name);
           if (WEB.has(w)) link(a.id, tool('web', 'web', '联网资料', '检索与读网页').id, n);
           else if (LOCAL.has(w)) link(a.id, tool('files', 'files', '项目文件与命令', '工作副本里').id, n);
         }
@@ -333,6 +344,7 @@
     lead: 'M12 4v5M5 20v-4a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v4M12 9v11', web: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
     files: 'M4 6h16v12H4zM8 10l2.5 2L8 14M12.5 14H16', papers: 'M6 3h9l4 4v14H6zM15 3v4h4M9 12h6M9 16h6', machine: 'M4 5h16v6H4zM4 13h16v6H4zM8 8h.01M8 16h.01',
     github: 'M7 5a2 2 0 1 0 0 .01M7 7v10M7 19a2 2 0 1 0 0 .01M17 7a2 2 0 1 0 0 .01M17 9c0 4-10 2-10 6', experts: 'M12 4a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM5 20c.6-4 3.4-6 7-6s6.4 2 7 6',
+    mcp: 'M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
     agent: 'M5 8h14v11H5zM12 4v4M9 13v1.5M15 13v1.5',
   };
   function face(n, nameOf) {

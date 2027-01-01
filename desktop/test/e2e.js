@@ -1418,6 +1418,35 @@ read answer
     await page.locator('#helper-list .helper').first().waitFor({ state: 'attached' });
     await page.locator('#settings-close').click();
 
+    // 外部 MCP: the actual settings page, IPC and a one-shot local stdio handshake.
+    await fromSide(page.locator('#settings-button'));
+    await page.locator('.cr-nav [data-to="mcp-step"]').click();
+    await page.locator('#mcp-step summary').first().click();
+    const probe = `require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+      const {id,method,params} = JSON.parse(line);
+      if (id) console.log(JSON.stringify({jsonrpc:'2.0',id,result:method === 'initialize'
+        ? {protocolVersion:params.protocolVersion} : {tools:[{name:'read',inputSchema:{type:'object'}}]}}));
+    });`;
+    await page.fill('#mcp-json', JSON.stringify({ mcpServers: { demo: { command: process.execPath, args: ['-e', probe], env: { FLAG: 'hidden-literal' } } } }));
+    await page.click('#mcp-import');
+    const toggle = page.locator('#mcp-list input');
+    await toggle.waitFor();
+    assert.equal(await page.inputValue('#mcp-json'), '');
+    assert.equal(await toggle.isChecked(), false);
+    await page.locator('#mcp-list').getByText('测试').click();
+    await page.locator('#mcp-status', { hasText: '发现 1 个工具' }).waitFor();
+    assert.equal(await toggle.isChecked(), false);
+    await toggle.click();
+    await page.waitForFunction(() => !document.querySelector('#mcp-step[aria-busy]'));
+    const mcp = await page.evaluate(() => window.superAgent.externalMcp('status'));
+    assert.equal(mcp.servers[0].enabledForCurrentProject, true);
+    assert.doesNotMatch(JSON.stringify(mcp), /hidden-literal/);
+    await shot('11e-mcp.png');
+    await page.locator('#mcp-list').getByText('删除').click();
+    await page.locator('#mcp-list').getByText('确认删除').click();
+    await toggle.waitFor({ state: 'detached' });
+    await page.locator('#settings-close').click();
+
     // 7. The page has no Node access and cannot open windows or navigate away.
     const locked = await page.evaluate(() => ({
       require: typeof require, process: typeof process, api: Object.keys(window.superAgent).sort(),
@@ -1435,7 +1464,7 @@ read answer
       'authorizeModelDrive', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkAppUpdate', 'checkMachine', 'checkQuota', 'chooseProject',
       ...(process.platform === 'darwin' ? ['checkEnvironment'] : []),   // the Mac check-up in 设置, takes no argument (preload.js)
       'chooseProviders', 'cleaning', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'diagnosticsStatus',
-      'designAdd', 'designAttachments', 'designChoose', 'designImage', 'designList', 'designPin', 'devTools',
+      'designAdd', 'designAttachments', 'designChoose', 'designImage', 'designList', 'designPin', 'devTools', 'externalMcp',
       'dismissFloorRelay', 'dismissHabit', 'districtName', 'downloadAppUpdate', 'editOutline', 'expertOffice', 'exportDiagnostics', 'exportFlow', 'exportProject', 'exportRole',
       'fastStart', 'fetchModel', 'fieldVerdict', 'floorDocument', 'floorRoom', 'forgetGotcha', 'foundProject', 'githubDeliver',
       'githubFeedback', 'githubMerge', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubReturnFeedback', 'githubTake',
