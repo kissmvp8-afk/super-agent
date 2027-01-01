@@ -158,7 +158,7 @@
     if (!stepText && !basisText && !actionText && !trail.length) return null;
     const box = el('div', 'wbd-live' + (st.state === 'done' ? ' is-done' : ''));
     if (stepText || whoText || actionText) {
-      const head = el('div', 'wbd-live-head');
+      const head = el('div', 'wbd-live-head' + (!actionText && stepText === st.name ? ' is-same' : ''));
       if (stepText) head.append(el('b', 'wbd-live-step', stepText));
       if (whoText) head.append(el('span', 'wbd-live-who', whoText));
       if (actionText) head.append(el('span', 'wbd-live-action', actionText));

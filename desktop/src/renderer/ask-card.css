@@ -37,18 +37,18 @@
 .ask-seal {
   display: inline-grid; place-items: center; width: 20px; height: 20px;
   border: 1px solid var(--ask-line); border-radius: var(--r-xs);
-  font-family: var(--font-serif); font-size: var(--fs-2xs); line-height: 1; color: var(--ask-line);
+  font-family: var(--font-sans); font-size: var(--fs-2xs); line-height: 1; color: var(--ask-line);
 }
 .ask-dock[data-level="red"] .ask-seal { background: var(--danger); border-color: var(--danger); color: var(--accent-text); }
-.ask-kicker { font-family: var(--font-serif); font-size: var(--fs-xs); letter-spacing: .2em; color: var(--muted); }
+.ask-kicker { font-family: var(--font-sans); font-size: var(--fs-xs); color: var(--muted); }
 .ask-more {
   margin-left: auto; padding: 1px 8px; border: 1px solid var(--line); border-radius: var(--r-pill);
   font-size: var(--fs-2xs); color: var(--muted); font-variant-numeric: tabular-nums;
 }
 
 .ask-title {
-  margin: 0 0 var(--sp-1, 4px); font-family: var(--font-serif); font-weight: 400;
-  font-size: var(--fs-m); line-height: 1.55; letter-spacing: .02em; color: var(--text);
+  margin: 0 0 var(--sp-1, 4px); font-family: var(--font-sans); font-weight: 400;
+  font-size: var(--fs-m); line-height: 1.55; color: var(--text);
 }
 .ask-detail {
   margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
@@ -70,7 +70,7 @@
   min-height: 32px; padding: 0 var(--sp-3, 12px);
   border: 1px solid var(--line); border-radius: var(--r-s);
   background: var(--panel); color: var(--text);
-  font: inherit; font-size: var(--fs-s); letter-spacing: .04em; cursor: pointer;
+  font: inherit; font-size: var(--fs-s); cursor: pointer;
   transition: background var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), opacity var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring), box-shadow var(--motion-fast) var(--ease);
 }
 .ask-btn:hover:not(:disabled) { border-color: var(--gold); }

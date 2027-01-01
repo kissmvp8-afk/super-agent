@@ -32,10 +32,10 @@
 }
 .point-feedback h3 {
   margin: 0;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: var(--fs-l);
   font-weight: 600;
-  letter-spacing: .04em;
+ 
 }
 .point-feedback ol {
   margin: 0;
@@ -119,7 +119,7 @@
   background: var(--accent);
   color: var(--accent-text, #fff);
   font-size: var(--fs-xs);
-  font-weight: 700;
+  font-weight: 600;
   line-height: 20px;
   text-align: center;
   transform: translate(-50%, -50%);

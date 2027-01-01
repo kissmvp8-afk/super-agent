@@ -1,16 +1,18 @@
 /* 大纲模块卡的图（module-figure.js，2026-12-22 用户在三版样张里选的「圆环」）：写的 AI、难度环、查的 AI 排成一行；问题的选项是带图的卡片。
    文字只在鼠标或键盘停上去时出现在 .mf-say 那一行，那一行高度固定，不会让页面跳动。 */
-:root { --mf-reason: #b5473a; --mf-risk: #cf7f3c; --mf-shared: #6f9578; --mf-after: var(--gold); --mf-criteria: #9d6f82; --mf-parts: #8d8374; --mf-less: var(--ok); --mf-seal: #b5473a; }
+/* the arcs of the ring are told apart by how dark they are, and by the words under it when one is pointed at */
+:root { --mf-reason: var(--text); --mf-risk: color-mix(in srgb, var(--text) 78%, var(--panel)); --mf-shared: color-mix(in srgb, var(--text) 62%, var(--panel)); --mf-after: color-mix(in srgb, var(--text) 50%, var(--panel));
+  --mf-criteria: color-mix(in srgb, var(--text) 40%, var(--panel)); --mf-parts: color-mix(in srgb, var(--text) 30%, var(--panel)); --mf-less: var(--ok); }
 .mf { padding: var(--sp-3) 0 var(--sp-1); }
 .mf-icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .mf-row { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); }
 
 .mf-who { display: grid; justify-items: center; gap: 6px; min-width: 76px; max-width: 120px; border-radius: var(--r-m); outline-offset: 4px; }
 .mf-who b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-s); font-weight: 600; color: var(--text); }
-.mf-face { position: relative; display: grid; border-radius: 50%; box-shadow: 0 0 0 3px var(--panel), 0 0 0 4px var(--gold); transition: scale var(--motion-base) var(--ease-spring), box-shadow var(--motion-base) var(--ease); }
+.mf-face { position: relative; display: grid; border-radius: 50%; box-shadow: 0 0 0 3px var(--panel), 0 0 0 4px var(--line); transition: scale var(--motion-base) var(--ease-spring), box-shadow var(--motion-base) var(--ease); }
 .mf-who .sf-face { width: 46px; height: 46px; font-size: var(--fs-m); }
-.mf-who:hover .mf-face, .mf-who:focus-visible .mf-face { transform: translateY(-2px); box-shadow: 0 0 0 3px var(--panel), 0 0 0 5px var(--gold), 0 10px 20px -8px color-mix(in srgb, var(--gold) 60%, transparent); }
-.mf-mark { position: absolute; right: -7px; bottom: -5px; display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--gold); border-radius: 50%; background: var(--panel); color: var(--gold); }
+.mf-who:hover .mf-face, .mf-who:focus-visible .mf-face { box-shadow: 0 0 0 3px var(--panel), 0 0 0 4px var(--text); }
+.mf-mark { position: absolute; right: -7px; bottom: -5px; display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--line); border-radius: 50%; background: var(--panel); color: var(--muted); }
 .mf-mark .mf-icon { width: 12px; height: 12px; }
 .mf-who.is-small .sf-face { width: 34px; height: 34px; font-size: var(--fs-xs); }
 .mf-who.is-small .mf-face { margin: 6px 0; box-shadow: 0 0 0 1px var(--line); }
@@ -23,7 +25,7 @@
 .mf-proof { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid color-mix(in srgb, var(--gold) 50%, transparent); border-radius: var(--r-pill); font-size: var(--fs-xs); line-height: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-soft); animation: rise var(--motion-base) var(--ease-out) backwards; transition: background var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease); }
 .mf-proof .mf-icon { width: 11px; height: 11px; color: var(--gold); }
 .mf-who:hover .mf-proof, .mf-who:focus-visible .mf-proof { background: color-mix(in srgb, var(--gold) 14%, transparent); border-color: var(--gold); }
-.mf-wire { flex: 0 1 90px; height: 0; border-top: 1px solid var(--gold); }
+.mf-wire { flex: 0 1 90px; height: 0; border-top: 1px solid var(--line); }
 
 .mf-ring { width: 168px; border-radius: 50%; outline-offset: -8px; }
 .mf-ring svg { display: block; width: 100%; }
@@ -36,7 +38,7 @@
 .mf-ring.is-lit .mf-arc.is-cut.on { stroke: var(--mf-less); stroke-opacity: 1; }
 .mf-arc[data-id="reason"] { stroke: var(--mf-reason); } .mf-arc[data-id="risk"] { stroke: var(--mf-risk); } .mf-arc[data-id="shared"] { stroke: var(--mf-shared); }
 .mf-arc[data-id="after"] { stroke: var(--mf-after); } .mf-arc[data-id="criteria"] { stroke: var(--mf-criteria); } .mf-arc[data-id="parts"] { stroke: var(--mf-parts); }
-.mf-ring text { font-family: var(--font-serif); text-anchor: middle; }
+.mf-ring text { font-family: var(--font-sans); text-anchor: middle; }
 .mf-number { font-size: var(--fs-hero); fill: var(--text); }
 .mf-level { font-size: var(--fs-s); fill: var(--accent); }
 .mf-ring.is-fresh .mf-arc { animation: mf-draw var(--motion-draw) var(--ease-out) calc(var(--n) * var(--stagger) * 2) backwards; }
@@ -63,33 +65,33 @@
 .mf-change { display: grid; place-items: center; align-self: flex-start; width: 28px; height: 28px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; transition: background var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease); }
 .mf-change:hover { background: var(--soft); color: var(--accent); }
 
-/* how a criterion is checked: a diamond before it, a sign after it */
+/* how a criterion is checked: a dot before it, a sign after it */
 .card.module .crit li { align-items: center; }
-.card.module .crit li::before { content: ''; flex: none; width: 7px; height: 7px; margin: 0 3px; border: 1px solid var(--gold); transform: rotate(45deg); }
+.card.module .crit li::before { content: ''; flex: none; width: 4px; height: 4px; margin: 0 4px; border-radius: 50%; background: var(--off); }
 .mf-check { display: inline-grid; color: var(--muted); }
 .mf-check[data-kind="person"], .mf-check[data-kind="screenshot"] { color: var(--gold); }
 .mf-module-no { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* a question: a card for each option */
-.card.question .mf-ask { margin: 0 0 var(--sp-3); font: 400 var(--fs-l)/1.5 var(--font-serif); color: var(--text); }
+.card.question .mf-ask { margin: 0 0 var(--sp-3); font: 500 var(--fs-l)/1.5 var(--font-sans); color: var(--text); }
 .mf-options { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
-.mf-option, .mf-own { position: relative; min-height: 112px; box-sizing: border-box; border: 1px solid var(--line); border-radius: var(--r-m); background: color-mix(in srgb, var(--text) 3%, transparent); color: var(--ink-soft); }
+.mf-option, .mf-own { position: relative; min-height: 112px; box-sizing: border-box; border: 1px solid var(--line); border-radius: var(--r-m); background: none; color: var(--ink-soft); }
 .mf-option { flex: 1 1 150px; display: grid; align-content: center; justify-items: center; gap: 10px; padding: var(--sp-3) var(--sp-3); cursor: pointer; font: inherit;
   transition: border-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring), color var(--motion-base) var(--ease); }
 .mf-option b, .mf-pen b { font-size: var(--fs-s); font-weight: 500; line-height: 1.5; text-align: center; overflow-wrap: anywhere; }
 .mf-draw { width: 36px; height: 36px; fill: none; stroke: currentColor; stroke-width: 1.1; stroke-linecap: round; stroke-linejoin: round; }
-.mf-roman { font: 400 var(--fs-l)/36px var(--font-serif); color: var(--gold); }
-.mf-option:not(:disabled):hover { border-color: var(--gold); transform: translateY(-3px); }
+.mf-roman { font: 500 var(--fs-l)/36px var(--font-sans); color: var(--gold); }
+.mf-option:not(:disabled):hover { border-color: var(--gold); }
 .mf-option:not(:disabled):active { scale: .98; }
-.mf-option.on, .mf-own.on { border-color: var(--gold); color: var(--text); box-shadow: 0 0 0 1px var(--gold), 0 10px 28px -12px color-mix(in srgb, var(--gold) 60%, transparent); }
+.mf-option.on, .mf-own.on { border-color: var(--text); color: var(--text); }
 .mf-option.on .mf-draw { color: var(--accent); }
 .mf-option:disabled { cursor: default; }
 .mf-option:disabled:not(.on) { opacity: .5; }
-.mf-seal { position: absolute; right: 8px; top: 8px; width: 20px; height: 20px; border-radius: 3px; background: var(--mf-seal); color: #fff; font: 400 var(--fs-s)/20px var(--font-serif); text-align: center; transform: rotate(-5deg); }
+.mf-seal { position: absolute; right: 8px; top: 6px; color: var(--muted); font: 400 var(--fs-2xs)/18px var(--font-sans); text-align: center; }
 .mf-own { flex: 0 1 58px; display: grid; border-style: dashed; overflow: hidden; transition: flex-basis var(--motion-slow) var(--ease-out), border-color var(--motion-base) var(--ease); }
 .mf-own.on, .mf-own.is-open { min-height: 72px; }
 .mf-own.on { flex: 1 1 150px; border-style: solid; }
-.mf-own.is-open { flex: 1 1 240px; border-color: var(--gold); }
+.mf-own.is-open { flex: 1 1 240px; border-color: var(--text); }
 .mf-pen { display: grid; align-content: center; justify-items: center; gap: 10px; padding: var(--sp-2); border: 0; background: none; color: inherit; cursor: pointer; }
 .mf-pen:hover { color: var(--accent); }
 .mf-write { display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-3); animation: rise var(--motion-base) var(--ease-out) both; }

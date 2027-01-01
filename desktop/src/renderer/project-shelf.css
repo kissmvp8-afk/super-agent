@@ -22,7 +22,7 @@
 .shelf-item.go:is(:hover, :focus-visible):not(:disabled) .shelf-item-title { color: var(--accent); }
 .shelf-item:active:not(:disabled) { scale: .98; }
 .shelf-item:disabled { opacity: .55; cursor: progress; }
-.shelf-ask { margin: 0; padding: 8px 11px 6px; font-family: var(--font-serif); font-size: var(--fs-m, 15px); color: var(--text); }
+.shelf-ask { margin: 0; padding: 8px 11px 6px; font-family: var(--font-sans); font-size: var(--fs-m, 15px); color: var(--text); }
 .shelf-ask-what { display: block; margin-top: 2px; font-family: var(--font-sans, inherit); font-size: var(--fs-2xs); color: var(--muted); overflow-wrap: anywhere; }
 .shelf-error { margin: 2px 11px 6px; color: var(--accent); font-size: var(--fs-xs); }
 

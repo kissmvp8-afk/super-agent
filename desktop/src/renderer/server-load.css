@@ -2,7 +2,7 @@
    在浅色与深色主题下都是同一张暗色卡；只在本页打开时由页面轮询真实数据。 */
 .sload {
   position: absolute; inset: 0; z-index: 20; overflow: hidden auto; color: var(--text);
-  background: linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
+  background: var(--bg);
   opacity: 0;   /* 来去和主区上的别的整页一样：motion.css */
 }
 .sload[hidden] { display: none; }
@@ -162,7 +162,7 @@
 
 .sl-projs { margin-top: 10px; padding-top: 9px; border-top: 1px solid rgba(255, 255, 255, .06); transition: opacity var(--motion-base) var(--ease); }
 .sl-projs-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
-.sl-projs-title { font-size: var(--fs-2xs); font-weight: 600; color: #c9cdd5; letter-spacing: .3px; }
+.sl-projs-title { font-size: var(--fs-2xs); font-weight: 600; color: #c9cdd5; }
 .sl-projs-meta { font-size: var(--fs-2xs); color: #7f8591; font-family: var(--font-mono); }
 .sl-projs.is-stale .sl-projs-list { opacity: .62; }
 .sl-projs-list { position: relative; transition: opacity var(--motion-base) var(--ease); }
@@ -177,7 +177,7 @@
 .sl-proj-val { grid-column: 3; grid-row: 1; font-size: var(--fs-2xs); font-family: var(--font-mono); color: #a7adb9; transition: color var(--motion-base) var(--ease); }
 .sl-proj-stage { grid-column: 2 / 4; grid-row: 2; display: flex; align-items: center; gap: 2px; min-width: 0; border-left: 2px solid rgba(216, 180, 90, .55); padding-left: 6px; margin-top: 1px; border-radius: var(--r-xs); }
 .sl-proj-stagetag { flex: none; font-size: var(--fs-2xs); color: #9a9fad; line-height: 1.45; }
-.sl-proj-stageval { font-size: var(--fs-2xs); font-weight: 600; color: #f2c96b; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; letter-spacing: .2px; }
+.sl-proj-stageval { font-size: var(--fs-2xs); font-weight: 600; color: #f2c96b; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .sl-proj-stage.is-model { border-left-color: rgba(124, 196, 242, .5); }
 .sl-proj-stage.is-model .sl-proj-stageval { color: #8ecdf5; }
 .sl-proj-val.vram { color: #6fe3a8; }

@@ -18,7 +18,7 @@
 
 .juan { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; background: var(--bg); color: var(--text); outline: none; user-select: none; }
 .juan-top { flex: none; display: flex; align-items: center; gap: 16px; padding: 22px 28px 12px 34px; -webkit-app-region: no-drag; }
-.juan-top h2 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 var(--fs-l) var(--font-serif); }
+.juan-top h2 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 var(--fs-l) var(--font-sans); }
 .juan-when-all { flex: none; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .juan-faces { flex: none; display: flex; }
 .juan-faces .sf-face { width: 22px; height: 22px; margin-left: -5px; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); }
@@ -51,4 +51,4 @@
 .juan-track { position: relative; flex: 1; height: 52px; border-radius: var(--r-m); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; cursor: ew-resize; touch-action: none; transition: box-shadow var(--motion-fast) var(--ease-out); }
 .juan-track:hover, .juan-track.is-held { box-shadow: inset 0 0 0 1px var(--gold); }
 .juan-track canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.juan-clock { flex: none; width: 64px; text-align: right; font: 400 var(--fs-l) var(--font-serif); font-variant-numeric: tabular-nums; }
+.juan-clock { flex: none; width: 64px; text-align: right; font: 500 var(--fs-l) var(--font-sans); font-variant-numeric: tabular-nums; }

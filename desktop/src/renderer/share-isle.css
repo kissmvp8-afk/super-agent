@@ -1,16 +1,15 @@
 /* 分享到愚公从灵动岛里展开（share-isle.js）：同一张清单（share-card.css），换成胶囊里的墨色；礼花的画布（party.js）。 */
 .isle .isle-share {
-  --text: var(--isle-fg); --muted: var(--isle-dim); --ink-soft: rgba(244, 239, 231, .82); --line: rgba(255, 242, 214, .16); --gold: var(--isle-gold); --ok: #5fae90; --panel: transparent;
+  --text: var(--isle-fg); --muted: var(--isle-dim); --ink-soft: rgba(237, 237, 237, .82); --line: var(--isle-line); --gold: var(--isle-gold); --ok: var(--isle-fg); --accent: var(--isle-fg); --accent-2: #fff; --accent-text: var(--isle-bg); --off: rgba(237, 237, 237, .38); --panel: transparent;
   width: 480px; }
 .isle-share .share-card { margin-top: 0; }
-.isle-share .share-row:hover b { color: var(--isle-gold); }
 .isle-share .share-list { max-height: max(150px, calc(100vh - 330px)); }
 .isle-share-actions { display: flex; align-items: center; gap: 16px; padding-top: 2px; }
 .isle-share-actions .isle-whole { padding: 5px 10px; margin: 0; }
 .isle-share-actions .isle-whole:first-child { margin-left: -10px; }
-.isle-go { margin-left: auto; height: 34px; padding: 0 20px; border: 0; border-radius: var(--r-pill); background: linear-gradient(160deg, #8d3141, #6b1f2c); color: #fff4e6;
-  box-shadow: inset 0 0 0 1px rgba(216, 179, 108, .6); font: 600 var(--fs-s) var(--font-sans); cursor: pointer; }
-.isle-go:hover:enabled { background: linear-gradient(160deg, #a03a4c, #7b2634); }
+.isle-go { margin-left: auto; height: 34px; padding: 0 20px; border: 0; border-radius: var(--r-pill); background: var(--isle-fg); color: var(--isle-bg);
+  font: 500 var(--fs-s) var(--font-sans); cursor: pointer; }
+.isle-go:hover:enabled { background: #fff; }
 .isle-go:active:enabled { scale: .95; }
 .isle-share-actions button:disabled { opacity: .45; cursor: default; }
 /* folded away, still waiting */

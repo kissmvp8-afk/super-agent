@@ -1373,7 +1373,7 @@
     const ready = state.providers.some(p => p.chosen && p.ready);
     let words = '', go = null;
     if (!ready && state.checkingAI) words = '正在看你连了哪些 AI…';
-    else if (!ready) { words = '先连上一个 AI，再开始干活 · 去连接'; go = openHelpers; }
+    else if (!ready) { words = '连上一个 AI 就能开始干活'; go = openHelpers; }
     else {
       const waits = collectAttention();
       if (waits.length) {
@@ -2658,7 +2658,7 @@
     money.type = 'number'; money.min = '0'; money.step = '1'; money.placeholder = '不设上限'; money.value = pick.budget;
     money.setAttribute('aria-label', '每月最多花多少元');
     money.addEventListener('input', () => { pick.budget = money.value; });
-    card.append(row('每月花钱上限', money, el('span', 'note', '元，按量付费的 AI 和租机器才算')));
+    card.append(row('每月花钱上限', money, el('span', 'note', '单位是元，只算按量付费的 AI 和租的机器')));
     if (typeof p.github === 'boolean') {
       const l = el('label', 'prep-check'), cb = document.createElement('input');
       cb.type = 'checkbox'; cb.checked = pick.github;

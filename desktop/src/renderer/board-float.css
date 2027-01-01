@@ -9,7 +9,7 @@
 .wb-fab.is-open .wb-fab-web { opacity: 0; scale: .5; rotate: 90deg; }
 .wb-fab.is-open .wb-fab-x { opacity: 1; scale: 1; rotate: 0deg; }
 .wb-fab-count { position: absolute; top: -2px; right: -2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-text);
-  font: 700 var(--fs-2xs) var(--font-sans); line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--panel); }
+  font: 600 var(--fs-2xs) var(--font-sans); line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--panel); }
 .wb-fab-count[hidden] { display: none; }
 @media (hover: hover) { .wb-fab:hover { scale: 1.06; } }
 .wb-fab:active { scale: .94; }

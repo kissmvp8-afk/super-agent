@@ -374,7 +374,7 @@ read answer
 
     // 1. First start (no projects yet): minimal neutral welcome guide; with no AI yet, one line says to connect one.
     await page.locator('#home .welcome-title', { hasText: '开始工作' }).waitFor();
-    await page.locator('#home-nudge', { hasText: '先连上一个 AI' }).waitFor();
+    await page.locator('#home-nudge', { hasText: '连上一个 AI' }).waitFor();
     assert.equal(await page.locator('#hands-wrap').isVisible(), false, 'nothing of a project on the welcome guide');
     assert.equal(await page.locator('#page-title').textContent(), '工作台');
     await shot('1-welcome.png');

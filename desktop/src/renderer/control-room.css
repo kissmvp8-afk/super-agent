@@ -2,20 +2,20 @@
    控制室（control-room.js，2026-12-22 用户：四个抽屉合成一间）：盖在主区上的一整页，左边一条目录，右边先是 AI 班底的额度环，
    往下一栏到底：花销、点头、手机、服务器、笔记、团队、其他，次序和目录一样（2026-12-31，原来分两栏，目录对不上页面）。没有卡片套卡片，行与行之间一根细线。
    =================================================================================================================== */
-.cr { position: fixed; z-index: 8; display: flex; min-height: 0; background: var(--bg); background-image: linear-gradient(to bottom, var(--bg-top, var(--bg)), var(--bg-bottom, var(--bg))); }
+.cr { position: fixed; z-index: 8; display: flex; min-height: 0; background: var(--bg); }
 .cr[hidden] { display: none; }
 .cr-close { position: absolute; right: 18px; top: 16px; z-index: 2; }
 .cr-body { flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; outline: none; scrollbar-gutter: stable; }
 .cr-page { display: flex; flex-direction: column; gap: 48px; width: min(824px, 100%); margin: 0 auto; padding: 28px 40px 96px 24px; }
 
-/* the contents: names on a line, the gold bar slides to the one you are reading */
-.cr-nav { --at: 0px; --tall: 38px; flex: none; position: relative; width: 158px; padding: 34px 0 0 28px; display: flex; flex-direction: column; gap: 2px; }
-.cr-nav::before { content: ''; position: absolute; left: 28px; top: 0; width: 2px; height: 20px; border-radius: 1px; background: var(--text); translate: 0 calc(var(--at) + (var(--tall) - 20px) / 2); }
+/* the contents: names on a line, a soft ground slides to the one you are reading */
+.cr-nav { --at: 0px; --tall: 38px; flex: none; position: relative; isolation: isolate; width: 158px; padding: 34px 0 0 28px; display: flex; flex-direction: column; gap: 2px; }
+.cr-nav::before { content: ''; position: absolute; z-index: -1; left: 28px; right: 0; top: 0; height: var(--tall); border-radius: var(--r-s); background: var(--soft); translate: 0 var(--at); }
 .cr-nav button { display: flex; align-items: center; gap: 9px; min-height: 38px; padding: 0 12px 0 14px; border: 0; border-radius: var(--r-s); background: none; color: var(--muted);
   font: inherit; font-size: var(--fs-s); text-align: left; cursor: pointer; white-space: nowrap; }
 .cr-nav button .nav-icon { width: 16px; height: 16px; flex: none; margin: 0; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
 .cr-nav button:hover { color: var(--text); background: color-mix(in srgb, var(--text) 5%, transparent); }
-.cr-nav button[aria-current] { color: var(--text); font-weight: 600; }
+.cr-nav button[aria-current] { color: var(--text); font-weight: 500; }
 .cr-nav button:active { scale: .97; }
 
 .cr-sec { min-width: 0; display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 26px; }
@@ -44,6 +44,9 @@
 /* rows inside a fold: words left, the choice right; a tick sits on the first line of its words */
 .cr :is(.cr-sec, details) label:not(.dial-option, .choice, .phone-remote-row) { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--fs-s); }
 .cr details label > select { margin-left: auto; }
+/* a role's own form: each label over its box, the box as wide as the form */
+.cr .role-form label:not(.step-chip, .check):has(> :is(input:not([type="checkbox"]), textarea)) { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 5px; color: var(--muted); font-size: var(--fs-xs); }
+.cr .role-form label > :is(input:not([type="checkbox"]), textarea) { width: 100%; box-sizing: border-box; color: var(--text); font-size: var(--fs-s); }
 .cr details label:has(> input[type="checkbox"]) { justify-content: flex-start; align-items: flex-start; line-height: 1.6; }
 .cr details label:has(> input[type="checkbox"]) > input { margin-top: 3px; }
 .cr details:not(.more) > :not(summary) { margin-top: 10px; }
@@ -67,7 +70,7 @@
 .helper-dial.mid .hd-left { stroke: var(--wait); }
 .helper-dial.low .hd-left { stroke: var(--danger); }
 .helper-dial.off .hd-track { stroke-dasharray: 3 5; }
-.hd-num { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; font: 500 var(--fs-hero)/1 var(--font-serif); font-variant-numeric: tabular-nums; }
+.hd-num { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; font: 500 var(--fs-hero)/1 var(--font-sans); font-variant-numeric: tabular-nums; }
 .hd-num small { margin-top: 5px; font: 400 var(--fs-2xs)/1.2 var(--font-sans); color: var(--muted); }
 .helper .helper-face { opacity: 1; }
 .helper-face { position: absolute; right: -12px; bottom: -8px; width: 42px; height: 42px; border-radius: 50%; box-shadow: 0 0 0 3px var(--bg); }
@@ -81,7 +84,7 @@
 .helper .name { font-weight: 600; font-size: var(--fs-m); }
 .helper .sub { display: none; }
 .helper .note { color: var(--wait); font-size: var(--fs-xs); line-height: 1.55; }
-.helper .pill { font-size: var(--fs-2xs); }
+.helper .pill { padding: 0; border: 0; font-size: var(--fs-xs); }
 .helper .pill.ok { padding: 0; border: 0; background: none; box-shadow: none; color: var(--muted); }
 .helper .pill.ok::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--ok); vertical-align: 1px; }
 .helper .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
@@ -113,7 +116,7 @@
 @media (max-width: 900px) { .cost-more { grid-template-columns: minmax(0, 1fr); } }
 .spend-gauge { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px 20px; }
 .spend-gauge[hidden] { display: none; }
-.sg-num { font: 500 calc(var(--fs-hero) * 1.35)/1 var(--font-serif); font-variant-numeric: tabular-nums; }
+.sg-num { font: 500 calc(var(--fs-hero) * 1.35)/1 var(--font-sans); font-variant-numeric: tabular-nums; }
 .sg-say { display: grid; gap: 2px; margin: 0; font-size: var(--fs-xs); color: var(--muted); }
 .sg-say .over { color: var(--danger); }
 .sg-bar { grid-column: 1 / -1; position: relative; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--text) 8%, transparent); overflow: hidden; }
@@ -171,7 +174,7 @@
 
 @media (max-width: 1180px) {
   .cr-nav { width: 56px; padding-left: 10px; }
-  .cr-nav::before { left: 6px; }
+  .cr-nav::before { left: 10px; right: auto; width: 40px; }
   .cr-nav button { width: 40px; padding: 0; justify-content: center; font-size: 0; }
   .cr-page { gap: 40px; padding-inline: 12px 54px; }
   .helper-list { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }

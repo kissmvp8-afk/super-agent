@@ -2,19 +2,11 @@
    动效只动 transform / opacity / 描边，时间和曲线用设计变量（tokens.css / mobile/style.css）。 */
 .rb {
   --rb-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", var(--font-sans, sans-serif);
-  --rb-card: #fff; --rb-label: #1d1d1f; --rb-2: rgba(60, 60, 67, .62); --rb-3: rgba(60, 60, 67, .3); --rb-fill: rgba(118, 118, 128, .12);
-  --rb-sep: rgba(60, 60, 67, .12); --rb-done: #34c759; --rb-doing: #007aff; --rb-wait: #ff9500; --rb-stuck: #ff3b30; --rb-todo: rgba(60, 60, 67, .18);
-  --rb-shadow: 0 .5px 1px rgba(0, 0, 0, .05), 0 4px 14px -3px rgba(0, 0, 0, .08);
-  --rb-rim: inset 0 1px 0 rgba(255, 255, 255, .82);
+  /* 2027-01：改用全 App 的灰阶和一根细线（原来是苹果系统色加投影）；有颜色的只剩等你的和卡住的 */
+  --rb-card: var(--panel); --rb-label: var(--text); --rb-2: var(--muted); --rb-3: var(--off); --rb-fill: var(--surface-1, var(--soft)); --rb-sep: var(--line);
+  --rb-done: var(--text); --rb-doing: color-mix(in srgb, var(--text) 55%, var(--panel)); --rb-wait: var(--wait); --rb-stuck: var(--danger); --rb-todo: color-mix(in srgb, var(--text) 12%, var(--panel));
+  --rb-shadow: inset 0 0 0 1px var(--line); --rb-rim: 0 0 transparent;
   display: grid; gap: 10px; margin-top: 10px; font-family: var(--rb-font); color: var(--rb-label); -webkit-font-smoothing: antialiased; text-align: left;
-}
-@media (prefers-color-scheme: dark) {
-  .rb {
-    --rb-card: #1c1c1c; --rb-label: #f5f5f5; --rb-2: rgba(235, 235, 235, .6); --rb-3: rgba(235, 235, 235, .3); --rb-fill: rgba(120, 120, 120, .24);
-    --rb-sep: rgba(86, 86, 86, .55); --rb-done: #30d158; --rb-doing: #e6c98a; --rb-bar-2: #c08457; --rb-wait: #ff9f0a; --rb-stuck: #ff453a; --rb-todo: rgba(235, 235, 235, .16);
-    --rb-shadow: 0 0 0 .5px rgba(255, 255, 255, .08), 0 6px 18px -4px rgba(0, 0, 0, .62);
-    --rb-rim: inset 0 1px 0 rgba(255, 255, 255, .07);
-  }
 }
 :where(.rb) button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; text-align: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent;
   transition: transform var(--motion-fast, .16s) var(--ease-out, ease), background-color var(--motion-fast, .16s) var(--ease-out, ease), opacity var(--motion-fast, .16s) var(--ease-out, ease); }
@@ -69,13 +61,13 @@
 .rb-seg.is-empty { max-width: none; background: none; border: 1px dashed var(--rb-3); height: 4px; }
 .rb-strip em { flex: none; margin-left: 3px; font-style: normal; font-size: var(--fs-2xs); color: var(--rb-2); }
 .rb-now { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin: 2px 0 2px 16px; font-size: var(--fs-xs); color: var(--rb-2); }
-.rb-now-k { flex: none; padding: 0 6px; border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 17px; color: #fff; background: var(--rb-doing); }
+.rb-now-k { flex: none; padding: 0 6px; border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 17px; color: var(--rb-card); background: var(--rb-doing); }
 .rb-now.is-wait .rb-now-k { background: var(--rb-wait); }
 .rb-now.is-stuck .rb-now-k { background: var(--rb-stuck); }
 .rb-now-t { min-width: 0; color: var(--rb-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .rb-who { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--r-pill); background: var(--rb-fill); font-size: var(--fs-2xs); line-height: 17px; }
 .rb-who b { font-weight: 600; color: var(--rb-label); }
-.rb-effort { color: var(--rb-doing); }
+.rb-effort { color: var(--rb-2); }
 .rb-more { padding: 6px 0 0 16px; font-size: var(--fs-xs); color: var(--rb-2); list-style: none; }
 
 /* ———— 等你拿主意 ———— */
@@ -92,12 +84,11 @@
 /* ———— 本月花费 ———— */
 .rb-bar { display: grid; grid-template-columns: minmax(56px, 30%) 1fr auto; align-items: center; gap: 8px; width: 100%; padding: 4px 0; border-radius: var(--r-s); }
 .rb-bar-name { font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rb-bar-track { height: 8px; border-radius: 4px; background: var(--rb-fill); overflow: hidden; }
-.rb-bar-fill { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--rb-doing), color-mix(in srgb, var(--rb-doing) 60%, var(--rb-bar-2, #5ac8fa))); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28); transform-origin: left center; transform: scaleX(0); }
+.rb-bar-track { height: 4px; border-radius: 4px; background: var(--rb-fill); overflow: hidden; }
+.rb-bar-fill { display: block; height: 100%; border-radius: 4px; background: var(--rb-label); transform-origin: left center; transform: scaleX(0); }
 .rb-bar-v { font-size: var(--fs-xs); color: var(--rb-2); font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 5px; }
 .rb-bar-pct { font-style: normal; font-size: var(--fs-2xs); padding: 0 5px; border-radius: var(--r-pill); background: var(--rb-fill); color: var(--rb-2); opacity: 0; transition: opacity var(--motion-fast, .16s) var(--ease-out, ease); }
 .rb-bar:hover .rb-bar-pct, .rb-bar:focus-visible .rb-bar-pct { opacity: 1; }
-.rb-bar:hover .rb-bar-fill { filter: brightness(1.1); }
 
 .rb-phead-row { display: flex; align-items: center; min-width: 0; }
 .rb-phead-row .rb-phead { flex: 1; min-width: 0; }
@@ -128,14 +119,13 @@
 .rb-list .rb-floors { padding: 0 14px 0 58px; border-top: 0; }
 .rb-list .rb-project:not(.is-collapsed) .rb-floors { padding-bottom: 10px; }
 .rb-list .is-collapsed .rb-floors-wrap { visibility: hidden; transition: grid-template-rows var(--motion-base, .26s) var(--ease-out, ease), opacity var(--motion-fast, .16s) var(--ease-out, ease), visibility 0s var(--motion-base, .26s); }
-.rb-go { margin-top: 4px; padding: 6px 0; font-size: var(--fs-s); font-weight: 500; color: var(--rb-doing); }
+.rb-go { margin-top: 4px; padding: 6px 0; font-size: var(--fs-s); font-weight: 500; color: var(--rb-label); }
 
 @keyframes rb-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) {
   .rb-floor.is-doing .rb-dot, .rb-seg.is-doing { animation: none; }
   .rb button, .rb-floors-wrap, .rb-fold-btn, .rb-bar-pct { transition: none; }
 }
-@media (prefers-color-scheme: dark) { .rb-now-k { color: #14110a; } }
 
 /* ———— 额度和花费的河流图（quota-river.js） ———— */
 .rb-river { padding: 14px 14px 10px; border-radius: var(--r-m); background: var(--rb-card); box-shadow: var(--rb-rim), var(--rb-shadow); }

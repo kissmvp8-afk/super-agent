@@ -218,7 +218,7 @@
   color: var(--ink-soft);
   font-family: var(--font-sans);
   font-size: var(--fs-s);
-  font-weight: 450;
+  font-weight: 400;
   text-align: left;
   cursor: pointer;
 }
@@ -328,7 +328,7 @@
   box-shadow: none;
   color: var(--ink-soft);
   font-size: var(--fs-s);
-  font-weight: 450;
+  font-weight: 400;
   text-align: left;
 }
 .side-pane .projects-list .project-row .project-open::before {

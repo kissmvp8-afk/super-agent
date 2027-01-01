@@ -1,34 +1,33 @@
-/* (2026-12-01) the app's own warm colours, not bright blue and orange: clay, sage, slate, amber */
-:root { --rs-s1: #7a2633; --rs-s2: #3d6b5a; --rs-s3: #2c4a6e; --rs-s4: #a8874a; }
-@media (prefers-color-scheme: dark) { :root { --rs-s1: #d4b06a; --rs-s2: #86b3a0; --rs-s3: #cfc6b4; --rs-s4: #d98c8c; } }
+/* the run you look at is ink; the others beside it are told apart by three quiet colours, the same ones line-compare.css uses */
+:root { --rs-s1: var(--text); --rs-s2: #4b7f78; --rs-s3: #8a6480; --rs-s4: #a8783a; }
+@media (prefers-color-scheme: dark) { :root { --rs-s2: #7fb0a8; --rs-s3: #c39ab4; --rs-s4: #c79a5c; } }
 
 .rs-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px; }
 .rs-chart { margin: 0; padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel);
   box-shadow: var(--rim, inset 0 0 0 transparent), var(--shadow-1);
   transition: box-shadow var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease); }
-.rs-chart:hover { border-color: color-mix(in srgb, var(--rs-s1) 34%, var(--line)); box-shadow: var(--rim, inset 0 0 0 transparent), var(--shadow-2); }
 
 /* Header & live streaming readout */
 .rs-chart-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 6px; }
 .rs-chart-title { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px;
   font-size: var(--fs-s); margin: 0; font-variant-numeric: tabular-nums; }
-.rs-chart-title b { font-family: var(--font-serif, serif); font-weight: 600; font-size: var(--fs-s); color: var(--text); letter-spacing: .01em; }
+.rs-chart-title b { font-family: var(--font-sans); font-weight: 600; font-size: var(--fs-s); color: var(--text); }
 .rs-chart-meta { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
 .rs-live-readout { display: inline-flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums; white-space: nowrap; margin-left: auto; opacity: 1; }
-.rs-live-val { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--fs-s); font-weight: 700; color: var(--text); opacity: 1;
+.rs-live-val { font-family: var(--font-sans); font-size: var(--fs-s); font-weight: 600; color: var(--text); opacity: 1;
   transition: color var(--motion-fast) var(--ease); }
 .rs-live-readout.is-live .rs-live-val { color: var(--rs-s1); }
-.rs-live-delta { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--fs-2xs); font-weight: 600;
+.rs-live-delta { font-family: var(--font-sans); font-size: var(--fs-2xs); font-weight: 600;
   padding: 1px 6px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--soft, var(--panel)) 75%, transparent); color: var(--muted); }
-.rs-live-delta.is-good { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.rs-live-delta.is-good { color: var(--gain); background: none; }
 .rs-live-delta.is-bad { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .rs-chart-empty { font-size: var(--fs-xs); margin: 8px 0; }
 
 /* Embedded research toolbar: replay, EMA slider, linear/log switch, reset zoom */
 .rs-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 8px; }
 .rs-tool-btn { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent); border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--soft, var(--panel)) 60%, transparent); color: var(--ink-soft);
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent); border-radius: var(--r-s);
+  background: none; color: var(--ink-soft);
   font: inherit; font-size: var(--fs-2xs); line-height: 1; cursor: pointer; white-space: nowrap;
   transition: border-color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
 .rs-tool-btn:hover { color: var(--text); background: var(--panel); border-color: color-mix(in srgb, var(--rs-s1) 42%, var(--line)); }
@@ -49,28 +48,31 @@
   transition: scale var(--motion-base) var(--ease-spring); }
 .rs-smooth-range:hover::-webkit-slider-thumb { transform: scale(1.16); }
 .rs-smooth-range:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 1px; border-radius: var(--r-pill); }
-.rs-smooth-val { min-width: 28px; text-align: right; font-family: var(--font-mono, ui-monospace, monospace); color: var(--ink-soft); }
+.rs-smooth-val { min-width: 28px; text-align: right; font-family: var(--font-sans); color: var(--ink-soft); }
 
-/* Plot surface & SVG layers */
-.rs-plot { position: relative; user-select: none; -webkit-user-select: none; }
+/* Plot surface & SVG layers. The drawing is 300 wide and grows with its card; its words and lines do not grow with it. */
+.rs-plot { position: relative; container-type: inline-size; user-select: none; -webkit-user-select: none; }
 .rs-svg { width: 100%; height: auto; display: block; overflow: visible; font-variant-numeric: tabular-nums; touch-action: pan-y; cursor: crosshair; }
 .rs-axis { stroke: var(--line); stroke-width: 1; }
 .rs-grid { stroke: color-mix(in srgb, var(--line) 72%, transparent); stroke-width: 1; stroke-dasharray: 2 4; }
-.rs-tick { fill: var(--muted); font-size: var(--fs-2xs); font-family: var(--font-mono, ui-monospace, monospace); }
-.rs-value { fill: var(--text); font-size: var(--fs-2xs); font-weight: 650;
+.rs-tick { fill: var(--muted); font-size: var(--fs-2xs); font-family: var(--font-sans); }
+.rs-svg :is(.rs-axis, .rs-grid, .rs-target, .rs-cross) { vector-effect: non-scaling-stroke; }   /* not the curves: they are drawn by a dash as long as they are */
+.rs-value { fill: var(--text); font-size: var(--fs-2xs); font-weight: 600;
   paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
-.rs-target { stroke: var(--ok); stroke-width: 1.2; stroke-dasharray: 4 3; opacity: .82; }
+@container (min-width: 360px) { .rs-tick, .rs-value { font-size: calc(var(--fs-2xs) * .76); } }
+@container (min-width: 480px) { .rs-tick, .rs-value { font-size: calc(var(--fs-2xs) * .58); } }
+.rs-target { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
 .rs-area { pointer-events: none; transition: opacity var(--motion-fast) var(--ease); }
 .rs-ghost { fill: none; stroke-width: 1.1; stroke-linejoin: round; stroke-linecap: round; opacity: .22; pointer-events: none; }
 .rs-ghost.s1 { stroke: var(--rs-s1); } .rs-ghost.s2 { stroke: var(--rs-s2); }
 .rs-ghost.s3 { stroke: var(--rs-s3); } .rs-ghost.s4 { stroke: var(--rs-s4); }
 .rs-ghost.is-dim { opacity: .07; }
 
-.rs-line { fill: none; stroke: var(--rs-s1); stroke-width: 2.3; stroke-linejoin: round; stroke-linecap: round; }
-.rs-series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; opacity: .85;
+.rs-line { fill: none; stroke: var(--rs-s1); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.rs-series { fill: none; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; opacity: .85;
   transition: opacity var(--motion-fast) var(--ease), stroke-width var(--motion-fast) var(--ease); }
-.rs-series.is-latest { stroke-width: 2.4; opacity: 1; }
-.rs-series.is-focus { stroke-width: 2.9; opacity: 1; }
+.rs-series.is-latest { stroke-width: 1.9; opacity: 1; }
+.rs-series.is-focus { stroke-width: 2.3; opacity: 1; }
 .rs-series.is-dim { opacity: .18; }
 .rs-area.is-dim { opacity: .1; }
 .rs-series.s1, .rs-swatch.s1 { stroke: var(--rs-s1); background: var(--rs-s1); }
@@ -81,8 +83,8 @@
 /* Live glowing tip traveling along the exact Bezier path */
 .rs-live-tip { pointer-events: none; transition: opacity var(--motion-fast) var(--ease); }
 .rs-live-tip.is-dim { opacity: .18; }
-.rs-live-halo { opacity: .16; transform-box: fill-box; transform-origin: center; }
-.rs-live-ring { opacity: .4; fill: none; stroke-width: 1.5; transform-box: fill-box; transform-origin: center; }
+.rs-live-halo { opacity: .08; transform-box: fill-box; transform-origin: center; }
+.rs-live-ring { opacity: 0; fill: none; stroke-width: 1.5; transform-box: fill-box; transform-origin: center; }
 .rs-live-core { stroke: var(--panel); stroke-width: 1.5; }
 .rs-live-halo.s1, .rs-live-core.s1 { fill: var(--rs-s1); }
 .rs-live-halo.s2, .rs-live-core.s2 { fill: var(--rs-s2); }
@@ -90,12 +92,12 @@
 .rs-live-halo.s4, .rs-live-core.s4 { fill: var(--rs-s4); }
 .rs-live-ring.s1 { stroke: var(--rs-s1); } .rs-live-ring.s2 { stroke: var(--rs-s2); }
 .rs-live-ring.s3 { stroke: var(--rs-s3); } .rs-live-ring.s4 { stroke: var(--rs-s4); }
-.rs-live-tip.is-live .rs-live-halo { opacity: .32; }
-.rs-live-tip.is-live .rs-live-ring { opacity: .72; }
+.rs-live-tip.is-live .rs-live-halo { opacity: .18; }
+.rs-live-tip.is-live .rs-live-ring { opacity: .4; }
 
 /* Threshold dots */
 .rs-hit { fill: transparent; cursor: pointer; }
-.rs-dot { fill: var(--panel); stroke: var(--rs-s1); stroke-width: 2; transition: r var(--motion-fast) var(--ease-spring), stroke-width var(--motion-fast) var(--ease), opacity var(--motion-fast) var(--ease); }
+.rs-dot { fill: var(--panel); stroke: var(--rs-s1); stroke-width: 1.6; transition: r var(--motion-fast) var(--ease-spring), stroke-width var(--motion-fast) var(--ease), opacity var(--motion-fast) var(--ease); }
 .rs-dot.pass { fill: var(--rs-s1); }
 .rs-pt:hover .rs-dot { r: 6.2; stroke-width: 2.5; }
 
@@ -124,10 +126,10 @@
 .rs-tip.on { opacity: 1; transform: translateY(0) scale(1); }
 .rs-tip.is-left { transform: translate(-100%, 4px) scale(.97); }
 .rs-tip.is-left.on { transform: translate(-100%, 0) scale(1); }
-.rs-tip-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 650; color: var(--text); margin-bottom: 3px; white-space: nowrap; }
+.rs-tip-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; color: var(--text); margin-bottom: 3px; white-space: nowrap; }
 .rs-tip-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--ink-soft); white-space: nowrap; }
 .rs-tip-lbl { display: inline-flex; align-items: center; gap: 5px; }
-.rs-tip-val { font-weight: 600; color: var(--text); font-family: var(--font-mono, ui-monospace, monospace); }
+.rs-tip-val { font-weight: 600; color: var(--text); font-family: var(--font-sans); }
 .rs-tip-delta { margin-top: 3px; padding-top: 3px; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
   display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: var(--fs-2xs); white-space: nowrap; }
 .rs-tip-ok { color: var(--ok); font-weight: 600; }
@@ -167,7 +169,7 @@
   background: color-mix(in srgb, var(--accent) 7%, var(--panel)); border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
   box-shadow: var(--rim, none); }
 .rs-pivot.accepted, .rs-pivot.declined { background: var(--soft, var(--panel)); border-color: var(--line); }
-.rs-pivot .tag { align-self: flex-start; font-size: var(--fs-xs); color: var(--accent); letter-spacing: .04em; }
+.rs-pivot .tag { align-self: flex-start; font-size: var(--fs-xs); color: var(--accent); }
 .rs-pivot-verdict { font-weight: 600; }
 .rs-track { display: flex; gap: 4px; align-items: stretch; }
 .rs-seg { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 44px; padding: 7px 8px 5px; border-radius: var(--r-s);

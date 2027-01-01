@@ -5,8 +5,10 @@
   background: var(--panel); color: var(--text); font: 400 var(--fs-s)/1.5 var(--font-sans); --wp-hold: color-mix(in srgb, var(--text) 5%, var(--panel)); --wp-pick: color-mix(in srgb, var(--text) 30%, var(--panel)); }
 .wp-pane button { font: inherit; color: inherit; cursor: pointer; }
 .wp-pane :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.wp-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 16px 8px; }
+.wp-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 16px 8px; }
 .wp-icon { flex: none; box-sizing: border-box; width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface-1); color: var(--ink-soft); }
+.wp-icon:not(.sf-face) { border-color: transparent; background: none; color: var(--muted); }
+.wp-head > .wp-icon:not(.sf-face) { align-self: start; width: 16px; height: 21px; }
 .wp-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .wp-icon.sf-face.has-mark svg { fill: currentColor; stroke: none; }
 .wp-title { min-width: 0; flex: 1; display: grid; }
@@ -72,11 +74,11 @@
 .wp-node.is-idle .wp-node-meta { flex: none; }
 .wp-node.is-gather .wp-node-model { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 .wp-node-meta > small { max-width: 100%; }
-.wp-dot, .ap-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--off); }
-:is(.s-working, .s-doing) > :is(.wp-dot, .ap-dot) { background: var(--text); }
-.s-wait > :is(.wp-dot, .ap-dot) { background: var(--wait); }
-.s-stuck > :is(.wp-dot, .ap-dot) { background: var(--danger); }
-.s-done > :is(.wp-dot, .ap-dot) { background: var(--done-line); }
+.wp-dot, .ap-dot { box-sizing: border-box; flex: none; width: 6px; height: 6px; border: 1px solid var(--off); border-radius: 50%; }   /* to come: a ring */
+:is(.s-working, .s-doing) > :is(.wp-dot, .ap-dot) { border-color: var(--text); background: var(--text); }
+.s-wait > :is(.wp-dot, .ap-dot) { border-color: var(--wait); background: var(--wait); }
+.s-stuck > :is(.wp-dot, .ap-dot) { border-color: var(--danger); background: var(--danger); }
+.s-done > :is(.wp-dot, .ap-dot) { border-color: var(--off); background: var(--off); }
 .wp-pane .wp-more { margin-top: 6px; padding: 3px 0; border: 0; background: none; color: var(--muted); font-size: var(--fs-xs); }
 .wp-pane .wp-more:hover { color: var(--text); }
 .wp-empty { margin: 8px 0 0; font-size: var(--fs-xs); color: var(--muted); }
@@ -104,11 +106,11 @@
 .wp-step-line .wp-dot { align-self: center; }
 .wp-step-line b { flex: 1 1 auto; font-weight: 400; overflow-wrap: anywhere; }
 .wp-step-line small { flex: 0 1 auto; font-size: var(--fs-2xs); color: var(--muted); text-align: right; overflow-wrap: anywhere; }
-.wp-steps .s-working .wp-dot { background: var(--text); }
+.wp-steps .s-working .wp-dot { border-color: var(--text); background: var(--text); }
 .wp-steps .s-working b { font-weight: 600; }
-.wp-steps .s-done .wp-dot { background: var(--done-line); }
-.wp-steps .s-wait .wp-dot { background: var(--wait); }
-.wp-steps .s-stuck .wp-dot { background: var(--danger); }
+.wp-steps .s-done .wp-dot { border-color: var(--off); background: var(--off); }
+.wp-steps .s-wait .wp-dot { border-color: var(--wait); background: var(--wait); }
+.wp-steps .s-stuck .wp-dot { border-color: var(--danger); background: var(--danger); }
 .wp-steps .s-todo b { color: var(--muted); }
 button.wp-step-line:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .wp-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin: 10px 0 0; font-size: var(--fs-xs); line-height: 1.55; }
@@ -130,7 +132,7 @@ button.wp-link:hover b { text-decoration: underline; text-underline-offset: 3px;
 /* the figures of swarm-figures.js in either pane: greys, with only the quiet state colours left */
 .wp-pane .sw-ground, .ap-pane .sw-ground {
   --sw-font: var(--font-sans); --sw-label: var(--text); --sw-2: var(--muted); --sw-3: color-mix(in srgb, var(--text) 24%, var(--panel)); --sw-fill: var(--soft); --sw-sep: var(--line); --sw-card: var(--panel); --sw-card-2: var(--panel); --sw-bg: var(--surface-1);
-  --sw-green: var(--done-line); --sw-green-ink: var(--ok); --sw-blue: var(--accent); --sw-blue-ink: var(--text); --sw-red: var(--danger); --sw-red-ink: var(--danger);
+  --sw-green: color-mix(in srgb, var(--text) 45%, var(--panel)); --sw-green-ink: var(--ink-soft); --sw-blue: var(--accent); --sw-blue-ink: var(--text); --sw-red: var(--danger); --sw-red-ink: var(--danger);
   --sw-gold: var(--wait); --sw-gold-ink: var(--wait); --sw-purple: var(--ink-soft); --sw-purple-ink: var(--ink-soft); --sw-pink: var(--muted); --sw-pink-ink: var(--muted); --cs-lane-5: var(--off);
   --sw-shadow: 0 0 0 1px var(--line); --sw-shadow-up: 0 0 0 1px var(--line); }
 .wp-pane .sw-surface, .ap-pane .sw-surface { filter: none; stroke: var(--line); }
@@ -159,7 +161,7 @@ button.wp-link:hover b { text-decoration: underline; text-underline-offset: 3px;
   .wp-node { animation: arrive-soft var(--motion-base) var(--ease-out);
     transition: translate var(--motion-slow) var(--ease), scale var(--motion-base) var(--ease-spring), background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease); }
   .wp-wire { animation: arrive-soft var(--motion-slow) var(--ease-out); transition: d var(--motion-slow) var(--ease), stroke var(--motion-base) var(--ease), stroke-width var(--motion-base) var(--ease); }
-  .wp-dot, .ap-dot { transition: background-color var(--motion-base) var(--ease); }
+  .wp-dot, .ap-dot { transition: background-color var(--motion-base) var(--ease), border-color var(--motion-base) var(--ease); }
   .wp-claims, .wp-link, .wp-say, .wp-task, .wp-empty { animation: arrive-soft var(--motion-base) var(--ease-out); }
 }
 

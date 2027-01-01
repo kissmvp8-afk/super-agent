@@ -248,7 +248,7 @@
     const other = tab === 'works' ? last : tab === 'chat' ? 'board' : 'chat';
     for (const name of ['chat', 'board']) $('tab-' + name).inert = name !== other;   // the round button shows the page to go to
     $('tab-works').setAttribute('aria-pressed', String(tab === 'works'));
-    ask.placeholder = tab === 'board' && boardProject() ? '跟「' + boardProject().name + '」的总管说' : tab === 'works' ? '想改哪件，直接说' : '问进度，或说想改哪里';
+    ask.placeholder = tab === 'board' && boardProject() ? '跟它的总管说' : tab === 'works' ? '想改哪件，直接说' : '问进度，或说想改哪里';
     const into = $(PANES[tab]);
     if (tab === 'works') works.load();
     if (tab === 'chat' && was !== tab) { chatLine.open('phone'); requestAnimationFrame(() => { if (tab === 'chat') drawChat(); }); }
@@ -1044,7 +1044,7 @@
     if (!dir) dir = list.findIndex(p => p.id === id) > list.indexOf(from) ? 1 : -1;
     boardAt = id;
     store.set('boardAt', boardAt);
-    if (tab === 'board') ask.placeholder = '跟「' + boardProject().name + '」的总管说';
+    if (tab === 'board') ask.placeholder = '跟它的总管说';
     const host = $('board-stage');
     if (calm()) { drawBoard(); return; }
     // from wherever the finger left it (a swipe), at the speed it was going

@@ -369,7 +369,7 @@
           } catch (error) { fail(error); }
         }) : null) : null;
       pits.replaceChildren(make('h3', '', '本项目避坑', make('small', '', '做错又改对后记下的，规划和开发自动参考')), make('ul', 'mem-list', ...rows,
-        left ? make('li', '', action('再看 ' + left + ' 条', () => { allPits = true; window.Motion.list(pits, '.mem-pit', () => drawPits(q)); })) : null), skillBox);
+        left ? make('li', '', action('再看 ' + left + ' 条', () => { allPits = true; window.Motion.list(pits, '.mem-pit', () => drawPits(q)); })) : null), ...(skillBox ? [skillBox] : []));
     }
 
     function render(showPreview = false) {

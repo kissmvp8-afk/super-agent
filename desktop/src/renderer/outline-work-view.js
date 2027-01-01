@@ -604,7 +604,7 @@
       if (confirm) main = button('都按推荐', 'primary', () => act(() => api.answerRecommended(services.current.id)));
       else if (!waiting && !blocked) main = button('继续做', 'primary', () => act(() => api.continueWork(services.current.id)));
     }
-    if (w.finished && !w.applied && w.degraded_review) status.unshift(el('strong', 'delivery-goal', window.Friendly.reviewNotice(w)));
+    if (w.finished && !w.applied && w.degraded_review) status.splice(1, 0, el('strong', 'delivery-goal', window.Friendly.reviewNotice(w)));
     const weak = w.finished && !w.applied && !w.live ? weakBlock(w) : null;   // once applied it is on the delivery card
     if (weak) status.splice(Math.min(2, status.length), 0, weak);
     const row = el('div', 'status-row');
@@ -1770,7 +1770,7 @@
     const marker = document.createElementNS(SVG, 'marker');
     for (const [k, v] of Object.entries({ id: 'board-arrow', viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse' })) marker.setAttribute(k, v);
     const tip = document.createElementNS(SVG, 'path');
-    tip.setAttribute('d', 'M0,0 L10,5 L0,10 z');
+    tip.setAttribute('d', 'M2,1 L9,5 L2,9');
     tip.setAttribute('class', 'board-arrow');
     marker.append(tip);
     defs.append(marker);

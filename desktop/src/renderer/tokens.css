@@ -38,16 +38,17 @@
   --accent: #181818;
   --accent-2: #2e2e2e;
   --accent-text: #ffffff;
-  --accent-grad: linear-gradient(180deg, #222222 0%, #141414 100%);
+  --accent-grad: linear-gradient(var(--accent), var(--accent));   /* one flat ink (2027-01-01): a button is a colour, not a lit thing */
   --gold: #737373;
   --focus: rgba(20, 20, 20, .18);
 
-  --ok: #2e7d52;
+  --ok: var(--text);      /* done, passed: said by the tick and the word, in ink */
+  --gain: #2e7d52;        /* green, only for a number that got better, a line that was added, a machine that is on */
   --wait: #9a6d28;
   --danger: #b54545;
 
   /* muted semantic progress tints */
-  --done-bg: #eef4f0; --done-line: #4e8c67;
+  --done-bg: #f4f4f4; --done-line: #7a7a7a;
   --todo-bg: #f6f1e4; --todo-line: #b08a42;
   --wait-bg: #efefef; --wait-line: #7a7a7a;
   --fail-bg: #f7eded; --fail-line: #b54545;
@@ -61,10 +62,10 @@
   --r-xs: 4px; --r-s: 6px; --r-m: 10px; --r-l: var(--r-m); --r-xl: var(--r-m); --r-pill: 999px;
 
   /* depth: minimal, hairline-first, no heavy glows */
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, .04);
+  --shadow-1: 0 0 transparent;   /* what rests on the page has a hairline, no shadow; only what floats over it casts one */
   --shadow-2: 0 4px 16px rgba(0, 0, 0, .06), 0 1px 2px rgba(0, 0, 0, .04);
   --shadow-3: 0 16px 40px rgba(0, 0, 0, .12), 0 2px 8px rgba(0, 0, 0, .04);
-  --rim: inset 0 1px 0 rgba(255, 255, 255, .6);
+  --rim: 0 0 transparent;
   --glow-focus: 0 0 0 2px var(--focus);
   --blur: saturate(110%) blur(12px);
 
@@ -144,15 +145,15 @@
     --accent: #e5e5e5;
     --accent-2: #ffffff;
     --accent-text: #0b0b0b;
-    --accent-grad: linear-gradient(180deg, #ececec 0%, #dcdcdc 100%);
+    --accent-grad: linear-gradient(var(--accent), var(--accent));
     --gold: #8c8c8c;
     --focus: rgba(255, 255, 255, .2);
 
-    --ok: #5e9b77;
+    --ok: var(--text); --gain: #5e9b77;
     --wait: #b8914b;
     --danger: #c66868;
 
-    --done-bg: #15221a; --done-line: #5e9b77;
+    --done-bg: #1c1c1c; --done-line: #8c8c8c;
     --todo-bg: #231d12; --todo-line: #a68240;
     --wait-bg: #1c1c1c; --wait-line: #8a8a8a;
     --fail-bg: #241616; --fail-line: #b86060;
@@ -164,10 +165,10 @@
     --art-blue: #a3a3a3; --art-blue-2: #8c8c8c; --art-violet: #949494; --art-violet-2: #6e6e6e; --art-screen: #222222; --art-metal: #949494; --art-metal-2: #666666;
     --art-water: #c4c4c4; --art-water-2: #e5e5e5; --art-coat: #636363; --art-line: #a3a3a3;
 
-    --shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
+    --shadow-1: 0 0 transparent;
     --shadow-2: 0 6px 18px rgba(0, 0, 0, .48);
     --shadow-3: 0 18px 48px rgba(0, 0, 0, .64);
-    --rim: inset 0 1px 0 rgba(255, 255, 255, .05);
+    --rim: 0 0 transparent;
     --glow-focus: 0 0 0 2px var(--focus);
   }
 }

@@ -7,7 +7,7 @@
 .answer { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .answer > p { margin: 0 0 10px; min-height: 1em; }
 .answer > :last-child { margin-bottom: 0; }
-.answer > p strong { font-weight: 650; }
+.answer > p strong { font-weight: 600; }
 .answer code { padding: 1px 5px; border-radius: var(--r-xs); background: var(--soft); font: var(--fs-s)/1.5 var(--font-mono); }
 .answer > pre { margin: 4px 0 14px; padding: 12px 14px; border-radius: var(--r-s); background: var(--soft); font: var(--fs-s)/1.6 var(--font-mono);
   white-space: pre-wrap; }
@@ -93,7 +93,7 @@
 
 /* 排班、合计：大字是算出来的结果，下面拖 */
 .an-big { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 12px; margin-bottom: 10px; }
-.an-big b { font: 400 var(--fs-hero)/1.25 var(--font-serif); transition: color var(--motion-base) var(--ease); }
+.an-big b { font: 500 var(--fs-hero)/1.25 var(--font-sans); transition: color var(--motion-base) var(--ease); }
 .an-big span { font-size: var(--fs-s); color: var(--muted); transition: color var(--motion-base) var(--ease); }
 .an-big.late b, .an-big.late span { color: var(--danger); }
 .an-gantt { position: relative; transition: height var(--motion-slow) var(--ease); }
