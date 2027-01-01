@@ -313,6 +313,8 @@
 
 /* narrow windows: less room between the title and the buttons */
 @media (max-width: 900px) { .isle { max-width: calc(100vw - 360px); } }
+/* a narrow window: while a long line speaks, 待你处理 steps aside for a moment instead of squeezing the line to four rows */
+@media (max-width: 900px) { .isle.long.flaring .attention-wrap:not(:has(> .attention-pop:not([hidden]))) > .chip { display: none; } }
 
 /* dark mode, no blue */
 @media (prefers-color-scheme: dark) {

@@ -56,7 +56,7 @@
 .rs-axis { stroke: var(--line); stroke-width: 1; }
 .rs-grid { stroke: color-mix(in srgb, var(--line) 72%, transparent); stroke-width: 1; stroke-dasharray: 2 4; }
 .rs-tick { fill: var(--muted); font-size: var(--fs-2xs); font-family: var(--font-sans); }
-.rs-svg :is(.rs-axis, .rs-grid, .rs-target, .rs-line, .rs-series, .rs-ghost, .rs-cross, .rs-dot) { vector-effect: non-scaling-stroke; }
+.rs-svg :is(.rs-axis, .rs-grid, .rs-target, .rs-cross) { vector-effect: non-scaling-stroke; }   /* not the curves: they are drawn by a dash as long as they are */
 .rs-value { fill: var(--text); font-size: var(--fs-2xs); font-weight: 600;
   paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
 @container (min-width: 360px) { .rs-tick, .rs-value { font-size: calc(var(--fs-2xs) * .76); } }

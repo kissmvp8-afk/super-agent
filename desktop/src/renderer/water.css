@@ -622,7 +622,7 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .preview-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; padding: 10px 12px;
   border-radius: var(--r-m); background: var(--surface-1); }
 .preview-bar .note { font-size: var(--fs-xs); }
-.preview-bar button.small { min-height: 0; padding: 4px 12px; font-size: var(--fs-s); }
+.work-status .status-row .preview-bar button.small, .preview-bar button.small { min-height: 0; padding: 4px 12px; font-size: var(--fs-s); }
 
 .artifact-box { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line);
   border-radius: var(--r-m); background: var(--panel); margin: 8px 0; }
