@@ -17,14 +17,14 @@ const folder = 'project-a';
 const secret = 'opaque-private-value';
 const clean = value => assert.doesNotMatch(JSON.stringify(value), /opaque-private-value|private-literal|\/home\/alice/);
 
-function temp(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'external-mcp-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
+// t.after runs in registration order. Windows keeps a child's cwd locked until it exits,
+// so remove the fixtures only after every test's client.close() / hub.stopAll() has settled.
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'external-mcp-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+const temp = () => fs.mkdtempSync(path.join(root, 'fixture-'));
 
-function fixture(t, mode = 'normal') {
-  const dir = temp(t);
+function fixture(mode = 'normal') {
+  const dir = temp();
   const script = path.join(dir, 'mock.cjs');
   fs.writeFileSync(script, String.raw`
     const fs = require('node:fs');
@@ -77,7 +77,7 @@ function pool(t, servers, options = {}) {
   return { hub, config };
 }
 
-test('strict imports, explicit project grants, deny wins, private snapshot and safe diagnostics', async t => {
+test('strict imports, explicit project grants, deny wins, private snapshot and safe diagnostics', async () => {
   const raw = { command: 'node', env: { KEY: 'secret:sample' }, allowTools: ['a', 'b'], denyTools: ['b'] };
   for (const name of ['', 'A', 'a.b', 'bad/name', 'x'.repeat(33), 'a\n'])
     assert.throws(() => new McpConfig({ mcpServers: { [name]: raw } }));
@@ -96,7 +96,7 @@ test('strict imports, explicit project grants, deny wins, private snapshot and s
   assert.equal(config.allows(folder, 'demo', 'c'), false);
   assert.deepEqual(config.enabledFor('other'), []);
   clean([config, config.catalog()]);
-  const file = path.join(temp(t), 'config.json');
+  const file = path.join(temp(), 'config.json');
   config.save(file);
   if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   const restored = McpConfig.load(file);
@@ -107,7 +107,7 @@ test('strict imports, explicit project grants, deny wins, private snapshot and s
 });
 
 test('stdio handshake, noise, concurrent calls, RPC and tool errors, timeout reaps child', async t => {
-  const spec = fixture(t, 'stubborn');
+  const spec = fixture('stubborn');
   const transport = new StdioTransport({ ...spec, env: { KEY: secret } });
   const client = new McpClient(transport);
   t.after(() => client.close());
@@ -127,20 +127,20 @@ test('stdio handshake, noise, concurrent calls, RPC and tool errors, timeout rea
 });
 
 test('startup timeout and missing executable are isolated', async t => {
-  const transport = new StdioTransport(fixture(t, 'hang'));
+  const transport = new StdioTransport(fixture('hang'));
   const client = new McpClient(transport, { startupTimeoutMs: 100 });
   t.after(() => client.close());
   await assert.rejects(client.initialize(), { code: 'TIMEOUT' });
   assert.throws(() => process.kill(transport.pid, 0), { code: 'ESRCH' });
-  const missing = new McpClient(new StdioTransport({ command: path.join(temp(t), 'missing') }));
+  const missing = new McpClient(new StdioTransport({ command: path.join(temp(), 'missing') }));
   await assert.rejects(missing.initialize(), { code: 'CLOSED' });
 });
 
 test('lazy project pool, secret resolution, cached refresh, revocation, crash isolation and restart', async t => {
-  const spec = fixture(t);
+  const spec = fixture();
   let resolutions = 0;
   const { hub, config } = pool(t, { demo: { ...spec, env: { KEY: 'secret:sample', OTHER: 'private-literal' },
-    denyTools: ['blocked'] }, broken: fixture(t, 'crash-list'), good: fixture(t) },
+    denyTools: ['blocked'] }, broken: fixture('crash-list'), good: fixture() },
   { resolveSecret: async key => { assert.equal(key, 'sample'); resolutions++; return secret; } });
   assert.equal(hub.status('demo').state, 'idle');
   assert.equal(resolutions, 0);
@@ -231,7 +231,7 @@ for (const sse of [false, true]) test('Streamable HTTP ' + (sse ? 'SSE' : 'JSON'
 });
 
 test('F2 lazy definitions, project scope, write denial, complete injection scan, UTF-8 envelope and audit', async t => {
-  const spec = fixture(t);
+  const spec = fixture();
   const { hub, config } = pool(t, { demo: { ...spec, env: { KEY: 'secret:sample' }, denyTools: ['blocked'] } },
     { resolveSecret: () => secret });
   const registry = new ToolRegistry().register({ name: 'core', inputSchema: { type: 'object' }, handler: () => 'core' });
@@ -278,7 +278,7 @@ test('F2 lazy definitions, project scope, write denial, complete injection scan,
 });
 
 test('confirmation requires literal true and binds the exact arguments sent', async t => {
-  const { hub } = pool(t, { demo: fixture(t) });
+  const { hub } = pool(t, { demo: fixture() });
   const decisions = [false, 'yes', true];
   const { invoke } = await registerExternalTools({ hub, confirmWrite: call => {
     assert.equal(call.tool, 'ext.demo.write');
@@ -293,7 +293,7 @@ test('confirmation requires literal true and binds the exact arguments sent', as
 });
 
 test('concurrent restarts share one replacement and shutdown cancels pending secret resolution', async t => {
-  const spec = fixture(t);
+  const spec = fixture();
   const { hub } = pool(t, { demo: { ...spec, env: { LANG: 'en', FLAG: 'r' } } });
   await hub.listTools('demo');
   const results = await Promise.all([hub.restart('demo'), hub.restart('demo')]);
@@ -303,7 +303,7 @@ test('concurrent restarts share one replacement and shutdown cancels pending sec
 
   let release;
   const pending = new Promise(resolve => { release = resolve; });
-  const slow = fixture(t);
+  const slow = fixture();
   const other = pool(t, { demo: { ...slow, env: { KEY: 'secret:slow' } } }, { resolveSecret: () => pending }).hub;
   const listing = other.listTools('demo');
   await other.stopAll();
@@ -316,12 +316,12 @@ test('concurrent restarts share one replacement and shutdown cancels pending sec
 
 test('HTTP credentials resolve per connection and a timeout leaves the other server callable', async t => {
   const { url, requests } = await httpFixture(t, true);
-  const { hub, config } = pool(t, { web: { url, headers: { Authorization: 'secret:auth' } }, good: fixture(t) },
+  const { hub, config } = pool(t, { web: { url, headers: { Authorization: 'secret:auth' } }, good: fixture() },
     { resolveSecret: key => key === 'auth' ? 'Bearer ' + secret : null });
   const { registry, invoke } = await registerExternalTools({ hub });
   assert.equal(requests[0].headers.authorization, 'Bearer ' + secret);
   clean([registry.catalog(), registry.definition('ext.web.lookup'), await invoke('ext.web.lookup', { q: 'env' })]);
-  const file = path.join(temp(t), 'state.json');
+  const file = path.join(temp(), 'state.json');
   config.save(file);
   clean(fs.readFileSync(file, 'utf8'));
   const failed = await hub.callTool('web', 'lookup', { q: 'stall' }, { timeoutMs: 100 });
@@ -331,7 +331,7 @@ test('HTTP credentials resolve per connection and a timeout leaves the other ser
 });
 
 test('disabled project never connects and a keychain failure never reaches the catalog or audit', async t => {
-  const spec = fixture(t);
+  const spec = fixture();
   let count = 0;
   const { hub, config } = pool(t, { demo: { ...spec, env: { KEY: 'secret:sample' } } }, {
     resolveSecret: () => { count++; throw Error('/home/alice/' + secret); },
