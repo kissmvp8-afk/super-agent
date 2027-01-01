@@ -72,7 +72,7 @@ function make({ settings, projectId, exists, running, stop, told, log = () => {}
     const wasOpen = settings.project === folder;
     settings.removeProject(folder, exists);
     const out = { removed: true, folder, name: nameOf(folder), stopped: busy.length, wasOpen, why };
-    told({ kind: 'removed', ...out });
+    await told({ kind: 'removed', ...out });
     return out;
   }
   function restore(folder) {

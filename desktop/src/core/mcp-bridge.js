@@ -27,11 +27,12 @@ function externalSpec(hub, server, tool, confirmWrite) {
       const input = structuredClone(args);
       if (riskTier !== 'read') {
         let approved = false;
-        try { approved = await confirmWrite?.({ tool: name, projectFolder, riskTier, args: structuredClone(input) }); }
+        try { approved = await confirmWrite?.({ tool: name, projectFolder, riskTier, signal: ctx.signal, args: structuredClone(input) }); }
         catch { /* fail closed */ }
         if (approved !== true) throw new ToolError('CONFIRM_REQUIRED', '外部 MCP 写操作需要确认');
       }
-      const result = await hub.callTool(server, tool.name, input, { expectedTool: tool });
+      if (ctx.signal?.aborted) throw new ToolError('ABORTED', '外部 MCP 请求已取消');
+      const result = await hub.callTool(server, tool.name, input, { expectedTool: tool, signal: ctx.signal });
       if (result.error) throw new ToolError(result.error.code, result.error.message);
       if (result.isError) throw new ToolError('MCP_TOOL_ERROR', '外部 MCP 工具执行失败');
       return result.text;
@@ -40,10 +41,10 @@ function externalSpec(hub, server, tool, confirmWrite) {
 }
 
 // Bind once to a project's step registry. Invalid external definitions never hide healthy siblings.
-async function registerExternalTools({ hub, registry = new ToolRegistry(), confirmWrite, onAudit }) {
+async function registerExternalTools({ hub, registry = new ToolRegistry(), confirmWrite, onAudit, includeServer }) {
   const errors = [];
   registry.assertBudget();
-  for (const { server, tools, error } of await hub.catalog()) {
+  for (const { server, tools, error } of await hub.catalog({ includeServer })) {
     if (error) { errors.push({ server, ...error }); continue; }
     for (const tool of tools) {
       try { registry.register(externalSpec(hub, server, tool, confirmWrite)); }

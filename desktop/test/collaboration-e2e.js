@@ -192,15 +192,20 @@ async function main() {
 
     // 7. The flow: three plans side by side and where they meet, a task done in order, and 平行世界
     const shown = { project: { name: '识别精度' }, floors: [forked(), serial()], worlds };
-    const flowNode = id => flow.locator('.wp-node[data-id="' + id + '"]'), at = async id => flowNode(id).boundingBox();
+    const flowNode = id => flow.locator('.wp-node[data-id="' + id + '"]');
     await page.evaluate(snap => { window.workflow.update(snap); window.artifacts.update(snap); }, shown);
     for (const [width, colorScheme] of [[1420, 'light'], [1420, 'dark']]) {
       await page.setViewportSize({ width, height: 1040 });
       await page.emulateMedia({ colorScheme });
       await capture('flow-' + colorScheme);
     }
-    const ways = [0, 1, 2].map(i => 'q|fork:r2c' + i), boxes = await Promise.all(ways.map(at));
-    const [lead, head, gather] = await Promise.all(['lead', 'q|fork:2|head', 'q|gather:fork:2'].map(at));
+    const ways = [0, 1, 2].map(i => 'q|fork:r2c' + i);
+    // ResizeObserver can replace the entire map between boundingBox calls. Measure one layout together.
+    const [lead, head, gather, ...boxes] = await flow.evaluate((root, ids) => ids.map(id => {
+      const node = root.querySelector('.wp-node[data-id="' + id + '"]');
+      if (!node?.checkVisibility()) throw Error('Missing or hidden workflow node: ' + id);
+      return node.getBoundingClientRect().toJSON();
+    }), ['lead', 'q|fork:2|head', 'q|gather:fork:2', ...ways]);
     assert.ok(lead.x + lead.width < head.x && boxes.every(b => head.x + head.width < b.x && b.x + b.width < gather.x), 'it reads from left to right');
     assert.ok(boxes[0].y < boxes[1].y && boxes[1].y < boxes[2].y);
     assert.deepEqual(await flow.locator('.is-agent[data-id*="fork:"] .wp-node-meta').allInnerTexts().then(all => all.map(t => t.replace(/\s+/g, ' '))), ['Opus 5.6 · 强度高', 'gpt-6.3-astra · 强度中', 'gemini-4-neon']);

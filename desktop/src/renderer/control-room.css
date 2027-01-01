@@ -214,3 +214,15 @@
 #secret-card p { overflow-wrap: anywhere; font-size: var(--fs-s); line-height: 1.5; }
 #secret-card input { box-sizing: border-box; width: 100%; margin: 6px 0; padding: 10px; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: var(--r-s); }
 #secret-card .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
+/* 外部 MCP */
+#mcp-step .mcp-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+#mcp-step .mcp-row :is(label, span) { min-width: 0; overflow-wrap: anywhere; }
+#mcp-step .mcp-row > :is(small, span) { flex: 1; }
+#mcp-step code { font: var(--fs-xs) var(--font-mono); color: var(--muted); border: 1px solid var(--line); border-radius: var(--r-xs); padding: 1px 5px; }
+#mcp-step :is(textarea, input:not([type="checkbox"])) { min-width: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-s); padding: 8px; }
+#mcp-step textarea { display: block; width: 100%; resize: vertical; font: var(--fs-s)/1.6 var(--font-mono); }
+#mcp-step input:not([type="checkbox"]) { flex: 1 1 10em; }
+#mcp-step input[type="checkbox"] { accent-color: var(--accent); }
+#mcp-step .link { color: var(--ink-soft); font-size: var(--fs-s); }
+#mcp-step h3 small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

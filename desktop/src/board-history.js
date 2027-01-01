@@ -82,6 +82,16 @@ class History {
         else if (row.actions.length < 100) row.actions.push({ name, at: this.now(), count: 1 });
         else row.more = (row.more || 0) + 1;
       },
+      // Only F2's resolved audit event can add a server. Never trust a provider's streamed tool name.
+      mcp: event => {
+        const match = /^ext\.([a-z0-9_-]{1,32})\.[a-zA-Z0-9_.-]+$/.exec(event?.resolvedName);
+        if (!match) return;
+        // Count once per server in this attempt, including calls after the regular action log fills up.
+        const name = 'mcp:' + match[1], previous = row.actions.find(action => action.name === name);
+        if (previous) previous.count++;
+        else row.actions.push({ name, at: this.now(), count: 1 });
+        this.save();
+      },
       finish: (status, actual) => {
         row.end = this.now();
         row.status = status;

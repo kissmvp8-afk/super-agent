@@ -105,8 +105,8 @@ class ExternalMcpHub {
     });
   }
 
-  async catalog(options) {
-    return Promise.all(this.#config.enabledFor(this.#folder).map(async server =>
+  async catalog({ includeServer = () => true, ...options } = {}) {
+    return Promise.all(this.#config.enabledFor(this.#folder).filter(includeServer).map(async server =>
       ({ server, ...await this.listTools(server, options) })));
   }
 
@@ -129,12 +129,16 @@ class ExternalMcpHub {
     await entry.client?.close();
   }
 
-  async restart(name) {
+  async stop(name) {
     const entry = this.#pool.get(name);
     if (entry) {
       await this.#stop(entry);
       if (this.#pool.get(name) === entry) this.#pool.delete(name);
     }
+  }
+
+  async restart(name) {
+    await this.stop(name);
     return this.listTools(name);
   }
 

@@ -3303,10 +3303,12 @@
       const reading = readRiver();
       room.whenSeen('cost-step', () => loadRiver(reading));   // read right away, poured in when it comes into view
       room.whenSeen('servers-step', servers.load);
+      room.whenSeen('mcp-step', mcp.load);
       room.whenSeen('phone', loadPhone);   // a code to scan is good for 5 minutes: it is made when it comes into view
     },
     async onClose() {
       renderViewMode();
+      mcp.clear();
       directPanel.open = false;
       directKey.value = '';
       helpersDrawer.helpersOpenSeq++;
@@ -3341,6 +3343,7 @@
     refreshHeader: (...args) => refreshHeader(...args), showToast,
   });
 
+  const mcp = window.createMcpSettings({ api, el, button });
   const servers = window.createServersPanel({ body: document.getElementById('servers-body'), api, el, button, plainError });
 
   const { loadPhone, stopPhone } = window.createPhoneDrawer({
@@ -3419,6 +3422,7 @@
       part('点头', 'permits', 'permits rules throttle 授权记录 要不要你点头 批准 权限', () => openPermits()),
       part('手机', 'phone', 'phone qr mobile 用手机连接 配对 二维码', () => openPhone()),
       part('服务器', 'servers-step', 'server ssh machine gpu 训练机 机器'),
+      part('外部 MCP', 'mcp-step', 'mcpServers stdio http 工具 密钥'),
       part('笔记', 'notes-step', 'notes papers 笔记和论文 文献 钥匙 连通性'),
       part('团队', 'custom-roles-step', 'team roles 角色 岗位 专家公寓', () => openTeam()),
       part('安全与验证', 'safety-verification', 'blind review counterexample dev tools 盲审 异构 反例 开发插件 高级', async () => {

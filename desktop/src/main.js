@@ -280,6 +280,7 @@ let quitWork = null;            // 退出就停干净 (quit-work.js)
 let stopWork = null;            // 「停下」「继续」 (stop-work.js), set up with the actions
 let heldWork = null;            // what the person said to stop, until they say to go on (held-work.js)
 let troubles = null;            // 出错先自己修，修不好才出图 (trouble-actions.js)
+let externalMcp = null;
 let serverTools = null;         // the person's servers for the AIs (server-tools.js)
 let building = null;            // the floors of each project and its research floors (floor-actions.js)
 let github = null;              // 项目放在 GitHub 上: repositories, pull requests and 合并 (github.js)
@@ -1078,11 +1079,22 @@ function registerActions() {
   });
   // 让各层自己用你的服务器（server-tools.js）：工具、确认、后台任务；加服务器时输一次密码（ssh-setup.js）
   const askServer = async q => (await askDialog.showMessageBox(window, { type: q.red ? 'warning' : 'question', buttons: [q.yes, q.no], defaultId: 1, cancelId: 1, noLink: true,
-    message: q.message, detail: q.detail })).response === 0;
+    message: q.message, detail: q.detail, folder: q.folder, signal: q.signal })).response === 0;
   const serverSetup = new (require('./ssh-setup').SshSetup)({ dir: path.join(app.getPath('userData'), 'ssh'), exec: (...a) => building.machineRunner.exec(...a), pty: require('node-pty'),
     confirm: (message, detail) => askServer({ red: true, message, detail, yes: '是它，继续', no: '先不连' }) });
   require('./machine').useKey(serverSetup.key);
+  externalMcp = new (require('./core/mcp-runtime').McpRuntime)({ userData: app.getPath('userData'), secrets,
+    isProject: folder => settings.projects.includes(folder) });
+  handle('external-mcp', async (action, payload) => {
+    const project = projectInfo();
+    // Testing stdio can execute a local command. Only accept edits from a recent real interaction.
+    if (action !== 'status' && !chatAsk.touched()) return { error: '请在设置里直接点击操作。' };
+    if (action === 'toggle' && (!project || project.id !== payload?.project)) return { error: '项目已切换，请重新确认。' };
+    const result = await externalMcp.handle(action, payload, project?.folder);
+    return action === 'status' ? { ...result, project: project?.id || null, projectName: project?.name || null } : result;
+  });
   serverTools = new ServerTools({
+    externalMcp,
     file: path.join(app.getPath('userData'), 'servers.json'), dir: path.join(app.getPath('userData'), 'server-bridge'),
     machines: building.machineRunner, store: building.machineStore, ask: askServer, budget, secretOf, projectId,
     pick: require('./chat-ask').picker(options => askDialog.showMessageBox(window, options)),   // 写代码的 AI 带选项问一句 (lead-tools.js)
@@ -1420,7 +1432,8 @@ function registerActions() {
       }
       await Promise.all(worker.current().filter(w => w.folder === folder).map(w => worker.stop(w.request, 'stopped', folder)));
     },
-    told: what => {
+    told: async what => {
+      if (what.kind === 'removed') await externalMcp.stopProject(what.folder);
       if (what.kind === 'restored') building.wakeProject(what.folder);
       send('project:shelf', what);
       tellPhone('district');
@@ -3300,8 +3313,8 @@ function makeQuitWork() {
     closing: () => { serverTools?.leaving(); send('work:closing', {}); },
     finishBuild: () => worker.stopAll('closed'), buildDone: () => worker.wait(), killBuild: () => worker.killAll('closed'),
     endTrainings: items => { building.machineRunner.leave(); return Promise.all(items.filter(i => i.local).map(i => building.research.leaveTrainings(i.request))); },
-    endPrograms: () => { serverTools?.leaving(); budget?.cancelWaiting(); return Promise.all([planner.leave(), require('./preflight').leave()]); },
-    idle: () => !planner.running() && !worker.busy(), quit: () => { closeNow = true; app.quit(); },
+    endPrograms: () => { serverTools?.leaving(); budget?.cancelWaiting(); return Promise.all([planner.leave(), require('./preflight').leave(), externalMcp.stopAll()]); },
+    idle: () => !planner.running() && !worker.busy() && !externalMcp.active, quit: () => { closeNow = true; app.quit(); },
   });
 }
 

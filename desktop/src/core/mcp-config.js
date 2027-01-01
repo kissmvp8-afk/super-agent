@@ -82,6 +82,40 @@ class McpConfig {
       projects: Object.fromEntries(Array.from(this.#projects, ([folder, names]) => [folder, [...names]])) }, 2);
   }
 
+  // Server specs are immutable. Tests and edits get private copies of the grants.
+  copy() {
+    const next = new McpConfig({ mcpServers: {} });
+    next.#servers = new Map(this.#servers);
+    next.#projects = structuredClone(this.#projects);
+    return next;
+  }
+
+  // Keep the live object shared by the hubs, publishing only after the atomic save succeeds.
+  update(file, edit) {
+    const next = this.copy();
+    edit(next);
+    next.save(file);
+    this.#servers = next.#servers;
+    this.#projects = next.#projects;
+  }
+
+  merge(imported) {
+    for (const [name, spec] of imported.#servers) {
+      this.remove(name); // A replacement command must never inherit the old command's grants.
+      this.#servers.set(name, spec);
+    }
+  }
+
+  remove(name) {
+    this.#servers.delete(name);
+    for (const names of this.#projects.values()) names.delete(name);
+  }
+
+  usingSecret(key) {
+    return [...this.#servers].filter(([, spec]) =>
+      Object.values(spec.env || spec.headers).includes('secret:' + key)).map(([name]) => name);
+  }
+
   catalog() {
     return Array.from(this.#servers, ([name, spec]) => ({ name, type: spec.url ? 'http' : 'stdio' }));
   }
