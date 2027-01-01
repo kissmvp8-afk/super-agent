@@ -63,7 +63,7 @@ class ToolRegistry {
       [name, group, summary, ...this.resolve(name).aliases].some(s => s.toLowerCase().includes(q))).slice(0, Math.max(0, limit));
   }
   definition(name) { return structuredClone(this.resolve(name).definition); }
-  definitions(names = this.#tools.map(t => t.name)) { return names.map(name => this.definition(name)); }
+  definitions(names = this.#tools.filter(t => !t.deferred).map(t => t.name)) { return names.map(name => this.definition(name)); }
   schemaBytes(names) { return Buffer.byteLength(JSON.stringify(this.definitions(names))); }
   assertBudget(names, limit = CORE_SCHEMA_BUDGET) {
     const bytes = this.schemaBytes(names);
@@ -128,7 +128,18 @@ function protectOutput(spec, value) {
     else if (value instanceof Reference) value = value.prefix + untrustedData(value.text);
     else {
       if (typeof value !== 'string') assertReference(value);   // check raw fields before JSON escapes control characters
-      value = untrustedData(typeof value === 'string' ? value : JSON.stringify(value));
+      const text = typeof value === 'string' ? value : JSON.stringify(value);
+      value = untrustedData(text); // scan the complete input, including any tail we later discard
+      if (spec.truncateOutput && spec.maxOutputBytes != null && Buffer.byteLength(value) > spec.maxOutputBytes) {
+        const marker = '…[已截断]';
+        const room = spec.maxOutputBytes - Buffer.byteLength(untrustedData(marker));
+        if (room >= 0) {
+          const bytes = Buffer.from(text);
+          let end = room;
+          while (end && (bytes[end] & 0xc0) === 0x80) end--;
+          value = untrustedData(bytes.toString('utf8', 0, end) + marker);
+        }
+      }
     }
   }
   if (spec.maxOutputBytes != null && Buffer.byteLength(typeof value === 'string' ? value : JSON.stringify(value)) > spec.maxOutputBytes)
@@ -202,4 +213,4 @@ class ToolAdapter {
   }
 }
 
-module.exports = { ToolRegistry, createPipeline, ToolAdapter, CORE_SCHEMA_BUDGET, takeQuota, protectOutput, Reference };
+module.exports = { ToolError, ToolRegistry, createPipeline, ToolAdapter, CORE_SCHEMA_BUDGET, takeQuota, protectOutput, Reference };

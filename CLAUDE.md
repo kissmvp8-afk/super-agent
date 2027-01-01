@@ -133,6 +133,7 @@ Python（仓库根目录，Python 3.10+）：
 ## 近期新增模块（桌面端）
 
 * 开发插件工具管道（F2）由 [LeadTools.forStep](desktop/src/lead-tools.js) 接入 [ToolRegistry、createPipeline 和 ToolAdapter](desktop/src/core/tool-pipeline.js)，MCP 与 JSON CLI 共用护栏，入口和测试见[开发层地图](docs/modules/build/agent.md)。
+* 外部 MCP 底座（F7）由 [ExternalMcpHub](desktop/src/core/mcp-hub.js) 按项目管理连接，[registerExternalTools](desktop/src/core/mcp-bridge.js) 接入 F2 延迟目录、写确认和审计。尚未挂载到运行时或设置页，配置、生命周期与测试见[开发层地图](docs/modules/build/agent.md)。
 * 论文数据图对照顶刊作图规范（2026-12-23，用户选「八处全改」）：`desktop/src/pdf-font.js` 把图里用到的字形做成子集嵌入 PDF（英文 Liberation Sans，`src/data/fonts/`，SIL OFL；中文用自带霞鹜新致宋），`paper-figures.js` 整齐刻度、竖排纵轴名、门槛线标注、记账指标不出图、图注自包含、Okabe–Ito 黄色放最后、同一实验多个逐轮指标拼成 (a)(b)（`composite`），训练曲线一族一张、画种子均值和 95% 区间（`curve-seeds.js`：评估脚本可按种子写曲线，并行种子合并也保留）；`paper.js` 的 `figurePlan`/`figureAudit` 让出图与投稿自检共用一套计划，版式多了 RA-L / T-RO / ICRA / IROS（IEEE 双栏）。测试 `test/paper-figure-standards.test.js`。
 * 顶栏「负载」页（2026-12-29，画面按用户的五条评论改成点阵画布）：主进程 `desktop/src/server-load.js` 读本机和各服务器的真实负载与在跑项目（Linux、macOS、Windows 各有读法），页面 `renderer/server-load.js`，画布 `renderer/server-load-canvas.js`；只画真读数，页面关着不探测。
 * `desktop/src/diagnostics.js`：全局崩溃兜底、脱敏滚动日志、一键导出诊断包（渲染端 `renderer/diagnostics.js`）。
