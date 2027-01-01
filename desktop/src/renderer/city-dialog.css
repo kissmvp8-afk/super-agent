@@ -52,7 +52,8 @@
 .idea-box > p[role=status]:empty { display: none; }
 .idea-box .idea-error { margin: 0; color: var(--danger, var(--accent)); font-size: var(--fs-s); }
 /* 专家公寓弹窗：与小区和灵感箱统一的卡片、徽章和表单排版 */
-.city-dialog.expert-dialog { width: min(880px, calc(100% - 48px)); padding: 0 24px 24px; }
+/* one height for every tab and filter: a list that gets shorter must not pull the whole window in */
+.city-dialog.expert-dialog { width: min(880px, calc(100% - 48px)); height: min(760px, 86dvh); padding: 0 24px 24px; scrollbar-gutter: stable; }
 .expert-dialog .city-bar { position: sticky; top: 0; z-index: 2; margin: 0 -24px 14px; padding: 16px 20px 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .expert-dialog .city-bar h2 { font: 600 var(--fs-l)/1.4 var(--font-sans); letter-spacing: 0; }
 .expert-dialog .eo-status { margin: 0 0 10px; font-size: var(--fs-s); color: var(--accent); }
