@@ -83,9 +83,11 @@ class Element {
   querySelectorAll(s) { const out = []; const walk = n => { for (const c of n.children) { if (matches(c, s, this)) out.push(c); walk(c); } }; walk(this); return out; }
   querySelector(s) { return this.querySelectorAll(s)[0] || null; }
   addEventListener(type, fn) { (this.heard[type] ||= []).push(fn); }
-  click() {
+  getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
+  click(at = {}) {   // at: { clientX, clientY }, for those who look where it was
     let going = true;
-    const event = { type: 'click', target: this, stopPropagation() { going = false; }, preventDefault() {} };
+    const event = { type: 'click', target: this, ...at, stopPropagation() { going = false; }, stopImmediatePropagation() { going = false; }, preventDefault() {} };
+    for (const fn of this.ownerDocument.first.click || []) if (going) fn(event);
     for (let at = this; at && going; at = at.parentElement) { event.currentTarget = at; at.onclick?.(event); for (const fn of at.heard.click || []) fn(event); }
   }
   focus() { this.ownerDocument.activeElement = this; }
@@ -93,7 +95,7 @@ class Element {
 }
 
 function page(html = '') {
-  const document = { addEventListener() {}, createElement: tag => new Element(tag, document), createTextNode: text => new Text(text), getElementById: id => document.body.querySelector('#' + id) };
+  const document = { first: {}, addEventListener(type, fn, capture) { if (capture === true) (this.first[type] ||= []).push(fn); }, createElement: tag => new Element(tag, document), createTextNode: text => new Text(text), getElementById: id => document.body.querySelector('#' + id) };
   document.body = document.activeElement = new Element('body', document);
   document.documentElement = document.body;
   let at = document.body;

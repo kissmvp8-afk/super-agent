@@ -11,15 +11,16 @@ const read = name => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer
 const work = n => Array.from({ length: n }, (_, i) => ({ id: 'r' + (i + 1), name: '第 ' + (i + 1) + ' 件', project: i % 2 ? '城市热岛调研' : '向量库选型' }));
 
 // answer: what the app says to a tap; told(items): what the main process passes on then
-async function island(items, { answer = () => ({ how: 'done', words: '' }) } = {}) {
+async function island(items, { answer = () => ({ how: 'done', words: '' }), motion = null } = {}) {
   const html = read('desk-isle.html'), p = page(/<body>([\s\S]*?)<script/.exec(html)[1]), acts = [], sizes = [];
   let tell = null;
   p.window.deskIsle = { ready() {}, over() {}, size: async s => { sizes.push(s); }, onView: fn => { tell = fn; }, act: async (...a) => { acts.push(a); return answer(...a); } };
+  p.window.Motion = motion;
   for (const name of ['isle-figure.js', 'isle.js', 'desk-isle.js']) { assert.ok(html.includes('src="' + name + '"')); p.run(read(name)); }
   const $ = id => p.document.getElementById(id), q = s => p.document.body.querySelector(s);
   const told = async (items, more = {}) => { tell({ ...clean({ items: [], waits: 0, card: null, held: { items }, rest: '托管 · 我盯着', ...more }), asks: more.asks || [] }); await settled(); };
   await told(items);
-  return { $, q, told, acts, sizes, sheet: $('isle-held-sheet'), name: () => q('.isle-held-name'), go: () => q('#isle-held .isle-go'),
+  return { $, q, document: p.document, told, acts, sizes, sheet: $('isle-held-sheet'), name: () => q('.isle-held-name'), go: () => q('#isle-held .isle-go'),
     rows: () => $('isle-held-list').querySelectorAll('.isle-held-row').map(r => [...r.querySelectorAll('b, small')].map(n => n.textContent)),
     row: i => $('isle-held-list').querySelectorAll('.isle-held-row')[i].querySelector('.isle-go'), foot: () => $('isle-held-foot').querySelectorAll('button') };
 }
@@ -45,6 +46,21 @@ test('|| 4 件 unfolds all four where they are, one 「继续」 is that one onl
   assert.equal(s.sheet.hidden, true);
   assert.equal(s.name().getAttribute('aria-expanded'), 'false');
   assert.deepEqual(s.acts, [['go-on', 'r3']]);
+});
+
+test('a second tap folds it while the ink is still on its way; a press beside the capsule then reaches nothing', async () => {
+  const spring = () => ({ moving: true, goal: null, to() {}, stop() {} }), motion = { spring, calm: () => true, leave() {}, flow: (_nodes, change) => change(), ms: () => 0 };
+  const s = await island(work(4), { motion }), behind = s.document.createElement('button'), at = { clientX: 200, clientY: 20 };
+  let reached = 0;
+  behind.addEventListener('click', () => { reached++; });
+  s.document.body.append(behind);
+  s.sheet.getBoundingClientRect = () => ({ left: 0, top: 0, right: 440, bottom: 300 });
+  await tap(s.name());
+  behind.click(at);
+  assert.equal(reached, 0);
+  s.name().click(at);
+  await settled();
+  assert.equal(s.sheet.hidden, true);
 });
 
 test('however many were stopped, every one is listed', async () => {

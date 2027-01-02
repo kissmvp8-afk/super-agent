@@ -180,6 +180,11 @@ async function run(browser, scheme) {
   await shot(desk, '10-desk-held-long', { x: 0, y: 0, width: 560, height: 540 });
   await desk.locator('#isle .isle-held-name').click();
   await sheet.waitFor({ state: 'hidden' });
+  // tapped twice in a row: the second tap counts although the ink has not come to rest
+  await desk.locator('#isle .isle-held-name').click();
+  await sheet.waitFor();
+  await desk.locator('#isle .isle-held-name').click();
+  await sheet.waitFor({ state: 'hidden' });
   assert.deepEqual(await desk.evaluate(() => acts.splice(0)), []);
   await desk.evaluate(v => tell(v), { ...base, held: { items: [], card: null } });
   await desk.locator('#isle-held').waitFor({ state: 'hidden' });
