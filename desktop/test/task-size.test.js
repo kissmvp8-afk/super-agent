@@ -37,12 +37,13 @@ test('only a round that turned settings and has not reached the goal is an easy 
   assert.equal(conclusionSize({ roadmap: { professional: {} } }, r()), null);
 });
 
-test('the AI that plans a survey says whether it only looks something up; a draft sent back is hard', () => {
+test('the AI that plans a survey says whether it only looks something up; a survey is normal work until something of it comes back (2027-01-02)', () => {
   const read = more => parsePlan('<<<SURVEY_PLAN_JSON\n' + JSON.stringify({ action: 'search', reason: '查参数', kind: 'academic', queries: ['cartpole pole length'], counterQueries: [], webQueries: [],
     platformQueries: {}, indexes: ['openalex'], platforms: [], since: 2020, limit: 5, snowball: false, ...more }) + '\nSURVEY_PLAN_JSON>>>', { indexes: { openalex: 'x' }, platforms: [], web: false, remaining: 10 }).simple;
   assert.equal(read({ simple: true }), true);
   for (const more of [{}, { simple: false }, { simple: 'true' }]) assert.equal(read(more), undefined);
   const s = { template: 'survey', simple: true, drafts: 0 };
   assert.equal(surveySize(s), 'normal');
-  for (const more of [{ drafts: 1 }, { feedback: '出处不够' }, { simple: false }, { template: 'writing' }]) assert.equal(surveySize({ ...s, ...more }), null);
+  for (const more of [{ drafts: 1 }, { simple: false }]) assert.equal(surveySize({ ...s, ...more }), 'normal');
+  for (const more of [{ reviewHistory: [{ note: '出处不够' }] }, { needsStrong: true }, { template: 'writing' }]) assert.equal(surveySize({ ...s, ...more }), null);
 });

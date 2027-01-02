@@ -805,7 +805,7 @@ function critiquePrompt(goal, notes, judged, extra = {}) {
   return [require('./research-guidance').METHODS, '请独立核对研究负责人对这个方向的判断。逐条看引用的 [编号] 是否真的支持那句话，有没有断章取义、评测口径不可比、漏掉反例/开源替代品或更新的工作，「值不值得做」的结论是否站得住。',
     '调研目标：' + goal, '', '论文摘录：', lines(notes), surveySources.formatPlatformFindings(extra.platformResult).slice(0, 8000), extraCounter, '', '研究负责人的判断：', JSON.stringify(judged), '',
     '请优先基于上方已收集的论文摘录、平台线索和反证材料逐条核对主判断；需要进一步补查的缺口直接写进 missingQueries 交由软件定向补搜，不必自行把整个方向全网重搜一遍。',
-    '只把会改变当前判断且仍值得查的缺口写进 missingQueries，软件会自行补查再请你核对。已查但未找到的结果允许标未知或交由实验验证，不要强迫补齐所有维度。',
+    '只把会改变当前判断且仍值得查的缺口写进 missingQueries：agree 写 false 时软件会按它补查再请你核对，写 true 时不再补查，只作为待后续核实的问题留给用户；缺口足以动摇主判断就写 false。已查但未找到的结果允许标未知或交由实验验证，不要强迫补齐所有维度。',
     require('./topic-value').CRITIC_VALUE_PROMPT,
     '用 <<<CRITIQUE_JSON 和 CRITIQUE_JSON>>> 两行包住 JSON {agree:true或false,note:"具体意见，不同意时说清楚哪条有问题、漏了哪些流派或反例、你会怎么判断",missingQueries:["可选：建议补搜的检索词"],value:{novelty:{score,reason},significance:{score,reason},feasibility:{score,reason},scoop:{score,reason}}}。'].join('\n');
 }
@@ -844,7 +844,8 @@ function landscapeMarkdown(goal, j, critic, notes, { found = 0, down = [], downD
     ...(valueField ? [require('./topic-value').valueMarkdown(valueField)] : []),
     ...(j.method ? [require('./research-method').surveyText(j.method), ''] : []),
     ...(inquiry ? ['## 自主查证过程', '', ...inquiry.history.map((h, i) => (i + 1) + '. ' + h.plan.reason + '；新材料 ' + h.added + ' 条。来源：' + [...h.plan.indexes, ...h.plan.platforms, ...(h.plan.webQueries.length ? ['AI 联网搜索'] : [])].join('、')),
-      ...(inquiry.reason ? ['收束原因：' + inquiry.reason] : []), ''] : []),
+      ...(inquiry.reason ? ['收束原因：' + inquiry.reason] : []), '',
+      ...(inquiry.open?.length ? ['## ' + require('./research-guidance').LATER, '', ...inquiry.open.map(q => '- ' + q), ''] : [])] : []),
     ...qualityBlock,
     '## 现在做到哪一步', '', j.landscape, '',
     '## 已经被做过的', '', ...(j.done.length ? j.done.map(x => '- ' + x) : ['- （没有列出）']), '',
@@ -870,6 +871,7 @@ function forPrompt(field) {
     + '\n空白：' + field.gaps.join('；') + (Array.isArray(field.route) && field.route.length ? '\n实现路线：' + field.route.join('；') : '') + repos + warns
     + (field.value?.contribution ? '\n拟新增的贡献：' + field.value.contribution : '')
     + ((field.collision?.rows || []).some(r => r.relation !== 'different') ? '\n撞车检查发现相近工作：' + field.collision.rows.filter(r => r.relation !== 'different').slice(0, 4).map(r => r.title + '（' + ({ same: '已做过', overlap: '部分重叠', unknown: '未判断' })[r.relation] + '）').join('；') : '')
+    + (field.inquiry?.open?.length ? '\n' + require('./research-guidance').LATER + '（点评建议过、这次没有再查，软件会附在报告后面，不要当成已证实）：' + field.inquiry.open.join('；') : '')
     + '\n' + require('./research-method').surveyText(field.method)
     + '\n比较方案时围绕空白与真实开源/工程条件，不要重复别人已经做好的部分。【领域现状完】';
 }
