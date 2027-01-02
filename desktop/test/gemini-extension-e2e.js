@@ -16,7 +16,45 @@ async function until(probe, explanation) {
   do { const value = await probe(); if (value) return value; await pause(90); } while (Date.now() < end);
   throw new Error(explanation);
 }
+// The layouts of the newer page: tools behind a bare 「+」 beside the box, 「对话 / 任务」 under it, names only in data-test-id or an icon.
+// 'plus-only' is the one that offers Deep Research nowhere: its menu has files only.
+const NEWER = ['plus', 'plus-nested', 'tasks', 'plus-only'];
+function newerPage(scenario) {
+  return `<nav><button id="old-chat">Deep Research</button><button aria-label="发起新对话">+</button></nav><main><div class="shell"><div class="frame">
+      <div id="tools"><button id="plus" aria-haspopup="menu" ${scenario === 'plus-nested' ? 'data-test-id="input-area-add-menu-button"' : 'aria-label="打开添加菜单"'}><span class="icon">add_2</span></button></div>
+      <textarea aria-label="问问 Gemini"></textarea><button id="model" aria-haspopup="menu">模型</button><button id="send" aria-label="发送消息">send</button></div></div>
+      <div id="sides"><button role="tab" id="chat">对话</button><button role="tab" id="task">任务</button></div></main>
+    <script>
+    const scenario = ${JSON.stringify(scenario)}, root = document.querySelector('main'), tools = document.querySelector('#tools'), plus = document.querySelector('#plus');
+    window.clicks = { plus: 0, deep: 0, send: 0, start: 0, task: 0, chat: 0, wrong: 0 };
+    let tasks = false;
+    for (const id of ['#old-chat', '#model', 'nav [aria-label]']) document.querySelector(id).onclick = () => clicks.wrong++;
+    document.querySelector('#task').onclick = () => { clicks.task++; tasks = true; };
+    document.querySelector('#chat').onclick = () => { clicks.chat++; tasks = false; };
+    const close = () => tools.querySelector('[role="menu"]')?.remove();
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    const item = (words, run) => { const b = document.createElement('div'); b.setAttribute('role', 'menuitemcheckbox'); b.innerHTML = words; b.onclick = run; return b; };
+    const pick = () => { clicks.deep++; close(); const chip = document.createElement('button'); chip.setAttribute('aria-label', '取消选择“深度研究”'); chip.textContent = '深度研究'; tools.append(chip); };
+    const research = () => item('<div>travel_explore</div><div>深度研究</div><div>获取详细报告</div>', pick);
+    plus.onclick = () => {
+      clicks.plus++; close();
+      const menu = document.createElement('div'); menu.setAttribute('role', 'menu');
+      menu.append(item('上传文件', () => clicks.wrong++));
+      if (scenario === 'plus' || (scenario === 'tasks' && tasks)) menu.append(research());
+      if (scenario === 'plus-nested') menu.append(item('更多工具', () => menu.append(research())));
+      tools.append(menu);
+    };
+    document.querySelector('#send').onclick = () => {
+      clicks.send++;
+      const question = root.querySelector('textarea').value;
+      history.replaceState({}, '', location.pathname + '/fixture_' + scenario);
+      root.innerHTML = '<user-query><p class="query-text"></p></user-query>';
+      root.querySelector('.query-text').textContent = question;
+    };
+    </script>`;
+}
 function fixturePage(scenario) {
+  if (NEWER.includes(scenario)) return newerPage(scenario);
   const official = { chinese: ['添加文件', '提交', '开始研究', '报告已就绪', '打开'],
     traditional: ['新增檔案', '提交', '開始研究', '報告已準備就緒', '開啟'],
     english: ['Add Files', 'Submit', 'Start research', 'Your report is ready', 'Open'] }[scenario];
@@ -223,6 +261,17 @@ async function run() {
     const challenged = await begin('challenge');
     await wait('challenge', 'blocked');
     assert.deepEqual(await challenged.evaluate(() => clicks), { tools: 0, deep: 0, send: 0, start: 0 });
+    for (const kind of ['plus', 'plus-nested', 'tasks']) {
+      const page = await begin(kind);
+      await wait(kind, 'prepared');
+      await until(async () => { await adapter.tick(); return await page.evaluate(() => clicks.send); }, 'the question is sent on ' + kind);
+      assert.deepEqual(await page.evaluate(() => [clicks.deep, clicks.send, clicks.wrong, clicks.task]), [1, 1, 0, kind === 'tasks' ? 1 : 0], kind);
+      bridge.skip(folder, kind);
+    }
+    const nowhere = await begin('plus-only');
+    await until(async () => { await adapter.tick(); return bridge.job(folder, 'plus-only')?.phase === 'blocked'; }, 'a page without Deep Research says so');
+    assert.match(bridge.job(folder, 'plus-only').reason, /无法确认已选深度研究/);
+    assert.deepEqual(await nowhere.evaluate(() => [clicks.send, clicks.wrong, clicks.task, clicks.chat]), [0, 0, 1, 1], 'nothing is sent, and the page is put back on 对话');
     const ordinary = await begin('ordinary');
     await wait('ordinary', 'prepared');
     for (let n = 0; n < 3; n++) await adapter.tick();

@@ -1384,6 +1384,7 @@ function registerActions() {
         for (const r of left) await building.actions['fetch-model'](folder, { request: r.request, round: r.round });
         return { words: '取回来了，' + left.length + ' 份模型' };
       },
+      'member-skip': async (folder, { request }) => { await building.documentAction({ folder, name: path.basename(folder) }, request, 'member-skip', null); return { words: '跳过了，接着查论文' }; },
       pay: async (_folder, { act }) => { budget.answer(act.id, act.allow === true, act.version); },
       limit: async (_folder, { act }) => { budget.setLimit(act.amount); },
       idea: async (folder, { project, act }) => {

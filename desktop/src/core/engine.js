@@ -20,6 +20,46 @@ function create(services) {
     return done;
   }
 
+  // ---- 跳过 / 重试等着的 Gemini 会员报告 (coordinator.js memberMove) ----
+  // The surveys among these requests that wait for the browser's Gemini: [{ id, text, state, reason }]
+  function memberWaits(requests) {
+    const docs = services.building?.documents;
+    return docs ? (requests || []).flatMap(r => {
+      let d = null;
+      try { d = (docs.peek || docs.get).call(docs, r.id); } catch { /* unreadable now: not known to wait */ }
+      return d?.template === 'survey' && d.status === 'waiting' && d.deep?.by === 'gemini-member' && d.deep.status === 'waiting'
+        ? [{ id: r.id, text: r.text, state: d.deep.memberState, reason: d.deep.reason || '' }] : [];
+    }) : [];
+  }
+  // Done here, through the same action as the survey's own button, and what was really done is what the person reads.
+  // → the decision to go on with, or null when the sentence is not about this. write(id, text): keeps what else was asked for.
+  async function memberTurn(project, requests, decision, said, write) {
+    const list = memberWaits(requests), want = coordinator.memberMove(decision, said, list.map(r => r.id));
+    if (!want) return null;
+    const answer = text => ({ ...decision, action: 'answer', suggestions: [], choice: null, stopped: true, reply: text });
+    const one = list.find(r => r.id === decision?.targetRequestId) || (list.length === 1 ? list[0] : null);
+    const mine = one ? [one] : !want.plain && !decision.targetRequestId ? list : [];
+    const verb = want.move === 'skip' ? '跳过' : '重试', title = r => '「' + coordinator.quoteTitle(r.text, 24) + '」';
+    if (!list.length) return answer('现在没有调研在等 Gemini 会员报告，不用' + verb + '。');
+    if (!mine.length) return answer('有 ' + list.length + ' 份调研在等 Gemini 会员报告：' + list.map(title).join('、') + '。要' + verb + '哪一份？说一下名字，或者说「全部' + verb + '」。');
+    doing.say(want.move === 'skip' ? '正在跳过 Gemini 会员报告' : '正在请 Gemini 再试一次');
+    const rest = coordinator.besidesSkip(want.plain && !decision?.instruction ? said : decision?.instruction || '');
+    const done = [], failed = [], kept = [];
+    for (const r of mine) {
+      try {
+        if (rest && one) { await write(r.id, rest); kept.push(r); }
+        // skipping the first may have let the ones behind it go on already (gemini-member-surveys.js)
+        if (want.move === 'retry' || memberWaits([r]).length) await services.building.documentAction(project, r.id, want.move === 'skip' ? 'member-skip' : 'member-retry', null);
+        done.push(r);
+      } catch (error) { failed.push(title(r) + '没能' + verb + '：' + String(error?.message || error).replace(/[。\s]+$/, '') + '。'); }
+      send('floors:changed', { folder: project.folder, request: r.id });
+      tellPhone('requests', r.id);
+    }
+    const lines = [done.length ? (want.move === 'skip' ? '已经跳过 Gemini 会员报告，' + done.map(title).join('、') + '改用常规文献检索接着查。' : '已经请 Gemini 再试一次：' + done.map(title).join('、') + '。') : '',
+      ...failed, kept.length ? '你另外说的也记进去了：' + rest + '。' : ''].filter(Boolean).join('\n');
+    return answer(!want.plain && !failed.length && decision.reply ? decision.reply + '\n\n' + lines : lines);
+  }
+
   // ---- the project assistant doing what buttons used to do ---------------------------------------------------------------
   // Words → assistant-intents.parse → done here (adding a floor, lowering 托管), offered with a button when it cannot be taken back
   // (拆楼, raising 托管), or handed to the page (opening a floor, the experts, the take-over form) as `action.auto`.
@@ -349,7 +389,7 @@ function create(services) {
     }
 
     // 2. Smart 3-way routing: fast local status / decoupled Coordinator AI triage / safe heuristic fallback.
-    doing.say('我先看看项目现在到哪了');
+    doing.say('正在读项目当前楼层与任务');
     const { requests, overview } = await projectOverview(project.folder);
     if (!overview) throw new Error('暂时读不到这个项目的任务记录，请稍后重试');
     const pState = services.projectStore.get(project.folder);
@@ -357,6 +397,7 @@ function create(services) {
     const turnRoute = coordinator.classifyCoordinatorTurn(cleanText, { hasImages: Boolean(attachmentKey && services.attachments.hasImages(attachmentKey)), turns: pState.messages.length });
     const routeOpts = { tier: turnRoute.tier, preferFast: turnRoute.tier !== 'deep', vision: turnRoute.vision };
     // something has stopped: 「卡在哪了」 is answered by the AI that is shown why, not by counting requests
+    doing.say('正在核对卡住的待办');
     const stopped = await stopReasons.text(project.folder, { summary: true }).catch(() => '');
     // 「进度怎么样」 too: the AI that answers decides what to show (2026-12-25); without one, heuristicTriage counts what the records say
     const job = coordinatorJobFor(project.folder, [], routeOpts);
@@ -390,15 +431,19 @@ function create(services) {
           userMessage: cleanText,
           proposeFirst: pState.pacing.proposeFirst,
           others: across.directory(project.folder, cleanText),
+          members: coordinator.memberNote(memberWaits(open)),
         }) + '\n软件查到的实情：' + await stopWork.standing(project.folder) + (stopped ? '\n' + stopped : '') + (gateNote ? '\n' + gateNote : '') + (waiting ? '\n' + pendingCards.askNote(waiting) : '') + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
         const reporter = doing.current();
         const answer = require('../coordinator-lookup').forTurn({
           folder: project.folder, requests: before, building: services.building, projectStore: services.projectStore,
           decisionLog: services.decisionLog, stopReasons, callIn,
-        }, words => reporter?.say(words));
-        doing.say('在想怎么回你');
+        }, words => reporter?.act(words));   // which record it reads, over the stage below and gone once it thinks again
         const got = await replyWithRelay(job, failed => coordinatorJobFor(project.folder, [failed], routeOpts), async j => {
-          const said = await answer(runAI,j.provider,prompt,{folder:project.folder,signal:doing.signal(),serverTalk:cleanText,purpose:project.name + ' · 项目总管回复',...chatReferenceOptions(attachmentKey,j.provider),
+          let rounds = 0;
+          const said = await answer((...run) => {
+            doing.say(rounds++ ? '资料查到了，正在接着整理' : '正在整理给你的方案与选项');
+            return runAI(...run);
+          },j.provider,prompt,{folder:project.folder,signal:doing.signal(),serverTalk:cleanText,purpose:project.name + ' · 项目总管回复',...chatReferenceOptions(attachmentKey,j.provider),
             model:j.model,...(j.effort ? {effort:j.effort} : {}),secret:secretOf(j.provider),timeout:CHAT_MS,silence:turnRoute.tier === 'deep' ? 90000 : 60000})
             .catch(error => { coordinator.noteRefusal(j, error); throw error; });
           doing.say('马上好');
@@ -413,6 +458,11 @@ function create(services) {
     }
     stopIfAsked();
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
+    const member = await memberTurn(project, open, decision, cleanText, async (id, text) => {
+      services.projectStore.attachSupplement(project.folder, id, { id: source.id, text });
+      await supplyFloor(project.folder, id, text);
+    });
+    if (member) decision = member;
     if (!decision && waiting) return pendingTurn(project, cleanText, { said: true });
     // no AI to read it, but it asks and names another project: that project's own books answer
     if (!decision && elsewhere.length && coordinator.mayBeAsking(cleanText)) return acrossTurn(project, cleanText,
@@ -582,7 +632,7 @@ function create(services) {
     doing.say('正在看这一层的进度');
     const view = projectBrief(folder, before.map(item => ({ ...item, pr: services.prState(item.id) }))).floors.find(x => x.id === f.id) || null;
     const stopped = await stopReasons.text(folder, { floor: f.id }).catch(() => '');
-    const standing = ['软件查到的实情：' + await stopWork.standing(folder, f.id), gates.note(open)].filter(Boolean).join('\n');
+    const standing = ['软件查到的实情：' + await stopWork.standing(folder, f.id), gates.note(open), coordinator.memberNote(memberWaits(open))].filter(Boolean).join('\n');
     const got = await floorAnswer(project, f, { text: cleanText, attachmentKey, open, label: '层内对话',
       promptOf: mayHandUp => floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, standing, stopped, userMessage: cleanText, roomLog: services.projectStore.roomLog, folder, mayHandUp }) });
     let decision = got ? got.value : null;
@@ -590,6 +640,10 @@ function create(services) {
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
     const who = got ? providers.provider(got.job.provider).name : '';
     const mine = services.building.floors.say(folder, f.id, { role: 'user', text: cleanText, attachmentKey });
+    decision = await memberTurn(project, open, decision, cleanText, async (id, text) => {
+      services.projectStore.attachSupplement(folder, id, { id: mine.id, text });
+      await supplyFloor(folder, id, text);
+    }) || decision;
     const gated = decision && ['route_existing', 'resume'].includes(decision.action) && open.find(r => r.id === decision.targetRequestId && gates.waiting(r.id));
     const through = gated ? await throughGate(folder, gated, decision, cleanText, mine.id) : null;
     if (through) decision = { ...decision, action: 'answer', reply: decision.reply + '\n\n' + through.text };

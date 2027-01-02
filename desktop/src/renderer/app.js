@@ -131,7 +131,7 @@
     if (words) showToast({ text: words, tone: 'warn' });   // one of several did not
     return 'done';
   }
-  const CARD_ACTS = new Set(['start', 'apply', 'merge', 'rent', 'road', 'ethics', 'pay', 'limit', 'idea', 'proof', 'fetch', 'say']);   // card-actions.js
+  const CARD_ACTS = new Set(['start', 'apply', 'merge', 'rent', 'road', 'ethics', 'pay', 'limit', 'idea', 'proof', 'fetch', 'say', 'member-skip']);   // card-actions.js
   async function decideHome(c, i, reason) {
     const o = c.options[i], a = o?.act, live = district.items.find(x => x.id === c.id);
     if (!a || a.do === 'open') {
