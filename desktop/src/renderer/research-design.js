@@ -310,6 +310,125 @@
     for (const warning of v.methodology?.compliance?.licenseWarnings || []) pane.append(make('p', warning));
     box.append(pane);
   }
+  // ---- 已经查到的（2027-01-02）：打开任务先看见交回的线索、读过的论文和正在做的那一步，不是一张空表 ----
+  // 流程图那边只告诉页面开哪条任务（app.js leaveBoardFor），是哪一路从当时选中的那张卡上认。
+  const PICK_MS = 10000;
+  let picked = null;
+  document.addEventListener?.('click', (e) => {
+    const open = e.target?.closest?.('.wp-open');
+    if (!open) return;
+    let root = open, node = null;
+    while ((root = root.parentElement) && !(node = root.querySelector('.wp-node.is-on')));
+    const [request, lane] = String(node?.dataset.id || '').split('|');
+    picked = request && lane ? { request, lane, at: Date.now() } : null;
+  }, true);
+  const laneOf = (t) => 'search:' + String(t.name || t.provider || '').trim().toLowerCase().replace(/\s+/g, '-');   // the id collaboration.js gives it
+  const spell = (ms) => {
+    const s = Math.max(0, Math.round(ms / 1000)), m = Math.floor(s / 60);
+    return m >= 60 ? Math.floor(m / 60) + ' 小时 ' + (m % 60) + ' 分' : m ? m + ' 分 ' + (s % 60) + ' 秒' : s + ' 秒';
+  };
+  const styled = (tag, cls, value) => {
+    const node = Object.assign(make(tag, value), { className: cls });
+    if (cls.startsWith('note')) node.style.margin = '0';
+    return node;
+  };
+  // items: [{ title, url, note }]; the address opens in the browser
+  function sources(items, api) {
+    const list = styled('ol', 'rs-advice');
+    for (const x of items) {
+      const row = make('li');
+      row.append(make('b', x.title || x.url));
+      if (x.note) row.append(styled('div', 'note', x.note));
+      if (x.url) {
+        const go = styled('button', 'link', x.url), refused = styled('div', 'note');
+        go.type = 'button';
+        go.style.overflowWrap = 'anywhere';
+        go.style.textAlign = 'left';
+        go.onclick = async () => {
+          try {
+            await api.openLink(x.url);
+          } catch {
+            refused.textContent = '这个网址没能打开。';
+          }
+        };
+        row.append(go, refused);
+      }
+      list.append(row);
+    }
+    return list;
+  }
+  function fold(title, badge, state, key, open) {
+    const box = styled('details', 'doc-section'), head = make('summary'), body = styled('div', 'doc-section-body');
+    head.append(styled('span', 'doc-section-title', title));
+    if (badge) head.append(styled('span', 'doc-badge', badge));
+    const kept = (state.folds ||= {});
+    box.open = kept[key] ?? open;
+    box.ontoggle = () => {
+      if (box.isConnected) kept[key] = box.open;
+    };
+    box.append(head, body);
+    return { box, body };
+  }
+  function clues(box, doc, state, api) {
+    const f = doc.field || doc.fieldStopped || {}, done = Boolean(doc.handoff);
+    const live = Boolean(doc.field) && f.status === 'running' && (!doc.status || doc.status === 'running');
+    if (f.startedAt && (live || f.endedAt)) {
+      const now = styled('section', 'card rs-live'), time = styled('p', 'note');
+      const tick = () => (time.textContent = (live ? '已用时 ' : '检索用时 ') + spell((live ? Date.now() : f.endedAt) - f.startedAt)
+        + (Number.isFinite(f.found) ? ' · 找到 ' + f.found + ' 条来源' : '') + (Number.isFinite(f.read) ? ' · 读完 ' + f.read + (live && f.total ? ' / ' + f.total : '') + ' 篇' : ''));
+      now.append(styled('div', 'tag', live ? '正在做' : '已查完'));
+      if (live && f.live?.step) now.append(make('b', f.live.step + (f.live.who ? ' · ' + f.live.who : '')));
+      if (live && f.live?.basis) now.append(styled('p', 'note', f.live.basis));
+      const past = live ? (f.live?.trail || []).filter((t) => t.state === 'done').map((t) => t.label) : [];
+      if (past.length) now.append(styled('p', 'note', '做完了：' + past.join('、')));
+      tick();
+      now.append(time);
+      if (live) {
+        const timer = setInterval(() => (now.isConnected ? tick() : clearInterval(timer)), 1000);
+        timer.unref?.();
+      }
+      box.append(now);
+    }
+    let shown = null;
+    const team = (f.searchTeam || []).filter((t) => t?.provider), at = team.findIndex((t) => laneOf(t) === state.lane);
+    if (at > 0) team.unshift(...team.splice(at, 1));   // the one that was clicked comes first
+    for (const t of team) {
+      const mine = laneOf(t) === state.lane, leads = (Array.isArray(t.leads) ? t.leads : []).filter((x) => x?.title || x?.url);
+      const busy = live && t.status === 'working', failed = t.status === 'failed';
+      const { box: lane, body } = fold((mine ? '你点的这一路 · ' : '') + (t.name || t.provider), busy ? '正在查' : failed ? '没查成' : '交回 ' + (t.count || 0) + ' 条线索',
+        state, 'lane:' + laneOf(t), mine || (!done && leads.length > 0));
+      if (mine) { lane.classList.add('needs-review'); shown = lane; }
+      if (t.queries?.length) body.append(styled('p', 'note', '搜的是：' + t.queries.map((q) => '「' + q + '」').join('')));
+      if (t.elapsed) body.append(styled('p', 'note', '用时 ' + spell(t.elapsed)));
+      if (t.error) body.append(styled('p', 'note', t.error));
+      if (leads.length) body.append(sources(leads.map((x) => ({ title: x.title, url: x.url, note: [x.year, x.summary].filter(Boolean).join(' · ') })), api));
+      else if (t.count) body.append(styled('p', 'note', '这一路只记了条数，没有逐条记下标题和链接。从里面挑出来读过的，在下面「读过的论文」里。'));
+      box.append(lane);
+    }
+    const mineRun = (e) => !f.startedAt || !(Date.parse(e.date) < f.startedAt);
+    const libraries = (doc.prismaSearch || []).filter((e) => mineRun(e) && !/^AI /.test(e.database || '') && e.retrieved > 0);
+    if (libraries.length) box.append(styled('p', 'note', '论文库和网站另外找到 ' + libraries.reduce((n, e) => n + e.retrieved, 0) + ' 条，没去重。'));
+    const seen = new Set(), read = [];
+    for (const n of [...(doc.prismaScreening || []).filter(mineRun).map((n) => ({ ...n, url: n.source })), ...(f.reading || []).map((n) => ({ ...n, url: n.link }))]) {
+      const key = n.url || n.title;
+      if (!key || !n.depth || n.depth === '未读到' || seen.has(key)) continue;
+      seen.add(key);
+      read.push({ title: n.title, url: n.url, note: '读到' + n.depth });
+    }
+    if (read.length) {
+      const { box: papers, body } = fold('读过的论文', read.length + ' 篇', state, 'read', !done);
+      body.append(sources(read, api));
+      box.append(papers);
+    }
+    if (f.repos?.length) {
+      const { box: repos, body } = fold('找到的代码、数据和模型', f.repos.length + ' 个', state, 'repos', false);
+      body.append(sources(f.repos.map((x) => ({ title: x.title, url: x.link, note: x.source })), api));
+      box.append(repos);
+    }
+    return shown;
+  }
+  const blank = (v) => !String(v ?? '').trim();
+  const unfilled = (s) => [...Object.values(s.fields || {}), ...Object.values(s.finer || {}), s.gap?.type, s.gap?.rationale, s.crossText].every(blank);
   const surveys = new Map();
   async function survey(doc, api, onSaved) {
     const schema = await api.surveyFramingOptions(),
@@ -321,7 +440,13 @@
     state.finer ||= {};
     state.gap ||= {};
     state.crossText ??= (state.crossChecks || []).map((c) => [c.query, c.finding, c.source].join(' | ')).join('\n');
-    const pane = details('选题压测与检索日志', state, 'open');
+    const page = styled('div', 'doc-sections'), again = Boolean(state.page?.isConnected);   // drawn again in place, or opened anew
+    const pick = picked?.request === id && Date.now() - picked.at < PICK_MS ? picked : null;
+    if (pick) { picked = null; state.lane = pick.lane; delete state.folds?.['lane:' + pick.lane]; } else if (!again) state.lane = null;
+    if (!again && unfilled(state)) state.open = false;
+    state.page = page;
+    const shown = clues(page, doc, state, api);
+    const pane = details(unfilled(state) ? '手动补充选题压测' : '选题压测与检索日志', state, 'open');
     const which = select(
       pane,
       '构题范式',
@@ -429,7 +554,9 @@
     });
     lookup.append(output);
     pane.append(lookup);
-    return pane;
+    page.append(pane);
+    if (pick && shown) requestAnimationFrame(() => requestAnimationFrame(() => shown.isConnected && shown.scrollIntoView({ block: 'start' })));
+    return page;
   }
   function keys(container, providers, api, reload, keychain) {
     for (const p of providers.filter((p) => p.keySupported)) {

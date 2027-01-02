@@ -162,7 +162,7 @@ function register({
   handle('library:lesson', id => catalog.getLesson(id));
 
   handle('link:open', async url => {
-    if (typeof url !== 'string' || !share.PR_URL.test(url)) throw new Error('refused');
+    if (typeof url !== 'string' || !(share.PR_URL.test(url) || require('./ai-web-search').offered(url))) throw new Error('refused');
     await shell.openExternal(url);
     return true;
   });
