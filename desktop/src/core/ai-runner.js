@@ -2,6 +2,7 @@
 const { replicaPorts, replicaConfig } = require('../model-channels');
 const { effectiveParallel } = require('../swarm-router');
 const { billingOf } = require('../costs');
+const { prepareHandoff, withHandoff } = require('./handoff-bridge');
 
 function create(services) {
   const { providers, liveQuota, usable, costWords, customRoles, modelInfo, ready, brokenAI, brokenWords, fairShare,
@@ -357,6 +358,13 @@ function create(services) {
       if (mend?.reviewFormat) prompt += '\n\n【请照下面的诊断修正后再交】\n本次检查报告未通过格式校验。请按要求的标记和字段逐项给出结论与证据，不能改变判断。';
     } else {
       if (mend?.note) prompt += mend.note;
+      // another AI has never seen this step: who had it, what it is for and where the project stands go along (handoff-bridge.js)
+      if (mend?.provider && mend.provider !== id) {
+        const about = options.activity || {}, folder = options.folder || about.folder;
+        const capsule = await prepareHandoff({ goal: options.purpose || about.name, open: [about.name || options.part], folder, targetProvider: mend.provider,
+          reason: '上一家没做成这一步', extra: { taskId: options.request || about.request, fromProvider: id, fromModel: options.model } });
+        if (capsule.ok) prompt += '\n\n' + capsule.prompt;
+      }
       if (mend?.provider) ({ id, options } = { id: mend.provider, options: { ...options, model: mend.model, effort: undefined, resume: undefined, secret: secretOf(mend.provider) } });
     }
     tellStandIn(id, options);
@@ -672,7 +680,7 @@ function create(services) {
     const { isRateOrQuotaError, isUnusableError } = require('../provider-relay');
     let job = quickJob(fallback);
     if (!job) return null;
-    const ask = j => runAI(j.provider, prompt, { mode: lightMode(j.provider), folder, purpose, model: j.model, level: 'light',
+    const ask = (j, text = prompt) => runAI(j.provider, text, { mode: lightMode(j.provider), folder, purpose, model: j.model, level: 'light',
       secret: secretOf(j.provider), timeout });
     try {
       return (await ask(job)).tail;
@@ -680,7 +688,11 @@ function create(services) {
       if (!error || error.aborted || !(isRateOrQuotaError(error) || isUnusableError(error))) throw error;
       const next = quickJob(null, [job.provider]);
       if (!next) throw error;
-      return (await ask(next)).tail;
+      // in front: what the answer must look like stays the last thing it reads. A short judgment needs no look at the project's version.
+      const capsule = await prepareHandoff({ goal: purpose || '回答下面的问题', baseCommit: null, targetProvider: next.provider,
+        reason: isRateOrQuotaError(error) ? '上一家额度用完或被限流' : '上一家现在用不了', extra: { fromProvider: job.provider, fromModel: job.model } });
+      const brief = withHandoff(null, capsule);
+      return (await ask(next, brief ? brief + '\n\n' + prompt : prompt)).tail;
     }
   }
 
