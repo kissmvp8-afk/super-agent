@@ -432,6 +432,7 @@ function create(services) {
           proposeFirst: pState.pacing.proposeFirst,
           others: across.directory(project.folder, cleanText),
           members: coordinator.memberNote(memberWaits(open)),
+          starts: coordinator.startNote(unstarted(project.folder, open)),
         }) + '\n软件查到的实情：' + await stopWork.standing(project.folder) + (stopped ? '\n' + stopped : '') + (gateNote ? '\n' + gateNote : '') + (waiting ? '\n' + pendingCards.askNote(waiting) : '') + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
         const reporter = doing.current();
         const answer = require('../coordinator-lookup').forTurn({
@@ -476,8 +477,8 @@ function create(services) {
       const { ids, all, question } = decision.across;
       return acrossTurn(project, cleanText, { ids, all, question: question || cleanText, attachmentKey }, { said: true, tuned: tuning.descriptions });
     }
-    const gated = ['route_existing', 'resume'].includes(decision.action) && open.find(r => r.id === decision.targetRequestId && gates.waiting(r.id));
-    if (gated) decision = { ...decision, action: 'route_existing' };
+    const gated = ['route_existing', 'resume', 'start_request'].includes(decision.action) && open.find(r => r.id === decision.targetRequestId && gates.waiting(r.id));
+    if (gated) decision = { ...goGate(decision), action: 'route_existing' };
     else decision = await stopDecision(project.folder, cleanText, decision, floor, requests, stopped);
     // A pure question or a bare 「继续」 is answered, never written down as a new task; polite requests ("能不能帮我把按钮改成蓝色？")
     // are allowed through when the coordinator AI decides create_request.
@@ -494,7 +495,18 @@ function create(services) {
     // 3. Execute the routed action cleanly.
     const tuningPrefix = tuning.descriptions.length ? '（已同步调整习惯：' + tuning.descriptions.join('；') + '）\n' : '';
     let replyMsg = null;
-    if (decision.action === 'route_existing' && decision.targetRequestId) {
+    if (decision.action === 'start_request') {
+      const { target, done } = await startAsked(project, open, decision, images, source.id, requests);
+      decision = { ...decision, reply: done.started ? decision.reply + '\n\n' + done.text : done.text };   // not started: the AI's 「开始了」 is not left standing
+      replyMsg = services.projectStore.appendMessage(project.folder, {
+        role: 'coordinator',
+        ...(target ? { kind: 'route', requestId: target.id, route: { requestId: target.id, title: target.text.slice(0, 60) } } : { kind: 'answer' }),
+        ...spoken(tuningPrefix, decision),
+        ...(done.started ? offers : {}),
+        tuningApplied: tuning.descriptions,
+      });
+    }
+    if (!replyMsg && decision.action === 'route_existing' && decision.targetRequestId) {
       const target = requests.find(r => r.id === decision.targetRequestId);
       if (target) {
         if (images?.length) services.attachments.save(target.id,images);
@@ -502,12 +514,15 @@ function create(services) {
         const still = openForRouting(project.folder, requests).some(r => r.id === target.id);
         const kept = still && !coordinator.onlyAsks(cleanText);
         const through = gated ? await throughGate(project.folder, target, decision, cleanText, source.id) : null;
+        let landed = false;
         // what the AI said it would do is never left standing when it was not done (2026-12-27: 「我现在就转给研究层」, and nothing went)
         if (through) decision.reply += '\n\n' + through.text;
         else if (!kept) decision.reply += still ? '\n（这句没有往那边转。要我转，说一声「转过去」。）' : '\n（那条已经收尾了，没有再转过去。要接着改，说一声我另开一条。）';
         else {
           services.projectStore.attachSupplement(project.folder, target.id, { id: source.id, text: decision.instruction || cleanText });
-          await supplyFloor(project.folder, target.id, decision.instruction || cleanText);
+          const got = await supplyFloor(project.folder, target.id, decision.instruction || cleanText);
+          landed = !got?.unstarted;
+          if (!landed) decision.reply += '\n\n' + notBegun(target);
           tellPhone('requests', target.id);
         }
         replyMsg = services.projectStore.appendMessage(project.folder, {
@@ -517,7 +532,7 @@ function create(services) {
           ...spoken(tuningPrefix, decision),
           ...offers,
           route: { requestId: target.id, title: target.text.slice(0, 60), ...(through || kept ? { instruction: decision.instruction || cleanText } : {}),
-            ...(!through && kept ? { ...landedAt(project.folder, target), landed: true } : {}) },
+            ...(landed ? { ...landedAt(project.folder, target), landed: true } : {}) },
           ...(through?.same ? await pendingCardsOf(project.folder, null).then(p => p.cards.filter(c => c.request === target.id)).then(needs => (needs.length ? { needs } : {})).catch(() => ({})) : {}),
           tuningApplied: tuning.descriptions,
         });
@@ -632,7 +647,7 @@ function create(services) {
     doing.say('正在看这一层的进度');
     const view = projectBrief(folder, before.map(item => ({ ...item, pr: services.prState(item.id) }))).floors.find(x => x.id === f.id) || null;
     const stopped = await stopReasons.text(folder, { floor: f.id }).catch(() => '');
-    const standing = ['软件查到的实情：' + await stopWork.standing(folder, f.id), gates.note(open), coordinator.memberNote(memberWaits(open))].filter(Boolean).join('\n');
+    const standing = ['软件查到的实情：' + await stopWork.standing(folder, f.id), gates.note(open), coordinator.memberNote(memberWaits(open)), coordinator.startNote(unstarted(folder, open))].filter(Boolean).join('\n');
     const got = await floorAnswer(project, f, { text: cleanText, attachmentKey, open, label: '层内对话',
       promptOf: mayHandUp => floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, standing, stopped, userMessage: cleanText, roomLog: services.projectStore.roomLog, folder, mayHandUp }) });
     let decision = got ? got.value : null;
@@ -644,8 +659,8 @@ function create(services) {
       services.projectStore.attachSupplement(folder, id, { id: mine.id, text });
       await supplyFloor(folder, id, text);
     }) || decision;
-    const gated = decision && ['route_existing', 'resume'].includes(decision.action) && open.find(r => r.id === decision.targetRequestId && gates.waiting(r.id));
-    const through = gated ? await throughGate(folder, gated, decision, cleanText, mine.id) : null;
+    const gated = decision && ['route_existing', 'resume', 'start_request'].includes(decision.action) && open.find(r => r.id === decision.targetRequestId && gates.waiting(r.id));
+    const through = gated ? await throughGate(folder, gated, goGate(decision), cleanText, mine.id) : null;
     if (through) decision = { ...decision, action: 'answer', reply: decision.reply + '\n\n' + through.text };
     else decision = await stopDecision(folder, cleanText, decision, f.id, open, stopped);
     // A pure question or a bare 「继续」 said on a floor is only answered; polite actionable requests are allowed through.
@@ -658,14 +673,19 @@ function create(services) {
     if (decision?.action === 'create_request') {
       created = await submitRequest(folder, decision.requestText || cleanText, images, f.id, cleanText, null, decision.mode === 'fast' ? 'fast' : 'plan');
       request = created.id;
+    } else if (decision?.action === 'start_request') {
+      const { target, done } = await startAsked(project, open, decision, images, mine.id);
+      request = target?.id || null;
+      reply = done.started ? reply + '\n\n' + done.text : done.text;
     } else if (decision?.action === 'route_existing') {
       const target = open.find(r => r.id === decision.targetRequestId);
       const supplementText = decision.instruction || cleanText;
       if (images) services.attachments?.save(target.id, images);
       services.projectStore.attachSupplement(folder, target.id, { id: mine.id, text: supplementText });
-      await supplyFloor(folder, target.id, supplementText);
+      const got = await supplyFloor(folder, target.id, supplementText);
       request = target.id;
-      landed = landedAt(folder, target);
+      if (got?.unstarted) reply += '\n\n' + notBegun(target);
+      else landed = landedAt(folder, target);
       reply = reply || '已补进「' + coordinator.quoteTitle(target.text) + '」。';
     }
     const replyRequest = request || view?.steps?.request || null;
@@ -683,9 +703,11 @@ function create(services) {
     return { requestId: target.id, title: target.text.slice(0, 60), floor: f ? (level ? level + 'F ' : '') + f.name : '' };
   }
 
+  // → { unstarted: true } when nothing of it was ever begun: there is no run to hand the words to, and the caller says so instead of 「补进了」
   async function supplyFloor(folder, request, note) {
     const f = services.building.floors.floorOf(folder, request);
     if (!f) return;
+    if (WORKS.includes(f.template) && !stateOf(f, request)) return { unstarted: true };
     if (f.template === 'research') {
       const rs = services.building.research.get(request);
       if (rs && !services.building.research.running(request)) {
@@ -703,6 +725,103 @@ function create(services) {
         services.building.documents.supply(folder, request, { note });
       }
     }
+  }
+
+  // ---- 真的开工 (coordinator.js START_RULE) ----
+  // The floors that do their own work. A request on any other is built: an outline first, and the person presses 「开工」 themselves.
+  const WORKS = ['research', 'survey', 'writing'];
+  const stateOf = (f, id) => (f.template === 'research' ? services.building.research : services.building.documents)?.get(id) || null;
+  const notBegun = target => '这句记下了，但「' + coordinator.quoteTitle(target.text, 24) + '」还没有启动。要现在开始，跟我说一声就开工。';
+  // a roadmap that waits for the person is begun through its gate (roadmap-gate.js): asked to start, that is its 「go」
+  const goGate = decision => (decision.action === 'start_request' ? { ...decision, gate: { data: null, redraw: null, ...decision.gate, go: true } } : decision);
+  // the requests among these whose work was never begun: nothing kept of it at all, or only an empty beginning that does not run
+  function unstarted(folder, requests) {
+    const b = services.building;
+    return (requests || []).flatMap(r => {
+      try {
+        const f = b.floors.floorOf(folder, r.id);
+        if (!f || !WORKS.includes(f.template)) return [];
+        const s = stateOf(f, r.id), runs = f.template === 'research' ? b.research : b.documents;
+        const empty = s && s.status === 'idle' && !s.ask && !s.error && !runs.running?.(r.id) && !runs.heldWork?.has(r.id)
+          && (f.template === 'research' ? !s.roadmap : s.step === 'draft' && !s.drafts && !s.draft && !s.field && !s.paper);
+        return !s || empty ? [{ id: r.id, text: r.text, floor: landedAt(folder, r).floor }] : [];
+      } catch { return []; }   // unreadable now: not known to wait for a start
+    });
+  }
+  // The AI said to begin one: which, done, and in words what really happened. requests: every request of the project, for one that is closed.
+  async function startAsked(project, open, decision, images, messageId, requests = open) {
+    const waiting = unstarted(project.folder, open), id = decision.targetRequestId;
+    const target = open.find(r => r.id === id) || (!id && waiting.length === 1 ? open.find(r => r.id === waiting[0].id) : null);
+    if (!target) {
+      const closed = requests.find(r => r.id === id);
+      return { target: null, done: { started: false, text: closed ? '没有启动：「' + coordinator.quoteTitle(closed.text, 24) + '」已经收尾了。要接着改，说一声我另开一条。'
+        : '还没有启动：' + (waiting.length ? '没对上你说的是哪一条。没开工的有' + waiting.slice(0, 4).map(r => '「' + coordinator.quoteTitle(r.text, 24) + '」').join('、') + '，说一下名字就开工。' : '现在没有等着开工的任务。') } };
+    }
+    if (images?.length) services.attachments?.save(target.id, images);
+    doing.say('正在开工');
+    return { target, done: await startRequest(project, target, decision.instruction || '', messageId) };
+  }
+  // → { started, text }. Nothing is claimed that was not seen: what it says is read from the floor's own books after the start.
+  async function startRequest(project, target, note, messageId) {
+    const folder = project.folder, id = target.id, b = services.building, title = '「' + coordinator.quoteTitle(target.text, 24) + '」';
+    const keep = () => { if (note) services.projectStore.attachSupplement(folder, id, { id: messageId, text: note }); };
+    const kept = note ? '你顺带说的也记进去了。' : '', plain = e => String(e?.message || e).replace(/[。\s]+$/, '') + '。';
+    const f = b.floors.floorOf(folder, id), before = f && WORKS.includes(f.template) ? stateOf(f, id) : null;
+    const no = why => ({ started: false, text: title + (before ? '现在没有在跑：' : '还没有启动：') + why + kept });
+    try {
+      if (!f || !WORKS.includes(f.template)) {
+        keep();
+        if (stopWork.live?.(folder, id)) return { started: false, text: title + '已经在做了，不用再启动。' + kept };
+        return no('它在开发层，要先有大纲，再由你在它的卡片上点「开工」。');
+      }
+      const research = f.template === 'research', runs = research ? b.research : b.documents;
+      if (f.state === 'shell') {   // the same gate as opening the floor by hand (floors:activate)
+        try { b.checkFloor?.(folder, f.id); } catch (e) { keep(); return no(plain(e)); }
+        b.floors.activate(folder, f.id);
+      }
+      if (runs.running(id)) { keep(); return { started: false, text: title + '已经在做了，不用再启动。' + kept }; }
+      if (before && runs.heldWork?.has(id)) {   // the person had told it to stop: going on is the same as 「继续」
+        const res = await stopWork.resume(folder, { request: id, ...(note ? { note } : {}) });
+        return { started: res.did, text: res.text };
+      }
+      keep();
+      if (!before) {
+        goAhead(id);
+        // a floor of a research topic opens as a whole, the way it does when the floor below hands over (research-topic.js)
+        if (f.seed && !f.dispatched && b.floors.data.projects[folder]?.topic) await b.topics?.advance(folder, f);
+        if (!stateOf(f, id)) await b.placed(folder, target, f.id);   // makes the state, with what came up the stairs, and starts it
+      } else if (before.status === 'done') return no('它已经做完了。');
+      else if (research) {
+        if (before.roadmap && note) await supplyFloor(folder, id, note);
+        else if (!before.roadmap) await b.research.retry(id, note ? { note } : null);
+        if (!runs.running(id) && !(before.roadmap && before.ask)) { goAhead(id); b.research.start(id); }
+      } else if (note) await supplyFloor(folder, id, note);
+      else if (!docWaits(before)) await b.documentAction(project, id, 'start', null);
+      // a start that fails at once (no AI to take it, a missing program) is told as that, not as begun
+      for (let i = 0; i < 12 && runs.running(id); i++) await new Promise(done => setTimeout(done, 50));
+      return begun(f, id, { no, title, kept, running: runs.running(id), again: Boolean(before), where: landedAt(folder, target).floor });
+    } catch (e) { return no(plain(e)); }
+    finally {
+      send('floors:changed', { folder, request: id });
+      tellPhone('requests', id);
+    }
+  }
+  // what a report or a manuscript waits for, in words; '' when it only needs someone to start it
+  function docWaits(d) {
+    if (d?.status === 'setup') return '要先在它的卡片上选好论文的设置。';
+    if (d?.deep?.status === 'waiting') return '它在等 Gemini 会员报告。不想等，说「跳过 Gemini」。';
+    if (['asked', 'stopped'].includes(d?.field?.status)) return '它在等你拿主意，在它的卡片上选一下就接着做。';
+    return d?.waitingForTicket || d?.early?.waiting ? '它在等别的层交来的东西，到了会自己接着做。' : '';
+  }
+  function begun(f, id, { no, title, kept, running, again, where }) {
+    const s = stateOf(f, id), research = f.template === 'research', at = where ? '（' + where + '）' : '';
+    if (running || s?.status === 'done') {
+      const now = again && (!research || s?.roadmap) ? '接着做了。' : research ? '正在拟实验路线图，拟好请你看过再开跑。' : f.template === 'survey' ? '正在查资料。' : '正在动笔。';
+      return { started: true, text: title + at + '已经开工，' + now + kept };
+    }
+    const waits = research ? s?.ask ? (s.ask.kind === 'stuck' ? '刚开始就停下了：' : '它在等你拿主意：') + String(s.ask.words || '在它的卡片上选一下').replace(/[。\s]+$/, '') + '。'
+      : s?.status === 'waiting' ? '它在等别的层交来的东西，到了会自己接着做。' : '' : docWaits(s) || (s?.error ? '刚开始就停下了：' + String(s.error).replace(/[。\s]+$/, '') + '。' : '');
+    return no(waits || '现在没有能接手的 AI，没连上，或者额度用完了。连上以后再跟我说一声开始。');
   }
 
   // 这句话还是不是这条需求自己的事（request-scope.js）：先用大纲的目标和模块名快判，拿不准再问总管用的轻量 AI；出错当作是。

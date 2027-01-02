@@ -8,7 +8,7 @@
 // floor's open requests, or writes a new one on this floor. Its words stay in the floor's own conversation (floors.js say()), never
 // in the 总管's.
 
-const { COORD_START, COORD_END, parseCoordinatorOutput, classifyCoordinatorTurn } = require('./coordinator');
+const { COORD_START, COORD_END, START_RULE, parseCoordinatorOutput, classifyCoordinatorTurn } = require('./coordinator');
 const { replyWithRelay } = require('./provider-relay');
 const replyDraft = require('./reply-draft');
 const { role } = require('./roles');
@@ -18,7 +18,7 @@ const leadKind = template => (template === 'research' || template === 'survey' ?
 // What the quick AI writes instead of an answer when the sentence needs more judgment than it should give.
 const HAND_UP = 'hand_up';
 const handUpRule = () => [
-  '先掂量这句话要不要深想。问进度、问某个数或某个词是什么意思、问做过什么、找东西、简单的补充和安排、停下或接着做，你直接办。',
+  '先掂量这句话要不要深想。问进度、问某个数或某个词是什么意思、问做过什么、找东西、简单的补充和安排、开工、停下或接着做，你直接办。',
   '需要专业判断的交给这一层的负责人：解释结果为什么这样、下一步怎么设计、选方法或指标、权衡方案、判断证据够不够、查根因、推导，或者要改方向、实验设计和验收标准。拿不准也交。',
   '要交的话，不写给用户的话，也不要先答一半，整个回复只写这三行：',
   COORD_START,
@@ -93,7 +93,7 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
     role('answers'),
     isOps
       ? '这一层是例行运营巡检层（没有需求工单），只管回答巡检进度、最近简报或确认重点。action 只能选 "answer"，用大白话简短回答。用户在交代以后巡检重点看什么时，把那个重点写进 focus，软件会换掉原来的重点；只是说了个情况、提问、道谢，或者在说开关和时间，focus 写 null。'
-      : '只管这一层的事，用大白话回答，长短跟着问题走。从下面三种动作里选一个：',
+      : '只管这一层的事，用大白话回答，长短跟着问题走。从下面几种动作里选一个：',
     ...(isOps ? [] : [
       '先看整段话最终想要什么：想知道答案的就回答，提到某条需求也一样；想让东西变个样的，哪怕说得像在问，也是要动手；又问又要改的，先答了再按要改的那部分选动作。用户说了这次不改、不新开，就照办。',
       '1. "answer"：问进度、问原因、聊思路，或者只是告诉你一个情况（网络断过、电脑重启了），直接回答，不建任务；情况可能影响在做的活时，对照软件查到的实情说现在怎么样。',
@@ -101,6 +101,7 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
       '3. "create_request"：是这一层要做的一件新事，给出 request_text。',
       '4. "stop"：用户要这一层停下、暂停、先别做。只有写了这个动作软件才会真的去停；说的是其中一条就给 target_request_id，否则写 null。没写这个动作，就不要说已经停了。',
       '5. "resume"：用户要停着的活接着做，target_request_id 同上。',
+      START_RULE,
     ]),
     // 选择题优先 (2026-12-30), the same as the 总管's (coordinator.js)
     '要用户澄清需求、选方案、定范围或做权衡时，尽量出选择题（在话里画一个岔路 :::fork），不要甩一串问号让用户自己组织语言：给 2 到 4 个具体选项，每个写清选了会怎样（多久、花什么、牺牲什么），明确标出 1 个推荐和理由，能推断的默认值就是推荐项。要问的有好几件时先问最关键的一件。只有猜不到的外部事实（路径、数据集名字、只有用户知道的阈值、报错原文）才简短直接地问。无关紧要、事后能改的小事按最合理的做法自己定，说一声就行。用户没选、自己说了一句的，照原话做，不再追问。',
@@ -119,7 +120,7 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
     mayHandUp ? handUpRule() : '',
     // 先说话、后给动作（reply-draft.js）：和总管一样，这一层也是一边写一边显示
     replyDraft.replyFormat(COORD_START, 'JSON 里不要再写 reply'),
-    JSON.stringify({ ...(isOps ? { focus: null } : {}), action: isOps ? 'answer' : 'answer | route_existing | create_request | stop | resume', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan',
+    JSON.stringify({ ...(isOps ? { focus: null } : {}), action: isOps ? 'answer' : 'answer | route_existing | create_request | start_request | stop | resume', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan',
       choice: '话里已经画了岔路就写 null。没画、又要用户拿主意时：{"question":"一句话的问题","options":[{"label":"选项（<=12字）","consequence":"选了会怎样"}],"recommended":推荐项序号(从0数),"why":"为什么推荐"}，2 到 4 个选项' }),
     COORD_END,
   ].filter(Boolean).join('\n\n');
@@ -145,6 +146,8 @@ function parseFloorOutput(output, open, floor = null, { mayHandUp = false } = {}
       ? { ...d, action: 'create_request', requestText: first.text, mode: first.mode, ...(extraSuggestions.length ? { extraSuggestions } : {}) }
       : { ...d, action: 'answer' };
   }
+  // a start that names no request of this floor stays a start: the app says that nothing was started, never the AI's own 「开始了」
+  if (d.action === 'start_request' && !open.some(r => r.id === d.targetRequestId)) return { ...d, targetRequestId: null };
   if (d.action === 'route_existing' && !open.some(r => r.id === d.targetRequestId)) return { ...d, action: 'answer' };
   return d;
 }

@@ -295,6 +295,7 @@
     if (how === 'done') window.Isle.say($('isle'), { text: '接着做了：' + list[0].name, tone: 'ok' });
     return how;
   }
+  let sheetAlone = false;   // opened for the only thing there is: one paused or one stopping piece of work, which then has its row too
   function renderIsle() {
     const root = $('isle');
     if (!root || !window.Isle) return;
@@ -312,9 +313,11 @@
     window.Isle.held(root, halted.map(({ request, name, project }) => ({ id: request, name, project })), { onGo: goOnHeld, onOpen: event => toggleIsle(event, event.currentTarget) });
     window.Isle.paused($('isle-paused'), halted.map(x => ({ id: x.request, label: x.name, sub: x.project, kind: 'todo',
       go: { label: '继续', run: async () => { const how = await goOnWith([x]); if (how === 'open') closeAttention(); return how; } },
-      onOpen: () => { closeAttention(); goTo(x.folder, x.request); } })));
+      onOpen: () => { closeAttention(); goTo(x.folder, x.request); } })), sheetAlone);
     if (isleAsk?.startsWith('held:') && isleAsk !== window.Isle.heldCard(halted)?.id) closeIsleAsk();
-    window.Isle.working($('isle-working'), stopping);
+    window.Isle.working($('isle-working'), stopping, sheetAlone);
+    // the last thing on the open sheet was dealt with: it does not stay open with nothing on it
+    if (!ui.attentionPop.hidden && !isleOpening && !collectAttention().length && !halted.length && !stopping.length) closeAttention();
     window.Isle.sync(root);
     tellDesk();
   }
@@ -821,13 +824,22 @@
     renderAttention();
   }
 
-  const isleOpeners = [ui.working, $('isle-live'), $('isle-more'), $('rail-bell')];
+  // these get their press in outline-work-view.js. The bell has its own below: listed here too, every press opened the sheet and closed it again
+  // at once (2027-01-02, 「点击无反应」)
+  const isleOpeners = [ui.working, $('isle-live'), $('isle-more')], railBell = $('rail-bell');
+  function bellOpen(yes) {
+    railBell?.classList.toggle('on', yes);
+    railBell?.setAttribute('aria-expanded', String(yes));
+  }
   function closeAttention() {
     if (!ui.attentionPop || ui.attentionPop.hidden) return;
     glide(ui.attentionPop, false);
     if (ui.attentionButton) ui.attentionButton.setAttribute('aria-expanded', 'false');
     for (const b of isleOpeners) b?.setAttribute('aria-expanded', 'false');
+    bellOpen(false);
+    sheetAlone = false;
     settleSeen();
+    window.Isle?.sync($('isle'));
   }
 
   let isleOpening = false;
@@ -905,8 +917,11 @@
     event.stopPropagation();
     if (!ui.attentionPop.hidden) { closeAttention(); return; }
     closeIsleAsk();
+    const halted = heldWorks().length, stopping = isleStopping().length;
+    sheetAlone = !collectAttention().length && halted + stopping > 0 && halted < 2 && stopping < 2;
     glide(ui.attentionPop, true);
     from?.setAttribute('aria-expanded', 'true');
+    bellOpen(true);
     for (const li of ui.attentionList.querySelectorAll('.still')) li.classList.remove('still');
     isleOpening = true;
     window.Settle.anew(ui.attentionPop);
@@ -917,11 +932,11 @@
   }
   if (ui.attentionButton) {
     ui.attentionButton.addEventListener('click', event => toggleIsle(event, ui.attentionButton));
-    $('rail-bell')?.addEventListener('click', event => {
+    railBell?.addEventListener('click', event => {
       closeOver();
-      const hasSheet = collectAttention().length > 0 || heldWorks().length > 1 || isleStopping().length > 1;
-      if (!hasSheet) { showToast('现在没有待你处理的事项'); return; }
-      toggleIsle(event, $('rail-bell'));
+      const hasSheet = collectAttention().length > 0 || heldWorks().length > 0 || isleStopping().length > 0;
+      if (!hasSheet && ui.attentionPop.hidden) { showToast('现在没有待你处理的事项'); return; }
+      toggleIsle(event, railBell);
     });
     document.addEventListener('pointerdown', event => {
       if (!ui.attentionPop.hidden && !event.target.closest('.attention-wrap, #working-chip, #isle-live, #isle-more, #isle-held, #rail-bell')) closeAttention();
