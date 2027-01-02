@@ -685,6 +685,24 @@ async function main() {
     await page.locator('#scroll-bottom').click();
     await page.locator('#scroll-bottom').waitFor({ state: 'hidden' });
     await page.evaluate(() => document.querySelector('#__e2e_scroll_spacer')?.remove());
+    // a window made narrow takes the side away over a few frames; a curve asked for just before it left must not be drawn without its project
+    const before = errors.length;
+    await page.evaluate(async () => {
+      const host = document.createElement('div'), frames = async n => { while (n--) await new Promise(requestAnimationFrame); };
+      host.style.cssText = 'position:fixed;inset:0;width:900px;height:640px;opacity:0;pointer-events:none';
+      document.body.append(host);
+      const view = { request: 'r', goal: '刹车距离', roadmap: { thresholds: [{ key: 'd', op: '<=', target: .5 }] },
+        rounds: [.8, .6].map((value, i) => ({ n: i + 1, startedAt: i + 1, verdict: [{ key: 'd', value }] })) };
+      const side = window.Stage.mount(host, { api: { researchView: async () => view }, scene: turn => setTimeout(turn, 400) });
+      side.update({ folder: '/side', floors: [{ id: 'f', name: 'f', template: 'research', level: 1, state: 'active', requests: ['r'], research: { r: { status: 'idle' } } }], items: [], designs: [] });
+      for (let i = 0; i < 60 && !host.querySelector('.lab-svg'); i++) await frames(1);
+      if (!host.querySelector('.lab-svg')) throw new Error('the side drew no curve');
+      host.querySelector('.lab-line').click();   // drawn again at the next frame
+      side.update(null);
+      await frames(3);
+      host.remove();
+    });
+    assert.equal(errors.length, before, 'the side left while its curve was being drawn: ' + errors.slice(before).join());
     await page.setViewportSize({ width: 900, height: 720 });
     await say('打开整栋楼');
     await page.locator('#board-full').waitFor();

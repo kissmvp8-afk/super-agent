@@ -359,7 +359,7 @@
         const recs = h('div', 'lab-recs');
         root.append(claim, side, frame, recs);
         records(recs, L);
-        requestAnimationFrame(() => chart(plot, lines, quiet));
+        requestAnimationFrame(() => { if (snap) chart(plot, lines, quiet); });   // gone by the next frame (the window made narrow): nothing left to draw for; opened again, it is drawn anew
       }
       function lineCard(l) {
         const b = h('button', 'lab-line' + (l.id === focus ? ' on' : '') + (l.done ? ' done' : ''));
