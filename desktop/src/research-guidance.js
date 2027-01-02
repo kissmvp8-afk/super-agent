@@ -16,12 +16,16 @@ const METHODS = [
 // How deep one survey goes and how much it may read (2026-12-30, the user: 「篇数改由 AI 按任务定」). Asked once, of a cheap model, before
 // anything is searched. The tiers' own numbers (deep-research.js) stand in when no usable answer comes: a survey never stops here.
 const MOST_PAPERS = 100;   // against a runaway answer only
+// A fact check is told apart here, by the AI that reads the goal, before anything is spent (2027-01-02, the user: 不用关键词正则猜意图).
+const FACT_CHECK = 'factCheck：只有目标就是核对一个或几个点名对象的既有事实（某数据集的许可、版本、字段、官方划分，某篇论文的原文、DOI），打开官方原文就能定，才写 true；软件会跳过选题价值评估和撞车检查，直接核对原文。'
+  + '只要还要找研究方向、综述文献、比较方法、判断创新或价值，或同时包含这些事，就写 false。拿不准写 false。它和难不难是两回事：简单的课题仍是 false。';
 function scopePrompt(goal, tiers) {
   return ['为一次调研定深浅和阅读量。只判断需要查多深，不要开始调研，也不用联网。调研目标：' + goal,
     'quick：查事实、参数、出处或列清单，读到就能回答，直接检索文献。standard：要比较几种做法或摸清一个方向。deep：要判断创新性或价值、证据可能互相矛盾，或会决定后面的实验怎么做。',
     'papers 是整次调研最多读几篇（首批约 10 篇，之后按缺口补查）。参考：' + Object.values(tiers).map(t => t.id + ' ' + t.paperLimit).join('，') + '；按课题自己定，窄的少读，争议多、方向宽的多读。',
+    FACT_CHECK,
     '用户在目标里说了快慢、深浅或篇数的，照用户说的定。',
-    '只返回 <<<SURVEY_SCOPE_JSON 和 SURVEY_SCOPE_JSON>>> 之间的 JSON：{"depth":"quick|standard|deep","papers":30,"reason":"一句话理由"}'].join('\n');
+    '只返回 <<<SURVEY_SCOPE_JSON 和 SURVEY_SCOPE_JSON>>> 之间的 JSON：{"depth":"quick|standard|deep","papers":30,"factCheck":false,"reason":"一句话理由"}'].join('\n');
 }
 function parseScope(text, tiers) {
   const match = String(text || '').match(/<<<SURVEY_SCOPE_JSON\s*([\s\S]*?)\s*SURVEY_SCOPE_JSON>>>/);
@@ -30,7 +34,7 @@ function parseScope(text, tiers) {
   if (!Object.hasOwn(tiers, raw?.depth)) throw Error('调研深浅不对');
   const n = Math.trunc(Number(raw.papers));
   const reason = typeof raw.reason === 'string' ? String(scrubText(raw.reason)?.text || '').replace(/\s+/g, ' ').trim().slice(0, 160) : '';
-  return { depth: raw.depth, papers: n >= 1 ? Math.min(n, MOST_PAPERS) : tiers[raw.depth].paperLimit, reason };
+  return { depth: raw.depth, papers: n >= 1 ? Math.min(n, MOST_PAPERS) : tiers[raw.depth].paperLimit, reason, ...(raw.factCheck === true ? { factCheck: true } : {}) };
 }
 
 function planPrompt(goal, { indexes, platforms, web, remaining, critic = null, needsSources = false, history = [] }) {
@@ -46,8 +50,9 @@ function planPrompt(goal, { indexes, platforms, web, remaining, critic = null, n
     ...(critic ? ['独立点评：' + JSON.stringify(critic)] : []),
     ...(history.length ? ['决定哪些缺口值得继续查。可以调整来源或范围；确实无需再搜时 action=finish，说明已有依据、仍未知什么或下一步如何实验，保留点评分歧。'] : ['这是首批查证，请先给 search 计划。']),
     '只返回 <<<SURVEY_PLAN_JSON 和 SURVEY_PLAN_JSON>>> 之间的 JSON：',
-    '{"action":"search|finish","reason":"本批要解决的问题与选源理由","kind":"applied|engineering|academic|product|hybrid","queries":[],"counterQueries":[],"webQueries":[],"angles":[{"title":"角度","queries":["检索词"]}],"platformQueries":{"code":[],"model":[],"dataset":[],"pitfall":[]},"indexes":[],"platforms":[],"since":2020,"limit":10,"snowball":false,"simple":false}',
+    '{"action":"search|finish","reason":"本批要解决的问题与选源理由","kind":"applied|engineering|academic|product|hybrid","queries":[],"counterQueries":[],"webQueries":[],"angles":[{"title":"角度","queries":["检索词"]}],"platformQueries":{"code":[],"model":[],"dataset":[],"pitfall":[]},"indexes":[],"platforms":[],"since":2020,"limit":10,"snowball":false,"simple":false,"factCheck":false}',
     '首批计划里用 simple 说明这次调研难不难：只是查事实、参数、出处或列清单，读到就能回答的写 true；要比较方案、判断创新性或价值、证据可能互相矛盾、会决定后面实验怎么做的写 false。拿不准写 false。',
+    ...(history.length ? [] : [FACT_CHECK]),
     'finish 只需 action 和 reason。search 的三个查询数组至少一项非空；indexes/platforms 只填上面可调用的 id。',
   ].join('\n');
 }
@@ -96,7 +101,7 @@ function parsePlan(text, { indexes, platforms, web, remaining }) {
   if (selectedIndexes.length && !queries.length && !counterQueries.length) {   // paper databases with no words of their own use the others'
     queries.push(...[...webQueries, ...Object.values(platformQueries).flat()].slice(0, 4));
   }
-  return { action: 'search', reason, kind, queries, counterQueries, webQueries, ...(angles.length > 1 ? { angles } : {}), ...(raw.simple === true ? { simple: true } : {}), platformQueries: { ...platformQueries, kind },
+  return { action: 'search', reason, kind, queries, counterQueries, webQueries, ...(angles.length > 1 ? { angles } : {}), ...(raw.simple === true ? { simple: true } : {}), ...(raw.factCheck === true ? { factCheck: true } : {}), platformQueries: { ...platformQueries, kind },
     indexes: selectedIndexes, platforms: selectedPlatforms, since, limit, snowball: raw.snowball === true };
 }
 
