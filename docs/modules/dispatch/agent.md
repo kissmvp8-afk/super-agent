@@ -77,7 +77,7 @@ node --test desktop/test/track-record.test.js desktop/test/outline-dials.test.js
 
 **按剩余额度轮流分**（2026-12-23，用户选定）　[fair-share.js](../../../desktop/src/fair-share.js)：`suited` 列出这类活排名前三、走订阅、有强模型的几家，`workOf` 按最近 24 小时的调用算谁干了多少，`next` 挑剩得多、干得少的（多出 1.25 倍才换），`modules` 给新大纲逐个模块分。研究、调研、写作各层由 `research-roles.js`、`floor-actions.js` 的 `who` 调用；没有传 `work` 就不分。用户指定的人选、习惯和实际成绩换过的模块不动，写和查仍是两家，按量付费的不拉进来。测试 [fair-share.test.js](../../../desktop/test/fair-share.test.js)。
 
-**后台 Codex 实时事件流**　[planner.js](../../../desktop/src/planner.js) 的 `codexStream` 在非纯文本后台调用且传入 `onStep` 时启用 `codex exec --json` 解析实时步骤、输出与 token（旧版 CLI 不支持时自动重试并记入 `notCodexJson` 退回纯文本）；[doing.js](../../../desktop/src/doing.js) 的 `fromLine` 识别非 Claude CLI 进度行并在 `watchRun` 收到结构化步骤（`sawStep`）后停止行覆盖。测试见 [codex-stream.test.js](../../../desktop/test/codex-stream.test.js) 与 [doing.test.js](../../../desktop/test/doing.test.js)。
+**后台 Codex 实时事件流**　[planner.js](../../../desktop/src/planner.js) 的 `codexStream` 在非纯文本后台调用且传入 `onStep` 时启用 `codex exec --json` 解析实时步骤、输出与 token（旧版 CLI 不支持时自动重试并记入 `notCodexJson` 退回纯文本）；[doing.js](../../../desktop/src/doing.js) 的 `fromLine` 识别非 Claude CLI 进度行并在 `watchRun` 收到结构化步骤（`sawStep`）后停止行覆盖。「AI 返回的内容太长了」只看两个上限：说出来的正文 `MAX_OUTPUT`（2 MB）和原始事件流 `MAX_EVENTS`（64 MB），Claude、Codex、ACP 一样算。测试见 [output-limit.test.js](../../../desktop/test/output-limit.test.js)、[codex-stream.test.js](../../../desktop/test/codex-stream.test.js) 与 [doing.test.js](../../../desktop/test/doing.test.js)。
 
 ## API 直连
 
