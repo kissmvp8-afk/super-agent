@@ -1891,7 +1891,7 @@
     const seq = roomRefreshSeq = (roomRefreshSeq || 0) + 1;
     let result, room, nextHub;
     try {
-      [result, room, nextHub] = folder ? await Promise.all([api.listFloors(), api.roomPage?.(folder, { limit: 60 }).catch(() => null),
+      [result, room, nextHub] = folder ? await Promise.all([api.listFloors(), api.roomPage?.(folder, { limit: 60 }).then(page => (page?.stale ? null : page)).catch(() => null),
         hub ? api.projectHub?.().catch(() => null) : null]) : [];
     } catch { /* the project may have closed */ }
     if (folder !== state.project?.folder || seq !== roomRefreshSeq) return false;
@@ -2262,8 +2262,9 @@
     const version = projectHubView.projectHub?.room?.version;
     if (!api.roomPage || !h.loaded || !h.entries.length || h.busy || h.refreshing || !Number.isSafeInteger(version) || h.version === version || h.refreshTried === version) return;
     h.refreshing = true; h.refreshTried = version;
-    const valid = () => h === roomHistory && h.folder === state.project?.folder && version === projectHubView.projectHub?.room?.version && !h.busy;
-    window.RoomRecords.refresh(h.entries, options => api.roomPage(h.folder, options), valid).then(rows => {
+    let stale = false;   // the project was left while it was asked: nothing was read
+    const valid = () => !stale && h === roomHistory && h.folder === state.project?.folder && version === projectHubView.projectHub?.room?.version && !h.busy;
+    window.RoomRecords.refresh(h.entries, options => api.roomPage(h.folder, options).then(page => { stale ||= Boolean(page?.stale); return page; }), valid).then(rows => {
       if (!rows || !valid()) return;
       h.entries = rows; h.version = version; h.error = '';
     }).catch(() => {
@@ -2289,7 +2290,7 @@
     const height = ui.chatScroll.scrollHeight, top = ui.chatScroll.scrollTop;
     try {
       const page = await api.roomPage(folder, { before, limit: 100 });
-      if (h !== roomHistory || folder !== state.project?.folder) return;
+      if (page.stale || h !== roomHistory || folder !== state.project?.folder) return;
       h.entries = window.RoomRecords.merge(page.entries, roomRecords());
       h.before = page.before; h.hasMore = page.hasMore; h.loaded = true;
       h.version = 0; h.refreshTried = null;

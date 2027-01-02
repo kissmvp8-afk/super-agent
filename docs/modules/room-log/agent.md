@@ -6,7 +6,7 @@
 
 `ProjectStore` 与 `FloorStore` 的旧 `messages/chat` 仅作为兼容投影提供给业务代码，保存到旧文件的值冻结在迁移时；AI 通过 `recent` 读各自的对话范围。`FloorStore.save` 为 tickets/joint 追加稳定事件，事件按 ID 解析实时业务状态，后续保存不改变时间线位置。
 
-`main.js` 的 `roomPageView` 给 `project:hub.room` 与 `room:page` 返回同一页。页面的 [room-records.js](../../../desktop/src/renderer/room-records.js) 只把记录映射为现有消息节点；顶部按钮加载更早的，保留滚动锚点并防重复请求/跨项目晚到响应。版本变化时用 `filter.ids` 只补读已经加载的消息，每批最多 200 条、最多 20 批，不改变游标或排列；旧卡片也会同步决定状态。手机 `room-page` 只读且不回传任意元数据；旧 `messages` 和楼层 `chat` 返回同一记录的范围投影，原权限检查不变。
+`main.js` 的 `roomPageView` 给 `project:hub.room` 与 `room:page` 返回同一页。项目刚切走时 `room:page` 答 `{stale: true}` 和空页，页面静默丢掉；不在项目名单里的文件夹仍拒绝（测试 `desktop/test/room-page-stale.test.js`）。页面的 [room-records.js](../../../desktop/src/renderer/room-records.js) 只把记录映射为现有消息节点；顶部按钮加载更早的，保留滚动锚点并防重复请求/跨项目晚到响应。版本变化时用 `filter.ids` 只补读已经加载的消息，每批最多 200 条、最多 20 批，不改变游标或排列；旧卡片也会同步决定状态。手机 `room-page` 只读且不回传任意元数据；旧 `messages` 和楼层 `chat` 返回同一记录的范围投影，原权限检查不变。
 
 **回答里的图块**　总管和楼层的消息带图块时，`text` 是纯文字版（手机、通知、以后的提示词用），`body` 是原文，`guessed` 是数字没有出处的图块序号；由 [answer-parts.js](../../../desktop/src/renderer/answer-parts.js) 的 `keep` 写入。拖过的滑块只留在页面里，点了「按这个来」或岔路才作为用户的话入账。
 
