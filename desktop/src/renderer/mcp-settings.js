@@ -4,6 +4,7 @@ window.createMcpSettings = function ({ api, el, button }) {
   const root = document.getElementById('mcp-step');
   const get = id => root.querySelector('#mcp-' + id);
   const status = get('status'), json = get('json'), key = get('key'), value = get('value');
+  status.style.overflowWrap = 'anywhere'; // a reason from a server can hold one very long word
   const clear = () => { value.value = json.value = ''; };
   let sequence = 0;
 
