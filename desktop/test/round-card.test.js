@@ -3,7 +3,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { cards, dress } = require('../src/round-card');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { cleanReport } = require('../src/research-report');
+const figures = require('../src/research-figures');
+const { FloorStore } = require('../src/floors');
+const { LIMITS } = require('../src/room-log');
 const { scaleOf } = require('../src/renderer/round-card');
 
 const th = [{ key: 'dist', label: '刹车距离', op: '<=', target: 0.5, unit: 'm' }];
@@ -65,4 +71,49 @@ test('further right is always better, whichever way the metric goes', () => {
   assert.ok(low.x(0.4) > low.goal && low.goal > low.x(0.8));
   assert.ok(high.x(20) > high.goal && high.goal > high.x(10));
   assert.ok(Number.isFinite(scaleOf([0, 0], { op: '>=', target: null }).x(0)));
+});
+
+// ---- 实测图览：汇报卡带上这一轮的图
+const report = n => ({ request: 'r', round: n, metric: {}, points: [{ n, value: 1 }], facts: [] });
+const withFigures = (r, list) => ({ ...r, data: { ...r.data, figures: list } });
+const bars = { kind: 'bars', title: '刹车距离', unit: 'm', items: [{ label: '基线', value: 0.8 }, { label: '现在', value: 0.5, main: true }] };
+const shot = k => 'job1/fig-' + String(k).repeat(16) + '.png';
+const images = { kind: 'images', title: '检测对比', items: [1, 2, 3, 4].map(k => ({ label: '图' + k, id: shot(k), before: shot(9) })) };
+
+test('the report carries the drawings of its own round, three at most; a round with none has no such field', () => {
+  const s = state([withFigures(round(0, [0.8]), [bars]), withFigures(round(1, [0.6]), [bars, images, bars, bars]), round(2, [0.5])]);
+  const got = dress(report(1), s);
+  assert.deepEqual(got.figures.map(f => f.kind), ['bars', 'images', 'bars']);
+  assert.deepEqual(got.figures[0], bars);
+  assert.deepEqual(got.figures[1], { kind: 'images', title: '检测对比', items: [1, 2, 3].map(k => ({ label: '图' + k, id: shot(k) })) });   // names only, never the picture
+  assert.equal(dress(report(0), s).figures.length, 1, 'the baseline has its drawings too');
+  for (const n of [2, 7]) assert.equal('figures' in dress(report(n), s), false);
+});
+test('what the chat keeps is checked again: a drawing that is wrong or a picture that is not ours is left out', () => {
+  const bad = [null, 7, { kind: 'pie' }, { kind: 'bars', items: 'x' }, { kind: 'images', items: [{ id: '../../secret.png' }, { id: 'data:image/png;base64,AAAA' }, { file: 'a.png' }, null] }, { kind: 'images' }];
+  assert.deepEqual(figures.forChat(bad), []);
+  assert.deepEqual(figures.forChat([...bad, images]).map(f => f.items.length), [3]);
+  for (const raw of [undefined, null, 'x', {}]) assert.deepEqual(figures.forChat(raw), []);
+});
+test('the biggest drawings come back from the chat record whole, both ends of a replay kept', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'report-figures-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const grid = n => Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => i * n + j + 0.123456789));
+  const ticks = Array.from({ length: 16 }, (_, i) => i);
+  const big = figures.read([
+    { kind: 'replay', title: '回放', x: { label: '位置', unit: 'm' }, tracks: ['甲', '乙', '丙', '丁'].map(label => ({ label, points: Array.from({ length: 5000 }, (_, i) => [i / 7, i / 3, 1 - i / 3]) })) },
+    { kind: 'heat', x: { label: '温度', values: ticks }, y: { label: '用量', values: ticks }, values: grid(16) },
+    { kind: 'scatter', x: { label: '用时', better: 'low' }, y: { label: '准', better: 'high' }, points: Array.from({ length: 500 }, (_, i) => ({ x: i, y: i, label: '点' + i })) }]);
+  const sent = dress(report(1), state([withFigures(round(1, [0.6]), big)]));
+  const store = new FloorStore(path.join(dir, 'floors.json'));
+  store.add(dir, [{ template: 'research' }]);
+  const [floor] = store.list(dir);
+  store.say(dir, floor.id, { role: 'floor', text: '第 1 轮做完了', report: sent });
+  const kept = store.floor(dir, floor.id).chat.at(-1).report;
+  assert.deepEqual(kept.figures, sent.figures, 'nothing was cut off on the way');
+  const ends = list => list[0].tracks.map(x => [x.points[0], x.points.at(-1)]);
+  assert.deepEqual(ends(kept.figures), ends(big));
+  assert.ok(JSON.stringify(kept).length < LIMITS.json);
+  store.say(dir, floor.id, { role: 'floor', text: '第 2 轮做完了', report: report(2) });
+  assert.equal('figures' in store.floor(dir, floor.id).chat.at(-1).report, false);
 });

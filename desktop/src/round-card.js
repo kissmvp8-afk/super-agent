@@ -10,6 +10,7 @@
 const { primaryMetric, valueOf, labelOf } = require('./research-report');
 const { unitOf } = require('./metric-names');
 const { unitTrials } = require('./research-records');
+const { ofRound, forChat } = require('./research-figures');
 
 const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
@@ -107,10 +108,11 @@ function cards(state, bestN = null) {
   return out;
 }
 
-// the chat's report card (research-report.js) in the colour of the same judgement
+// the chat's report card (research-report.js) in the colour of the same judgement, with the drawings of that round (实测图览)
 function dress(report, state) {
-  const c = cards(state).get(report.round);
-  return c?.word && c.tone !== 'first' ? { ...report, tone: c.tone } : report;
+  const c = cards(state).get(report.round), r = state?.rounds?.find(x => x.n === report.round);
+  const figures = r ? forChat(ofRound(state, r)) : [];
+  return { ...report, ...(c?.word && c.tone !== 'first' ? { tone: c.tone } : {}), ...(figures.length ? { figures } : {}) };
 }
 
 module.exports = { cards, dress };

@@ -260,7 +260,8 @@ class FloorStore {
     if (msg.role === 'floor' && entry.halt) msg.halt = entry.halt;       // 停住了说一声 (halt-notes.js)
     if (msg.role === 'floor' && entry.landed) msg.landed = entry.landed;   // which request a sentence was added to
     const report = entry.report && require('./research-report').cleanReport(entry.report);
-    if (report) msg.report = report;
+    const figures = report ? require('./research-figures').forChat(entry.report.figures) : [];
+    if (report) msg.report = { ...report, ...(figures.length ? { figures } : {}) };
     return this.roomLog.append(folder, { ...msg, from: msg.role === 'user' ? 'user' : 'floor:' + id, to: 'floor:' + id });
   }
 
