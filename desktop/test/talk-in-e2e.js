@@ -118,6 +118,43 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     fs.unlinkSync(hold);
     await page.locator('#input').fill('');
 
+    // (2027-01-02) the steps of an answer stand in the conversation, the box keeps only 停; the answer takes the bubble's own place, its
+    // steps folded over it, and at no moment are both on the page or is there neither
+    fs.writeFileSync(hold, '1');
+    await page.evaluate(() => sendMotion('最后说一句，在想什么？'));
+    const thinking = page.locator('.hub-stream > .hub-msg.thinking');
+    await expect(thinking).toHaveCount(1);
+    await expect(thinking.locator('.hub-msg-head')).toHaveText('项目总管');
+    await expect(thinking.locator('.doing-now').last()).toBeVisible();
+    await expect(page.locator('.hub-stream > .hub-msg').last()).toHaveClass(/thinking/);
+    assert.deepEqual(await page.evaluate(() => { const d = document.querySelector('#composer-doing'); return [d.hidden, d.childNodes.length, d.getBoundingClientRect().height]; }), [false, 0, 0]);
+    await expect(page.locator('#stop')).toBeVisible();
+    await page.waitForTimeout(1500);   // long enough for the step to show its clock
+    await expect(thinking.locator('.doing-time')).toHaveText(/秒/);
+    if (process.env.SUPER_AGENT_E2E_SHOTS) await page.screenshot({ path: path.join(process.env.SUPER_AGENT_E2E_SHOTS, 'thinking.png') });
+    await page.evaluate(() => {
+      window.thinkingSeen = [];
+      const top = document.querySelector('.hub-msg.thinking').getBoundingClientRect().top;
+      new MutationObserver(() => {
+        const all = [...document.querySelectorAll('.hub-stream > .hub-msg')], at = all.findLastIndex(n => n.textContent.includes('最后说一句'));
+        window.thinkingSeen.push({ answers: all.length - 1 - at, top, now: all.at(-1).getBoundingClientRect().top, opacity: getComputedStyle(all.at(-1)).opacity });
+      }).observe(document.querySelector('#project-hub'), { childList: true });
+    });
+    fs.unlinkSync(hold);
+    const answered = page.locator('.hub-stream > .hub-msg.coordinator:not(.drafting)').last();
+    await expect(thinking).toHaveCount(0);
+    await expect(answered.locator('.ws-head')).toHaveText(/用了 \d+ 步 · \d+ 秒/);
+    await expect(answered.locator('.answer')).toContainText('我们接着聊。');
+    const seen = await page.evaluate(() => window.thinkingSeen);
+    assert.ok(seen.length && seen.every(s => s.answers === 1 && s.opacity === '1'), 'one bubble all the way: ' + JSON.stringify(seen));
+    await answered.locator('.ws-head').click();
+    assert.ok(await answered.locator('.ws-step:visible').count() >= 1);
+    await page.evaluate(() => { document.querySelector('.ws-fold.is-open').kept = true; });
+    await app.evaluate(({ BrowserWindow }, folder) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('coordinator:changed', { folder }); }, project);
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => document.querySelector('.hub-stream .ws-fold.is-open')?.kept), true, 'an open one stays open when the room is drawn again');
+    if (process.env.SUPER_AGENT_E2E_SHOTS) await page.screenshot({ path: path.join(process.env.SUPER_AGENT_E2E_SHOTS, 'answered.png') });
+
     await page.evaluate(async () => {
       const [id] = await window.superAgent.addFloors([{ template: 'research', name: '消息实验', goal: '讨论实验进展' }]);
       await window.superAgent.activateFloor(id);

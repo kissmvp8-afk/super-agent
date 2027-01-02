@@ -8,6 +8,8 @@ const r = { id: 'r', name: '研究层', level: 2 }, w = { id: 'w', name: '写作
 const coord = (key, at) => ({ key, at, coord: { id: key } });
 const said = (key, at, f = r, extra = {}) => ({ key, at, floor: f, said: { id: key, role: 'floor', ...extra } });
 const bs = (key, at, f = r) => ({ key, at, floor: f, backstage: { id: key } });
+const hand = (key, at, f = w) => ({ key, at, floor: f, handoff: { id: key, from: 'r', status: 'running' } });
+const ask = (key, at, f = w) => ({ key, at, floor: f, backstage: { id: key, kind: 'ask' } });
 const keys = list => list.map(x => x.fold ? '[' + x.fold.entries.map(e => e.key).join(',') + ']' : x.key);
 
 test('one floor talking on: the earlier lines and its backstage fold, its last line stays as the conclusion', () => {
@@ -38,6 +40,17 @@ test('全部 shows everything; 只看结果 drops the folded rows', () => {
   const room = [said('s1', 0), said('s2', 1), said('s3', 2)];
   assert.deepEqual(keys(fold(room, 'all')), ['s1', 's2', 's3']);
   assert.deepEqual(keys(fold(room, 'result')), ['s3']);
+});
+
+test('精简 keeps every 递单 and every question between floors as a line of its own, in its place', () => {
+  const room = [said('s1', 0), said('s2', 1), said('s3', 2), hand('h1', 3), hand('h2', 4), bs('b1', 5), bs('b2', 6), ask('q1', 7), coord('c', 8)];
+  assert.deepEqual(keys(fold(room)), ['[s1,s2]', 's3', 'h1', 'h2', '[b1,b2]', 'q1', 'c']);
+  assert.deepEqual(keys(fold(room, '没有这一档')), room.map(e => e.key));
+  assert.deepEqual(keys(fold(room, 'all')), room.map(e => e.key));
+});
+
+test('只看结果 leaves out what passed between floors, also one alone, and does not let it cut a stretch in two', () => {
+  assert.deepEqual(keys(fold([said('s1', 0), said('s2', 1), hand('h1', 2), ask('q1', 3), said('s3', 4), coord('c', 5), hand('h2', 6)], 'result')), ['s3', 'c']);
 });
 
 test('the summary line says hours when it ran long', () => {

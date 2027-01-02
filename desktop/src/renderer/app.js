@@ -2227,7 +2227,7 @@
   }
   // (2026-12-11) The project's one chat room: what the project 总管 said, what every floor said (floor-talk.js), a 递单 or joint plan
   // waiting for you as a decision card, and the 递单 floors settled between themselves as one quiet line (层之间自己解决：看得见，不打扰你).
-  const ticketWords = { asked: '已递出', accepted: '在办', running: '在办', working: '在办', waiting: '在等', done: '办完了', declined: '没接' };
+  const ticketWords = { asked: '已递出', accepted: '进行中', running: '进行中', working: '进行中', waiting: '在等', done: '已完成', declined: '没接' };
   const floorAnswered = new Map();   // a floor's card answered here: which option, until the floor's own data moves on
   var roomHistory;
   function roomHistoryFor() {
@@ -2463,7 +2463,7 @@
     for (const e of mine) list.append(roomFloorNode(e, '@side'));
     const waiting = projectQueue ? [projectQueue.currentEntry(), ...projectQueue.waiting()].filter(x => x && !saidAlready(x.item) && x.item.floor === f.id && x.item.folder === state.project.folder) : [];
     for (const w of waiting) list.append(pendingCoordinatorBubble(w, w !== projectQueue.currentEntry()));
-    if (projectDraft && projectDraft.floor === f.id && projectDraft.folder === state.project.folder && window.AnswerView.get('drafting@side')) list.append(projectDraftBubble('@side'));
+    if (answering(state.project.folder, f.id) && (!projectDraft || window.AnswerView.get('drafting@side'))) list.append(answeringBubble('@side'));
     const form = el('form', 'room-side-form');
     const input = el('textarea');
     input.rows = 1;
@@ -2546,8 +2546,10 @@
       const box = el('div', 'room-handoff');
       box.dataset.id = e.key;
       const about = String(t.text || '').split('\n')[0];
-      box.append(handLine(from ? from.name : '另一层', f.name, [about, ticketWords[t.status]].filter(Boolean).join(' · ')), el('span', 'room-handoff-tag', '层间递单 · 不用你管'),
-        el('span', 'room-handoff-text', (from ? window.Room.floorLabel(from) + ' → ' : '') + window.Room.floorLabel(f) + '：' + about),
+      const ends = (from ? window.Room.floorLabel(from) : '另一层') + ' → ' + window.Room.floorLabel(f);
+      box.title = ends + '：' + String(t.text || '');
+      box.append(handLine(from ? window.Room.floorLabel(from) : '另一层', window.Room.floorLabel(f), [about, ticketWords[t.status]].filter(Boolean).join(' · ')), el('span', 'room-handoff-tag', '层间递单 · 不用你管'),
+        el('span', 'room-handoff-text', ends + '：' + about),
         el('span', 'room-handoff-state', ticketWords[t.status] || ''));
       return box;
     }
@@ -3889,19 +3891,65 @@
   ui.projectsChoose.addEventListener('click', () => openProjectDialog());
 
   const composerPlaceholder = ui.input.placeholder;
-  let projectDoing = null;
+  // 在想的时候（2027-01-02，用户：「把总管思考过程从输入框移回聊天室消息流」）：对话末尾一个气泡，做完的每一步打勾带用时，正在做的那步在最下面
+  // （doing-line.js）；开口说话以后，同一个气泡里步骤收成「用了 N 步 · X 秒」，话接着写。输入框里只剩「停」。
+  let projectDoing = null;   // { folder, item, lines: place -> DoingLine, shown, thought, answer }
+  const workOf = new Map();   // message id -> the steps behind that answer (WorkSteps.record), kept on this computer
+  try { for (const [id, work] of JSON.parse(localStorage.getItem('chat.work') || '[]')) workOf.set(id, work); } catch { /* only how an old answer was reached */ }
+  const workFolds = new Map();   // answer key -> { work, el }: the same element across redraws, so an open one stays open
+  function workFold(key, work) {
+    if (!work) return null;
+    if (workFolds.get(key)?.work !== work) workFolds.set(key, { work, el: window.WorkSteps.fold(work) });
+    return workFolds.get(key).el;
+  }
+  // what it took until it began to speak; the whole when more steps came after that
+  function workNow() {
+    const all = projectDoing.lines.get('').work(), { thought } = projectDoing;
+    return thought && thought.steps.length >= all.steps.length ? thought : all;
+  }
+  // The answer is in the conversation under this id (null: there is none): it takes the bubble's place, and its steps and words with it.
+  function answerArrived(id) {
+    const now = projectDoing;
+    if (!now || now.answer === (id || true)) return;
+    if (typeof now.answer === 'string') workOf.delete(now.answer);   // it was another one after all
+    now.answer = id || true;
+    if (id && now.shown) {
+      const work = workNow();
+      for (const p of ['', '@side']) {
+        if (workFolds.has('drafting' + p)) workFolds.set('msg:' + id + p, workFolds.get('drafting' + p));
+        workFolds.delete('drafting' + p);
+      }
+      workOf.set(id, work);
+      while (workOf.size > 60) { const old = workOf.keys().next().value; workOf.delete(old); for (const p of ['', '@side']) workFolds.delete('msg:' + old + p); }
+      try { localStorage.setItem('chat.work', JSON.stringify([...workOf])); } catch { /* only a convenience */ }
+      window.TalkIn?.freshIds('hub:' + now.folder, [id]);   // it stands where the bubble stood: no entrance of its own
+    }
+    if (projectDraft && id && !window.AnswerView.get('msg:' + id)) for (const p of ['', '@side']) window.AnswerView.rename('drafting' + p, 'msg:' + id + p);
+    dropDraft();
+  }
+  // Is an answer being worked out here that the conversation does not have yet? floor: only when that floor is the one asked.
+  function answering(folder, floor) {
+    const now = projectDoing;
+    return Boolean(now && now.shown && !now.answer && now.folder === folder && (floor === undefined || (now.item.floor || null) === floor));
+  }
   // 项目总管边写边显示（2026-12-11）：它对你说的话一开始写，对话末尾就出现它的气泡，一个字一个字打出来；答完换成正式的那条
   // 2026-12-22：话里的图块（answer-view.js）也边写边长；直接问某一层时，这个气泡是那一层的。
   let projectDraft = null;   // { folder, floor, text }
-  function projectDraftBubble(place = '') {
-    const f = projectDraft.floor && (floorsData.floors || []).find(x => x.id === projectDraft.floor);
+  function answeringBubble(place = '') {   // the steps while it thinks, the words once it speaks
+    const f = projectDoing.item.floor && (floorsData.floors || []).find(x => x.id === projectDoing.item.floor);
     const box = el('div', 'hub-msg drafting has-ava ' + (f ? 'floor' : 'coordinator'));
-    box.dataset.id = 'drafting';
+    box.dataset.id = 'drafting:' + projectDoing.start;
     const head = el('div', 'hub-msg-head');
     head.append(f ? floorTag(f) : el('span', null, '项目总管'));
-    const text = el('div', 'hub-msg-text');
-    text.append(window.AnswerView.slot('drafting' + place));
-    box.append(window.Room.avatar(f || null), head, text);
+    box.append(window.Room.avatar(f || null), head);
+    if (!projectDraft) {
+      box.classList.add('thinking');
+      box.append(projectDoing.lines.get(place).el);
+      return box;
+    }
+    const text = el('div', 'hub-msg-text'), fold = workFold('drafting' + place, projectDoing.thought);
+    text.append(...(fold ? [fold] : []), window.AnswerView.slot('drafting' + place));
+    box.append(text);
     return box;
   }
   function liveFloorSteps(ref, fallbackFloorId = null, msgRequest = null) {
@@ -3985,29 +4033,32 @@
   const answersMet = new Set();   // answers already on the page: one that came whole a moment ago is written out, once
   // The words of one answer. The bubble it was being written in hands its view over, so nothing on it starts again.
   function answerNode(m, f, place = '') {
-    const key = 'msg:' + m.id + place, source = m.body || m.text, V = window.AnswerView;
-    const draft = V.get('drafting' + place);
-    if (!V.get(key) && draft && projectDraft && (projectDraft.floor || null) === (f ? f.id : null) && (window.TalkBreak.timeOf(m) || 0) > projectDraft.at
-      && source.replace(/\s/g, '').includes(projectDraft.text.trim().slice(0, 24).replace(/\s/g, ''))) {
-      V.rename('drafting' + place, key);
-      if (!place) setTimeout(() => { if (!V.get('drafting')) projectDraft = null; });
-    }
+    const key = 'msg:' + m.id + place, source = m.body || m.text, V = window.AnswerView, fold = workFold(key, workOf.get(m.id));
     const met = answersMet.has(key), recent = Date.now() - (window.TalkBreak.timeOf(m) || 0) < 15000;
     answersMet.add(key);
-    if (!V.get(key) && !m.body) return null;
+    if (!V.get(key) && !m.body && !fold) return null;
     if (!V.get(key) && !met && recent && !place && projectHubView.lastHubKey.startsWith(state.project?.folder + ':')) V.open(key, answerContext(m, f)).write(source, true);
     else V.show(key, source, answerContext(m, f));
-    return V.slot(key);
+    if (!fold) return V.slot(key);
+    const both = document.createDocumentFragment();
+    both.append(fold, V.slot(key));
+    return both;
   }
   api.onCoordinatorDoing?.(now => {
-    if (!projectDoing || !now || now.folder !== state.project?.folder) return;
-    projectDoing.set(now);
+    if (!projectDoing || !now || now.folder !== projectDoing.folder || projectDoing.answer) return;
+    for (const line of projectDoing.lines.values()) { line.set(now); followAnswer(line.el); }
+    if (now.folder !== state.project?.folder) return;
     if (typeof now.draft === 'string' && now.draft) {
       const fresh = !projectDraft;
-      if (fresh) { dropDraft(); projectDraft = { folder: now.folder, floor: projectQueue?.current()?.floor || null, text: '', at: Date.now() - 1000 }; answerFollow = true; }
+      if (fresh) {
+        dropDraft();
+        projectDraft = { folder: now.folder, floor: projectDoing.item.floor || null, text: '' };
+        projectDoing.thought = projectDoing.lines.get('').work();
+      }
       projectDraft.text = now.draft;
       writeDraft();
-      if (fresh) { renderProjectHub(); scrollChatScroll(true); }
+      if (fresh && projectDoing.shown) { renderProjectHub(); if (answerFollow) scrollChatScroll(true); }
+      else if (fresh) showDoing();
     }
     const asking = projectQueue?.current();   // the 总管 has taken up what is being sent: its tick turns blue (read-ticks.js)
     if (asking && !asking.seen) {
@@ -4093,13 +4144,15 @@
   // The conversation can be read again after the words are written down and before the answer comes back: from then on it has
   // them itself, and the stand-in bubble would show the same sentence twice. A picked option is kept with its question around it
   // (coordinator-choice.js words), a / command as the sentence it stands for (slash-commands.js expand).
-  function saidAlready(item) {
-    if (item.answered) return true;
-    if (!item.sentAt) return false;
+  function saidAlready(item) { return Boolean(item.answered || saidWith(item)); }
+  // What was said from that sentence on, by the person and the one they asked; null while the conversation does not have it.
+  function saidWith(item) {
+    if (!item.sentAt) return null;
     const plain = t => String(t || '').replace(/\s/g, ''), typed = plain(item.text);
     const said = item.floor ? roomFloorEntries().filter(e => e.floor.id === item.floor && e.said).map(e => e.said) : roomRecords().filter(x => x.to === null);
-    return said.some(m => m.role === 'user' && (window.TalkBreak.timeOf(m) || 0) >= item.sentAt
+    const at = said.findIndex(m => m.role === 'user' && (window.TalkBreak.timeOf(m) || 0) >= item.sentAt
       && (/^[/／]/.test(typed) || plain(m.text).includes(typed)));
+    return at < 0 ? null : said.slice(at);
   }
   function pendingCoordinatorBubble(entry, queued) {   // what the person said that the 总管 has not answered yet
     const box = el('div', 'hub-msg user pending' + (queued ? ' queued' : ''));
@@ -4122,12 +4175,19 @@
     }
     return box;
   }
+  const NOTICES = new Set(['note', 'align', 'module-added', 'share', 'swarm', 'snooze', 'snooze-due', 'needs', 'prep']);   // put in on their own, never an answer being waited for
   function pendingCoordinatorBubbles() {   // the one being answered, then the ones waiting — only this project's
     if (!projectQueue) return [];
     const folder = state.project?.folder;
     const entry = projectQueue.currentEntry(), now = entry?.item;
+    // the room was read again before the send came back: the answer in it takes the bubble's place at once (a card or a
+    // notice the 总管 put in meanwhile is not it)
+    if (answering(folder)) {
+      const reply = (saidWith(projectDoing.item) || []).filter(m => ['coordinator', 'floor'].includes(m.role) && !NOTICES.has(m.kind) && !m.halt && !m.report).at(-1);
+      if (reply) answerArrived(reply.id);
+    }
     return [...(now && now.folder === folder && !saidAlready(now) ? [pendingCoordinatorBubble(entry, false)] : []),
-      ...(projectDraft && projectDraft.folder === folder ? [projectDraftBubble()] : []),
+      ...(answering(folder) ? [answeringBubble()] : []),
       ...projectQueue.waiting().filter(e => e.item.folder === folder).map(e => pendingCoordinatorBubble(e, true))];
   }
   // An option pressed on the 总管's choice card: said to the 总管 as if typed (no @: it answers the 总管's own question).
@@ -4176,6 +4236,15 @@
         projectQueue.push({ text: c.options[i].say, files: [], draftKey: null, floor: null, folder: state.project.folder, choiceOf: m.id });
       } });
   }
+  function showDoing() {
+    if (!projectDoing || projectDoing.shown || projectDoing.answer) return;
+    projectDoing.shown = true;
+    answerFollow = true;
+    if (projectDoing.folder !== state.project?.folder) return;
+    projectHubView.hubOpen = true;
+    if (!projectDoing.item.floor) projectHubView.hubTab = 'chat';
+    renderProjectHub();
+  }
   async function sendToCoordinator(item) {
     const { text, files, draftKey, floor, folder } = item;
     if (state.project?.folder !== folder) {   // the project was switched while this waited: give the words back, send nothing
@@ -4188,17 +4257,17 @@
     let sent = null;
     // The one input box is the project coordinator: a new request is written down at once; a setting, a question about progress,
     // a list of things or a follow-up on earlier work gets its answer in the coordinator's conversation above.
-    // A quick answer needs no line; one that takes a moment says what the project's 总管 is doing now (doing.js).
-    const doingBox = $('composer-doing');
-    projectDoing = window.DoingLine.make({ showDraft: false });
-    doingBox.replaceChildren(projectDoing.el);
-    const thinking = setTimeout(() => { ui.error.textContent = ''; doingBox.hidden = false; }, 400);
+    // A quick answer needs no bubble; one that takes a moment shows its steps in the conversation (answeringBubble, doing.js).
+    // #composer-doing stays empty: shown or hidden, it only tells the box that 停 has something to stop (chat-paper.js).
+    const doingBox = $('composer-doing'), start = Date.now();
+    projectDoing = { folder, item, start, shown: false, thought: null, answer: null,
+      lines: new Map((floor ? ['', '@side'] : ['']).map(p => [p, window.DoingLine.make({ start, showDraft: false })])) };
+    const thinking = setTimeout(() => { ui.error.textContent = ''; doingBox.hidden = false; showDoing(); }, 400);
     try {
       const c = projectIdea?.scope === projectsCache.find(p=>p.folder === state.project?.folder)?.cityId ? projectIdea : null;
       const res = await api.sendCoordinator(text, files?.length ? files : null, floor,c && {id:c.id,version:c.version}, item.ownOf || null);
       const said = res.floorReply || res.reply;   // the answer itself takes the typed bubble's place, however it was worded in the end
-      if (projectDraft && said?.id && !window.AnswerView.get('msg:' + said.id)) for (const p of ['', '@side']) window.AnswerView.rename('drafting' + p, 'msg:' + said.id + p);
-      dropDraft();
+      answerArrived(said?.id || null);
       item.answered = true;   // the conversation now has these words itself: no stand-in bubble any more
       projectIdea = null;
       sent = res.created || null;
@@ -4226,11 +4295,13 @@
       return;
     } finally {
       clearTimeout(thinking);
-      projectDoing?.stop();
+      const left = answering(folder);   // no answer came: the bubble goes
+      for (const line of projectDoing.lines.values()) line.stop();
       projectDoing = null;
-      if (projectDraft) { dropDraft(); renderProjectHub(); }
+      dropDraft();
+      for (const p of ['', '@side']) workFolds.delete('drafting' + p);
+      if (left) renderProjectHub();
       doingBox.hidden = true;
-      doingBox.replaceChildren();
       ui.input.placeholder = composerPlaceholder;
     }
     if (state.autopilot && sent && state.providers.some(p => p.chosen && p.ready)) {

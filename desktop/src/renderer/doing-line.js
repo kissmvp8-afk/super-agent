@@ -1,7 +1,8 @@
 'use strict';
-// 「总管正在做什么」: one quiet line under the conversation while a coordinator works out its answer: a breathing dot, what it is
-// doing now in plain words (sent by the computer: doing.js, as assistant:doing / coordinator:doing) and, after a few seconds, how
-// long it has been. A new line slides in softly over the old one; the same line is never redrawn, so nothing flickers.
+// 「总管正在做什么」: what stands in the 总管's bubble while it works out its answer (app.js answeringBubble): the steps done, each with a
+// tick and how long it took, and under them one quiet line: a breathing dot, which AI, what it is doing now in plain words (sent by the
+// computer: doing.js, as coordinator:doing) and how long this step has been going. A new line slides in softly over the old one; the same
+// line is never redrawn, so nothing flickers.
 // DoingLine.make({ label, words }) gives { el, set({ words, who, draft }), stop(), work() }; the element is kept and moved, never rebuilt.
 // draft: what the 总管 is saying, while it is still writing it (reply-draft.js). It shows above the line and types itself out, a
 // little behind the AI, so pieces arriving in bursts still read as one steady hand (2026-12-11).
@@ -12,7 +13,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : window, () => {
   const calm = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const EASE = 'cubic-bezier(.16, 1, .3, 1)';   // --ease-out
-  const SHOW_TIME_AFTER = 4;                     // seconds: a quick answer needs no clock
+  const SHOW_TIME_AFTER = 1;                     // seconds: a step that has only just begun needs no clock
 
   function seconds(s) {
     if (s < 60) return s + ' 秒';
@@ -44,7 +45,7 @@
     };
   }
 
-  // showDraft: false where the line sits by the input box (the project's 总管 types its answer into the conversation instead)
+  // showDraft: false where the answer is written somewhere else (the project's 总管: answer-view.js)
   function make({ label = '', words = '正在理解你的意思', start = Date.now(), showDraft = true } = {}) {
     const doc = document;
     const el = doc.createElement('div');
@@ -68,6 +69,7 @@
     box.append(now);
     const time = doc.createElement('span');
     time.className = 'doing-time';
+    time.setAttribute('aria-hidden', 'true');   // a clock read out every second says nothing
     // 谁 · 哪个模型 · 思考强度（2026-12-18）: the face, model and effort bars of the AI answering, the same badge as the 步骤树 cards
     const runBox = doc.createElement('span');
     runBox.className = 'doing-run';
@@ -99,9 +101,9 @@
       el.classList.add('drafting');
     }
 
-    let current = words, who = '', stopped = false;
+    let current = words, who = '', stopped = false, since = start;   // since: when the step on now began
     const tick = () => {
-      const s = Math.floor((Date.now() - start) / 1000);
+      const s = Math.floor((Date.now() - since) / 1000);
       time.textContent = s >= SHOW_TIME_AFTER ? seconds(s) : '';
     };
     const clock = setInterval(tick, 1000);
@@ -116,7 +118,17 @@
       }
       const w = typeof next.words === 'string' && next.words.trim() ? next.words.trim() : '';
       if (!w || w === current) return;
-      if (rec && rec.add(w)) steps.grow(trail, current);
+      if (rec) {
+        const at = Date.now();
+        rec.add(w, at);
+        steps.grow(trail, current);
+        const took = doc.createElement('span');
+        took.className = 'ws-dur';
+        took.textContent = at - since < 1000 ? '<1 秒' : seconds(Math.round((at - since) / 1000));
+        trail.lastChild.append(took);
+      }
+      since = Date.now();
+      tick();
       current = w;
       const fresh = doc.createElement('span');
       fresh.className = 'doing-now';
