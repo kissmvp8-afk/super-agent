@@ -72,23 +72,9 @@ function packageOf(template, draft, { unsourced = false, facts = false } = {}) {
     ...(more.length ? { moreSources: more } : {}) };
 }
 // 事实核查和立项调研分开（2027-01-02，用户）: looking up one dataset's licence went through the whole worth-doing review, half an hour and
-// half the quota. A fact check goes straight to the originals. The text counts only when it opens with a checking verb, names the thing
-// and the fact wanted; whatever reads like an open question, and whatever is unclear, stays a full survey.
-const CHECK_VERB = /^[\s【[（(]*(?:(?:调研层?|事实核查|核查|补查|子?任务)[】\]）)]?\s*[：:】]\s*)?(?:请你?|麻烦你?|帮我|帮忙|需要|只需|先|再|仅|只|你)*\s*(?:(?:核实|核对|核查|查证|验证|溯源|追溯)|(?:verify|fact[- ]?check)\b)/i;
-const CHECK_FACT = /许可|授权|协议条款|版本|字段|标注格式|原文|出处|来源|发布(?:方|者|时间|日期|页|地址)|作者|页码|(?:数据|训练|测试|验证|官方).{0,6}(?:切分|划分)|样本(?:数|量)|撤稿|\b(?:licen[cs]e|doi|version|split|source)\b/i;
-const CHECK_THING = /《[^》]+》|https?:\/\/|\b10\.\d{4,9}\/|(?:这|该|那)(?:一)?(?:篇|个|份)?(?:论文|文章|数据集|仓库)/;
-const GENERIC_NAME = /^(?:doi|url|pdf|licen[cs]e|version|split|source|dataset|paper|arxiv|github|verify|fact|check|the|and|of|for|ai|csv|json|yolo|cnn|llm)$/i;
-const OPEN_SURVEY = /综述|创新|空白|选题|立项|(?:研究|可行|候选)方向|前沿|趋势|进展|(?:研究|领域|国内外)现状|近\s*[\d一二两三四五六七八九十几]+\s*年|值得做|可行性|技术路线|调研(?!层|报告|记录|笔记)|推荐|有哪些(?:方法|算法|模型|数据集|论文|工作|方案)|(?:比较|对比).{0,12}(?:方法|方案|算法|模型|路线)|(?:所有|全部|主流|常用|常见|现有|各类|一批)[^，。；、]{0,12}(?:数据集|论文|文献|方法|算法|模型|工作)|(?:设计|提出|开发|构建)(?:一|新)|\b(?:survey|review|state[- ]of[- ]the[- ]art|novelty|research gap)\b/i;
-const EXPERIMENT = /有效|效果|性能|提升|泛化|鲁棒|假设|能否|是否能/;   // 「验证」 is also what an experiment does
-function isFactCheckSurvey(s) {
-  if (s?.template !== 'survey') return false;
-  if (s.factCheck === true) return true;
-  const goal = String(s.goal || '').replace(/\s+/g, ' ').trim();
-  if (s.reResearch || OPEN_SURVEY.test(goal)) return false;
-  if (s.simple === true) return true;
-  if (!CHECK_VERB.test(goal) || !CHECK_FACT.test(goal) || (/验证/.test(goal.match(CHECK_VERB)[0]) && EXPERIMENT.test(goal))) return false;
-  return CHECK_THING.test(goal) || (goal.match(/[A-Za-z][\w+.-]{2,}/g) || []).some(name => !GENERIC_NAME.test(name));
-}
+// half the quota. Only an explicit mark counts, never the words of the goal: a 递单 that opens a lookup sets it (floor-actions.js
+// lookupFor), or the AI that plans the survey says so (research-guidance.js scopePrompt, planPrompt). A new direction is never one.
+const isFactCheckSurvey = s => s?.template === 'survey' && s.factCheck === true && !s.reResearch;
 const FACT_CHECK = '这是事实核查子任务，跳过选题立项压测，直接核对原文';
 const FACT_DRAFT = '\n这次是事实核查，不是比较方向，前面「比较 2～3 个方向」「给出推荐」的要求不适用。只查目标里点名的对象：直接打开官方发布页、许可文件、论文原文或仓库逐项核对，不扩展到选题价值、发文趋势或别的方法。'
   + '返回的 JSON 字段名不变，含义换成：options 每条是一个核查项，title 写核查项（只有一项也可以），tradeoff 写查到的结论、依据的原文和适用范围；chosen 填最关键的那个核查项；'
@@ -99,7 +85,7 @@ const FACT_REVIEW = '\n这份稿子是事实核查，不是方案比较：option
 const surveySize = s => {
   if (s.template !== 'survey') return null;
   if (s.simple === true && !s.drafts && !s.feedback) return 'normal';
-  return !s.reviewHistory?.length && isFactCheckSurvey({ ...s, simple: false }) ? 'normal' : null;
+  return !s.reviewHistory?.length && isFactCheckSurvey(s) ? 'normal' : null;
 };
 
 function handoff(template, data) {
@@ -256,7 +242,8 @@ class Documents extends FloorRuns {
     this._peekCache.delete(s.request);
     this.changed(s);
   }
-  create(folder, request, template, goal, options) {
+  // factCheck: the caller knows this is a lookup for another floor, not a topic of its own
+  create(folder, request, template, goal, options, { factCheck = false } = {}) {
     if (!isDocument(template)) throw new Error('不支持这一种楼层');
     const previous = this.get(request);
     if (previous?.template === template) return;
@@ -265,6 +252,7 @@ class Documents extends FloorRuns {
     const archived = file + '.' + template;
     const fresh = fs.existsSync(archived) ? JSON.parse(fs.readFileSync(archived, 'utf8')) :
       { folder, request, template, goal, step: 'draft', drafts: 0, feedback: '', status: 'idle', createdAt: Date.now() };
+    if (template === 'survey' && factCheck) fresh.factCheck = true;
     if (template === 'writing' && !fresh.paper && (options || /论文|research paper/i.test(goal))) {
       paperWork.configure(fresh, options);
       if (!options && this._handsOff(request) === 'watch') fresh.status = 'setup';
@@ -467,18 +455,27 @@ class Documents extends FloorRuns {
     return s;
   }
 
+  _factDeep(s) {
+    delete s.memberAway;
+    s.deep = { status: 'none', by: null, quick: true, factCheck: true, why: FACT_CHECK, tried: [], at: Date.now() };
+    this.save(s);
+    return true;
+  }
+  // followup: no 「读最新论文」「判断值不值得做」 lines for what was not done (floor-steps.js)
+  _factField(s) {
+    s.field = { status: 'done', followup: true, factCheck: true, why: FACT_CHECK, at: Date.now() };
+    console.info('[survey] ' + s.request + '：' + FACT_CHECK);
+    this.save(s);
+    return true;
+  }
+
   // 深度研究 (deep-research.js): once per survey, before its first comparison; a redraft reads the same report. s.deep keeps who
   // did it and where the report is, not the report itself (it can be long).
   async researchFirst(s, signal) {
     if (s.deep?.status === 'waiting') return false;
     if (s.template !== 'survey' || !this.deepResearch || s.step !== 'draft' || s.deep?.status === 'done' || s.deep?.status === 'none') return true;
     if (!s.reResearch && this.followup?.(s)) return true;
-    if (isFactCheckSurvey(s)) {
-      delete s.memberAway;
-      s.deep = { status: 'none', by: null, quick: true, factCheck: true, why: FACT_CHECK, tried: [], at: Date.now() };
-      this.save(s);
-      return true;
-    }
+    if (isFactCheckSurvey(s)) return this._factDeep(s);
     // Keep the generation if the app stopped after enqueue but before recording the waiting job.
     const at = s.deep?.status === 'running' && Number.isFinite(s.deep.at) ? s.deep.at : Date.now();
     s.deep = { status: 'running', by: null, at };
@@ -491,6 +488,7 @@ class Documents extends FloorRuns {
       result = { by: null, tried: [{ by: s.deep.by, error: String(error?.message || error).slice(0, 200) }] };
     }
     signal.throwIfAborted();
+    if (result?.factCheck) { s.factCheck = true; return this._factDeep(s); }   // said by the AI that set the depth
     delete s.memberAway;
     if (result?.member) {
       const memberState = ['blocked', 'connect'].includes(result.memberState) ? result.memberState : 'running';
@@ -526,13 +524,8 @@ class Documents extends FloorRuns {
   }
   async fieldFirst(s, signal) {
     if (s.template !== 'survey' || s.step !== 'draft' || s.paper) return true;
-    // followup: no 「读最新论文」「判断值不值得做」 lines for what was not done (floor-steps.js). A question already put to the person stays theirs.
-    if (!['done', 'asked', 'stopped'].includes(s.field?.status) && isFactCheckSurvey(s)) {
-      s.field = { status: 'done', followup: true, factCheck: true, why: FACT_CHECK, at: Date.now() };
-      console.info('[survey] ' + s.request + '：' + FACT_CHECK);
-      this.save(s);
-      return true;
-    }
+    // a question already put to the person stays theirs
+    if (!['done', 'asked', 'stopped'].includes(s.field?.status) && isFactCheckSurvey(s)) return this._factField(s);
     if (!this.fieldReview) return true;
     if (s.field?.status === 'done') return true;
     // A minor follow-up skips re-judging, unless s.reResearch requests a fresh multi-platform survey (e.g. research pivot to a new direction).
@@ -566,6 +559,7 @@ class Documents extends FloorRuns {
       throw new Error(doing + s.field.error);
     }
     signal.throwIfAborted();
+    if (r?.factCheck) { s.factCheck = true; return this._factField(s); }   // said by the AI that planned the search
     if (r?.offline) { s.field = { status: 'done', offline: true, at: Date.now() }; this.save(s); return true; }
     const criticOk = r.critic?.agree === true && r.critic.by !== r.by && Boolean(r.critic.note?.trim());
     const planOnly = Boolean(this.planOnlyFor?.(s.request));

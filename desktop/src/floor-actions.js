@@ -323,6 +323,8 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if(!floors.floorOf(folder,item.id)) await placed(folder,item,t.to);
       else if(!research.get(item.id) && !documents.get(item.id))await startFloor(folder,floors.floor(folder,t.to),item);
     }});
+  // A 递单 for papers, data or a check opens a lookup, not a topic: its survey is marked so when it is made (documents.js isFactCheckSurvey).
+  const lookupFor=(folder,request)=>({factCheck:tickets.all(folder).some(t=>t.work===request && ['literature','data','check'].includes(t.kind))});
   const orders=new (require('./floor-orders').FloorOrders)({floors,offices,changed});
   // 层与层之间轻量互问（floor-ask.js）
   const asks=new FloorAsks({floors,quick:()=>quickJob?.() || null,
@@ -1482,6 +1484,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const dr = require('./deep-research');
       if (settings.surveyEngine === 'papers-only') return { by: null, papersOnly: true };
       const scope = await scopeOf(s, signal);
+      if (scope.factCheck && !s.reResearch) return { by: null, factCheck: true };
       if (dr.DEPTH_TIERS[scope.depth].useDeepResearch === false) return { by: null, quick: true };
       const question = dr.questionFor(s.goal, (floors.stairs(s.folder, floors.floorOf(s.folder, s.request)?.id) || ''));
       // The member engine waits for a paired browser extension. When this computer was never paired, waiting would only pop a
@@ -1523,6 +1526,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const light = (prompt, name = '读资料') => offices.call(runner, prompt, s.folder, s.request, name, signal, 'read');   // 「精读」环节：/model 精读 haiku、/effort 精读 low 管的就是这一步
       const inquiry = require('./research-guidance');
       const scope = await scopeOf(s, signal);
+      if (scope.factCheck && !s.reResearch) return { factCheck: true };
       const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
       const indexes = fp.indexesFor({ keyOf, academic, scholar: scholarForRun(signal, () => documents.stop(s.request)) });
       // GitHub / PatentsView keys from the settings (GitHub falls back to the signed-in account); none → anonymous as before.
@@ -1636,6 +1640,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           if (!plan) throw error;
           return plan;
         });
+        if (searchPlan.factCheck && !s.reResearch) return { factCheck: true };   // the depth was fixed by the person, so nobody had been asked yet
         const { queries, counterQueries, platformQueries } = searchPlan;
         const chosenIdx = (searchPlan.indexes || []).map(id => fp.INDEX_NAMES[id] || id);
         const chosenPlat = (searchPlan.platforms || []).slice(0, 4);
@@ -1795,6 +1800,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         return { searchPlan, linkCheck, found, platformResult, aiTried: aiFound?.tried || [], notes, watched, openReviewCritiques, trendSearch };
       };
       const resumed = checkpoint.gathered(), gathered = resumed || await gather();
+      if (gathered.factCheck) return { factCheck: true };
       const { searchPlan, linkCheck, found, platformResult, aiTried, notes, watched, openReviewCritiques } = gathered;
       if (resumed) onStage({ found: found.found, down: found.down, ...(resumed.shown || {}) });
       const queries = [...searchPlan.queries], counterQueries = [...searchPlan.counterQueries];
@@ -2747,7 +2753,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     for (const t of released) tickets.execute(p.folder, t).catch(e => notify(p.folder, '递单等待重新分派', e.message));
     const f = dest;
     if (isDocument(f.template)) {
-      documents.create(p.folder, request, f.template, item.text);
+      documents.create(p.folder, request, f.template, item.text, undefined, lookupFor(p.folder, request));
       documents.start(request);
     } else if (f.template === 'research') {
       const state = research.create(request, p.folder, item.text);
@@ -2839,7 +2845,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     await takeover.preview(folder);
     await prepareTaste(folder, item, floor, words);
     if (isDocument(floor.template)) {
-      documents.create(folder, item.id, floor.template, item.text, floor.paper);
+      documents.create(folder, item.id, floor.template, item.text, floor.paper, lookupFor(folder, item.id));
       documents.start(item.id);
     }
     if (floor.template === 'research') {
@@ -2926,7 +2932,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     }
     if (!documents.get(request)) {
       const item = await backend().request('request.get', { folder: p.folder, request });
-      documents.create(p.folder, request, f.template, item.text);
+      documents.create(p.folder, request, f.template, item.text, undefined, lookupFor(p.folder, request));
     }
     let exportedZip = null, exportedReproZip = null;
     const artifacts = {};
