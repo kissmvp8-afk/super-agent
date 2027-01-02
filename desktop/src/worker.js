@@ -316,6 +316,7 @@ class Worker {
           // noted at the very end: taken in before the work counts as finished (what clashes sends its module back first)
           if (step.action === 'finished' && (await this.takeOutside(ws, folder, request, { last: true }).catch(() => null))?.state === 'conflict') continue;
           this.onEvent('paused', { request, action: step.action, ...(step.decisions ? { decisions: step.decisions } : {}) });
+          if (step.action === 'finished') this.recordTrace(folder, request);   // not waited for
           return;
         }
         throw new Error('不认识的下一步：' + step.action);
@@ -326,6 +327,17 @@ class Worker {
         await Promise.allSettled([...running.values()]);
       }
     }
+  }
+
+  // 做完就留一行脱敏的运行轨迹（flow-stats.js recordTrace），不用等人点导出。Telemetry: it never delays or fails the work.
+  async recordTrace(folder, request) {
+    const stats = this.flowStats;
+    if (!stats?.enabled || !stats.tracesDir) return;
+    try {
+      const ledger = await this.call('work.flow_stats', { folder, request });
+      const report = ledger?.finished ? stats.report(folder, request, ledger) : null;
+      if (report?.runs) stats.recordTrace(report);   // no AI run on record: the numbers would be empty, not zero
+    } catch { /* the work itself is done */ }
   }
 
   // Something else in the project changed (align.js): another request's files, or a newer version of its git. A request at work takes

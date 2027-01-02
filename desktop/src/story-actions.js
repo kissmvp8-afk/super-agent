@@ -33,6 +33,7 @@ function register({ handle, dialog, getWindow, call, folder, documents, stats = 
     if (!at || !stats?.enabled || !usage) return { saved: null };
     const report = stats.report(at, request, await call(at, 'work.flow_stats', { request }), usage);
     if (!report || folder() !== at) throw new Error('请打开已完成的需求再导出');
+    stats.recordTrace?.(report);   // 顺带留一行脱敏轨迹（core/run-trace-sink.js），取消存盘也留
     const pick = await dialog.showSaveDialog(getWindow(), { title: '导出流程报告', buttonLabel: '存下',
       defaultPath: path.join(documents(), '流程报告.json'), filters: [{ name: 'JSON', extensions: ['json'] }] });
     if (pick.canceled || !pick.filePath) return { saved: null };

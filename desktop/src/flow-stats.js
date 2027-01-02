@@ -3,12 +3,14 @@
 // 只记数，不改任何流程。大部分数从工作账本读回来（super_agent/flow_stats.py，work.flow_stats）；账本看不到的部分记在这里：
 //   repaired(request, stage, fixed)   交回的格式不对，请同一家 AI 改一处（answer-repair.js），改好了没有
 //   card(folder, view)                聊天框上方的「请你定夺」卡片由真人答了一张（chat-ask.js onAnswer）
+//   recordTrace(report, extra)        把 report() 的结果脱敏成一行 RunTrace，追加到 <userData>/traces（core/run-trace-sink.js）
 // 存在 <userData>/flow-stats.json：只有需求号、项目文件夹、时间和代号，没有提示词、回答或卡片上的字。
 const fs = require('node:fs');
 const path = require('node:path');
-const { activeTime } = require('./usage');
+const { Usage, activeTime } = require('./usage');
 const { equivalentCost } = require('./costs');
 const { writeStateJson } = require('./state-json');
+const traceSink = require('./core/run-trace-sink');
 
 const KEEP_DAYS = 60, KEEP = 2000;
 const DAY = 24 * 3600 * 1000;
@@ -18,6 +20,8 @@ const WORDS = { format: '格式', time: '超时', quota: '额度', rounds: '轮�
 
 function create({ file, now = () => Date.now(), enabled = true } = {}) {
   let data = null;
+  const sink = traceSink.create({ dir: file ? path.join(path.dirname(file), 'traces') : null, now, enabled: enabled !== false });
+  const origins = new WeakMap();   // report -> what its trace needs and the exported JSON must not carry
   const load = () => {
     if (data) return data;
     let raw = null;
@@ -68,8 +72,10 @@ function create({ file, now = () => Date.now(), enabled = true } = {}) {
     };
   }
 
+  // usage: the app's own Usage. Left out (worker.js has none), it is read back from usage.json, which lies beside this file.
   function report(folder, request, ledger, usage) {
     if (!enabled || !(ledger?.applied || ledger?.finished)) return null;
+    usage ??= new Usage(file ? path.join(path.dirname(file), 'usage.json') : null, { now });
     const stats = of(folder, request, ledger);
     const end = Math.round((ledger.applied || ledger.finished) * 1000);
     let start = Math.round(ledger.started * 1000);
@@ -104,7 +110,7 @@ function create({ file, now = () => Date.now(), enabled = true } = {}) {
       covered = total;
     }
     const runs = agg?.runs || 0;
-    return {
+    const result = {
       request, start, end, wallMs: end - start, modelMs: agg?.activeMs ?? 'unknown', phaseMs, unattributedMs: end - start - covered,
       runs, failed: agg?.failed || 0, tokens: agg?.counted ? agg.tokens : 'unknown', tokenRuns: agg?.counted || 0,
       equivalentCny: runs && priced === runs ? subtotal : 'unknown', knownCny: priced ? subtotal : 'unknown', unknownRuns: runs - priced,
@@ -113,9 +119,30 @@ function create({ file, now = () => Date.now(), enabled = true } = {}) {
       leadBand: bandOf(request),
       summary: words({ ...stats, cards: 0 }), // project-wide cards cannot be attributed to this request
     };
+    // finished, not end: delivery moves end, and the same piece of work must not be written twice
+    origins.set(result, { folder, usage, finishedAt: ledger.finished || ledger.applied });
+    return result;
   }
 
-  return { repaired, card, band, bandOf, of, timer, report, enabled };
+  // The one model that wrote everything, or null: a request written by several has no single one.
+  function writerOf(report, usage) {
+    const writers = new Map();
+    usage?.forRequest(report.request, 0, report.end, run => {
+      if (run.mode !== 'write') return;
+      const writer = { provider: run.provider, model: run.model ?? null, effort: run.effort?.sent ?? null };
+      writers.set(JSON.stringify(writer), writer);
+    });
+    return writers.size === 1 ? [...writers.values()][0] : null;
+  }
+
+  function recordTrace(report, extra = {}) {
+    try {
+      const origin = origins.get(report), usage = extra?.usage ?? origin?.usage;
+      return sink.appendFromFlowReport(report, { ...origin, model: writerOf(report, usage), ...extra });
+    } catch { return false; /* a trace never stops the work */ }
+  }
+
+  return { repaired, card, band, bandOf, of, timer, report, recordTrace, tracesDir: sink.dir, enabled };
 }
 
 // One plain line for the page, or null when the work never started. Limits that cost something first, then what the user was asked.
