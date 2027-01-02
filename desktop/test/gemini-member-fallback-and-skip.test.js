@@ -178,7 +178,7 @@ async function tapped(t, touched = () => true) {
 }
 // one function of a page, as it is shipped
 function shipped(file, name, context) {
-  const lines = read(file).split('\n'), at = lines.findIndex(l => l.startsWith('  async function ' + name + '('));
+  const lines = read(file).split(/\r?\n/), at = lines.findIndex(l => l.startsWith('  async function ' + name + '('));
   assert.ok(at >= 0, name + ' in ' + file);
   const end = lines.indexOf('  }', at);
   return vm.runInNewContext(lines.slice(at, end + 1).join('\n') + '\n' + name, context);
