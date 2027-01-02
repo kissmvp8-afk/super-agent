@@ -191,10 +191,10 @@ test('stopped work: the capsule on the desktop shows it by itself, and 「继续
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const s = setup(), one = { id: 'r1', name: '资料调研', project: '向量库选型', folder: '/secret' };
   s.main.emit('blur'); t.mock.timers.tick(1000);
-  s.app.get('isle:desk')({ items: [], waits: 0, card: null, held: { items: [one], card: { id: 'x', options: [{ label: 'a' }] } } });
+  s.app.get('isle:desk')({ items: [], waits: 0, card: null, held: { items: [one] } });
   s.from('desk-isle:ready');
   assert.equal(s.made[0].shown, true);
-  assert.deepEqual(s.made[0].told.at(-1)[1].held, { items: [{ id: 'r1', name: '资料调研', project: '向量库选型' }], card: null });
+  assert.deepEqual(s.made[0].told.at(-1)[1].held, { items: [{ id: 'r1', name: '资料调研', project: '向量库选型' }] });
   const on = s.from('desk-isle:act', 'go-on', 'r1');
   assert.deepEqual([s.sent.at(-1)[1].act, s.sent.at(-1)[1].id], ['go-on', 'r1']);
   s.app.get('isle:acted')(s.sent.at(-1)[1].token, { how: 'done' });
@@ -204,6 +204,25 @@ test('stopped work: the capsule on the desktop shows it by itself, and 「继续
   s.app.get('isle:acted')(s.sent.at(-1)[1].token, { how: 'open' });
   await asks;
   assert.equal(s.main.front, true, 'what must be agreed to first is asked in the app');
+});
+
+test('every stopped one reaches the desktop, and all of them going on has the time that many need', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = setup(), many = Array.from({ length: 30 }, (_, i) => ({ id: 'r' + i, name: '事' + i, project: 'P' }));
+  s.main.emit('blur'); t.mock.timers.tick(1000);
+  s.app.get('isle:desk')({ items: [], waits: 0, card: null, held: { items: many } });
+  s.from('desk-isle:ready');
+  assert.deepEqual(s.made[0].told.at(-1)[1].held.items, many);
+  const all = s.from('desk-isle:act', 'go-on-all', null), { token, act, id } = s.sent.at(-1)[1];
+  assert.deepEqual([act, id], ['go-on-all', null]);
+  t.mock.timers.tick(60000);   // one alone would have been given up by now
+  s.app.get('isle:acted')(token, { how: 'done' });
+  assert.equal((await all).how, 'done');
+  assert.equal(s.main.front, undefined, 'the app stays behind');
+  const asks = s.from('desk-isle:act', 'go-on-all', null);
+  s.app.get('isle:acted')(s.sent.at(-1)[1].token, { how: 'open' });
+  await asks;
+  assert.equal(s.main.front, true, 'one of them must be agreed to in the app first');
 });
 
 test('several stopped: one card asks which, and all of them is one tap too', () => {

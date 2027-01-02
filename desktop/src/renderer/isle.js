@@ -50,9 +50,10 @@
     return shape;
   }
   // A press where the sheet is about to stand, before the ink has got there, belongs to neither: it does not reach the page behind it.
+  // The capsule's own row stays on top of the sheet and takes presses all along: a second tap right after the first folds it again.
   if (typeof document !== 'undefined') for (const type of ['pointerdown', 'mousedown', 'click']) document.addEventListener(type, event => {
     const root = document.getElementById('isle'), pop = root && shapes.get(root)?.body?.moving && popOf(root);
-    if (!pop || !event.clientX || pop.parentElement.contains(event.target)) return;
+    if (!pop || !event.clientX || root.contains(event.target)) return;
     const at = pop.getBoundingClientRect();
     if (event.clientX < at.left || event.clientX > at.right || event.clientY < at.top || event.clientY > at.bottom) return;
     event.preventDefault();

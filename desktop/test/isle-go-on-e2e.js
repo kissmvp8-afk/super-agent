@@ -131,6 +131,12 @@ async function run(browser, scheme) {
   await page.waitForFunction(() => w.acted?.[0] === 2);
   assert.deepEqual(await page.evaluate(() => w.acted), [2, { how: 'done' }]);
   assert.deepEqual(await calls(), [['r1', '/demo/a']]);
+  await tell({ held: ['r1', 'r2', 'r3'] });
+  await page.waitForFunction(() => w.desk.held.items.length === 3);
+  await page.evaluate(() => w.on.onIsleAct({ token: 3, act: 'go-on-all', id: null, option: null }));
+  await page.waitForFunction(() => w.acted?.[0] === 3);
+  assert.deepEqual(await page.evaluate(() => w.acted), [3, { how: 'done' }]);
+  assert.deepEqual((await calls()).map(c => c[0]).sort(), ['r1', 'r2', 'r3']);
 
   // the capsule on the desktop
   const desk = await context.newPage();
@@ -149,6 +155,39 @@ async function run(browser, scheme) {
   assert.deepEqual(await desk.evaluate(() => acts.splice(0)), [['go-on', 'r2']]);
   await desk.evaluate(v => tell(v), { ...base, held: { items: [], card: null } });
   await desk.waitForFunction(() => !document.getElementById('isle').classList.contains('flaring'), null, { timeout: 15000 });
+
+  // (2027-01-02) several stopped: the list unfolds right here, whole, and folds again; a long one scrolls inside and stays within the window
+  const four = ['热岛成因综述', '遥感数据对比', '选哪个向量数据库', '接口改版的说明…'].map((name, i) => item('h' + i, name)), sheet = desk.locator('#isle-held-sheet'), rows = desk.locator('#isle-held-list .isle-held-row:not(.is-leaving)');
+  await desk.evaluate(v => tell(v), { ...base, held: { items: four } });
+  await desk.locator('#isle .isle-held-name', { hasText: '4 件' }).click();
+  await sheet.waitFor();
+  assert.equal(await rows.count(), 4);
+  assert.deepEqual(await desk.evaluate(() => acts.splice(0)), [], 'the app is not brought forward');
+  await shot(desk, '9-desk-held', { x: 0, y: 0, width: 560, height: 380 });
+  await rows.nth(1).locator('.isle-go').click();
+  await desk.waitForFunction(() => acts.length);
+  assert.deepEqual(await desk.evaluate(() => acts.splice(0)), [['go-on', 'h1']]);
+  await desk.evaluate(v => tell(v), { ...base, held: { items: four.filter(i => i.id !== 'h1') } });
+  await desk.waitForFunction(() => document.querySelectorAll('#isle-held-list .isle-held-row:not(.is-leaving)').length === 3);
+  await desk.evaluate(v => tell(v), { ...base, held: { items: Array.from({ length: 30 }, (_, i) => item('m' + i, '第 ' + (i + 1) + ' 件')) } });
+  await desk.waitForFunction(() => document.querySelectorAll('#isle-held-list .isle-held-row:not(.is-leaving)').length === 30);
+  // the ink comes to rest at the size of the list
+  await desk.waitForFunction(() => { const r = document.getElementById('isle-held-sheet').getBoundingClientRect(), s = document.querySelector('#isle > .isle-skin').getBoundingClientRect(); return Math.abs(s.height - r.height) < 2 && Math.abs(s.width - r.width) < 2; });
+  const fits = await desk.evaluate(() => { const r = document.getElementById('isle-held-sheet').getBoundingClientRect(), l = document.getElementById('isle-held-list'), f = document.getElementById('isle-held-foot').getBoundingClientRect();
+    return { in: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, scrolls: l.scrollHeight > l.clientHeight + 20, foot: f.bottom <= r.bottom, wide: l.scrollWidth <= l.clientWidth }; });
+  assert.deepEqual(fits, { in: true, scrolls: true, foot: true, wide: true });
+  await rows.last().scrollIntoViewIfNeeded();
+  await shot(desk, '10-desk-held-long', { x: 0, y: 0, width: 560, height: 540 });
+  await desk.locator('#isle .isle-held-name').click();
+  await sheet.waitFor({ state: 'hidden' });
+  // tapped twice in a row: the second tap counts although the ink has not come to rest
+  await desk.locator('#isle .isle-held-name').click();
+  await sheet.waitFor();
+  await desk.locator('#isle .isle-held-name').click();
+  await sheet.waitFor({ state: 'hidden' });
+  assert.deepEqual(await desk.evaluate(() => acts.splice(0)), []);
+  await desk.evaluate(v => tell(v), { ...base, held: { items: [], card: null } });
+  await desk.locator('#isle-held').waitFor({ state: 'hidden' });
   const later = { ...halfway.card, live: null, later: true };
   await desk.evaluate(v => tell(v), { ...base, waits: 1, card: later, held: { items: [], card: null } });
   await desk.locator('#attention-button').waitFor();

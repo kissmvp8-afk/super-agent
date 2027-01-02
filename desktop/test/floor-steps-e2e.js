@@ -170,6 +170,14 @@ async function main() {
     // (2026-12-24) 复制 / 钉到白板 are icons: no words on them, a spoken name, and the name says so once it is pinned
     assert.equal((await answer.locator('.msg-acts').innerText()).trim(), '', 'icons, not words');
     assert.deepEqual(await answer.locator('.msg-copy, .room-pin').evaluateAll(all => all.map(b => b.getAttribute('aria-label'))), ['复制这段话', '钉到白板']);
+    // (2027-01-02) 复制 reaches the system's clipboard from the sandboxed page: the floor's words, without the time on the bubble
+    await app.evaluate(({ clipboard }) => clipboard.writeText('我之前复制的提问'));
+    await answer.locator('.msg-copy').click();
+    await answer.locator('.msg-copy[aria-label="已复制"]').waitFor();
+    const copied = await app.evaluate(({ clipboard }) => clipboard.readText());
+    assert.match(copied, /实验路线图拟好了/);
+    assert.doesNotMatch(copied, /之前复制|\d{2}:\d{2}$|用了 \d+ 步/);
+    assert.equal(await page.locator('body > textarea').count(), 0);
     await answer.locator('.room-pin').click();
     await answer.locator('.room-pin.done[aria-label="已钉在白板上"]').waitFor();
     await page.locator('#board-fab-count', { hasText: '1' }).waitFor();

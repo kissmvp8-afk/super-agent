@@ -467,7 +467,12 @@
       if (l.missing.length) note(parent, '待填回复 · ' + l.missing.join('、'));
       if (l.missingDetails?.length) note(parent, '待补立场、定位或逐项核实 · ' + l.missingDetails.join('、'));
       preview(parent, '回复信草稿', l.text);
-      parent.append(button('复制回复信', () => navigator.clipboard?.writeText(l.text)));
+      const copy = button('复制回复信', async () => {
+        try { await window.CopyText.copy(l.text); copy.textContent = '已复制'; }
+        catch { copy.textContent = '没能复制'; }
+        setTimeout(() => { copy.textContent = '复制回复信'; }, 1600);
+      });
+      parent.append(copy);
       preview(parent, '向编辑说明意见取舍', l.conflictCoverLetter);
       preview(parent, '修订对照', l.markedDiff);
     }

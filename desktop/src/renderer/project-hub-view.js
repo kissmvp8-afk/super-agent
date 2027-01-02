@@ -479,9 +479,15 @@
 
   // Under each thing the 总管 or a floor said (2026-12-16, like Claude / ChatGPT): 复制 · 钉到白板 · 单聊 (a floor's words), each
   // an icon with its name on hover (2026-12-24), quiet until you point at the message. The pin keeps its own class (.room-pin), the e2e and the board rely on it.
-  // its words, without the time stamp; an answer with blocks as the plain words it also has
-  const saidIn = node => (node.querySelector('.answer-slot') && roomRecords().find(x => x.id === node.dataset.id)?.text)
-    || (node.querySelector('.hub-msg-text')?.textContent || '').replace(/\d{2}:\d{2}$/, '');
+  // its words: an answer with blocks as the plain words it also has, a report with its headline; never the time stamp or the folded 「用了 N 步」
+  const recordOf = node => roomRecords().find(x => x.id === node.dataset.id)?.text || '';
+  function saidIn(node) {
+    const said = node.querySelector('.answer-slot, .rep-card') && recordOf(node);
+    if (said) return said;
+    const words = node.querySelector('.hub-msg-text')?.cloneNode(true);
+    words?.querySelectorAll('.ws-fold, .room-time').forEach(n => n.remove());
+    return words?.textContent || '';
+  }
   function messageActs(node, item) {
     const row = el('div', 'msg-acts');
     const COPY = '复制这段话';
@@ -493,9 +499,9 @@
     };
     const copy = window.IconButton('copy', COPY, async e => {
       e.stopPropagation();
-      const words = node.querySelector('.decision-card .question')?.textContent
-        || saidIn(node);
-      try { await navigator.clipboard.writeText(words.trim()); say('done', '已复制'); }
+      // what was said, not the question on the card under it; a card alone has only its question
+      const words = saidIn(node).trim() || node.querySelector('.decision-card .question')?.textContent.trim() || recordOf(node).trim();
+      try { await window.CopyText.copy(words); say('done', '已复制'); }
       catch { say('failed', '没能复制'); }
       clearTimeout(back);
       back = setTimeout(() => say('', COPY), 1600);

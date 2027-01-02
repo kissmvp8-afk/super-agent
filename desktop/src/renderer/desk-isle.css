@@ -5,4 +5,15 @@ body { cursor: default; }
 .isle { top: 6px; max-width: 520px; }
 /* its window is only a little taller than the capsule: a shadow that fits in it */
 .isle > .isle-skin, .isle:has(> .attention-wrap > .attention-pop:not([hidden])) > .isle-skin, .isle-more { box-shadow: 0 4px 12px -4px rgba(0, 0, 0, .48), inset 0 0 0 1px rgba(255, 255, 255, .1); }
+/* 停着的：everything that was told to stop, unfolded under the capsule's own row; a long list scrolls inside, so the whole stays within the window */
+.isle .isle-held-sheet { box-sizing: border-box; width: 440px; padding: 46px 12px 12px; }
+.isle-held-sheet > .isle-sec { margin: 0 0 4px 10px; }
+.isle-held-sheet > .isle-working { position: relative; max-height: 336px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--isle-dim) transparent; }
+.isle-held-row { display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: var(--r-s); }
+.isle-held-row:hover { background: rgba(255, 255, 255, .06); }
+.isle-held-row > .isle-row-words { flex: 1; }
+.isle-held-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.isle-held-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; padding: 10px 10px 0; border-top: 1px solid var(--isle-line); }
+.isle-held-foot > .isle-whole { margin: 0 -8px 0 0; }
+@media (prefers-reduced-motion: no-preference) { .isle-held-row { transition: background-color var(--motion-fast) var(--ease); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
