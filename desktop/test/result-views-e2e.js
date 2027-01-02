@@ -62,9 +62,9 @@ async function reportCard(browser) {
     window.draw(list);
     const now = document.querySelector('.rep-card').offsetHeight;
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    return { was, now, ready: [...document.querySelectorAll('.rep-shot img')].every(i => i.complete && i.naturalWidth > 0), drawn: document.querySelectorAll('.rep-chart svg').length, asked: window.asked.length };
+    return { was, now, then: document.querySelector('.rep-card').offsetHeight, ready: [...document.querySelectorAll('.rep-shot img')].every(i => i.complete && i.naturalWidth > 0), drawn: document.querySelectorAll('.rep-chart svg').length, asked: window.asked.length };
   }, figures);
-  assert.deepEqual(again, { was: again.was, now: again.was, ready: true, drawn: 2, asked: 3 });
+  assert.deepEqual(again, { was: again.was, now: again.was, then: again.was, ready: true, drawn: 2, asked: 3 });
 
   // by keyboard: a picture opens large and the way out has the focus
   await page.locator('.rep-shot').first().focus();

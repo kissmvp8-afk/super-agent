@@ -108,6 +108,7 @@
 .rep-chart { min-width: 0; }
 .rep-chart-name { overflow: hidden; color: var(--ink-soft); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .rep-chart .rf { gap: 4px; }
+.rep-chart .rf-read { height: 1.6em; min-height: 0; line-height: 1.6; }   /* as high before its words are in as after: a redraw does not nudge the chat */
 .rep-chart :is(.rf-read, .rf-value, .rf-value small, .rf-stage text) { font-size: var(--fs-xs); }
 .rep-chart .rf-stage { height: var(--tall, 132px); }
 .rep-shots { display: flex; flex-wrap: wrap; gap: 8px; }
