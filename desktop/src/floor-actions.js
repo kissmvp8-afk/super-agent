@@ -36,6 +36,7 @@ const costs = require('./costs');
 const providers = require('./providers');
 const fair = require('./fair-share');
 const { classifyChapterDifficulty, classifyResearchTask, SwarmRouter } = require('./swarm-router');
+const { allocateDirections } = require('./core/swarm-allocator');
 const { writeProgressBrief } = require('./progress-brief');
 const { Experts } = require('./experts');
 const { expertActions } = require('./expert-actions');
@@ -1229,6 +1230,46 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       ...(picked.spreadFrom ? { spreadFrom: picked.spreadFrom } : {}),
     };
   };
+  // Who changes and who checks each plan of a round that tries several side by side (/swarm), shared out over all its branches at once
+  // (core/swarm-allocator.js). Returns this branch's row, or null when it is no such branch. Every branch works the same table out
+  // from the same facts; a branch already changed keeps its AI, so a later call only moves those that have not started.
+  // What the person chose stays: the 执行员 they picked writes every branch, and a critic they picked checks.
+  const branchSeat = ({ state, level, mode, writer = null, have, quota, cooling, defaultJob }) => {
+    const { parent, n } = state?.forkOf || {};
+    const round = parent ? research.peek(parent)?.rounds?.at(-1) : null;
+    const kids = round?.n === n && Array.isArray(round?.fork?.children) ? round.fork.children.filter(c => !c.failed) : [];
+    if (kids.length < 2 || !kids.some(c => c.id === state.request)) return null;
+    const { canonical } = providers;
+    const runner = settings?.roles?.runner;
+    // the model the seat really runs on (selectJob lifts a light 执行员 to its normal model for code)
+    const pin = runner?.provider ? { provider: runner.provider,
+      ...(defaultJob?.model && canonical(defaultJob.provider) === canonical(runner.provider) ? { model: defaultJob.model } : runner.model ? { model: runner.model } : {}) } : null;
+    const fixed = {};
+    for (const c of kids) {
+      const last = c.id === state.request ? null : research.peek(c.id)?.rounds?.at(-1);
+      const by = last?.n === n ? last.change?.by || last.runs?.change?.provider : null;
+      if (pin) fixed[c.id] = pin;
+      else if (by && by !== 'app') fixed[c.id] = { provider: by };
+    }
+    if (writer) fixed[state.request] = { provider: writer };
+    // an AI paid by use joins only where it already has the seat: sharing out never starts spending money
+    const named = [defaultJob?.provider, writer, pin?.provider].filter(Boolean).map(canonical);
+    const order = providers.RANKING.write, at = id => (order.indexOf(id) + 1 || order.length + 1);
+    const pool = [...new Set([...have.map(canonical), ...(writer ? [canonical(writer)] : [])])]
+      .filter(id => (costs.billingOf(id) !== 'metered' || named.includes(id)) && (id === (writer && canonical(writer)) ||
+        jobFeasible({ provider: id, model: providers.modelFor(id, level), level }, 'write')))
+      .sort((a, b) => at(a) - at(b));
+    // the change is written: its AI's quota no longer matters, only who checks it
+    const quotaState = Object.fromEntries(Object.entries(quota).filter(([id]) => !writer || canonical(id) !== canonical(writer)));
+    for (const id of cooling) if (!writer || canonical(id) !== canonical(writer)) quotaState[id] = { ...(quota[id] || {}), coolingDown: true };
+    const rows = allocateDirections({ providers: pool, quotaState, fixed,
+      directions: kids.map(c => ({ id: c.id, difficulty: c.id === state.request ? level : classifyResearchTask('change', { plan: c.plan, mode }).level })) });
+    const row = rows.find(r => r.directionId === state.request);
+    if (!row) return null;
+    const critic = row.checkerProvider && (settings?.critics || []).map(canonical).find(id => id !== canonical(row.provider) &&
+      have.some(x => canonical(x) === id) && !cooling.has(id) && !(quota[id]?.left <= 0));
+    return { ...row, pinned: Boolean(pin && !writer), ...(critic ? { checkerProvider: critic, degraded: false } : {}) };
+  };
   const pickBranchJob = ({ lease, state = null, round = null, stepId = 'change', plan = null, author = null, attempt = 1, exclude = [], defaultJob = null } = {}) => {
     const have = routingAvailable();
     if (!have.length) return null;
@@ -1250,25 +1291,43 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     if (isReview && author && have.length > 1 && !excludeList.includes(author)) excludeList.push(author);
     const heldSet = new Set((typeof held === 'function' ? held() : []) || []);
     const coolSet = new Set(have.filter(pid => typeof coolingDown === 'function' && coolingDown(pid)));
-    const picked = router.pick({
+    const quota = typeof quotas === 'function' ? (quotas() || {}) : {};
+    const seatOf = writer => branchSeat({ state, level: cls.level, mode, writer, have, quota, cooling: coolSet, defaultJob });
+    const written = step === 'review' ? author || round?.change?.by || null : null;
+    let seat = spread && (step === 'change' || written) ? seatOf(written) : null;
+    const wanted = !seat ? null : step === 'change' ? seat.provider : seat.degraded ? null : seat.checkerProvider;
+    const pinned = Boolean(seat?.pinned);
+    let picked = router.pick({
       lease,
       role,
       level: cls.level,
       stage: step,
       exclude: excludeList,
-      preferred: defaultJob?.provider || null,
+      preferred: wanted || defaultJob?.provider || null,
       mode,
-      quotas: typeof quotas === 'function' ? (quotas() || {}) : {},
-      available: have,
+      quotas: quota,
+      available: pinned ? [seat.provider] : have,
       coolingDown: coolSet,
       held: heldSet,
       modelFor: (pid, lvl) => providers.modelFor(pid, lvl),
       feasible: job => jobFeasible(job, isReview ? 'review' : 'write'),
       spread,
     });
+    // what the person fixed is handed back even when it cannot run now, with why: never another AI in its place
+    if (!picked && pinned) picked = { provider: seat.provider, model: seat.model, level: cls.level, effort: seat.effort, difficulty: cls.difficulty, reason: seat.reason };
     if (!picked) return null;
     let { provider, model, effort } = picked;
     let reason = picked.spreadFrom ? (cls.reason + ' · ' + picked.reason) : cls.reason;
+    let spreadFrom = picked.spreadFrom;
+    if (seat) {
+      const moved = step === 'change' && seat.provider && provider !== providers.canonical(seat.provider);
+      // the router knew of other work going on and moved it: who checks is worked out again for the AI that really writes
+      if (moved) { const why = seat.reason; seat = seatOf(provider) || seat; if (!seat.degraded) seat = { ...seat, reason: why }; }
+      else if (step === 'review' && !seat.degraded) seat = { ...seat, reason: '写和查分给不同厂商' };
+      if (seat.degraded || !picked.spreadFrom) reason += ' · ' + seat.reason;
+      if (pinned && seat.model) { model = seat.model; effort = providers.effortForTask({ provider, model, stage: step, difficulty: picked.level, mode }); }
+      else if (wanted && defaultJob?.provider && !spreadFrom && provider !== providers.canonical(defaultJob.provider)) spreadFrom = defaultJob.provider;
+    }
     // The researcher's own steps (everything but changing the code: research-offices.job 'research') keep the researcher's model
     // (2026-12-16, the user: 「研究员不用改」); their thinking level still follows the step's type and difficulty.
     if (step !== 'change' && defaultJob?.model && !picked.spreadFrom && provider === providers.canonical(defaultJob.provider || '')) {
@@ -1282,7 +1341,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       );
       if (upgraded && typeof upgraded === 'object') {
         let bumped = false;
-        if (upgraded.model && upgraded.model !== model) { model = upgraded.model; bumped = true; }
+        if (upgraded.model && upgraded.model !== model && !(pinned && seat.model)) { model = upgraded.model; bumped = true; }
         if (upgraded.effort && upgraded.effort !== effort) { effort = upgraded.effort; bumped = true; }
         if (bumped) reason += ' · 重试升档';
       }
@@ -1294,7 +1353,8 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       effort,
       difficulty: cls.difficulty || picked.difficulty,
       reason,
-      ...(picked.spreadFrom ? { spreadFrom: picked.spreadFrom } : {}),
+      ...(spreadFrom ? { spreadFrom } : {}),
+      ...(seat ? { checkerProvider: seat.checkerProvider, degraded: seat.degraded, allocationReason: seat.reason } : {}),
     };
   };
   const experienceMod = require('./experience');

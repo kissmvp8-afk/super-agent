@@ -299,6 +299,7 @@ const direction = require('./research-cycles');
 const comparison = require('./research-comparison');
 const seedBatch = require('./research-seed-batch');
 const fork = require('./research-fork');
+const { paretoRank, diagnoseCurve } = require('./core/research-metrics');
 const tree = require('./swarm-tree');
 const preflight = require('./research-preflight');
 const paperRepro = require('./paper-repro');
@@ -328,6 +329,57 @@ function curveLines(curves) {
     return '- ' + name + '：从 ' + fmt(first) + ' 到 ' + fmt(last) + '（最高 ' + fmt(max) + '，最低 ' + fmt(min) + '，' + pts.length + ' 个点，最后一步 ' + fmt(pts[pts.length - 1][0]) + '）';
   }).filter(Boolean).join('\n') || '（没有曲线）';
 }
+
+// What the round's training curve says (core/research-metrics.js diagnoseCurve): kept as round.curveDiagnosis
+// { signal, reason, bestPoint, lastPoint, curve } and told to whoever plans the next round. A hint only: no run is stopped for it, and
+// no gate reads it.
+const CHECKPOINTS = 20;   // a curve logged every step is read as this many checkpoints (means), or noise alone would look like a plateau
+const UP_CURVE = /(^|[_.\-/])(reward|return|accuracy|acc|score|success)([_.\-/]|$)/i, DOWN_CURVE = /(^|[_.\-/])(error|mae|rmse|mse)([_.\-/]|$)/i;
+const HELD_OUT = /(^|[_.\-/])(val|valid|validation|eval|test)([_.\-/]|$)/i;
+function checkpoints(points) {
+  if (points.length <= CHECKPOINTS) return points;
+  return Array.from({ length: CHECKPOINTS }, (_, i) => {
+    const part = points.slice(Math.floor(i * points.length / CHECKPOINTS), Math.floor((i + 1) * points.length / CHECKPOINTS));
+    return { step: part.at(-1).step, value: part.reduce((a, p) => a + p.value, 0) / part.length };
+  });
+}
+// The names whose last reading in the log is NaN or infinite: the metrics file has no word for those (machine.js readMetrics drops them).
+function brokenInLog(tail) {
+  const last = new Map();
+  for (const m of String(tail || '').matchAll(/([A-Za-z][\w./-]*)["']?\s*[:=]\s*(nan|[-+]?inf(?:inity)?|[-+]?\d[\d.eE+-]*)(?![\w.])/gi))
+    if (/loss|reward|return/i.test(m[1]) && !/(^|[_.\-/])(best|min|max)([_.\-/]|$)/i.test(m[1])) last.set(m[1], /nan|inf/i.test(m[2]));
+  return [...last].filter(([, bad]) => bad).map(([name]) => name);
+}
+function curveDiagnosis(thresholds, { curves = null, live = null, tail = '' } = {}) {
+  const named = source => Object.entries(source || {}).filter(([, pts]) => Array.isArray(pts) && pts.length);
+  const measured = named(curves).length ? named(curves) : named(live);   // a run whose script wrote no curves still has those read from its log
+  // the metric: a curve the roadmap has a threshold for, in that threshold's direction, else one whose name says which way is better
+  const gate = (thresholds || []).find(t => measured.some(([name]) => name === t.key));
+  const known = measured.filter(([name]) => !/loss/i.test(name) && (UP_CURVE.test(name) || DOWN_CURVE.test(name)));
+  const metric = gate?.key || (known.find(([name]) => HELD_OUT.test(name)) || known[0])?.[0] || null;
+  const losses = measured.map(([name]) => name).filter(name => /loss/i.test(name) && name !== metric);
+  // beside a metric only a whole loss counts: one part of it (RL's value loss) may well grow while the training goes fine
+  const loss = losses.find(name => name === 'loss') || losses.find(name => /train/i.test(name)) || losses.find(name => HELD_OUT.test(name)) || (metric ? null : losses[0]) || null;
+  const broken = brokenInLog(tail);
+  const read = name => {
+    const points = (measured.find(([k]) => k === name)?.[1] || []).map(([step, value]) => ({ step, value: Number.isFinite(value) ? value : NaN }));
+    const isLoss = /loss/i.test(name), direction = name === gate?.key ? (gate.op === '<=' ? 'min' : 'max') : isLoss || DOWN_CURVE.test(name) ? 'min' : 'max';
+    if (broken.includes(name)) points.push({ step: points.at(-1)?.step ?? null, value: NaN });
+    const look = pts => diagnoseCurve(isLoss ? pts.map(p => ({ ...p, loss: p.value })) : pts, { direction });
+    const { signal, reason } = look(checkpoints(points)), { bestPoint, lastPoint } = look(points);
+    const plain = p => (p ? { step: p.step, value: Number.isFinite(p.value) ? p.value : null } : null);
+    return { signal, reason, bestPoint: plain(bestPoint), lastPoint: plain(lastPoint), curve: name };
+  };
+  const readings = [...new Set([metric, loss, ...broken].filter(Boolean))].map(read);
+  // the loss matters beside a metric only when the run broke: a flat loss under a metric still improving is no plateau
+  return readings.find(d => d.reason === 'nan_or_inf') || readings.find(d => d.signal === 'suggest_stop') || readings[0] || null;
+}
+const DIAGNOSIS = { nan_or_inf: '出现了 NaN 或无穷值，建议这组设置尽早停', diverging: '损失连续上升到两倍以上，像在发散，建议早停',
+  plateau: '最近几个检查点没有再变好，到了平台期', healthy: '没有发散或停滞的迹象' };
+const diagnosisWords = d => '曲线「' + d.curve + '」' + DIAGNOSIS[d.reason] + '（' + d.signal + '）'
+  + (d.bestPoint ? '，最好的一点是第 ' + fmt(d.bestPoint.step) + ' 步的 ' + fmt(d.bestPoint.value) : '');
+const curveWords = r => curveLines(r.data.curves) + (r.curveDiagnosis ? '\n软件按曲线算出的参考信号：' + diagnosisWords(r.curveDiagnosis)
+  + '。这只是规划下一轮时的参考，不是结论，也不影响门槛判断。' : '');
 
 // How close a round came: the number of thresholds met, then the sum of how far each missed (relative), smaller is better.
 function score(round) {
@@ -505,6 +557,7 @@ function history(state, upTo) {
   if (!done.length) return '';
   return '前面几轮（已复核，包含未达标的结果）：\n' + done.map(r => '第 ' + r.n + ' 轮「' + r.title + '」：'
     + r.verdict.map(t => t.label + ' ' + fmt(t.value)).join('，')
+    + (r.curveDiagnosis ? '。' + diagnosisWords(r.curveDiagnosis) : '')
     + (r.conclusion ? '。结论：' + r.conclusion.text.slice(0, 200) : '')).join('\n');
 }
 
@@ -1936,6 +1989,11 @@ class Research extends FloorRuns {
       defaultJob,
     });
     if (!picked || typeof picked !== 'object') return null;
+    // who was given this plan and who is to check it, out of all the plans tried at once (floor-actions.js branchSeat)
+    if (stepId === 'change' && round) {
+      if (picked.allocationReason) round.allocation = { provider: picked.provider, checkerProvider: picked.checkerProvider ?? null, degraded: picked.degraded === true, reason: picked.allocationReason };
+      else delete round.allocation;
+    }
     if (picked.provider && exclude.includes(canonical(picked.provider))) {
       const { provider: _drop, model: _dropModel, spreadFrom: _dropSpread, ...rest } = picked;
       return Object.keys(rest).length ? rest : null;
@@ -2753,6 +2811,7 @@ class Research extends FloorRuns {
       r.trace??={commit:r.change.commit,sent:r.run.sent,attempts:[r.run.job.token]};
       // 留痕：先把完整日志、环境快照和数据集校验值取回本机，跑崩的轮次也留
       await this._keepArtifacts(state, r, machine, r.run.job, signal);
+      this._diagnose(state, r, null, st.tail);   // a run that crashed leaves what its log showed; _accept reads the finished curves
       for (const [name, which] of [['train', '训练'], ['eval', '评估']]) {
         const code = st.exits[name];
         if (code === 0 && st.oom!==name) continue;
@@ -2944,10 +3003,12 @@ class Research extends FloorRuns {
     const kids = r.fork.children;
     const thresholds = state.roadmap.thresholds || [];
     const rounds = kids.filter(c => c.done).map(c => ({ c, round: this.get(c.id)?.rounds.at(-1) })).filter(x => x.round);
+    const sound = rounds.filter(x => !direction.rejected(x.round)).map(x => x.round);
+    const layers = fork.paretoLayers(sound, thresholds, paretoRank);
     for (const { c, round } of rounds) {
-      Object.assign(c, fork.snapshot(round), fork.scores(round));
+      Object.assign(c, fork.snapshot(round, layers?.[sound.indexOf(round)]), fork.scores(round));
     }
-    const top = fork.winner(rounds.filter(x => !direction.rejected(x.round)).map(x => x.round), better, thresholds);
+    const top = fork.winner(sound, better, thresholds, { rank: paretoRank });
     if (!top) {
       state.rounds.pop();
       state.noForkAt = r.n;
@@ -3174,6 +3235,11 @@ class Research extends FloorRuns {
     await this._accept(state, r, machine, data, { tail: '', attempt: ok[0].token, maxFixes, workCopy: ws.files, signal });
   }
 
+  _diagnose(state, r, curves, tail) {
+    const found = curveDiagnosis(state.roadmap?.thresholds, { curves, live: r.run?.live?.series, tail });
+    if (found) r.curveDiagnosis = found; else delete r.curveDiagnosis;
+  }
+
   // A finished run's metrics become the round's data: contract check, seed and twin checks, then on to the analysis.
   // (One job's metrics, or several seeds run side by side and merged: research-seed-batch.js.)
   async _accept(state, r, machine, data, { tail = '', attempt, maxFixes, workCopy, signal }) {
@@ -3182,6 +3248,9 @@ class Research extends FloorRuns {
       ...(data.replicates ? { replicates: data.replicates } : {}), ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}),
       ...(data.settings ? { settings: data.settings } : {}), ...(data.labels ? { labels: data.labels } : {}), ...(data.seedRuns ? { seedRuns: data.seedRuns } : {}),
       ...(data.seedsDeclared ? { seedsDeclared: data.seedsDeclared } : {}) };
+    this._diagnose(state, r, data.curves, tail);
+    if (r.curveDiagnosis && r.curveDiagnosis.signal !== 'continue')
+      this._log(state, { who: 'app', step: 'run', text: diagnosisWords(r.curveDiagnosis) + '。只给规划下一轮作参考' });
     if (state.protocol) r.protocol = state.protocol;
     // An expert rerun can replace this attempt's metrics. Its artifact references must travel with those measurements.
     r.checkpoint = data.checkpoint || state.roadmap.checkpoint;
@@ -3279,7 +3348,7 @@ class Research extends FloorRuns {
     const past = reference('rounds', history(state, r.n));
     const prompt = this._prompt('analyze', this._vars(state, r, { history: past.text, summary: r.change ? r.change.summary : records.words(r.record), verdict: verdictLines(r.verdict)
       + (seeds ? '\n按种子分别实测（上面的数值是这些种子的均值）：\n' + seeds : '')
-      + (groups ? '\n分组实测：\n' + groups : ''), curves: curveLines(r.data.curves), problems }));
+      + (groups ? '\n分组实测：\n' + groups : ''), curves: curveWords(r), problems }));
     const readMail=this.manager?.readMail?.(state);
     const { output, provider, model, reason } = await this._ai('analyze', prompt, { signal, state, ...past.options });
     r.conclusion = { ...parseConclusion(output), by: provider, model };
@@ -3392,7 +3461,7 @@ class Research extends FloorRuns {
     r.significance = main && r.baselineComparison?.[main.key] ? protocol.plainComparison(r.baselineComparison[main.key], main.label || main.key,
       { own: { before: ownOf(baseRound), after: ownOf(r), lowerIsBetter: main.op === '<=' } }) : null;
     const past = reference('rounds', history(state, r.n));
-    const prompt = this._prompt('critique', this._vars(state, r, { history: past.text, verdict: verdictLines(r.verdict), curves: curveLines(r.data.curves),
+    const prompt = this._prompt('critique', this._vars(state, r, { history: past.text, verdict: verdictLines(r.verdict), curves: curveWords(r),
       conclusion: c.text + '\n下一轮方案：\n' + c.options.map((o, i) => (i + 1) + '. ' + o.title + '：' + o.what + (i === c.recommended ? '（推荐）' : '')).join('\n') }));
     const groups = records.groupLines(r.data, thresholds);
     const statistics = (r.statisticsByMetric ? '\n这一轮' + (r.record ? '各独立样本' : '同代码版本') + '的全指标实测统计：' + JSON.stringify(r.statisticsByMetric) : '')
@@ -3801,5 +3870,5 @@ class Research extends FloorRuns {
   }
 }
 
-module.exports = { freshSeed, conclusionSize, hypothesisOf, componentsOf, isImproving, independentSeedCount, envelopeVersion, envelopeValid, Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, normalizeRoadmap, parseConclusion, parseVerdict,
-  verdictLines, curveLines, thresholdLines, paidWords, rentalQuote, MARKS, STEP_WORDS };
+module.exports = { freshSeed, conclusionSize, hypothesisOf, componentsOf, isImproving, better, independentSeedCount, envelopeVersion, envelopeValid, Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, normalizeRoadmap, parseConclusion, parseVerdict,
+  verdictLines, curveLines, curveDiagnosis, thresholdLines, paidWords, rentalQuote, MARKS, STEP_WORDS };
