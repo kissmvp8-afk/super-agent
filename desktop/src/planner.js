@@ -195,8 +195,9 @@ function argsFor(id, mode, model = null, effort = null, resume = null) {
   return ['-m', model, ...args];   // kimi, grok
 }
 
-const MAX_OUTPUT = 2 * 1024 * 1024;
-const MAX_EVENTS = 64 * 1024 * 1024;   // a long Codex run's event stream
+const MAX_OUTPUT = 2 * 1024 * 1024;    // what the AI says
+const MAX_EVENTS = 64 * 1024 * 1024;   // the raw event stream around it: every token, thought and tool result comes wrapped in JSON
+const TOO_LONG = 'AI 返回的内容太长了';
 const SEND_TAIL = 120 * 1024;   // what goes to the backend: the end of the output, where the marked answer is
 const TIMEOUT_MS = 15 * 60 * 1000;
 const WRITE_TIMEOUT_MS = 45 * 60 * 1000;
@@ -206,6 +207,28 @@ const timeoutFor = (mode, timeout) => timeout || (mode === 'write' ? WRITE_TIMEO
 const writeTimeNote = () => '\n\n时间：这一步最多 ' + Math.round(WRITE_TIMEOUT_MS / 60000) + ' 分钟，到点会被停下，没交回的改动全部作废。'
   + '先做出能跑通的完整版本，有时间再打磨；没来得及做的如实写进汇报，按时交回。';
 
+// Cuts an event stream into lines. One event is one line, and a tool result with a whole file in it is a long one: a line that opens
+// like an event may be as long as the event stream itself, any other line is words and has the limit of words. over(): a line that
+// never ends went past its limit. A piece without a line break is only put aside, so a long line is not searched again with each piece.
+function lineCutter() {
+  let pending = '', event = null, over = false;
+  return {
+    push(chunk) {
+      if (over) return [];
+      pending += chunk;
+      let lines = [];
+      if (chunk.includes('\n')) { lines = pending.split('\n'); pending = lines.pop(); event = null; }
+      if (pending.length > MAX_OUTPUT) {
+        event ??= pending.trimStart()[0] === '{';
+        if (!event || pending.length > MAX_EVENTS) { over = true; pending = ''; }
+      }
+      return lines;
+    },
+    rest() { const last = pending; pending = ''; return last; },
+    over: () => over,
+  };
+}
+
 // Claude's event stream (CLAUDE_STREAM) turned back into text: what it says along the way (for the progress view), its final answer
 // and the tokens of the run. A line that is not one of its events is kept as plain text, so an older program still works.
 // onStep (optional) hears what Claude is doing as it goes: { kind: 'tool', name, input } for a tool call, { kind: 'think' } and
@@ -214,7 +237,8 @@ const writeTimeNote = () => '\n\n时间：这一步最多 ' + Math.round(WRITE_T
 // coordinator says shows while it is still being written (reply-draft.js).
 function claudeStream(onStep = null, onDelta = null) {
   const step = event => { if (onStep) try { onStep(event); } catch { /* only a label */ } };
-  let pending = '', result = null, usage = null, failed = false, session = null;
+  const cutter = lineCutter();
+  let result = null, usage = null, failed = false, session = null;
   const line = text => {
     const trimmed = text.trim();
     if (!trimmed) return '';
@@ -245,17 +269,12 @@ function claudeStream(onStep = null, onDelta = null) {
     return '';
   };
   return {
-    push(chunk) {
-      pending += chunk;
-      const lines = pending.split('\n');
-      pending = lines.pop();
-      return lines.map(line).join('');
-    },
+    push: chunk => cutter.push(chunk).map(line).join(''),
     end() {
-      const rest = line(pending);
-      pending = '';
+      const rest = line(cutter.rest());
       return { rest, result, failed, tokens: tokensOf(usage), session };
     },
+    over: cutter.over,
   };
 }
 
@@ -298,7 +317,8 @@ function codexItemText(item) {
 function codexStream(onStep = null, onDelta = null) {
   const step = event => { if (onStep) try { onStep(event); } catch { /* only a label */ } };
   const emitDelta = text => { if (onDelta && text) try { onDelta(text); } catch { /* only a preview */ } };
-  let pending = '', result = null, tokens = null, failed = false, error = null, session = null;
+  const cutter = lineCutter();
+  let result = null, tokens = null, failed = false, error = null, session = null;
   let sawEvent = false, sawPlain = false;
   const seenItems = new Map();
   const sentText = new Map();
@@ -443,18 +463,13 @@ function codexStream(onStep = null, onDelta = null) {
   };
 
   return {
-    push(chunk) {
-      pending += chunk;
-      const lines = pending.split('\n');
-      pending = lines.pop();
-      return lines.map(l => line(l, false)).join('');
-    },
+    push: chunk => cutter.push(chunk).map(l => line(l, false)).join(''),
     end() {
-      const rest = pending ? line(pending, true) : '';
-      pending = '';
+      const last = cutter.rest(), rest = last ? line(last, true) : '';
       return { rest, result, failed, error, tokens, session, sawEvent, sawPlain };
     },
     sawEvent: () => sawEvent,
+    over: cutter.over,
   };
 }
 
@@ -659,6 +674,7 @@ function liveChat({ id, where, dir, childEnv, platform, prompt, model, effort, l
     const done = () => {
       const end = talk.end();
       if (!talk.started) { usual(); return; }
+      if (end.over && !end.failed && end.answer.length > MAX_OUTPUT) { stop(TOO_LONG); return; }
       if (end.over && !end.failed && end.answer.trim()) { over(resolve, end); return; }
       if (id !== 'codex' && end.over && !end.failed) { over(resolve, null); return; }   // it stopped without a word: ask once more, the usual way
       const said = end.failed || errors;
@@ -670,12 +686,15 @@ function liveChat({ id, where, dir, childEnv, platform, prompt, model, effort, l
     child.stdin.on('error', () => {});
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
-    let received = 0;
+    let received = 0, kept = 0;   // all it printed, and the words in it
     child.stdout.on('data', chunk => {
       if (finished) return;
-      if ((received += chunk.length) > MAX_OUTPUT) { stop('AI 返回的内容太长了'); return; }
+      if ((received += chunk.length) > MAX_EVENTS) { stop(TOO_LONG); return; }
       if (!talk.heard && !/^\s*(\{|$)/.test(chunk)) { usual(); return; }   // it prints words: not this protocol
       const text = talk.push(chunk);
+      kept += text.length;
+      // the pieces and the finished answer are the same words, and a program may send only one of them: the longer of the two counts
+      if (Math.max(kept, talk.end().answer.length) > MAX_OUTPUT) { stop(TOO_LONG); return; }
       if (text) onProgress(text);
       clearTimeout(still);
       if (!finished && talk.resting) still = setTimeout(() => over(resolve, talk.end()), rest);
@@ -795,8 +814,8 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
         cwd: dir, env: { ...childEnv, PWD: dir }, shell: where.shell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: platform !== 'win32',
       }));
       let output = '';
-      let received = 0;    // what the program printed, before turning Claude/Codex events back into text
-      let kept = 0;        // what counts towards the limit
+      let received = 0;    // what the program printed, before turning Claude/Codex events back into text (MAX_EVENTS)
+      let kept = 0;        // the text in it (MAX_OUTPUT)
       let errors = '';     // the end of what it said on stderr: why it failed, when it says so
       let errorsHead = ''; // the start of it: a program that cannot start says why first
       let finished = false;
@@ -826,10 +845,10 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       child.stdout.on('data', chunk => {
         if (finished) return;
         const text = stream ? stream.push(chunk) : chunk;
-        // Codex's events carry the whole output of every command it ran: that is not its answer, so only the text counts towards the limit
+        // The events carry every token on its own and the whole output of every tool: that is not the answer, so only the text counts as it
         received += chunk.length;
-        kept += (useCodexJson ? text : chunk).length;
-        if (kept > MAX_OUTPUT || received > MAX_EVENTS) { stop('AI 返回的内容太长了'); return; }
+        kept += text.length;
+        if (kept > MAX_OUTPUT || received > MAX_EVENTS || stream?.over()) { stop(TOO_LONG); return; }
         output += text;
         if (text) onProgress(text);
         if (live && (!stream || (useCodexJson && !stream.sawEvent())) && text) try { speak(text); } catch { /* only a preview */ }
@@ -883,6 +902,11 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
           reject(Object.assign(new PlannerError(failureWords(providers.provider(id).name, said, { broken })),
             { provider: id, ...(detail ? { detail } : {}) },
             broken ? { broken: true } : {}, modelUnavailable ? { modelUnavailable: true } : {}));
+          return;
+        }
+        // The final answer can come only at the very end, in the event that closes the run
+        if (output.length > MAX_OUTPUT) {
+          reject(Object.assign(stoppedError(TOO_LONG), { provider: id }));
           return;
         }
         // Ended "successfully" with nothing to hand back (2026-11-30: Antigravity -p wanted to run a command, the call was turned down

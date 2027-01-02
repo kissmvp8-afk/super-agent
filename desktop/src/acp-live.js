@@ -84,6 +84,7 @@ function session({ send, prompt, model = null, cwd, version = '0', onText = null
   }
   function push(chunk) {
     pending += chunk;
+    if (!chunk.includes('\n')) return '';   // 一条长消息分很多块来，不每块都从头找一遍换行
     const lines = pending.split('\n');
     pending = lines.pop();
     return lines.map(l => (l.trim() ? line(l) : '')).join('');
