@@ -53,28 +53,60 @@ function chosenOf(options, chosen) {
 }
 const CHECKED_SOURCES = 24;   // as many as a review can hold against the originals; the rest stay listed, marked as not checked
 // unsourced: a survey whose lookups are used up may cite nothing; what it could not back is listed as 待核实 instead (openPoint)
-function packageOf(template, draft, { unsourced = false } = {}) {
+// facts: a fact check lists what it looked up, one entry per point; a single point is enough and none of them is a loser.
+function packageOf(template, draft, { unsourced = false, facts = false } = {}) {
   const listed = (Array.isArray(draft?.sources) ? draft.sources : draft?.sources ? [draft.sources] : []).map(sourceText).filter(Boolean);
   if (!listed.length && !unsourced) throw unusable('报告缺少可以复核的出处');
   if (template === 'writing') return { title: words(draft.title, '标题'), document: words(Array.isArray(draft.document) ? draft.document.map(flat).join('\n\n') : draft.document, '正文'), sources: listed };
   const raw = Array.isArray(draft.options) ? draft.options : [];
-  if (raw.length < 2) throw unusable(raw.length ? '只写了 1 个方案，至少要有两个才能比较' : '没有写出可以比较的方案');
-  const options = raw.map((o, i) => ({ title: words(o?.title, '第 ' + (i + 1) + ' 个方案的名称'), tradeoff: words(o?.tradeoff, '第 ' + (i + 1) + ' 个方案的「收益与代价」') }));
-  if (new Set(options.map(o => o.title)).size !== options.length) throw unusable('有两个方案重名，分不清推荐的是哪一个');
-  words(draft.chosen, '推荐的方案');
-  const chosen = chosenOf(options, draft.chosen);
+  if (facts && !raw.length) throw unusable('没有写出核查到的条目');
+  if (!facts && raw.length < 2) throw unusable(raw.length ? '只写了 1 个方案，至少要有两个才能比较' : '没有写出可以比较的方案');
+  const options = raw.map((o, i) => ({ title: words(o?.title, '第 ' + (i + 1) + (facts ? ' 个核查项的名称' : ' 个方案的名称')),
+    tradeoff: words(o?.tradeoff, '第 ' + (i + 1) + (facts ? ' 个核查项的结论' : ' 个方案的「收益与代价」')) }));
+  if (new Set(options.map(o => o.title)).size !== options.length) throw unusable(facts ? '有两个核查项重名，分不清说的是哪一个' : '有两个方案重名，分不清推荐的是哪一个');
+  if (!facts) words(draft.chosen, '推荐的方案');
+  const chosen = chosenOf(options, draft.chosen) || (facts ? options[0].title : null);
   if (!chosen) throw unusable('推荐的方案和列出的方案名对不上');
   const sources = [...new Set(listed)], more = sources.slice(CHECKED_SOURCES);
-  return { options, chosen, reason: words(draft.reason, '推荐理由'), discarded: options.filter(o => o.title !== chosen), sources: sources.slice(0, CHECKED_SOURCES),
+  return { options, chosen, reason: words(draft.reason, facts ? '核查结论' : '推荐理由'), discarded: facts ? [] : options.filter(o => o.title !== chosen), ...(facts ? { factCheck: true } : {}), sources: sources.slice(0, CHECKED_SOURCES),
     ...(more.length ? { moreSources: more } : {}) };
 }
-// How hard this survey is: 'normal' when the AI that planned it said it only looks something up (research-guidance.js `simple`), until a
+// 事实核查和立项调研分开（2027-01-02，用户）: looking up one dataset's licence went through the whole worth-doing review, half an hour and
+// half the quota. A fact check goes straight to the originals. The text counts only when it opens with a checking verb, names the thing
+// and the fact wanted; whatever reads like an open question, and whatever is unclear, stays a full survey.
+const CHECK_VERB = /^[\s【[（(]*(?:(?:调研层?|事实核查|核查|补查|子?任务)[】\]）)]?\s*[：:】]\s*)?(?:请你?|麻烦你?|帮我|帮忙|需要|只需|先|再|仅|只|你)*\s*(?:(?:核实|核对|核查|查证|验证|溯源|追溯)|(?:verify|fact[- ]?check)\b)/i;
+const CHECK_FACT = /许可|授权|协议条款|版本|字段|标注格式|原文|出处|来源|发布(?:方|者|时间|日期|页|地址)|作者|页码|(?:数据|训练|测试|验证|官方).{0,6}(?:切分|划分)|样本(?:数|量)|撤稿|\b(?:licen[cs]e|doi|version|split|source)\b/i;
+const CHECK_THING = /《[^》]+》|https?:\/\/|\b10\.\d{4,9}\/|(?:这|该|那)(?:一)?(?:篇|个|份)?(?:论文|文章|数据集|仓库)/;
+const GENERIC_NAME = /^(?:doi|url|pdf|licen[cs]e|version|split|source|dataset|paper|arxiv|github|verify|fact|check|the|and|of|for|ai|csv|json|yolo|cnn|llm)$/i;
+const OPEN_SURVEY = /综述|创新|空白|选题|立项|(?:研究|可行|候选)方向|前沿|趋势|进展|(?:研究|领域|国内外)现状|近\s*[\d一二两三四五六七八九十几]+\s*年|值得做|可行性|技术路线|调研(?!层|报告|记录|笔记)|推荐|有哪些(?:方法|算法|模型|数据集|论文|工作|方案)|(?:比较|对比).{0,12}(?:方法|方案|算法|模型|路线)|(?:所有|全部|主流|常用|常见|现有|各类|一批)[^，。；、]{0,12}(?:数据集|论文|文献|方法|算法|模型|工作)|(?:设计|提出|开发|构建)(?:一|新)|\b(?:survey|review|state[- ]of[- ]the[- ]art|novelty|research gap)\b/i;
+const EXPERIMENT = /有效|效果|性能|提升|泛化|鲁棒|假设|能否|是否能/;   // 「验证」 is also what an experiment does
+function isFactCheckSurvey(s) {
+  if (s?.template !== 'survey') return false;
+  if (s.factCheck === true) return true;
+  const goal = String(s.goal || '').replace(/\s+/g, ' ').trim();
+  if (s.reResearch || OPEN_SURVEY.test(goal)) return false;
+  if (s.simple === true) return true;
+  if (!CHECK_VERB.test(goal) || !CHECK_FACT.test(goal) || (/验证/.test(goal.match(CHECK_VERB)[0]) && EXPERIMENT.test(goal))) return false;
+  return CHECK_THING.test(goal) || (goal.match(/[A-Za-z][\w+.-]{2,}/g) || []).some(name => !GENERIC_NAME.test(name));
+}
+const FACT_CHECK = '这是事实核查子任务，跳过选题立项压测，直接核对原文';
+const FACT_DRAFT = '\n这次是事实核查，不是比较方向，前面「比较 2～3 个方向」「给出推荐」的要求不适用。只查目标里点名的对象：直接打开官方发布页、许可文件、论文原文或仓库逐项核对，不扩展到选题价值、发文趋势或别的方法。'
+  + '返回的 JSON 字段名不变，含义换成：options 每条是一个核查项，title 写核查项（只有一项也可以），tradeoff 写查到的结论、依据的原文和适用范围；chosen 填最关键的那个核查项；'
+  + 'reason 写总的核查结论，把每一项的结果都说到；sources 列实际打开过的原文。查不到的写明未知，不要推测。';
+const FACT_REVIEW = '\n这份稿子是事实核查，不是方案比较：options 每条是一个核查项，tradeoff 是它的结论。逐项对照原文，看结论与原文是否一致、有没有把未知写成已知；不要因为没有比较方案、没有推荐方向或没谈选题价值而退回。几个核查项可以引用同一段原文。';
+// How hard this survey is: 'normal' for a fact check until a draft is sent back, its review included; also 'normal' when the AI that planned it said it only looks something up (research-guidance.js `simple`), until a
 // draft is sent back; null: hard, a strong model weighs it.
-const surveySize = s => (s.template === 'survey' && s.simple === true && !s.drafts && !s.feedback ? 'normal' : null);
+const surveySize = s => {
+  if (s.template !== 'survey') return null;
+  if (s.simple === true && !s.drafts && !s.feedback) return 'normal';
+  return !s.reviewHistory?.length && isFactCheckSurvey({ ...s, simple: false }) ? 'normal' : null;
+};
 
 function handoff(template, data) {
   const comparison = (data.checks || []).map(c => c.option + '：' + c.reason + '（' + c.source + '：「' + c.quote + '」）');
-  const body = (template === 'writing' ? data.title + '\n\n' + data.document : '推荐「' + data.chosen + '」。' + data.reason + '\n'
+  const body = (template === 'writing' ? data.title + '\n\n' + data.document : data.factCheck ? '核查结论：' + data.reason + '\n'
+    + (data.unverified?.length ? '待核实（没拿到原文，先别当结论用）：' + data.unverified.join('；') + '\n' : '')
+    + data.options.map(o => '「' + o.title + '」：' + o.tradeoff).join('\n') : '推荐「' + data.chosen + '」。' + data.reason + '\n'
     + (data.unverified?.length ? '待核实（没拿到原文，先别当结论用）：' + data.unverified.join('；') + '\n' : '')
     + data.discarded.map(o => '暂不选「' + o.title + '」：' + o.tradeoff).join('\n')) + (comparison.length ? '\n核对依据：\n' + comparison.join('\n') : '');
   const sources = (data.sources.length ? '\n出处：' + data.sources.join('、') : '')
@@ -441,6 +473,12 @@ class Documents extends FloorRuns {
     if (s.deep?.status === 'waiting') return false;
     if (s.template !== 'survey' || !this.deepResearch || s.step !== 'draft' || s.deep?.status === 'done' || s.deep?.status === 'none') return true;
     if (!s.reResearch && this.followup?.(s)) return true;
+    if (isFactCheckSurvey(s)) {
+      delete s.memberAway;
+      s.deep = { status: 'none', by: null, quick: true, factCheck: true, why: FACT_CHECK, tried: [], at: Date.now() };
+      this.save(s);
+      return true;
+    }
     // Keep the generation if the app stopped after enqueue but before recording the waiting job.
     const at = s.deep?.status === 'running' && Number.isFinite(s.deep.at) ? s.deep.at : Date.now();
     s.deep = { status: 'running', by: null, at };
@@ -487,7 +525,15 @@ class Documents extends FloorRuns {
     return require('./research-framing').exportPrismaSLog(state,options);
   }
   async fieldFirst(s, signal) {
-    if (s.template !== 'survey' || !this.fieldReview || s.step !== 'draft' || s.paper) return true;
+    if (s.template !== 'survey' || s.step !== 'draft' || s.paper) return true;
+    // followup: no 「读最新论文」「判断值不值得做」 lines for what was not done (floor-steps.js). A question already put to the person stays theirs.
+    if (!['done', 'asked', 'stopped'].includes(s.field?.status) && isFactCheckSurvey(s)) {
+      s.field = { status: 'done', followup: true, factCheck: true, why: FACT_CHECK, at: Date.now() };
+      console.info('[survey] ' + s.request + '：' + FACT_CHECK);
+      this.save(s);
+      return true;
+    }
+    if (!this.fieldReview) return true;
     if (s.field?.status === 'done') return true;
     // A minor follow-up skips re-judging, unless s.reResearch requests a fresh multi-platform survey (e.g. research pivot to a new direction).
     if (!s.reResearch && this.followup?.(s)) { s.field = { status: 'done', followup: true, at: Date.now() }; this.save(s); return true; }
@@ -683,6 +729,7 @@ class Documents extends FloorRuns {
       if (survey && s.step === 'publish' && !s.draft?.checks) s.step = 'review';
       if (!(await this.researchFirst(s, signal))) return;
       if (!(await this.fieldFirst(s, signal))) return;
+      const facts = survey && s.field?.factCheck === true;   // the route it took, not what its goal reads like now
       while (s.step !== 'publish') {
         if(this.manager.waitingTickets?.(s.folder,id)){s.waitingForTicket=true;s.status='waiting';this.save(s);return;}
         delete s.waitingForTicket;
@@ -727,7 +774,7 @@ class Documents extends FloorRuns {
           ? reference('survey', this.researchText(s), { inline: !survey })
           : reference('sources', records.length ? '\n实际读到的原文，按 S 编号核对：' + JSON.stringify(records) : '');
         const prompt = (survey ? require('./research-guidance').METHODS + '\n' : '') + templates.say(t, s.step, { goal: s.goal + agreed(s), stairs: this.context(s.folder, id),
-          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + (/用户补充：/.test(s.feedback) ? goOnNote(s.feedback) : '') + (survey ? lookupsNote(s) + openNote(s) + require('./web-access').NOTE : '') + extraNotes + this.manager.context(s.folder, id)
+          feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + (/用户补充：/.test(s.feedback) ? goOnNote(s.feedback) : '') + (survey ? lookupsNote(s) + openNote(s) + require('./web-access').NOTE : '') + (facts ? (s.step === 'draft' ? FACT_DRAFT : FACT_REVIEW) : '') + extraNotes + this.manager.context(s.folder, id)
           + (s.step === 'review' ? material.text : '')
           + (s.step === 'review' && s.draft?.ownNotes?.length ? '\n稿子还引用了项目自己的笔记：' + JSON.stringify(s.draft.ownNotes)
             + '。它们是软件整理的，不是论文，没有原文可找：不要因此退回或填 evidenceGap，只靠它们支撑的说法按「待验证」看待。' : '')
@@ -777,7 +824,7 @@ class Documents extends FloorRuns {
         }
         if (!answer || typeof answer !== 'object' || Array.isArray(answer)) throw unusable('报告格式不完整，交回的不是一份报告');
         const parsed = survey && s.step === 'draft' ? revised(s.revise?.draft, answer) : answer;
-        const packed = d => packageOf(s.template, d, { unsourced: survey && s.unverified?.length > 0 });
+        const packed = d => packageOf(s.template, d, { unsourced: survey && s.unverified?.length > 0, facts });
         if (survey && s.step === 'draft' && s.revise && parsed !== answer) {
           // a change that does not fit the comparison (a pick that is no option any more): written whole, once
           try { packed({ ...parsed, sources: parsed.sources?.length ? parsed.sources : ['-'] }); } catch (e) { this.keepReturned(s, e.message, handed, false); delete s.revise; this.save(s); continue; }
@@ -799,9 +846,9 @@ class Documents extends FloorRuns {
         if (survey && (gap || (s.step === 'draft' && (!Array.isArray(parsed.sources) || !parsed.sources.length)))) {
           if (s.step === 'review') s.revise = { draft: baseOf(s.draft), only: named(s.draft, parsed.affected) };
           else {
-            try { const d = packageOf(s.template, parsed, { unsourced: true }); s.revise = { draft: baseOf(d), only: named(d, parsed.affected) }; } catch { /* nothing written yet to keep */ }
+            try { const d = packageOf(s.template, parsed, { unsourced: true, facts }); s.revise = { draft: baseOf(d), only: named(d, parsed.affected) }; } catch { /* nothing written yet to keep */ }
           }
-          const got = await this.supplementSurvey(s, gap || '为「' + s.goal.slice(0, 200) + '」查清现有方法、可比较的条件和反例', gap || '没有找到可以引用的出处', 'gap',
+          const got = await this.supplementSurvey(s, gap || '为「' + s.goal.slice(0, 200) + '」查清' + (facts ? '可以核对的官方原文' : '现有方法、可比较的条件和反例'), gap || '没有找到可以引用的出处', 'gap',
             gap ? linksIn([answer.evidenceGap].flat().concat(answer.note).filter(x => typeof x === 'string').join('\n')) : []);
           if (!got) return;
           if (got !== 'open') continue;
@@ -826,7 +873,8 @@ class Documents extends FloorRuns {
           s.author = provider; s.authorModel = usedModel || null; s.drafts++; s.step = 'review';
         } else {
           if (typeof parsed.pass !== 'boolean') throw unusable('复核没有写明通过还是退回');
-          const gate=this.manager.inspect?.(s.folder,id,'document',s.drafts,{sources:s.draft.sources,options:s.draft.options?.length,independent:provider!==s.author,unsourced:survey && s.unverified?.length>0},parsed.expertChecks);
+          // 「至少比较两个方案」 (experts.js) is not a rule for a fact check: one point looked up is a whole answer
+          const gate=this.manager.inspect?.(s.folder,id,'document',s.drafts,{sources:s.draft.sources,options:facts?Math.max(2,s.draft.options.length):s.draft.options?.length,independent:provider!==s.author,unsourced:survey && s.unverified?.length>0},parsed.expertChecks);
           if (gate) { s.advice=gate.advice; if (gate.problems.length) { parsed.pass=false; parsed.note=gate.problems.join('；'); } }
           if (survey && parsed.pass) {
             const gone = ledger.lost(s, this.manager.papers?.(s) || []);
@@ -840,7 +888,7 @@ class Documents extends FloorRuns {
             const thin = records.filter(r => r.depth === '摘要').map(r => r.source);
             if (thin.length) s.draft.abstractOnly = thin;
             const checks = evidence.surveyChecks(s.draft, parsed, records, kept);
-            const missingComparison = checks && evidence.comparisonGap(checks);
+            const missingComparison = !facts && checks && evidence.comparisonGap(checks);
             if (missingComparison) {
               const only = s.draft.options.map(o => o.title).filter(title => missingComparison.includes('「' + title + '」'));
               s.revise = { draft: baseOf(s.draft), only };
@@ -906,4 +954,4 @@ class Documents extends FloorRuns {
   }
 }
 
-module.exports = { Documents, isDocument, packageOf, handoff, surveySize, LOOKUPS };
+module.exports = { Documents, isDocument, packageOf, handoff, surveySize, isFactCheckSurvey, LOOKUPS };
