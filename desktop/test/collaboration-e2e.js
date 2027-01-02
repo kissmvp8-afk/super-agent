@@ -220,17 +220,17 @@ async function main() {
     assert.equal(await flow.locator('.wp-node.is-step').count(), 0);
     assert.equal(await flowNode('z|main').locator('.wp-track i').count(), 7);
     assert.equal(await flowNode('z|main').locator('.wp-node-now').innerText(), '跑训练');
-    // side by side, no card is pressed and no word of model, effort or step is cut, however narrow: it scrolls
+    // side by side, no card is pressed and no word of model, effort or step is cut, however narrow: the whole flow is zoomed out until both its ends are in sight
     const words = '.wp-field .wp-node-model, .wp-field .wp-node-effort, .wp-field .wp-node-now';
     const cutOff = () => flow.locator(words).evaluateAll(all => all.filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.textContent));
     for (const width of [1420, 1100, 860]) {
       await page.setViewportSize({ width, height: 1040 });
       await page.waitForTimeout(100);
-      const widths = await flow.locator('.wp-node').evaluateAll(all => all.map(n => n.getBoundingClientRect().width));
+      const widths = await flow.locator('.wp-node').evaluateAll(all => all.map(n => n.offsetWidth));
       assert.ok(widths.every(w => w >= 120), width + ': ' + widths);
       assert.deepEqual(await cutOff(), [], 'nothing cut at ' + width);
     }
-    assert.ok(await flow.locator('.wp-map').evaluate(n => n.scrollWidth > n.clientWidth), 'too narrow for it, the map scrolls sideways');
+    assert.ok(await flow.locator('.wp-map').evaluate(n => n.scrollWidth <= n.clientWidth + 1 && n.querySelector('.wp-field').getBoundingClientRect().width < n.querySelector('.wp-field').offsetWidth), 'too narrow for it, the flow is zoomed out, not cut off');
     await capture('flow-860');
     await page.setViewportSize({ width: 1420, height: 1040 });
     // the same pane in the upper frame of the 三框: the inspector is put away until asked for

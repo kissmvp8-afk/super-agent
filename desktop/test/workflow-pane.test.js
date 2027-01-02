@@ -235,6 +235,132 @@ test('a target says where a branch, a chapter or a seed is', () => {
   assert.deepEqual(pane.placeOf('main'), {});
 });
 
+// ---- a crowd on the map ----
+// One floor whose one task runs in lanes, each in the state given
+const fan = (id, name, kind, states) => ({ id, name, template: 'build', state: 'active', tickets: [], rooms: [{ id: id + '1', text: name + '的任务', running: true,
+  collaboration: { lanes: states.map((status, i) => ({ id: kind + ':' + i, kind, label: name + i, provider: 'claude', status })), history: [{ lane: kind + ':0', provider: 'claude', name: name + 0, actions: [{ name: 'WebSearch', count: 1 }] }] } }] });
+const crowd = (modules = ['done', 'working', 'done', 'wait', 'working', 'stuck', 'working', 'working']) => ({ project: { name: '公交' }, floors: [fan('v', '调研', 'search', ['done', 'done', 'done']), fan('b', '开发', 'module', modules)] });
+// A pane whose map has a size, and what the page does to it
+function canvas(snap = crowd(), size = { w: 1250, h: 250 }) {
+  const env = createDom(), host = env.document.createElement('div'), keys = [], proto = Object.getPrototypeOf(env.document.body);
+  Object.defineProperty(proto, 'clientWidth', { get() { return this.classList.contains('wp-map') || this.classList.contains('wp-pane') ? size.w : 0; } });
+  Object.defineProperty(proto, 'clientHeight', { get() { return this.classList.contains('wp-map') ? size.h : 0; } });
+  // the map scrolls as far as there is something to scroll to
+  for (const [name, side, long] of [['scrollLeft', 'w', '--sw'], ['scrollTop', 'h', '--sh']]) {
+    Object.defineProperty(proto, name, { get() { return this['_' + name] || 0; }, set(v) { const most = (parseFloat(this.children[0]?.style.getPropertyValue(long)) || 0) - size[side]; this['_' + name] = Math.max(0, Math.min(most, v)); } });
+  }
+  env.document.addEventListener = (type, fn) => keys.push(fn);
+  env.document.body.append(host);
+  for (const f of ['tool-words.js', 'renderer/step-flow.js', 'renderer/collaboration.js', 'renderer/workflow-pane.js']) env.run(f);
+  const picked = [], view = env.window.WorkflowPane.mount(host, { onSelectNode: t => picked.push(t.id) });
+  view.update(snap);
+  const q = sel => host.querySelector(sel), map = q('.wp-map'), num = (sel, k) => parseFloat(q(sel).style.getPropertyValue(k));
+  const fire = (node, type, e) => { let stopped = false; for (const n of [...(node.listeners[type] || [])]) n({ target: node, button: 0, pointerId: 1, deltaMode: 0, clientX: 0, clientY: 0, preventDefault() { stopped = true; }, stopPropagation() {}, ...e }); return stopped; };
+  return { env, host, view, picked, q, map, fire, size, press: cls => q('.' + cls).click(), scale: () => num('.wp-field', '--s'), pct: () => q('.wp-pct').textContent,
+    under: (x, y) => ['ox', 'oy'].map((k, i) => ((i ? map.scrollTop + y : map.scrollLeft + x) - num('.wp-field', '--' + k)) / num('.wp-field', '--s')),
+    esc: target => { let used = false; for (const fn of keys) fn({ key: 'Escape', target, get defaultPrevented() { return used; }, preventDefault() { used = true; }, stopPropagation() {} }); return used; },
+    ids: () => host.querySelectorAll('.wp-node').map(n => n.dataset.id) };
+}
+const close = (a, b, what) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < .01, (what || '') + ' ' + a + ' / ' + b));
+
+test('in a crowd, ways that are all back are one line; those that wait, are stuck or still run stay open and stand first', () => {
+  const { q, ids, host } = canvas();
+  assert.match(q('.is-fold').textContent, /3 路已交回.*点击展开/);
+  assert.equal(q('.is-fold').getAttribute('aria-expanded'), 'false');
+  assert.equal(ids().filter(id => /search:\d/.test(id)).length, 0);
+  assert.deepEqual(ids().filter(id => /\|module:\d/.test(id)).map(id => id.slice(-1)), ['3', '5', '1', '4', '6', '7', '0', '2']);
+  assert.ok(ids().indexOf('b1|module|head') < ids().indexOf('v1|search|head'), 'the task still going is above it');
+  const wires = host.querySelectorAll('.wp-wire').map(w => w.dataset.id);
+  for (const w of ['v1|search|head v1|search|fold', 'v1|search|fold v1|gather:search', 'v1|gather:search tool:web']) assert.ok(wires.includes(w), w);
+  const few = canvas(crowd(['working', 'wait']));
+  assert.equal(few.q('.is-fold'), null, 'with few on the map nothing is folded');
+  assert.equal(canvas(crowd(Array(8).fill('working'))).host.querySelectorAll('.is-fold').length, 1, 'nor is a group with anybody still out');
+});
+
+test('a fold opens and shuts in its place, and what was chosen stays chosen', () => {
+  const { q, ids, view, picked } = canvas(), ways = () => ids().filter(id => /search:\d/.test(id)).length;
+  q('.is-fold').click();
+  assert.equal(ways(), 3);
+  assert.match(q('.is-fold').textContent, /点击收起/);
+  assert.deepEqual(picked, [], 'it is no pick');
+  view.update(crowd(['working', 'working', 'working', 'working', 'working', 'working', 'wait']));
+  assert.equal(ways(), 3, 'news does not shut it');
+  q('.is-fold').click();
+  assert.equal(ways(), 0);
+  view.selectNode('v1|search:1', { silent: true });
+  assert.match(q('.is-fold').className, /is-on/, 'one of them picked elsewhere lights the line it is in');
+});
+
+test('left alone, no side of the flow is cut off; 适配 has all of it in sight and centred', () => {
+  const c = canvas(crowd(), { w: 700, h: 250 }), wide = () => parseFloat(c.q('.wp-field').style.getPropertyValue('--w')) * c.scale(), tall = () => parseFloat(c.q('.wp-field').style.getPropertyValue('--h')) * c.scale();
+  assert.ok(c.scale() < 1 && wide() <= 700 - 32 + .01, 'zoomed out until both ends are in');
+  c.press('wp-fit');
+  assert.ok(wide() <= 700 && tall() <= 250);
+  const [x, y] = c.under(350, 0);
+  assert.ok(Math.abs(x * c.scale() - wide() / 2) < .01 && y <= 0);
+  assert.equal(c.pct(), Math.round(c.scale() * 100) + '%');
+  c.size.w = 1400; c.size.h = 2000;
+  c.view.update({ ...crowd(), project: { name: '换个名字' } });
+  assert.equal(c.scale(), 1, 'it goes on fitting, and never blows a small flow up');
+});
+
+test('Ctrl or Cmd and the wheel zoom round the pointer, from 35% to 160%; a plain wheel is left to the map', () => {
+  const c = canvas(), before = c.under(400, 120), body = c.q('.wp-body');
+  assert.equal(c.fire(body, 'wheel', { target: c.map, deltaY: -20, clientX: 400, clientY: 120 }), false);
+  close(c.under(400, 120), before);
+  for (const key of ['ctrlKey', 'metaKey']) assert.equal(c.fire(body, 'wheel', { target: c.map, [key]: true, deltaY: -20, clientX: 400, clientY: 120 }), true);
+  assert.ok(c.scale() > .7);
+  close(c.under(400, 120), before, 'the same point is under the pointer');
+  for (let i = 0; i < 20; i++) c.fire(body, 'wheel', { target: c.map, ctrlKey: true, deltaY: -100 });
+  assert.equal(c.pct(), '160%');
+  for (let i = 0; i < 20; i++) c.fire(body, 'wheel', { target: c.map, ctrlKey: true, deltaY: 100 });
+  assert.equal(c.pct(), '35%');
+  c.press('wp-pct');
+  assert.equal(c.pct(), '100%');
+  c.press('wp-in');
+  assert.equal(c.pct(), '125%');
+  c.view.update({ ...crowd(), project: { name: '换个名字' } });
+  assert.equal(c.pct(), '125%', 'news keeps the zoom that was chosen');
+  c.press('wp-out');
+  assert.equal(c.pct(), '100%');
+});
+
+test('the ground is pushed, a card is not: the point held stays under the pointer, also over a redraw', () => {
+  const c = canvas(), held = c.under(600, 100);
+  c.fire(c.map, 'pointerdown', { target: c.q('.wp-node'), clientX: 600, clientY: 100 });
+  c.fire(c.map, 'pointermove', { clientX: 500, clientY: 100 });
+  close(c.under(600, 100), held, 'a press on a card moves nothing');
+  c.fire(c.map, 'pointerdown', { clientX: 600, clientY: 100 });
+  assert.ok(c.map.classList.contains('is-held'));
+  c.fire(c.map, 'pointermove', { clientX: 480, clientY: 60 });
+  close(c.under(480, 60), held);
+  c.view.update({ ...crowd(), project: { name: '换个名字' } });
+  assert.equal(c.q('.wp-map'), c.map);
+  c.fire(c.map, 'pointermove', { clientX: 700, clientY: 130 });
+  close(c.under(700, 130), held);
+  c.fire(c.map, 'pointerup');
+  assert.equal(c.map.classList.contains('is-held'), false);
+  c.fire(c.map, 'pointermove', { clientX: 0, clientY: 0 });
+  close(c.under(700, 130), held, 'let go');
+});
+
+test('全览 covers the main area with all of the flow; Esc or its button brings back the view there was', () => {
+  const c = canvas(), pane = c.q('.wp-pane'), body = c.env.document.body;
+  c.press('wp-pct');
+  const before = c.under(0, 0);
+  for (const close of [() => assert.equal(c.esc(body), true), () => c.press('wp-over')]) {
+    c.press('wp-over');
+    assert.ok(pane.classList.contains('is-over'));
+    assert.equal(c.q('.wp-over').textContent, '收起全览');
+    assert.notEqual(c.pct(), '100%', 'all of it at once');
+    close();
+    assert.equal(pane.classList.contains('is-over'), false);
+    assert.equal(c.pct(), '100%');
+    c.under(0, 0).forEach((v, i) => assert.ok(Math.abs(v - before[i]) < .01));
+  }
+  assert.equal(c.esc(body), false, 'after that Esc is somebody else\'s again');
+});
+
 test('证据链 is the figure of swarm-figures.js in the same place, and only where there is evidence', () => {
   const opened = [], { host, view, figures } = mounted({ onOpenEvidence: x => opened.push(x.request) });
   const button = word => host.querySelectorAll('.wp-switch button').find(b => b.textContent === word);
