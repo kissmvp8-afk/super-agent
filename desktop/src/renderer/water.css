@@ -647,7 +647,8 @@ input:focus-visible, textarea:focus-visible { outline: none; }
   background: var(--soft); color: var(--text); line-height: 1.6; }
 .assistant-turn.ai { max-width: 92%; line-height: 1.75; color: var(--text); }
 .assistant-turn.thinking { color: var(--muted); }
-/* 「总管正在做什么」(doing-line.js): a breathing dot and one plain line; a new line takes the old one's place in the same cell */
+/* 「总管正在做什么」(doing-line.js), in the 总管's bubble: the steps done (work-steps.css) and one plain line for the step on now; a new line
+   takes the old one's place in the same cell */
 .doing-from { font-size: var(--fs-xs); color: var(--muted); margin-bottom: 4px; }
 .doing-row { display: flex; align-items: center; gap: 10px; min-height: 1.75em; color: var(--muted); font-size: var(--fs-s); }
 .doing-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 70%, var(--muted)); }
@@ -656,7 +657,16 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .doing-now.leaving { pointer-events: none; }
 .doing-time { flex: none; color: var(--off); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .doing-time:empty { display: none; }
-.composer-doing { flex: 1; min-width: 0; }
+.hub-msg.thinking { align-self: stretch; }
+.hub-msg.thinking > .doing { max-width: 420px; padding: 4px 0 2px; }
+.hub-msg.thinking .ws-trail { margin: 0; }
+.hub-msg.thinking .doing-row { gap: 8px; min-height: 0; padding: 2px 4px; font-size: var(--fs-xs); line-height: 1.5; }
+.hub-msg.thinking .doing-dot { margin: 0 4px; width: 6px; height: 6px; background: var(--muted); }   /* under the ticks */
+.hub-msg.thinking .doing-now { color: var(--text); }
+.hub-msg.thinking .doing-time { margin-left: auto; color: var(--muted); font-size: var(--fs-2xs); }
+.hub-msg-text > .ws-fold { max-width: 420px; white-space: normal; }
+/* only says whether 停 has something to stop (app.js sendToCoordinator, chat-paper.js): nothing of it is seen in the box */
+#chat #composer #composer-doing.composer-doing:empty { display: none; }
 /* 总管边写边显示（reply-draft.js）：它正在说的话，在状态行上方一个字一个字打出来 */
 .doing-draft { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); line-height: 1.75; margin-bottom: 4px; }
 .assistant-turn.thinking:has(.doing.drafting) { color: var(--text); }
@@ -664,7 +674,6 @@ input:focus-visible, textarea:focus-visible { outline: none; }
   margin-left: 2px; vertical-align: -0.15em; background: var(--accent); opacity: .7; animation: draft-caret var(--motion-turn) steps(1) infinite; }
 @keyframes draft-caret { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .hub-msg.drafting .hub-msg-text::after, .doing.drafting .doing-draft::after { animation: none; } }
-.composer-doing .doing-row { min-height: 0; }
 .assistant-from { font-size: var(--fs-xs); color: var(--muted); margin-bottom: 4px; }
 .assistant-words { white-space: pre-wrap; overflow-wrap: anywhere; }
 .assistant-links { display: flex; flex-direction: column; margin-top: 8px; }
@@ -828,7 +837,7 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .composer .composer-row textarea { flex: 1; min-width: 0; padding: 7px 2px; }
 .composer .composer-row textarea:focus-visible { box-shadow: none; }
 .composer-send { font-size: var(--fs-m); }
-.composer .ref-strip:not([hidden]), .composer .composer-doing:not([hidden]) { display: flex; padding: 4px 6px 6px; }
+.composer .ref-strip:not([hidden]) { display: flex; padding: 4px 6px 6px; }
 .composer .error:empty { display: none; }
 .composer .error { display: block; padding: 2px 8px 4px; font-size: var(--fs-xs); }
 .composer-aux { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 0; padding: 0 10px 6px; }

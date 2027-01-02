@@ -263,9 +263,42 @@ async function main() {
       });
       for (const w of BrowserWindow.getAllWindows()) w.webContents.send('floors:changed', { folder });
     }, first);
-    // 6b. The chat's own look: who handed to whom on a line in the middle, and what was decided left as a quiet capsule
-    await page.locator('#project-hub .hub-view > summary').click();
-    await page.locator('#project-hub .hub-view').getByText('全部', { exact: true }).click();
+    // and one 递单 under way from that floor to the next, as room-log.js and floor-tickets.js keep them
+    await app.evaluate(({ ipcMain, BrowserWindow }, folder) => {
+      const handlers = ipcMain._invokeHandlers, list = handlers.get('floors:list'), hub = handlers.get('project:hub'), page = handlers.get('room:page');
+      handlers.set('floors:list', async (...a) => {
+        const r = await list(...a), from = r.floors.find(f => f.template === 'survey'), to = r.floors.find(f => f.template === 'research');
+        if (from && to) to.tickets = [...(to.tickets || []), { id: 't-three', from: from.id, to: to.id, text: '用调研的客流表重跑一次', status: 'running', at: 1 }];
+        return r;
+      });
+      const entry = async (room, a) => {
+        const { floors } = await list(...a), to = floors.find(f => f.template === 'research');
+        if (room?.entries && to) room.entries = [...room.entries, { id: 'ticket:t-three', at: Date.now() - 2000, seq: 1e9, from: 'system', to: 'floor:' + to.id, kind: 'ticket', text: '用调研的客流表重跑一次', ticketId: 't-three' }];
+      };
+      handlers.set('project:hub', async (...a) => { const r = await hub(...a); await entry(r?.room, a); return r; });
+      handlers.set('room:page', async (...a) => { const r = await page(...a); await entry(r, a); return r; });
+      for (const w of BrowserWindow.getAllWindows()) for (const name of ['coordinator:changed', 'floors:changed']) w.webContents.send(name, { folder });
+    }, first);
+    // 6b. The chat's own look: who handed to whom on a line in the middle, and what was decided left as a quiet capsule.
+    // (2027-01-02) 精简 is the usual and shows both as they are, in 三框 and in 聚焦; only 只看结果 puts them away
+    const ticket = page.locator('#project-hub .hub-stream > .room-handoff'), asked = page.locator('#project-hub .hub-stream > .room-backstage.k-ask');
+    const show = async name => { await page.locator('#project-hub .hub-view > summary').click(); await page.locator('#project-hub .hub-view').getByText(name, { exact: true }).click(); };
+    await ticket.locator('.hand:visible', { hasText: '用调研的客流表重跑一次 · 进行中' }).waitFor();
+    assert.match(await ticket.locator('.hand-ends').innerText(), /^1F \S+\s+2F \S+$/);
+    await asked.locator('.hand:visible').waitFor();
+    assert.match(await page.locator('#project-hub .hub-view > summary').innerText(), /精简/);
+    await page.keyboard.press('Control+Backslash');
+    await until(false);
+    await ticket.locator('.room-handoff-text:visible', { hasText: /^1F .+ → 2F .+：用调研的客流表重跑一次$/ }).waitFor();
+    assert.equal(await ticket.locator('.room-handoff-state').innerText(), '进行中');
+    await asked.locator('.room-bs-title:visible').waitFor();
+    await ticket.evaluate(n => { document.querySelector('#chat-scroll').dispatchEvent(new WheelEvent('wheel')); n.scrollIntoView({ block: 'center', behavior: 'instant' }); });
+    await shot('4c-聚焦里的递单');
+    await page.keyboard.press('Control+Backslash');
+    await until(true);
+    await show('只看结果');
+    await page.waitForFunction(() => !document.querySelector('#project-hub :is(.room-handoff, .k-ask)'));
+    await show('精简');
     const hand = page.locator('#project-hub .hand:visible').first();
     await hand.waitFor();
     assert.match(await hand.locator('.hand-ends').innerText(), /\S+\s+\S+/);
