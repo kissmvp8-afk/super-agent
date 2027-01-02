@@ -21,6 +21,12 @@
     <div class="attention-wrap">
       <button id="attention-button" class="chip attention" type="button" hidden></button>
       <div id="isle-ask" class="attention-pop isle-ask" hidden role="dialog" aria-label="等你定"></div>
+      <!-- everything that was told to stop, unfolded in place (desk-isle.js) -->
+      <div id="isle-held-sheet" class="attention-pop isle-held-sheet" hidden role="dialog" aria-label="停着的">
+        <div class="isle-sec">停着的</div>
+        <div id="isle-held-list" class="isle-working"></div>
+        <div id="isle-held-foot" class="isle-held-foot"></div>
+      </div>
     </div>
   </div>
   <script src="motion.js"></script>

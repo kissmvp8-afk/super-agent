@@ -458,10 +458,10 @@
     if (!api.isleDesk) return;
     // put off with 「稍后」: it does not come out by itself again, a tap on 待你处理 unfolds it, the one put off longest first
     const cards = (district.cards || []).filter(settles), halted = heldWorks(), forDesk = c => ({ id: c.id, question: c.question, where: c.where, projectName: c.projectName,
-      why: c.why || c.trouble?.advice || '', recommended: c.recommended, opens: c.kind === 'held' || c.options.some(o => o.act?.do === 'open'), detail: c.detail || '', options: c.options.map(o => ({ label: o.label, consequence: o.consequence, reasons: o.reasons || [] })), live: c.kind === 'choose' ? liveOf(c.request) : null });
-    const fresh = cards.find(x => !deskLater.has(x.id)), c = fresh || [...deskLater].map(id => cards.find(x => x.id === id)).find(Boolean) || null, which = window.Isle.heldCard(halted);
+      why: c.why || c.trouble?.advice || '', recommended: c.recommended, opens: c.options.some(o => o.act?.do === 'open'), detail: c.detail || '', options: c.options.map(o => ({ label: o.label, consequence: o.consequence, reasons: o.reasons || [] })), live: c.kind === 'choose' ? liveOf(c.request) : null });
+    const fresh = cards.find(x => !deskLater.has(x.id)), c = fresh || [...deskLater].map(id => cards.find(x => x.id === id)).find(Boolean) || null;
     const view = { items: window.IsleFigure.urgent(projectsCache, state.project?.folder).slice(0, 4), waits: district.items.length, seen: district.items.every(it => it.seen), rest: isleRest(),
-      held: { items: halted.slice(0, 20).map(({ request, name, project }) => ({ id: request, name, project })), card: which && forDesk(which) },
+      held: { items: halted.map(({ request, name, project }) => ({ id: request, name, project })) },
       card: c && { ...forDesk(c), later: !fresh } };
     const sig = JSON.stringify(view);
     if (sig === deskSig) return;
@@ -469,14 +469,19 @@
     api.isleDesk(view);
   }
   api.onIsleAct?.(async ({ token, act, id, option, reason }) => {
-    const which = window.Isle.heldCard(heldWorks()), c = which?.id === id ? which : (district.cards || []).find(x => x.id === id);
+    const c = (district.cards || []).find(x => x.id === id);
     let answer = { how: 'open' };
     try {
-      if (act === 'later') { if (id !== which?.id) { deskLater.delete(id); deskLater.add(id); } answer = { how: 'done' }; tellDesk(); }
+      if (act === 'later') { deskLater.delete(id); deskLater.add(id); answer = { how: 'done' }; tellDesk(); }
       else if (act === 'go-on') {
         const one = heldWorks().find(x => x.request === id);
         if (!one) throw new Error('这件已经接上了，或者不在做了');
         answer = { how: await goOnWith([one]) };
+      }
+      else if (act === 'go-on-all') {
+        const all = heldWorks();
+        if (!all.length) throw new Error('都已经接上了，或者不在做了');
+        answer = { how: await goOnWith(all) };
       }
       else if (act === 'pick') {
         if (!c || !c.options[option]) throw new Error('这件事已经变了，打开软件看看现在的样子');

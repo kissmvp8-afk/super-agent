@@ -264,7 +264,7 @@ window.createCodeViewer = function ({ $, el, show, glide, api, plainError, showT
       if (!codeOpen) return;
       const payload = codeMode === 'diff' ? (codeOpen.diff || '') : (codeOpen.text || '');
       try {
-        await navigator.clipboard.writeText(payload);
+        await window.CopyText.copy(payload);
         showToast(codeMode === 'diff' ? '已复制这次改动的内容' : '已复制代码到剪贴板');
         code.copy.textContent = '已复制 ✓';
         if (!calm() && code.copy.animate) {

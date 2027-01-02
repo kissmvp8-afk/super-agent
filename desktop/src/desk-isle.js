@@ -36,8 +36,8 @@ function clean(view) {
   const items = (Array.isArray(view?.items) ? view.items : []).slice(0, 4).filter(i => live(i?.live))
     .map(i => ({ id: words(i.id, 200), project: words(i.project, 80), floorName: words(i.floorName, 80), level: Number.isInteger(i.level) ? i.level : null, live: i.live, need: i.need === true }));
   const card = cleanCard(view?.card, live);
-  const held = (Array.isArray(view?.held?.items) ? view.held.items : []).slice(0, 20).map(i => ({ id: words(i?.id, 200), name: words(i?.name, 40), project: words(i?.project, 80) }));
-  return { items, card, held: { items: held, card: held.length > 1 ? cleanCard(view.held.card, live) : null },
+  const held = (Array.isArray(view?.held?.items) ? view.held.items : []).map(i => ({ id: words(i?.id, 200), name: words(i?.name, 40), project: words(i?.project, 80) }));
+  return { items, card, held: { items: held },   // every one of them: the list on the capsule leaves none out
     waits: Number.isInteger(view?.waits) ? view.waits : 0, seen: view?.seen === true, rest: words(view?.rest, 40) };
 }
 function cleanCard(c, live) {
@@ -96,10 +96,10 @@ function register({ handle, send, getWindow, settings, asks = null, electron: { 
     main.show();
     main.focus();
   }
-  function ask(message) {
+  function ask(message, wait = ANSWER_MS) {
     const id = ++token;
     return new Promise(resolve => {
-      const late = setTimeout(() => { waiting.delete(id); resolve({ how: 'error', words: '软件没有回应，打开它看一眼' }); }, ANSWER_MS);
+      const late = setTimeout(() => { waiting.delete(id); resolve({ how: 'error', words: '软件没有回应，打开它看一眼' }); }, wait);
       waiting.set(id, answer => { clearTimeout(late); waiting.delete(id); resolve(answer); });
       send('isle:act', { token: id, ...message });
     });
@@ -131,7 +131,7 @@ function register({ handle, send, getWindow, settings, asks = null, electron: { 
     catch (error) { return { how: 'error', words: words(error.message, 300) }; }
   }
   on('desk-isle:act', async (act, id, option, reason) => {
-    if (!['pick', 'later', 'open', 'back', 'go-on'].includes(act)) throw new Error('refused');
+    if (!['pick', 'later', 'open', 'back', 'go-on', 'go-on-all'].includes(act)) throw new Error('refused');
     if (act === 'back') { bringMain(); return { how: 'done', words: '' }; }   // the app as it was left
     if (typeof id === 'string' && id.startsWith('ask:')) {
       if (act === 'pick') return answerAsk(id, option);
@@ -139,8 +139,9 @@ function register({ handle, send, getWindow, settings, asks = null, electron: { 
       return { how: 'done', words: '' };
     }
     if (act === 'open') bringMain();
-    const answer = await ask({ act, id: id === null ? null : words(id, 300), option: Number.isInteger(option) ? option : null, reason: Number.isInteger(reason) ? reason : null });
-    if (['pick', 'go-on'].includes(act) && (answer.how === 'reason' || answer.how === 'open')) bringMain();   // it goes on in the app
+    const answer = await ask({ act, id: id === null ? null : words(id, 300), option: Number.isInteger(option) ? option : null, reason: Number.isInteger(reason) ? reason : null },
+      act === 'go-on-all' ? ANSWER_MS * Math.max(1, view.held.items.length) : ANSWER_MS);   // the page takes them one after another
+    if (['pick', 'go-on', 'go-on-all'].includes(act) && (answer.how === 'reason' || answer.how === 'open')) bringMain();   // it goes on in the app
     return answer;
   });
 

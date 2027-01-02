@@ -98,6 +98,26 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
     await until(s => s.bounds.height === small.bounds.height, '收起后窗口也收回去');
     assert.match(await desk.locator('#attention-button').innerText(), /待你处理 1/);
 
+    // (2027-01-02) several told to stop: the whole list unfolds on the desktop, the app stays behind, and a second tap folds it
+    const front = () => app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find(w => /renderer\/index\.html$/.test(w.webContents.getURL())); w.__shown ??= (w.on('show', () => { w.__came = true; }), true); return w.__came === true; });
+    await front();
+    const stopped = Array.from({ length: 24 }, (_, i) => ({ id: 'gone' + i, name: '第 ' + (i + 1) + ' 件', project: '记账小程序' }));
+    await tell({ items: [], waits: 0, card: null, held: { items: stopped } });
+    await desk.locator('#isle .isle-held-name', { hasText: '24 件' }).click();
+    await desk.locator('#isle-held-sheet').waitFor();
+    await until(s => s.bounds.height > small.bounds.height, '窗口应当先长高');
+    assert.equal(await desk.locator('.isle-held-row').count(), 24, 'none left out');
+    await desk.waitForTimeout(900);
+    if (shots) await desk.screenshot({ path: path.join(shots, 'desk-held.png'), omitBackground: true });
+    const held = await desk.locator('#isle-held-sheet').boundingBox(), room = await desk.evaluate(() => [innerWidth, innerHeight]);
+    assert.ok(held.x >= 0 && held.y >= 0 && held.x + held.width <= room[0] && held.y + held.height <= room[1], 'the whole list is inside its window');
+    await desk.locator('.isle-held-row .isle-go').first().click();   // answered by the app's own page: it knows no such work
+    await desk.locator('#isle .isle-flash-text', { hasText: '已经接上了' }).waitFor();
+    await desk.locator('#isle .isle-held-name').click();
+    await desk.locator('#isle-held-sheet').waitFor({ state: 'hidden' });
+    await until(s => s.bounds.height === small.bounds.height, '收起后窗口也收回去');
+    assert.equal(await front(), false, 'the app never came forward');
+
     // minimized with only something the app itself must settle, then with nothing going on: it stays, quieter each time
     await main('focus');
     await until(s => !s?.visible, '回到软件就收起');
