@@ -458,55 +458,19 @@ function yesToRemember(text) {
 }
 
 // ---- 跳过 / 重试等着的 Gemini 会员报告（2027-01-02 实机：总管答应跳过，其实只把话「补进」备注，调研照样停着，过一会儿又来问） ----
-// 有调研在等时，提示词里多两个动作（memberNote）；写了动作，软件才去跳（core/engine.js memberTurn）。AI 读懂了却写成 route_existing，
-// 或者只在话里说跳过了，也照跳：这时只认一整句都在说这件事的话，话里碰巧提到 Gemini 的不算。
+// 有调研在等时，提示词里多两个动作（memberNote、actionFields）。跳不跳只由读完整句话的 AI 定，和 start_request 一样不认关键词：写了动作，
+// 软件才去跳（core/engine.js memberTurn），办成没有也由软件照实说。没连 AI 时，卡片上的「跳过会员报告，继续查论文」照样能点。
 const MEMBER_ACTIONS = Object.freeze({ skip_member_survey: 'skip', retry_member_survey: 'retry' });
-const GEMINI = '(?:gemini|会员(?=报告|调研|研究|页面))(?:会员|网页|的|深度|研究|调研|报告|那份|这份|那边|这边|页面|扩展|这一步)*';
-const USUAL = '(?:切回|切到|切换到|换回|换成|改用|改成|改回|退回|回到|用回|直接用|就用|用)(?:常规|普通|多源|论文库)(?:的|多源|多库|文献|论文|资料)*(?:检索|搜索|调研|查询)';
-const SKIP_IT = '(?:跳过|不等|别等|不用等|不要等|不想等|放弃)(?:这个|这次|这份|那个|那份|本次|的|一下|等着)*' + GEMINI;
-const IT_SKIPPED = GEMINI + '(?:就|先|直接|可以)*(?:跳过|不等|别等|不用等|放弃|不用|不要|算了)';
-const SKIP_CORE = '(?:' + SKIP_IT + '|' + IT_SKIPPED + '|' + USUAL + ')';
-const SKIP_CLAUSE = new RegExp('^(?:那就?|就|请|麻烦|先|你|帮我|给我|直接|我们?|这次|这份调研|把|想|要|还是|好的?|行|嗯|可以)*' + SKIP_CORE
-  + '(?:吧|了|啊|呀|就行|就好|即可|来|继续|接着|往下|直接|然后|去|做|查|论文|文献|检索|搜|跑|走|用|常规|多源|调研|下去)*$', 'i');
-const SKIP_LOOSE = new RegExp(SKIP_CORE, 'i');
-const NOT_SKIP = /(?:不要|别|不能|先别|不用|不必|无需|不)(?:跳过|切回|切到|换回|换成|改用|放弃)/;
-const FILLER = /^(?:请|直接|就|然后|并|并且)*(?:继续|接着|往下|开始)*(?:查|做|跑|检索|推进|查论文|查文献)*(?:吧|了|即可|就行|下去)*$/;
-const parts = text => String(text || '').split(/[，,。；;：:！!～~\n、]+/).map(c => c.trim()).filter(Boolean);
-const bare = clause => clause.replace(/\s+/g, '');
-const clauses = text => parts(text).map(bare);
-// the option the person pressed (coordinator-choice.js words), else their own words without what they quote
-const saidFor = text => /我选「([^」]+)」/.exec(String(text || ''))?.[1] || ownWords(text);
-function asksSkipMember(text) {
-  const list = clauses(saidFor(text));
-  return !list.some(c => NOT_SKIP.test(c)) && list.some(c => SKIP_CLAUSE.test(c));
-}
-// What else was asked for in the same breath: that part is still written into the survey.
-function besidesSkip(text) {
-  return parts(/我选「([^」]+)」/.exec(String(text || ''))?.[1] || text).filter(c => !SKIP_LOOSE.test(bare(c)) && !FILLER.test(bare(c))).join('，');
-}
-// → { move: 'skip' | 'retry', plain } or null. plain: the AI did not write the action, so its own words are not what was done.
-// decision null: no AI could read the sentence. ids: the surveys that wait.
-function memberMove(decision, said, ids = []) {
-  const move = decision && Object.hasOwn(MEMBER_ACTIONS, decision.action) ? MEMBER_ACTIONS[decision.action] : null;
-  if (move) return { move, plain: false };
-  if (!ids.length) return null;
-  const clear = asksSkipMember(said), to = decision?.targetRequestId || null;
-  if (!decision) return clear ? { move: 'skip', plain: true } : null;
-  if (to && !ids.includes(to)) return null;   // it is about another task
-  if (['route_existing', 'resume'].includes(decision.action)) {
-    const told = decision.action === 'route_existing' && to && !onlyAsks(said) && SKIP_LOOSE.test(bare(decision.instruction || '')) && !NOT_SKIP.test(bare(decision.instruction));
-    return clear || told ? { move: 'skip', plain: true } : null;
-  }
-  return decision.action === 'answer' && clear && SKIP_LOOSE.test(bare(String(decision.reply || ''))) ? { move: 'skip', plain: true } : null;
-}
+// → 'skip' | 'retry' | null
+const memberMove = decision => (decision && Object.hasOwn(MEMBER_ACTIONS, decision.action) ? MEMBER_ACTIONS[decision.action] : null);
 // list: [{ id, text, state, reason }] the surveys that wait for the browser's Gemini; '' when none does
 function memberNote(list) {
   if (!list?.length) return '';
   const now = { connect: '还没连上浏览器扩展', blocked: '停住了' };
   return '【调研在等 Gemini 会员报告】下面的调研在等浏览器里的 Gemini 会员报告，没等到就不往下走：\n'
     + list.map(r => '[' + r.id + '] ' + quoteTitle(r.text, 60) + '：' + (now[r.state] || 'Gemini 在做或在排队') + (r.reason ? '（' + r.reason + '）' : '')).join('\n')
-    + '\n用户要跳过 Gemini、不等它了、切回常规检索，动作写 "skip_member_survey"；要 Gemini 再试一次，写 "retry_member_survey"。target_request_id 填那一条的 id，说的是全部就写 null；话里还有别的要求，写进 instruction。'
-    + '只有写了这两个动作，软件才会真的去办：别用 "route_existing" 把「跳过 Gemini」记成一条备注，也别只在话里说已经跳过了。办成没有，软件会接在你的话后面。给用户出选择题时，跳过的那一项写「跳过 Gemini，切回常规检索」。';
+    + '\n用户要跳过 Gemini、不等它了、切回常规检索，动作写 "skip_member_survey"；要 Gemini 再试一次，写 "retry_member_survey"。target_request_id 填那一条的 id，说的是全部就写 null。instruction 只写话里另外的要求（比如「重点看近两年的」），没有就写 null，不要把「跳过 Gemini」本身写进去。'
+    + '只有写了这两个动作，软件才会真的去办：别用 "route_existing" 把「跳过 Gemini」记成一条备注，也别只在话里说已经跳过了。办成没有，软件会接在你的话后面。给用户出选择题时，跳过的那一项写「跳过 Gemini，切回常规检索」；用户选了它，你也要写 "skip_member_survey"。';
 }
 
 // 开工是 AI 明确写出来的动作 (2027-01-02 实机：「现在就开始」 被记成补充，挂着「补进了 2F」，底下一件活都没跑)。要不要开工只由读完整句话的 AI 定，
@@ -518,6 +482,17 @@ function startNote(list) {
   if (!list?.length) return '';
   return '【还没开工】下面的任务建好了，但一步都没跑。用户要开始其中哪条，就写 "start_request" 带上它的 id：\n'
     + list.slice(0, 12).map(r => '[' + r.id + '] ' + quoteTitle(r.text, 60) + (r.floor ? '（' + r.floor + '）' : '')).join('\n');
+}
+
+// What the JSON says of the action and the two fields that go with it, the same for the 总管 and for a floor (floor-talk.js). The two about Gemini
+// are named only while a survey waits for it (members, memberNote above).
+function actionFields(actions, members = '') {
+  const also = members ? Object.keys(MEMBER_ACTIONS) : [], named = (...list) => [...list, ...also].join('、');
+  return {
+    action: [...actions, ...also].join(' | '),
+    target_request_id: named('route_existing', 'start_request', 'stop', 'resume') + ' 时填写已有任务 id' + (members ? '（跳过或重试的是全部就写 null）' : '') + '，否则 null',
+    instruction: 'route_existing 时填写转交给该任务的修改说明；' + named('start_request') + ' 时只填写用户顺带提的别的要求，没有就写 null；否则 null',
+  };
 }
 
 // others: the projects this one can ask (ask-across.js directory()); '' when there is none, and then nothing about asking is said.
@@ -549,10 +524,8 @@ function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFi
     // 先说话、后给动作（reply-draft.js）：话写在 JSON 外面，AI 一边写电脑和手机就一边显示
     replyDraft.replyFormat(COORD_START, 'JSON 里不要再写 reply'),
     JSON.stringify({
-      action: 'answer | route_existing | propose | create_request | start_request | stop | resume' + (others ? ' | ask_project' : '') + (members ? ' | skip_member_survey | retry_member_survey' : ''),
+      ...actionFields(['answer', 'route_existing', 'propose', 'create_request', 'start_request', 'stop', 'resume', ...(others ? ['ask_project'] : [])], members),
       ...(others ? { ask_projects: ['仅 ask_project 时填写项目 id'], ask_all: false, ask_question: '仅 ask_project 时填写，否则 null' } : {}),
-      target_request_id: 'route_existing、start_request、stop、resume 时填写已有任务 id，否则 null',
-      instruction: 'route_existing 时填写转交给该任务的修改说明；start_request 时填写用户顺带提的要求；否则 null',
       request_text: '仅 create_request 时填写整理后的清晰需求文本，否则 null',
       mode: 'fast | plan（仅 create_request 时有效）',
       floor: 'build | survey | research | writing | ops（仅 create_request 时有效）',
@@ -802,7 +775,7 @@ module.exports = {
   cleanSeed,
   seedRequest,
   coordinatorPrompt,
-  START_RULE, startNote, memberNote, memberMove, asksSkipMember, besidesSkip,
+  START_RULE, startNote, memberNote, memberMove, actionFields,
   smallTalk,
   parseCoordinatorOutput,
   statusQueryScope,

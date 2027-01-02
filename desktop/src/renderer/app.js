@@ -109,6 +109,9 @@
           if (p && p.folder !== state.project?.folder) await goTo(p.folder, null, it.floor);
           await api.resolveFloorReopen(it.floor, value, it.ticket);
           await loadFloors();
+        } else if (it.kind === 'gemini-member-report') {   // 「跳过会员报告，继续查论文」 on a card in the 总管's conversation (card-actions.js)
+          const r = await api.cardAct({ project: it.project, request: it.request, act: { do: 'member-skip' } });
+          if (r.words) showToast({ text: r.words, tone: 'ok' });
         } else await api.reviewChoice({ project: it.project, request: it.request, item: it.item, side: value });
       } catch (error) { ui.error.textContent = plainError(error); throw error; }
       await refresh();

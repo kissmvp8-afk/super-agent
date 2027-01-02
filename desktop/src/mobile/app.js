@@ -880,7 +880,7 @@
       return settle(card, () => decideOnBoard(live, a.value));
     }
     if (a.do === 'choose') return settle(card, () => chooseRound(c, i));
-    if (['apply', 'rent', 'pay', 'limit'].includes(a.do)) {   // done on the computer; 放进项目 then asks once more, on a card here
+    if (['apply', 'rent', 'pay', 'limit', 'member-skip'].includes(a.do)) {   // done on the computer; 放进项目 then asks once more, on a card here
       return settle(card, () => api('card-act', { project: c.project, request: c.request, act: a }, { keep: false }), r => (r.how === 'asked' ? '电脑列好了要改的文件，再点一次就放' : r.words));
     }
     // 'open': what the computer's page would open

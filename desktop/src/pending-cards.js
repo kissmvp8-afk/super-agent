@@ -43,7 +43,8 @@ const OPEN = { do: 'open' };
 const MEMBER_ASK = 'Gemini 会员报告还没拿到，要跳过它继续查论文吗？';
 
 // 电脑首页和灵动岛上的卡片点一下就办（2026-12-25 用户：「所有问题尽量能让用户在灵动岛就能选择选项，不要再让用户打开软件」）：
-// 选项带着要做的事（card-actions.js 按项目去办），「打开看看」只作为另一个选项。手机只有 ON_PHONE 这几种走这里，总管对话里的卡片不走。
+// 选项带着要做的事（card-actions.js 按项目去办），「打开看看」只作为另一个选项。手机只有 ON_PHONE 这几种走这里，总管对话里的卡片不走；跳过 Gemini 会员报告
+// 哪里的卡片都能点（2027-01-02 用户：「总管聊天室里的卡片也能直接点，不绕去「去处理」」）。
 // 退回也点一下就行，不用打字；说得更细就选「我自己写」，到软件里写。
 const REASONS = ['没做到这一条', '和我想的不一样', '用起来有问题', '样子不好看'];
 const raised = limit => { const step = limit >= 200 ? 100 : 50; return Math.ceil(limit * 1.5 / step) * step; };
@@ -265,9 +266,8 @@ function cardFor(it, raw, { direct = false, phone = false } = {}) {
         opt('同意联合训练', '几个方向按这份方案一起训练。', { do: 'board', value: true }),
         opt('先不', '各方向照旧各做各的。', { do: 'board', value: false }),
       ], 0, '几个方向共用一次训练比分开做省机器。');
-    case 'gemini-member-report':   // 对话里和手机上的卡片没有「跳过」这条路（card-actions.js 只接首页和灵动岛），不放点了没用的按钮
-      return make(MEMBER_ASK, [opt('去处理', '打开这份调研，点「跳过会员报告，继续查论文」，或者导入报告。', OPEN)], 0,
-        '跟项目总管说「跳过 Gemini」也行，说了就跳。', it.label);
+    case 'gemini-member-report':   // 对话里和手机上的，和首页、灵动岛同一张
+      return make(...directOptions(it, raw));
     case 'synthesis':
       return make(it.label + '。' + (it.text || ''), [opt('重做综合', '用已交的结论重写综合，不重跑实验。', { do: 'board', value: true })], 0, '不重跑实验，花得少。');
     case 'reopen':
@@ -334,10 +334,10 @@ function askNote({ cards, total }) {
 }
 
 // 存进对话前再过一遍：只留认得的字段、限长（project-store.js 存的是这份）。
-const ACTS = new Set(['open', 'answer', 'board', 'choose', 'fix', 'go-on']);
+const ACTS = new Set(['open', 'answer', 'board', 'choose', 'fix', 'go-on', 'member-skip']);
 function cleanAct(a) {
   if (!a || !ACTS.has(a.do)) return null;
-  if (['open', 'fix', 'go-on'].includes(a.do)) return { do: a.do };
+  if (['open', 'fix', 'go-on', 'member-skip'].includes(a.do)) return { do: a.do };
   if (a.do === 'answer') return Number.isSafeInteger(a.card) && a.card > 0 && Number.isInteger(a.choice) && a.choice >= 0 && a.choice <= 3
     ? { do: 'answer', card: a.card, choice: a.choice, why: a.why === true } : null;
   const v = a.value;
