@@ -40,6 +40,7 @@ function isPendingAsk(text) {
 // 一句话的选项：label 是按钮上的字，consequence 是选了会怎样，act 是按下去做什么（页面照它去做）。
 const opt = (label, consequence, act) => ({ label, consequence, act });
 const OPEN = { do: 'open' };
+const MEMBER_ASK = 'Gemini 会员报告还没拿到，要跳过它继续查论文吗？';
 
 // 电脑首页和灵动岛上的卡片点一下就办（2026-12-25 用户：「所有问题尽量能让用户在灵动岛就能选择选项，不要再让用户打开软件」）：
 // 选项带着要做的事（card-actions.js 按项目去办），「打开看看」只作为另一个选项。手机只有 ON_PHONE 这几种走这里，总管对话里的卡片不走。
@@ -114,6 +115,11 @@ function directOptions(it, raw) {
         opt('不做', '这张单子作废，对方按手上的材料继续。', { do: 'board', value: { approve: false } }),
         opt('我来补一句', '打开软件，写清楚要什么。', OPEN),
       ], 0, '对方要用到这份结果。', it.text] : null;
+    case 'gemini-member-report':
+      return [MEMBER_ASK, [
+        opt('跳过会员报告，继续查论文', '不等 Gemini 了，用论文库和联网检索接着做。', { do: 'member-skip' }),
+        opt('去处理', '打开这份调研，看它停在哪，或者把报告导入进来。', OPEN),
+      ], 0, '少这一份报告，调研照样能做完。', it.label];
     case 'machine-release':
       return ['训练机上还有 ' + it.left + ' 份模型没取回来。', [
         opt('先取回来', '存到你选的文件夹，取完就能放心释放。', { do: 'fetch', machine: it.machine }), opt('去看看', '打开软件看是哪几份。', OPEN),
@@ -259,6 +265,9 @@ function cardFor(it, raw, { direct = false, phone = false } = {}) {
         opt('同意联合训练', '几个方向按这份方案一起训练。', { do: 'board', value: true }),
         opt('先不', '各方向照旧各做各的。', { do: 'board', value: false }),
       ], 0, '几个方向共用一次训练比分开做省机器。');
+    case 'gemini-member-report':   // 对话里和手机上的卡片没有「跳过」这条路（card-actions.js 只接首页和灵动岛），不放点了没用的按钮
+      return make(MEMBER_ASK, [opt('去处理', '打开这份调研，点「跳过会员报告，继续查论文」，或者导入报告。', OPEN)], 0,
+        '跟项目总管说「跳过 Gemini」也行，说了就跳。', it.label);
     case 'synthesis':
       return make(it.label + '。' + (it.text || ''), [opt('重做综合', '用已交的结论重写综合，不重跑实验。', { do: 'board', value: true })], 0, '不重跑实验，花得少。');
     case 'reopen':

@@ -12,7 +12,15 @@
   const plans = 'deep-research-plan,deep-research-card,deep-research-response,[data-test-id*="research-plan"],[data-testid*="research-plan"],deep-research-widget,[aria-label="Research plan"],[aria-label="研究计划"]';
   const reports = 'deep-research-report,research-report,[data-test-id="deep-research-report"],[data-testid="deep-research-report"],[data-test-id="research-report"],[data-testid="research-report"]';
   const canvas = 'immersive-panel,immersive-document,[data-test-id="canvas-panel"],[aria-label="Canvas"],[aria-label="画布"]';
-  const deep = /^(?:deep research|深度研究|深入研究|深度調查|深入研究模式)(?:\s*[·(（].*)?$/i;
+  const deep = /^(?:(?:use|使用)\s*)?(?:deep research|深度研究|深入研究|深度調查|深入研究模式|深度研究模式)(?:\s*[·(（].*)?$/i;
+  // 2027-01-02 用户实机说的新版：工具收进输入框左侧的「+」，下方多了「对话 / 任务」切换。没有真页面可对，按几种可能的写法认
+  const choices = controls + ',[role="menuitemcheckbox"],[role="switch"],[role="radio"]';
+  const plus = /^(?:\+|＋|add(?:_2|_circle)?|add (?:files|content|attachments?|tools?|photos)\b.*|more (?:options|tools)|(?:open|show) .*\b(?:tools?|upload|input|attachments?|add)\b.*|添加(?:内容|附件|文件|工具)?.*|新增.*|更多(?:工具|选项|選項)?|(?:打开|開啟|显示|顯示).*(?:工具|上传|上傳|添加|附件|文件|檔案).*)$/i;
+  const plusId = /(?:^|[-_])(?:add|plus|tools?|toolbox|upload|attach(?:ment)?s?|input-area)[-_](?:.*[-_])?(?:menu|button|btn|trigger|drawer)/i;
+  const notPlus = /(?:send|submit|发送|傳送|提交|\bmic(?:rophone)?\b|voice|语音|麦克风|語音|new chat|发起新对话|新对话|新對話|model|模型)/i;
+  const more = /^(?:more(?: tools)?|tools|更多(?:工具)?|工具)$/i;
+  const tasks = /^(?:tasks?|agent|任务|任務)$/i;
+  const chats = /^(?:chats?|conversation|对话|對話|聊天)$/i;
   const start = /^(?:start research|start researching|开始研究|开始深度研究|開始研究)$/i;
   const running = /(?:research (?:is )?in progress|researching (?:your|the|web)|正在(?:开展|进行|深入)?研究|研究中|正在(?:搜索|搜尋)网页)/i;
   const finished = /(?:research (?:report is ready|is complete[d]?|completed)|(?:your|the) report is ready|(?:finished|completed) (?:the |your |my )?research|(?:研究)?报告已(?:完成|就绪|准备就绪|生成)|(?:研究)?報告已(?:完成|就緒|準備就緒|產生)|研究已完成|已完成(?:深度)?研究)/i;
@@ -20,6 +28,11 @@
   const visible = element => element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden' && !element.closest('[hidden],[aria-hidden="true"]');
   const all = (selector, root = document) => [...root.querySelectorAll(selector)].filter(visible);
   const label = element => [element.getAttribute('aria-label'), element.getAttribute('title'), element.innerText].map(normal).filter(Boolean);
+  const usable = el => !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+  const testId = el => el.getAttribute('data-test-id') || el.getAttribute('data-testid') || '';
+  // A menu item may carry an icon's name and a line of explanation beside its own: every line counts as a name of its own.
+  const lines = element => [...label(element), ...String(element.innerText || '').split('\n').map(normal)].filter(Boolean);
+  const choice = (pattern, root = document) => all(choices, root).find(el => usable(el) && lines(el).some(t => pattern.test(t)));
   const control = (pattern, root = document) => all(controls, root).find(el => !el.disabled && el.getAttribute('aria-disabled') !== 'true' && label(el).some(t => pattern.test(t)));
   const main = () => document.querySelector('main,[role="main"]') || document;
   const cleanThread = () => {
@@ -41,9 +54,10 @@
   function selected() {
     return all('button,[role="button"],[aria-pressed="true"],[aria-selected="true"],[role="switch"][aria-checked="true"]', main()).some(el => {
       if (el.closest('[role="menu"],[role="listbox"],[role="dialog"],model-response,user-query')) return false;
-      const selected = el.matches('[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"],[data-test-id*="selected-tool"],[data-testid*="selected-tool"],[data-test-id="toolbox-drawer-button-with-mode"],.toolbox-drawer-button-with-mode');
-      return label(el).some(text => (selected && deep.test(text)) ||
-        /^(?:remove|deselect|turn off) deep research$|^(?:移除|关闭|取消)(?:深度|深入)研究$/i.test(text));
+      const selected = el.matches('[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"],[data-test-id*="selected-tool"],[data-testid*="selected-tool"],[data-test-id="toolbox-drawer-button-with-mode"],.toolbox-drawer-button-with-mode') ||
+        /(?:selected|active)[-_](?:tool|mode|chip)|(?:tool|mode|chip)[-_](?:selected|active)/i.test(testId(el));
+      return lines(el).some(text => (selected && deep.test(text)) ||
+        /^(?:remove|deselect|turn off|clear|close) [“"']?deep research[”"']?$|^(?:移除|关闭|取消|取消选择|取消選取|關閉)\s*[“"「]?(?:deep research|(?:深度|深入)研究)[”"」]?$/i.test(text));
     });
   }
   async function waitFor(fn, timeout = 5000) {
@@ -69,21 +83,85 @@
     return normal(el.value ?? el.innerText) === normal(text);
   }
   const onEmptyHome = home => location.href.split(/[?#]/)[0].replace(/\/$/, '') === home && !all(turns, main()).length;
+  // The box the question is typed in, with its own buttons. A new layout may not carry any of the names we know: then the nearest
+  // frame around the editor that holds a button, never the whole page (its sidebar has a 「+」 of its own).
+  function composer() {
+    const box = editor();
+    const known = box?.closest('form,input-area-v2,input-area,chat-input,[data-test-id="composer"],[data-testid="composer"],.input-area-container');
+    if (known || !box) return known || null;
+    const page = main();
+    for (let el = box.parentElement, n = 0; el && el !== page && el !== document.body && n < 8; el = el.parentElement, n++)
+      if (all('button,[role="button"]', el).length) return el;
+    return null;
+  }
+  // What may open the list of tools, the likeliest first. A file picker is not a tools menu.
+  function openers() {
+    const box = composer();
+    const found = [control(/^(?:tools|show tools|open tools menu|工具|显示工具|使用工具|工具菜单)$/i, main())];
+    if (box) {
+      const buttons = all('button,[role="button"]', box).filter(el => usable(el) && !el.closest('label,[role="menu"],[role="listbox"]') &&
+        !el.querySelector('input[type="file"]') && !lines(el).some(t => notPlus.test(t)));
+      const menu = el => el.matches('[aria-haspopup="menu"],[aria-haspopup="true"],[aria-haspopup="listbox"],[aria-haspopup="dialog"],[aria-expanded],.mat-mdc-menu-trigger');
+      found.push(...buttons.filter(el => menu(el) && lines(el).some(t => plus.test(t))),
+        ...buttons.filter(el => plusId.test(testId(el))), ...buttons.filter(el => lines(el).some(t => /^(?:\+|＋|add(?:_2|_circle)?)$/i.test(t))));
+    }
+    return [...new Set(found.filter(Boolean))].slice(0, 3);
+  }
+  function closeMenu(opener) {
+    if (!all('[role="menu"],[role="listbox"],[role="dialog"]').length && opener?.getAttribute('aria-expanded') !== 'true') return;
+    (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+  }
+  const inMenu = pattern => all('[role="menu"],[role="listbox"],[role="dialog"]').map(root => choice(pattern, root)).find(Boolean);
+  // in the open menu, or wherever the page drew its list: never the sidebar, where an old chat may be called that
+  const offered = () => inMenu(deep) || all(choices).find(el => usable(el) && !el.closest('nav,aside,[role="navigation"],user-query,model-response') && lines(el).some(t => deep.test(t)));
+  // → true once Deep Research is on. The background worker may be put to sleep while it waits for the answer, so all of it has a limit.
+  async function choose(first, deadline) {
+    const look = (fn, ms) => waitFor(fn, Math.max(0, Math.min(ms, deadline - Date.now())));
+    // laid out on the page itself, beside the box
+    const shown = composer() && choice(deep, composer());
+    if (shown && !shown.closest('[role="menu"],[role="listbox"]')) {
+      shown.click();
+      if (await look(selected, 2500)) return true;
+      if (obstacle()) return false;
+    }
+    for (const opener of openers()) {
+      if (Date.now() > deadline) break;
+      if (!opener.isConnected) continue;
+      opener.click();
+      let item = await look(offered, first ? 5000 : 2500);
+      if (!item && !obstacle()) {
+        const deeper = inMenu(more);   // 「更多工具」 inside the menu
+        if (deeper) { deeper.click(); item = await look(offered, 2500); }
+      }
+      if (obstacle()) return false;
+      if (item) {
+        item.click();
+        if (await look(selected, 5000)) return true;
+        if (obstacle()) return false;
+      }
+      closeMenu(opener);
+      first = false;
+    }
+    return false;
+  }
+  // 「对话 / 任务」 under the box: the other side is tried once, and put back when it has no Deep Research either.
+  const side = pattern => all('[role="tab"],[role="radio"],button,[role="button"]', main()).find(el => usable(el) &&
+    !el.closest('nav,aside,[role="navigation"],[role="menu"],user-query,model-response') && label(el).some(t => pattern.test(t)));
+  async function chooseDeep(home) {
+    const deadline = Date.now() + 18000;
+    if (await choose(true, deadline)) return true;
+    const other = side(tasks), back = side(chats);
+    if (obstacle() || !other || !back || !onEmptyHome(home)) return false;   // both must be there: one word alone is some other button
+    other.click();
+    await waitFor(editor, 1500);
+    if (onEmptyHome(home) && (selected() || await choose(false, deadline))) return true;
+    if (!obstacle()) side(chats)?.click();
+    return false;
+  }
   async function prepare(home) {
     if (!onEmptyHome(home)) return { blocked: 'changed' };
     if (!selected()) {
-      const composer = editor()?.closest('form,input-area-v2,input-area,chat-input,[data-test-id="composer"],[data-testid="composer"],.input-area-container');
-      // Some Gemini versions put Deep Research in the composer's Add Files menu. A file picker is not a tools menu.
-      const files = composer && all('button[aria-haspopup="menu"],button[aria-haspopup="true"],button[aria-haspopup="listbox"],button[aria-expanded],button.mat-mdc-menu-trigger', composer)
-        .find(el => !el.disabled && !el.closest('label') && !el.querySelector('input[type="file"]') &&
-          label(el).some(value => /^(?:add files(?: and more)?|添加文件(?:及更多内容)?|新增檔案)$/i.test(value)));
-      const tools = control(/^(?:tools|show tools|open tools menu|工具|显示工具|使用工具|工具菜单)$/i, main()) || files;
-      if (!tools) return { blocked: 'mode' };
-      tools.click();
-      const item = await waitFor(() => control(deep));
-      if (!item || obstacle()) return { blocked: obstacle() || 'mode' };
-      item.click();
-      if (!await waitFor(selected)) return { blocked: 'mode' };
+      if (!await chooseDeep(home)) return { blocked: obstacle() || 'mode' };
     }
     const box = editor();
     if (!box || !onEmptyHome(home) || obstacle() || normal(box.value ?? box.innerText)) return { blocked: obstacle() || 'changed' };

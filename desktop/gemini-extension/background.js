@@ -10,6 +10,7 @@ const notes = {
   report: '网页报告未能核对，可能含有私人链接或缺少完整正文，请查看原研究页',
   page: 'Gemini 页面暂时无法识别，请检查原研究页', long: '研究报告超过了可接收的篇幅',
 };
+const QUIET_MS = 120000;
 const geminiPage = /^(https:\/\/gemini\.google\.com\/(?:u\/(?:0|[1-9][0-9]{0,7})\/)?app)(?:\/([a-zA-Z0-9_-]{1,160}))?$/;
 const homeFor = url => typeof url === 'string' && geminiPage.exec(url)?.[1];
 const threadUrl = url => typeof url === 'string' && geminiPage.exec(url)?.[2] ? url : null;
@@ -66,6 +67,13 @@ async function drive() {
     await event('blocked', { reason, ...(cursor?.url && { url: cursor.url }) });
     phase = 'blocked'; problem = reason;
   }
+  // A tab that never finishes loading, or whose page no longer answers us: after a while that is a page that does not work,
+  // and the desktop has to hear it. It used to be asked again every 30 seconds for good.
+  async function quiet(yes) {
+    if (!yes) { if (cursor.quiet) { delete cursor.quiet; await save(cursor); } return false; }
+    if (!cursor.quiet) { cursor.quiet = Date.now(); await save(cursor); }
+    return Date.now() - cursor.quiet > QUIET_MS;
+  }
   phase = job.phase === 'started' ? 'working' : 'waiting'; problem = null;
   const target = threadUrl(job.url);
   if (job.url && !target) return block('changed');
@@ -92,15 +100,26 @@ async function drive() {
     return;
   }
   if (tab.status !== 'complete') {
+    if (await quiet(true)) return block('page');
     // Only poll the tab we just opened; ordinary browser navigation never wakes the extension.
     if (Date.now() - cursor.opened < 10000) setTimeout(wake, 750);
     return;
   }
   const address = (tab.url || '').split(/[?#]/)[0].replace(/\/$/, '');
   if (homeFor(address) !== home) return block(address.startsWith('https://accounts.google.com/') || !address ? 'signin' : 'changed');
-  const send = action => chrome.tabs.sendMessage(tab.id, {
-    scope: 'super-agent-research', action, home, question: job.question, url: target || cursor.url, mode: job.mode || 'deep',
-  }, { frameId: 0 });
+  const send = async action => {
+    let answer;
+    try {
+      answer = await chrome.tabs.sendMessage(tab.id, {
+        scope: 'super-agent-research', action, home, question: job.question, url: target || cursor.url, mode: job.mode || 'deep',
+      }, { frameId: 0 });
+    } catch (error) {
+      if (await quiet(true)) return { blocked: 'page' };
+      throw error;
+    }
+    await quiet(false);
+    return answer;
+  };
   if (job.phase === 'queued' && !cursor.attempted) {
     if (address !== home) return block('changed');
     const ready = await send('prepare');
