@@ -246,8 +246,15 @@ test('a real press on the bell opens what waits and the next one closes it, over
     const how = () => p.evaluate(() => { const b = document.getElementById('rail-bell'); return { open: !document.getElementById('attention-pop').hidden, isle: !document.getElementById('isle').hidden, on: b.classList.contains('on'), expanded: b.getAttribute('aria-expanded') }; });
     const OPEN = { open: true, isle: true, on: true, expanded: 'true' };
     const closed = async why => { const now = await how(); assert.deepEqual([now.open, now.on, now.expanded], [false, false, 'false'], why); };
-    // what stands at the middle of the sheet, to the eye and to the pointer: the sheet itself, not a page over it
-    const onTop = async why => assert.equal(await p.evaluate(() => { const r = document.getElementById('attention-pop').getBoundingClientRect(); return Boolean(document.elementFromPoint(r.left + r.width / 2, r.top + r.height - 20)?.closest('#isle')); }), true, why);
+    // what stands at the middle of the sheet, to the eye and to the pointer: the sheet itself, not a page over it. Asked until the ink has arrived
+    // (isle.js cuts the sheet to the ink's outline on its way); what still covers it then is named.
+    const onTop = async why => {
+      const at = () => p.evaluate(() => { const r = document.getElementById('attention-pop').getBoundingClientRect(), n = document.elementFromPoint(r.left + r.width / 2, r.top + r.height - 20);
+        return n?.closest('#isle') ? 'the sheet' : n ? n.tagName + '#' + n.id + '.' + n.className : 'nothing'; });
+      let over = await at();
+      for (let i = 0; i < 40 && over !== 'the sheet'; i++) { await p.waitForTimeout(50); over = await at(); }
+      assert.equal(over, 'the sheet', why);
+    };
     await p.addInitScript(page);
     await p.goto(pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'index.html')).href);
     await p.waitForFunction(() => window.Isle && w.on.onFloorsChanged && performance.now() > 5200);
