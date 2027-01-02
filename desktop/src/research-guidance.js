@@ -21,11 +21,14 @@ const FACT_CHECK = 'factCheck：只有目标就是核对一个或几个点名对
   + '只要还要找研究方向、综述文献、比较方法、判断创新或价值，或同时包含这些事，就写 false。拿不准写 false。它和难不难是两回事：简单的课题仍是 false。';
 function scopePrompt(goal, tiers) {
   return ['为一次调研定深浅和阅读量。只判断需要查多深，不要开始调研，也不用联网。调研目标：' + goal,
-    'quick：查事实、参数、出处或列清单，读到就能回答，直接检索文献。standard：要比较几种做法或摸清一个方向。deep：要判断创新性或价值、证据可能互相矛盾，或会决定后面的实验怎么做。',
+    'quick：查具体参数、事实、出处，列清单，或快速扫一眼，读到就能回答。',
+    'standard：默认档。日常科研课题探索、创新性初判、方法比较、确定下一步实验切入点，都选它；直接检索多个论文库和平台，不开网页 Deep Research。',
+    'deep：只有用户明确要求深度综述、全面系统的文献调研或引文追踪，或者课题跨好几个学科、体量极大时才选；会开 Deep Research、追引文，又慢又费额度。只是要判断创新性或价值、会影响后面的实验，还不用选它。拿不准选 standard。',
     'papers 是整次调研最多读几篇（首批约 10 篇，之后按缺口补查）。参考：' + Object.values(tiers).map(t => t.id + ' ' + t.paperLimit).join('，') + '；按课题自己定，窄的少读，争议多、方向宽的多读。',
+    'papersSaid：用户在目标里点名了要读几篇才写 true，这时 papers 就写他说的数，首批直接按这个数读；你自己估的写 false。',
     FACT_CHECK,
-    '用户在目标里说了快慢、深浅或篇数的，照用户说的定。',
-    '只返回 <<<SURVEY_SCOPE_JSON 和 SURVEY_SCOPE_JSON>>> 之间的 JSON：{"depth":"quick|standard|deep","papers":30,"factCheck":false,"reason":"一句话理由"}'].join('\n');
+    '用户在目标里说了快慢、深浅或篇数的，一律照用户说的定，优先于上面的分档。',
+    '只返回 <<<SURVEY_SCOPE_JSON 和 SURVEY_SCOPE_JSON>>> 之间的 JSON：{"depth":"quick|standard|deep","papers":16,"papersSaid":false,"factCheck":false,"reason":"一句话理由"}'].join('\n');
 }
 function parseScope(text, tiers) {
   const match = String(text || '').match(/<<<SURVEY_SCOPE_JSON\s*([\s\S]*?)\s*SURVEY_SCOPE_JSON>>>/);
@@ -34,30 +37,32 @@ function parseScope(text, tiers) {
   if (!Object.hasOwn(tiers, raw?.depth)) throw Error('调研深浅不对');
   const n = Math.trunc(Number(raw.papers));
   const reason = typeof raw.reason === 'string' ? String(scrubText(raw.reason)?.text || '').replace(/\s+/g, ' ').trim().slice(0, 160) : '';
-  return { depth: raw.depth, papers: n >= 1 ? Math.min(n, MOST_PAPERS) : tiers[raw.depth].paperLimit, reason, ...(raw.factCheck === true ? { factCheck: true } : {}) };
+  return { depth: raw.depth, papers: n >= 1 ? Math.min(n, MOST_PAPERS) : tiers[raw.depth].paperLimit, reason,
+    ...(n >= 1 && raw.papersSaid === true ? { papersSaid: true } : {}), ...(raw.factCheck === true ? { factCheck: true } : {}) };
 }
 
-function planPrompt(goal, { indexes, platforms, web, remaining, critic = null, needsSources = false, history = [] }) {
+function planPrompt(goal, { indexes, platforms, web, remaining, critic = null, needsSources = false, history = [], snowball = false, papersSaid = false }) {
   return [METHODS, '你是研究负责人，为本次查证选择下一步。目标：' + goal,
     '可调用论文库：' + JSON.stringify(indexes), '可调用平台：' + platforms.join('、'),
     ...(web ? ['需要 AI 联网查的内容，按课题拆成 3～5 个互不重叠的角度写进 angles（例如最新进展、可复现的实现、失败与反例；问题很窄就少拆），每个角度给一两个检索词。软件把每个角度交给一位 AI，同时去查。'] : []),
     web ? '未列出的官方库、注册库、监管机构、标准、负面结果和地方语言资料，可以把 site:域名 与问题写进 webQueries，交给已有 AI 联网搜索。不要编造网址。' : '本次没有已连接的 AI 联网搜索，webQueries 留空，从可调用的来源中选。',
-    '本次剩余查阅额度：' + remaining + '。limit 是这一批要读的篇数：首批读 10 篇左右，补查按缺口定，不必用满。空批次也消耗一次查阅机会，避免无结果地循环。',
+    '本次剩余查阅额度：' + remaining + '。limit 是这一批要读的篇数：' + (papersSaid ? '用户点名要读这么多，首批就按这个数' : '首批读 10 篇左右') + '，补查按缺口定，不必用满。空批次也消耗一次查阅机会，避免无结果地循环。',
     '按课题选来源，不必每个库都搜。since 是最早年份，可为寻找经典或历史证据往前取；kind 只是展示分类，不限制选哪些来源。',
+    'snowball 是顺着读到的论文追引文，慢。这次的深度默认' + (snowball ? '追，不需要时写 false' : '不追，写 false；确实要靠引文脉络才能判断时可以写 true') + '，和默认不一样就在 reason 里说明理由。',
     'queries/counterQueries 用适合所选论文库的检索词；platformQueries 给 code/model/dataset/pitfall 各自短词，可留空；webQueries 可用当地语言。检索词要短，几个关键词就好，整句话搜不到东西。只写可公开词，不发私人项目名、原话、路径、账号或密钥。',
     '已经查过的批次（包括空结果）：' + JSON.stringify(history),
     ...(needsSources ? ['资料读取结果：尚未取得可核对的原始材料。请考虑别的来源或检索范围；不要把搜索摘要当成原文。'] : []),
     ...(critic ? ['独立点评：' + JSON.stringify(critic)] : []),
     ...(history.length ? ['决定哪些缺口值得继续查。可以调整来源或范围；确实无需再搜时 action=finish，说明已有依据、仍未知什么或下一步如何实验，保留点评分歧。'] : ['这是首批查证，请先给 search 计划。']),
     '只返回 <<<SURVEY_PLAN_JSON 和 SURVEY_PLAN_JSON>>> 之间的 JSON：',
-    '{"action":"search|finish","reason":"本批要解决的问题与选源理由","kind":"applied|engineering|academic|product|hybrid","queries":[],"counterQueries":[],"webQueries":[],"angles":[{"title":"角度","queries":["检索词"]}],"platformQueries":{"code":[],"model":[],"dataset":[],"pitfall":[]},"indexes":[],"platforms":[],"since":2020,"limit":10,"snowball":false,"simple":false,"factCheck":false}',
+    '{"action":"search|finish","reason":"本批要解决的问题与选源理由","kind":"applied|engineering|academic|product|hybrid","queries":[],"counterQueries":[],"webQueries":[],"angles":[{"title":"角度","queries":["检索词"]}],"platformQueries":{"code":[],"model":[],"dataset":[],"pitfall":[]},"indexes":[],"platforms":[],"since":2020,"limit":10,"snowball":' + snowball + ',"simple":false,"factCheck":false}',
     '首批计划里用 simple 说明这次调研难不难：只是查事实、参数、出处或列清单，读到就能回答的写 true；要比较方案、判断创新性或价值、证据可能互相矛盾、会决定后面实验怎么做的写 false。拿不准写 false。',
     ...(history.length ? [] : [FACT_CHECK]),
     'finish 只需 action 和 reason。search 的三个查询数组至少一项非空；indexes/platforms 只填上面可调用的 id。',
   ].join('\n');
 }
 
-function parsePlan(text, { indexes, platforms, web, remaining }) {
+function parsePlan(text, { indexes, platforms, web, remaining, snowball = false }) {
   const match = text.match(/<<<SURVEY_PLAN_JSON\s*([\s\S]*?)\s*SURVEY_PLAN_JSON>>>/);
   if (!match) throw Error('研究负责人没有交回检索计划');
   const raw = JSON.parse(match[1]);
@@ -102,7 +107,7 @@ function parsePlan(text, { indexes, platforms, web, remaining }) {
     queries.push(...[...webQueries, ...Object.values(platformQueries).flat()].slice(0, 4));
   }
   return { action: 'search', reason, kind, queries, counterQueries, webQueries, ...(angles.length > 1 ? { angles } : {}), ...(raw.simple === true ? { simple: true } : {}), ...(raw.factCheck === true ? { factCheck: true } : {}), platformQueries: { ...platformQueries, kind },
-    indexes: selectedIndexes, platforms: selectedPlatforms, since, limit, snowball: raw.snowball === true };
+    indexes: selectedIndexes, platforms: selectedPlatforms, since, limit, snowball: raw.snowball === undefined ? snowball === true : raw.snowball === true };   // not said: what this depth does by itself
 }
 
 function planKey(plan) {
@@ -111,11 +116,18 @@ function planKey(plan) {
 }
 
 // One decision loop; each genuinely new batch is re-read and independently reviewed. The existing per-survey allowance,
-// monthly budget, cancellation and duplicate-plan detection bound execution, not a fixed number of research turns.
-async function followups({ current, history, remaining, propose, collect, assess, save, signal }) {
+// monthly budget, cancellation and duplicate-plan detection bound execution, and so does maxRounds, which the caller sets by depth.
+// 补查要有理由 (2027-01-02, the user): with original material in hand, only a critic that disagrees and says what is missing starts another
+// round. What a critic that agrees would still look up, and what is left when the rounds are used up, comes back as `open` for the report.
+// Nothing readable found at all is different: that gets one more round at any depth.
+async function followups({ current, history, remaining, maxRounds = Infinity, propose, collect, assess, save, signal }) {
   const seen = new Set(history.map(h => planKey(h.plan)));
-  let reason = '';
-  while ((current.needsSources || current.critic?.missingQueries?.length) && remaining > 0) {
+  const gaps = () => current.critic?.missingQueries || [];
+  const wanted = () => current.needsSources || (current.critic?.agree === false && gaps().length > 0);
+  const allowed = () => (current.needsSources ? Math.max(1, maxRounds) : maxRounds);
+  if (current.needsSources) remaining = Math.max(1, remaining);
+  let reason = '', rounds = 0;
+  while (wanted() && remaining > 0 && rounds < allowed()) {
     signal.throwIfAborted();
     const plan = await propose({ critic: current.critic, needsSources: current.needsSources, history, remaining });
     if (plan.action === 'finish') { reason = plan.reason; break; }
@@ -124,12 +136,15 @@ async function followups({ current, history, remaining, propose, collect, assess
     seen.add(key);
     const { added, read } = await collect(plan);
     remaining -= Math.max(1, read);
+    rounds += 1;
     history.push({ plan, added });
     await save(history);
     current = await assess(history);
   }
-  if ((current.needsSources || current.critic?.missingQueries?.length) && remaining <= 0) reason = '本次查阅额度已用完，保留有依据的结论和仍需验证的问题';
-  return { ...current, history, reason };
+  if (!reason && wanted()) reason = remaining <= 0 ? '本次查阅额度已用完，保留有依据的结论和仍需验证的问题'
+    : (rounds ? '已补查 ' + rounds + ' 轮，到了这次深度的上限' : '这次的深度不再补查') + '，没追完的缺口留作待后续核实或实验验证';
+  else if (!reason && gaps().length) reason = '独立点评已同意主判断，附带建议的检索词不再单独补查，留作待后续核实或实验验证';
+  return { ...current, history, reason, open: [...gaps()] };
 }
 
 // No AI could write a usable first plan: search the papers and platforms with topic words derived without AI, so the
@@ -143,4 +158,5 @@ function fallbackPlan({ queries, indexes, platforms, remaining, since, snowball 
     indexes: [...indexes], platforms: [...platforms], since, limit: Math.max(1, Math.min(remaining, 12)), snowball };
 }
 
-module.exports = { METHODS, scopePrompt, parseScope, planPrompt, parsePlan, planKey, followups, fallbackPlan };
+const LATER = '待后续核实/实验验证';   // the heading the leftover gaps go under, in every report
+module.exports = { METHODS, LATER, scopePrompt, parseScope, planPrompt, parsePlan, planKey, followups, fallbackPlan };

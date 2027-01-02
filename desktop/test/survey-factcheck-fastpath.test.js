@@ -21,14 +21,14 @@ test('only the explicit mark counts: not the words of the goal, not an easy surv
     { template: 'writing', goal: FACT, factCheck: true }, null]) assert.equal(isFactCheckSurvey(s), false, JSON.stringify(s));
 });
 
-test('a fact check is normal work, its review included, until a draft is sent back; simple keeps its own meaning', () => {
+test('a fact check is normal work, its review included, until a draft is sent back; so is any survey that is not deep (2027-01-02)', () => {
   const fact = more => surveySize(of(FACT, { factCheck: true, ...more }));
   assert.equal(fact(), 'normal');
   assert.equal(fact({ drafts: 1, feedback: '已补查' }), 'normal');
   assert.equal(fact({ drafts: 1, reviewHistory: [{ note: '和原文矛盾' }] }), null);
   assert.equal(surveySize(of(TOPIC, { simple: true })), 'normal');
-  assert.equal(surveySize(of(TOPIC, { simple: true, drafts: 1 })), null);
-  assert.equal(surveySize(of(FACT)), null);
+  assert.equal(surveySize(of(TOPIC, { simple: true, drafts: 1 })), 'normal');
+  assert.equal(surveySize(of(FACT)), 'normal');
 });
 
 const said = (tag, data) => '<<<' + tag + '\n' + JSON.stringify(data) + '\n' + tag + '>>>';
@@ -92,14 +92,14 @@ test('核实 YawDD: no deep research, no worth-doing review, straight to the ori
   assert.match(x.seen.published[0], /^核查结论：[\s\S]*「发布来源」：作者主页发布/);
   assert.equal(s.draft.checks.length, 2, 'every point is still held against the original');
   const shown = JSON.stringify(floorSteps({ template: 'survey', rooms: [{ id: 'r1', text: FACT, document: s, running: false }] }));
-  assert.match(shown, /快速调研 · 直接检索文献/);
+  assert.match(shown, /直接检索文献 · 没有另开深度研究/);
   assert.doesNotMatch(shown, /值得做|读了 0 篇/);
 });
 
 test('an open topic still goes through both gates, and its comparison is asked for as before', async t => {
   const x = survey(t, TOPIC); await x.run();
   assert.deepEqual([x.seen.deep, x.seen.field], [1, 1]);
-  assert.deepEqual(x.seen.sizes[0], ['draft', null]);
+  assert.deepEqual(x.seen.sizes[0], ['draft', 'normal']);
   assert.doesNotMatch(x.seen.calls[0].prompt, /事实核查/);
   assert.equal(x.seen.log.length, 0);
   assert.ok(x.seen.lookups > 0, 'two options on one sentence still need their own evidence');

@@ -80,13 +80,19 @@ const FACT_DRAFT = '\n这次是事实核查，不是比较方向，前面「比�
   + '返回的 JSON 字段名不变，含义换成：options 每条是一个核查项，title 写核查项（只有一项也可以），tradeoff 写查到的结论、依据的原文和适用范围；chosen 填最关键的那个核查项；'
   + 'reason 写总的核查结论，把每一项的结果都说到；sources 列实际打开过的原文。查不到的写明未知，不要推测。';
 const FACT_REVIEW = '\n这份稿子是事实核查，不是方案比较：options 每条是一个核查项，tradeoff 是它的结论。逐项对照原文，看结论与原文是否一致、有没有把未知写成已知；不要因为没有比较方案、没有推荐方向或没谈选题价值而退回。几个核查项可以引用同一段原文。';
-// How hard this survey is: 'normal' for a fact check until a draft is sent back, its review included; also 'normal' when the AI that planned it said it only looks something up (research-guidance.js `simple`), until a
-// draft is sent back; null: hard, a strong model weighs it.
-const surveySize = s => {
+// How hard this survey is (2027-01-02, the user: 调研层按档位合理分派模型). 'normal' by itself: a fact check, a quick or standard survey, one whose
+// depth is not settled yet. null: hard, a strong model weighs it: a deep survey, and any survey that did not come out right the first time
+// (the review sent a draft back; needsStrong: a draft could not be used, or the person asked for the written report again).
+// said: the depth the person fixed with /survey depth, which wins over what the AI chose for this one.
+const surveySize = (s, said = null) => {
   if (s.template !== 'survey') return null;
-  if (s.simple === true && !s.drafts && !s.feedback) return 'normal';
-  return !s.reviewHistory?.length && isFactCheckSurvey(s) ? 'normal' : null;
+  if (s.reviewHistory?.length || s.needsStrong) return null;
+  return !isFactCheckSurvey(s) && (said || s.scope?.depth) === 'deep' ? null : 'normal';
 };
+// 前序选题评估做完了，写报告时先用手上的材料（2027-01-02，用户）: a hint beside the findings, only when there are findings; no tool is taken away.
+const { LATER } = require('./research-guidance');
+const USE_FIELD = '\n前序选题评估已完成检索、阅读与独立点评，结论见下方领域现状；请优先直接基于已有材料整理成简洁可执行的交付报告，无需重复全网翻搜相同方向。';
+const fieldReady = s => s.template === 'survey' && s.field?.status === 'done' && Boolean(s.field.landscape);
 
 function handoff(template, data) {
   const comparison = (data.checks || []).map(c => c.option + '：' + c.reason + '（' + c.source + '：「' + c.quote + '」）');
@@ -94,6 +100,7 @@ function handoff(template, data) {
     + (data.unverified?.length ? '待核实（没拿到原文，先别当结论用）：' + data.unverified.join('；') + '\n' : '')
     + data.options.map(o => '「' + o.title + '」：' + o.tradeoff).join('\n') : '推荐「' + data.chosen + '」。' + data.reason + '\n'
     + (data.unverified?.length ? '待核实（没拿到原文，先别当结论用）：' + data.unverified.join('；') + '\n' : '')
+    + (data.later?.length ? LATER + '：' + data.later.join('；') + '\n' : '')
     + data.discarded.map(o => '暂不选「' + o.title + '」：' + o.tradeoff).join('\n')) + (comparison.length ? '\n核对依据：\n' + comparison.join('\n') : '');
   const sources = (data.sources.length ? '\n出处：' + data.sources.join('、') : '')
     + (data.moreSources?.length ? '\n另列的出处（没有逐条核对）：' + data.moreSources.join('、') : '')
@@ -185,9 +192,9 @@ const openNote = s => (s.unverified?.length ? '\n下面几处没有拿到原文�
 const agreed = s => (s.askedGoal ? '\n用户已经同意从原题换成现在这个角度，直接按新角度做，不用再征求同意。' : '');
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperCode = null, paperEyes = null, paperCompile = undefined, paperPages = null, paperFind = null, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null, swarmSplits = null, planOnlyFor = null, tokensOf = null }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperCode = null, paperEyes = null, paperCompile = undefined, paperPages = null, paperFind = null, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null, swarmSplits = null, planOnlyFor = null, tokensOf = null, surveyDepth = null }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperCode, paperEyes, paperCompile, paperPages, paperFind, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor, tokensOf });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperCode, paperEyes, paperCompile, paperPages, paperFind, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor, tokensOf, surveyDepth });
     this._peekCache = new Map();
   }
   _handsOff(id = null) {
@@ -313,6 +320,7 @@ class Documents extends FloorRuns {
       else if (c) c.feedback = [c.feedback, '用户补充：' + line].filter(Boolean).join('\n');
     } else {
       s.feedback = [s.feedback, '用户补充：' + line].filter(Boolean).join('\n');
+      if (s.draft) s.needsStrong = true;   // a report was there and the person wants it done again
       s.step = 'draft';
       s.drafts = 0;
       delete s.surveySearch;
@@ -699,6 +707,7 @@ class Documents extends FloorRuns {
     const all = [...(s.returned || []), { at, by: by || null, step, why, chars: text.length, file, ...(repair ? { asked: askedFor(s) } : {}) }];
     for (const old of all.splice(0, Math.max(0, all.length - KEPT_RETURNS))) try { fs.unlinkSync(old.file); } catch { /* gone already */ }
     s.returned = all;
+    if (step === 'draft') s.needsStrong = true;
     return true;
   }
   _repairNote(s) {
@@ -752,7 +761,7 @@ class Documents extends FloorRuns {
         }
         // what an earlier review already held against the original and nobody has touched since: not checked a second time
         const kept = survey && s.step === 'review' ? evidence.keptRows(s.draft, records, s.keptChecks) : [];
-        const { maker, checker, model, checkerModel } = this.who(s.author,s.template,s.step,surveySize(s));
+        const { maker, checker, model, checkerModel } = this.who(s.author,s.template,s.step,surveySize(s, this.surveyDepth?.()));
         let provider = s.step === 'draft' ? maker : checker;
         const stepModel = s.step === 'draft' ? model : checkerModel;
         if (!provider || (s.step === 'review' && provider === s.author)) throw new Error('需要另一家已连接的 AI 独立复核，请在「AI 助手」中连接后继续');
@@ -777,7 +786,7 @@ class Documents extends FloorRuns {
             + (kept.length < s.draft.options.length ? '只核对改过的：' + s.draft.options.filter(o => !kept.some(k => k.option === o.title)).map(o => '「' + o.title + '」').join('、') + '，' : '')
             + '再看整体推荐是否仍然成立。' : '')
           + (survey && s.step === 'review' ? ledger.forReviewer(s, records, this.manager.papers?.(s) || []) : '')
-          + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + material.text + exp : '')
+          + (s.step === 'draft' ? (fieldReady(s) ? USE_FIELD : '') + fieldPapers.forPrompt(s.field) + material.text + exp : '')
           + (survey && s.step === 'draft' ? ledger.forWriter(s, this.manager.papers?.(s) || []) : '')
           + (survey && s.step === 'draft' && s.revise ? reviseNote(s.revise) : '') + this._repairNote(s)
           + (survey ? this.manager.early?.instruction(s) || '' : '')
@@ -785,13 +794,19 @@ class Documents extends FloorRuns {
         const exclude = s.step === 'review' ? [s.author] : [];
         let usedModel;
         const run=async(job,extra='')=>{
-          const relayCfg = this.relay ? this.relay({ exclude, level: job.level }) : { candidates: [], allow: () => false };
+          const cfgAt = level => (this.relay ? this.relay({ exclude, level }) : { candidates: [], allow: () => false });
+          const relayCfg = cfgAt(job.level);
+          let level = job.level;
           const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
             run:(pid,again='')=>{
-              usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
-              return this.runAI(pid,prompt+extra+again,{mode:'plan',asks:{},...material.options,...(survey?{web:true}:{}),model:usedModel,signal,stage:s.step==='review'?'check':'draft',...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
+              usedModel = pid === job.provider ? job.model : (level === job.level ? relayCfg : cfgAt(level)).modelFor?.(pid);
+              return this.runAI(pid,prompt+extra+again,{mode:'plan',asks:{},...material.options,...(survey?{web:true}:{}),model:usedModel,signal,stage:s.step==='review'?'check':'draft',...(['light','normal','hard'].includes(level)?{level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
               activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:path.basename(s.folder)+' · '+s.goal.slice(0,32)+' · '+stepName})
-              .then(r=>requireReport(r,'DOCUMENT_JSON',pid));
+              .then(r=>requireReport(r,'DOCUMENT_JSON',pid))
+              .catch(e=>{   // no report at all from a normal model: whoever takes over, now or at the next try, is a strong one
+                if (survey && s.step==='draft' && e?.noReport && !e.saidStopped) { s.needsStrong = true; if (level==='normal') level = 'hard'; }
+                throw e;
+              });
             },
             onRelay:info=>{(s.relays??=[]).push({step:stepName,from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});this.save(s);}});
           provider=out.result?.actualProvider || out.provider;
@@ -801,8 +816,9 @@ class Documents extends FloorRuns {
         // 按难度: a survey's report or a normal piece of writing is written by the strong AI itself; a brief or weekly by the 执行员
         const light = !survey && require('./swarm-router').classifyChapterDifficulty(s.goal, { format: s.format }).level === 'light' && s.drafts === 0;
         const order=this.manager.orders && s.step==='draft'?this.manager.orders.direct(s,id+'-draft-'+s.drafts,light?'runner':survey?'research':'algorithm',
-          light?null:{provider,model:stepModel??null,level:(survey && surveySize(s)) || 'hard'}):null;
-        const result=order?await this.manager.orders.run(s,order,run):await run({provider,model:stepModel});
+          light?null:{provider,model:stepModel??null,level:(survey && surveySize(s, this.surveyDepth?.())) || 'hard'}):null;
+        // a survey's writer was chosen just now, with how hard this one is; choosing again would forget that and always take the strong model
+        const result=order?await this.manager.orders.run(s,order,run,survey?{jobOverride:order.runner}:undefined):await run({provider,model:stepModel});
         signal.throwIfAborted();
         const report = splitReport(result.tail || result.output || '');
         const match = report.clean.match(/<<<DOCUMENT_JSON\s*([\s\S]+?)\s*DOCUMENT_JSON>>>/);
@@ -933,6 +949,7 @@ class Documents extends FloorRuns {
       if(this.manager.waitingTickets?.(s.folder,id)){s.waitingForTicket=true;s.status='waiting';this.save(s);return;}
       delete s.waitingForTicket;
       if (survey && s.unverified?.length) s.draft.unverified = s.unverified.map(pointText);
+      if (survey && s.field?.inquiry?.open?.length) s.draft.later = s.field.inquiry.open;   // what the critic would still look up (research-guidance.js followups)
       s.handoff = handoff(s.template, s.draft);
       await this.publish(s);
       s.status = 'done'; s.doneAt = Date.now(); this.save(s);

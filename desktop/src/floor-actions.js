@@ -1411,6 +1411,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   };
   const documents = new Documents({
     tokensOf: (request, since) => tokensOf?.(request, since) || 0,
+    surveyDepth: () => settings.surveyDepth,
     dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf, handsOff: () => settings.handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor,
     experienceFor,
     onExperience: doc => recordLessons(doc.folder, doc.request, doc.paper ? 'paper' : 'survey', doc.goal, experienceMod.extractFromDocumentReview(doc)),
@@ -1534,6 +1535,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const inquiry = require('./research-guidance');
       const scope = await scopeOf(s, signal);
       if (scope.factCheck && !s.reResearch) return { factCheck: true };
+      const tier = require('./deep-research').DEPTH_TIERS[scope.depth], size = surveySize(s, settings.surveyDepth);
       const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
       const indexes = fp.indexesFor({ keyOf, academic, scholar: scholarForRun(signal, () => documents.stop(s.request)) });
       // GitHub / PatentsView keys from the settings (GitHub falls back to the signed-in account); none → anonymous as before.
@@ -1565,14 +1567,14 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           judgeLive.upsert('followup', '按点评缺口补充检索与重评', { state: 'doing', basis: fBasis, who: judgeLive.leadName }, 'critic');
           judgeLive.emit('judge', { step: '按点评缺口补充检索与重评', basis: fBasis, who: judgeLive.leadName, extra: { followupPhase: true } });
         }
-        const context = { ...catalogue, remaining, critic, needsSources, history };
+        const context = { ...catalogue, remaining, critic, needsSources, history, snowball: tier.snowball, papersSaid: !history.length && scope.papersSaid === true };
         const check = text => {
           const plan = scrubSearch(inquiry.parsePlan(text, context));
           if (!history.length && plan.action !== 'search') throw Error('首轮调研需要先查证，不能直接宣布结束');
           return plan;
         };
         const out = await offices.draft('research', inquiry.planPrompt(s.goal, context) + (s.framing ? '\n本项目已登记的构题与跨词反查：'+JSON.stringify(s.framing) : ''), s.folder, s.request, '安排查证路线', signal,
-          { check, size: history.length ? surveySize(s) : 'normal' });
+          { check, size: scope.depth === 'quick' ? 'light' : 'normal' });   // arranging a search is routine work; a plan that cannot be used goes to a strong model (draft)
         const plan = check(out.text);
         if (!history.length) s.simple = plan.simple === true;   // how hard this survey is, said by the AI that planned it
         return plan;
@@ -1643,7 +1645,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           const { topicQueries } = require('./topic-keywords');
           const plan = inquiry.fallbackPlan({ queries: topicQueries([s.goal, floors.floorOf(s.folder, s.request)?.goal].join(' '), path.basename(s.folder)),
             indexes: Object.keys(indexes), platforms: surveySources.classifyTopic(s.goal).recommendedPlatforms,
-            remaining: scope.papers, since: new Date().getFullYear() - 3 });
+            remaining: scope.papers, since: new Date().getFullYear() - 3, snowball: tier.snowball });
           if (!plan) throw error;
           return plan;
         });
@@ -1667,7 +1669,8 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const seedPapers = surveySources.personalSeeds(s.folder);
         // 边找边读 (2026-12-23, the person's choice): what the libraries return first is read at once; slower libraries and the AI web
         // search join the second half of the batch. Once that first half is read they get LATE_WAIT more, then the survey goes on.
-        const target = Math.min(scope.papers, Math.max(fp.FIRST_BATCH, Math.min(searchPlan.limit, 12)));
+        // A number the person named is read in this batch: later rounds come only with a gap, and there are few of them.
+        const target = scope.papersSaid ? scope.papers : Math.min(scope.papers, Math.max(fp.FIRST_BATCH, Math.min(searchPlan.limit, 12)));
         const late = new AbortController();
         setTimeout(() => late.abort(), WEB_WAIT).unref?.();
         const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ cutoff: late.signal, folder: s.folder, request: s.request, goal: s.goal, queries: searchPlan.webQueries, angles: searchPlan.angles, signal,
@@ -1814,28 +1817,42 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const originalTexts = new Map();   // 核对数字时打开过的全文，重评时不再下载
       const history = [];
       let read = notes.filter(n => n.depth !== '未读到').length;
-      const lead = offices.job('research', [], null, surveySize(s));
+      const lead = offices.job('research', [], null, size);
+      // An answer that cannot be used is put right by the same AI's strong model: the critic stays another company's
+      const strongLead = () => {
+        if (lead.level === 'hard') return lead;
+        try { return offices.job('research', (agents() || []).map(a => a?.id ?? a).filter(id => id !== lead.provider)); } catch { return lead; }   // it cannot take more work now
+      };
       const leadName = providerLabel(lead?.provider);
       const criticId = researchCritic(lead?.provider);
       // 点评和撞车检查要和主判断分开：这家没做成就换别家，都不行才交给用户 (provider-relay.js reviewWithRelay)
       let reviewer = criticId;   // whoever managed it last is asked first next time
       const independent = async ({ prompt, step, name, read, onRelay }) => {
         const own = lead?.provider ? [lead.provider] : [];
-        const cfg = relay({ exclude: own, level: costs.fastLevels(settings.dispatchMode).review });
-        const done = await require('./provider-relay').reviewWithRelay({ first: reviewer, exclude: own, candidates: cfg.candidates, allow: cfg.allow, signal,
+        // quick and standard: another company's normal model. 「质量优先」 is the person's own choice and keeps the strong one.
+        let level = size && settings.dispatchMode !== 'quality' ? size : null;
+        const unclear = [];   // who answered at that level with something that cannot be used
+        const cfg = () => relay({ exclude: own, level: level || costs.fastLevels(settings.dispatchMode).review });
+        const ask = (first, candidates) => require('./provider-relay').reviewWithRelay({ first, exclude: own, candidates, allow: pid => cfg().allow(pid), signal,
           ask: async (pid, out) => {
-            const model = cfg.modelFor(pid);
+            const at = level, model = cfg().modelFor(pid);
             const ran = await runAI(pid, prompt, { mode: 'plan', web: true, stage: 'check', exclude: out, excludeProviders: out, request: s.request,
               activity: { folder: s.folder, request: s.request, step, name },
-              model, secret: secretOf(pid), signal, purpose: path.basename(s.folder) + ' · ' + name });
+              model, ...(at ? { level: at } : {}), secret: secretOf(pid), signal, purpose: path.basename(s.folder) + ' · ' + name });
             const by = ran?.actualProvider || pid;
             try { return { by, model: ran?.actualModel || ran?.model || model || '', answer: read(ran?.output || ran?.tail || '') }; }
-            catch (error) { throw Object.assign(error, { actualProvider: by }); }
+            catch (error) {
+              if (at) { unclear.push(by); level = null; }   // from here on a strong model is asked
+              throw Object.assign(error, { actualProvider: by });
+            }
           },
           onRelay: info => {
             (s.relays ??= []).push({ step: name, ...info, at: Date.now() });
             onRelay(providerLabel(info.from), providerLabel(info.to));
           } });
+        let done = await ask(reviewer, cfg().candidates);
+        // nobody else could either: the one whose normal model was unclear is asked once more, its strong model this time
+        if (!done.value && unclear.length && !signal.aborted && !done.error?.aborted) done = await ask(unclear[0], []);
         if (done.value) reviewer = done.value.by;
         return done;
       };
@@ -1931,9 +1948,16 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         if (!judged) {
           const said = await offices.call(lead, prompt, s.folder, s.request, '判断值不值得做', signal, 'plan');
           if (first) checkpoint.saveAnswer(lead.provider, said);
-          const { text, value, fixed } = await require('./answer-repair').usable(said, t => fp.parseVerdict(t, material),
-            words => offices.call(lead, words, s.folder, s.request, '改判断的格式', signal, 'plan'), { signal, task: prompt });
-          if (first && fixed) checkpoint.saveAnswer(lead.provider, text);
+          const read = answer => require('./answer-repair').usable(answer, t => fp.parseVerdict(t, material),
+            words => offices.call(strongLead(), words, s.folder, s.request, '改判断的格式', signal, 'plan'), { signal, task: prompt });
+          let again = false;
+          const { text, value, fixed } = await read(said).catch(async error => {
+            const strong = strongLead();
+            if (signal.aborted || error?.aborted || strong === lead) throw error;
+            again = true;   // nothing in it to put right: the whole judgement is asked of the strong model, once
+            return read(await offices.call(strong, prompt, s.folder, s.request, '判断值不值得做', signal, 'plan'));
+          });
+          if (first && (fixed || again)) checkpoint.saveAnswer(lead.provider, text);
           judged = value;
         }
         const assessSummary = j => {
@@ -1962,7 +1986,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           upsertJudge('assess', '主判断与四维价值评估', { state: 'done', basis: assessSummary(judged), ...(leadName ? { who: leadName } : {}) });
           upsertJudge('value-retry', '补齐四维选题价值打分', { state: 'doing', basis: vrBasis, ...(leadName ? { who: leadName } : {}) }, judgeLive.get('measure') ? 'measure' : 'assess');
           emitJudge('judge', { step: '补齐四维选题价值打分', basis: vrBasis, who: leadName });
-          const again = fp.parseVerdict(await offices.call(lead, prompt + '\n上一版缺少 value 选题价值打分或分数格式不对（各项 1～5 的整数，出处用已读材料的 [编号]）。请完整交回，其余判断可以不变。',
+          const again = fp.parseVerdict(await offices.call(strongLead(), prompt + '\n上一版缺少 value 选题价值打分或分数格式不对（各项 1～5 的整数，出处用已读材料的 [编号]）。请完整交回，其余判断可以不变。',
             s.folder, s.request, '补选题价值打分', signal, 'plan'), material);
           if (again.value) judged = { ...judged, value: again.value };
           const gotSc = formatValueScores(judged.value);
@@ -2005,7 +2029,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       history.push({ plan: searchPlan, added: notes.length + platformResult.items.length });
       onStage({ inquiry: { history } });
       const first = await assess(history);
-      const followed = await inquiry.followups({ current: first, history,
+      const followed = await inquiry.followups({ current: first, history, maxRounds: tier.followRounds,
         remaining: Math.max(0, scope.papers - Math.max(1, read)), propose, signal, assess,
         save: history => onStage({ inquiry: { history } }),
         collect: async plan => {
@@ -2132,7 +2156,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const criticScores = critic?.value || null;
       const valueGate = topicValue.gate(judged.value || null, { critic: criticScores, collision, cover: topicValue.coverage(judged), verdict: judged.verdict });
       const valueField = { value: judged.value || null, criticValue: criticScores, collision, trend, valueGate };
-      const inquiryRecord = { history, reason: followed.reason };
+      const inquiryRecord = { history, reason: followed.reason, ...(followed.open.length ? { open: followed.open } : {}) };
       const gateDoneBasis = valueGate.pass
         ? '价值关口通过（四维均达标、两家一致、无已做过撞车）'
         : '需你决定：' + (valueGate.reasons || []).slice(0, 3).join('；');

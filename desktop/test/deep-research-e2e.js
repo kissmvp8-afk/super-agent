@@ -92,29 +92,29 @@ async function memberSurveys(page, names) {
   await papers.getByText(/浏览器扩展已配对/).waitFor();
   await page.locator('#settings-close').click();
   const source = 'https://arxiv.org/abs/2501.01234';
-  let priorJob;
   for (const [index, depth] of ['standard', 'deep'].entries()) {
     await page.evaluate(depth => window.superAgent.papers('depth', depth), depth);
     const surface = index ? '泥地' : '草地';
     await startTopic(page, names[index], '比较 tita 在' + surface + '的刹车距离，并写成论文');
-    // Poll just as the paired extension does; no further desktop clicks or direct document actions.
-    let job;
-    const deadline = Date.now() + 30000;
-    while (!job && Date.now() < deadline) {
-      ({ job } = await post('next', {}, token));
-      if (!job) await new Promise(resolve => setTimeout(resolve, 150));
-    }
-    assert.ok(job, 'paired browser receives the ' + depth + ' survey');
-    assert.notEqual(job.id, priorJob);
-    priorJob = job.id;
-    assert.equal(job.phase, 'queued');
-    assert.equal(job.mode, index ? 'deep' : 'normal');
-    assert.ok(job.question.includes(surface));
-    const url = 'https://gemini.google.com/app/fixture' + index;
+    const deep = depth === 'deep';
     const text = '本地测试报告：对照试验显示，初速度与路面条件左右制动距离。请分别比较相同初态并验证' + surface + '的结果。';
-    await post('event', { id: job.id, type: 'prepared' }, token);
-    await post('event', { id: job.id, type: 'started', url }, token);
-    await post('event', { id: job.id, type: 'report', url, text, links: [source] }, token);
+    if (deep) {
+      // Poll just as the paired extension does; no further desktop clicks or direct document actions.
+      let job;
+      const deadline = Date.now() + 30000;
+      while (!job && Date.now() < deadline) {
+        ({ job } = await post('next', {}, token));
+        if (!job) await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      assert.ok(job, 'paired browser receives the ' + depth + ' survey');
+      assert.equal(job.phase, 'queued');
+      assert.equal(job.mode, 'deep');
+      assert.ok(job.question.includes(surface));
+      const url = 'https://gemini.google.com/app/fixture' + index;
+      await post('event', { id: job.id, type: 'prepared' }, token);
+      await post('event', { id: job.id, type: 'started', url }, token);
+      await post('event', { id: job.id, type: 'report', url, text, links: [source] }, token);
+    }
     // the floor waiting shows on the 白板, the one place steps are drawn (2026-12-23)
     await page.locator('#board-fab').click();
     await page.locator('#board-artifacts .ap-row.s-wait', { hasText: '建议换个角度，等你决定' }).first().waitFor({ timeout: 90000 });
@@ -125,11 +125,13 @@ async function memberSurveys(page, names) {
       const floor = floors.find(f => f.template === 'survey');
       return window.superAgent.floorDocument(floor.requests[0]);
     });
-    assert.equal(doc.deep.by, 'gemini-member');
-    assert.equal(doc.deep.source, 'extension');
-    assert.equal(doc.deep.status, 'done');
-    assert.ok(doc.deep.links.includes(source));
-    assert.ok(fs.readFileSync(doc.deep.file, 'utf8').includes(text));
+    if (deep) {
+      assert.equal(doc.deep.by, 'gemini-member');
+      assert.equal(doc.deep.source, 'extension');
+      assert.equal(doc.deep.status, 'done');
+      assert.ok(doc.deep.links.includes(source));
+      assert.ok(fs.readFileSync(doc.deep.file, 'utf8').includes(text));
+    } else assert.equal(doc.deep.quick, true, 'a standard survey goes straight to the paper libraries (2027-01-02)');
     assert.equal(doc.field.read, 12, 'the research floor resumed reading independently');
     assert.equal((await post('next', {}, token)).job, null, 'the completed task is not reissued');
   }
@@ -151,7 +153,7 @@ async function main() {
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
   fakeCli(bin, 'claude', log, slow);
   fakeCli(bin, 'codex', log, slow);
-  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects, available: ['claude', 'codex'], scholarSearch: false, surveyEngine: 'gemini-browser',
+  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects, available: ['claude', 'codex'], scholarSearch: false, surveyEngine: 'gemini-browser', surveyDepthSaid: 'deep',   // only deep opens Deep Research
     connected: { claude: true, codex: true }, roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' }, runner: { provider: 'claude', model: 'sonnet' } } }));
   const shots = process.env.SUPER_AGENT_E2E_SHOTS || null;
   const dark = Boolean(process.env.SUPER_AGENT_E2E_DARK), suffix = dark ? '-深色' : '-浅色';

@@ -25,10 +25,13 @@ const JITTER = /\b\d+\s*(?:sec|secs|second|seconds|min|mins|minute|minutes|hr|hr
 function normalizeJitter(text) {
   return String(text || '').replace(JITTER, '<time>').replace(/[ \t]+/g, ' ').trim();
 }
+// What each depth does when nobody says otherwise (slimmed 2027-01-02, the user: 默认档位瘦身与省额度). paperLimit, snowball and followRounds are
+// defaults: a number of papers named in the goal wins, and the AI that plans the search may still trace citations for a stated reason.
+// followRounds: how many more rounds of searching the critic's gaps may start (research-guidance.js followups).
 const DEPTH_TIERS = Object.freeze({
-  quick: Object.freeze({ id: 'quick', label: '快速摸底（约 2 分钟）', useDeepResearch: false, paperLimit: 12, snowball: false }),
-  standard: Object.freeze({ id: 'standard', label: '标准多平台调研（约 5 分钟）', useDeepResearch: true, paperLimit: 30, snowball: true }),
-  deep: Object.freeze({ id: 'deep', label: '深度课题调研（Deep Research + 引文追踪 + 反证）', useDeepResearch: true, paperLimit: 45, snowball: true }),
+  quick: Object.freeze({ id: 'quick', label: '快速摸底（约 2 分钟）', useDeepResearch: false, paperLimit: 8, snowball: false, followRounds: 0 }),
+  standard: Object.freeze({ id: 'standard', label: '标准多平台调研（约 5 分钟）', useDeepResearch: false, paperLimit: 16, snowball: false, followRounds: 1 }),
+  deep: Object.freeze({ id: 'deep', label: '深度课题调研（Deep Research + 引文追踪 + 反证）', useDeepResearch: true, paperLimit: 28, snowball: true, followRounds: 2 }),
 });
 const ENGINES = Object.freeze({
   gemini: Object.freeze({ id: 'gemini', name: 'Gemini Deep Research', url: 'https://gemini.google.com/app', host: /(^|\.)gemini\.google\.com$/ }),

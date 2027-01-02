@@ -12,7 +12,7 @@ const temp = t => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'survey-sc
 test('the answer is taken as given; only a runaway count is held back and a missing one filled in', () => {
   assert.deepEqual(parseScope(said({ depth: 'quick', papers: 4, reason: '只查参数' }), DEPTH_TIERS), { depth: 'quick', papers: 4, reason: '只查参数' });
   assert.equal(parseScope(said({ depth: 'deep', papers: 9000 }), DEPTH_TIERS).papers, 100);
-  assert.equal(parseScope(said({ depth: 'deep' }), DEPTH_TIERS).papers, 45);
+  assert.equal(parseScope(said({ depth: 'deep' }), DEPTH_TIERS).papers, 28);
   assert.throws(() => parseScope(said({ depth: 'toString', papers: 4 }), DEPTH_TIERS));
   assert.throws(() => parseScope('随便查查', DEPTH_TIERS));
   assert.match(scopePrompt('读 20 篇看看', DEPTH_TIERS), /读 20 篇看看[\s\S]*照用户说的定/);
@@ -30,7 +30,7 @@ test('what the old settings page kept no longer decides; /survey depth does, unt
   assert.throws(() => s.setSurveyDepth('off'), /调研深度/);
 });
 
-test('one survey is asked about once: quick skips the deep research, deep uses it; no usable answer means the usual depth', async t => {
+test('one survey is asked about once: quick skips the deep research, deep uses it; no usable answer means the usual depth, which skips it too (2027-01-02)', async t => {
   const dir = temp(t), folder = path.join(dir, 'project');
   fs.mkdirSync(folder);
   let reply = '', asked = 0;
@@ -57,7 +57,7 @@ test('one survey is asked about once: quick skips the deep research, deep uses i
   assert.equal((await go('two')).result.by, 'gemini');
   reply = '我先看看';
   const odd = await go('three');
-  assert.equal(odd.result.by, 'gemini');
+  assert.equal(odd.result.quick, true);
   assert.equal(odd.scope, undefined);
   settings.surveyDepth = 'quick';
   const before = asked;

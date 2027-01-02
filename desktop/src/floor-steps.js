@@ -288,7 +288,7 @@ function deepLine(d) {
   }
   if (deep.skipped) return line('Gemini 会员研究报告 · 你已跳过', 'done');
   if (deep.papersOnly) return line('按设置直接检索论文', 'done');
-  if (deep.quick) return line('快速调研 · 直接检索文献', 'done');
+  if (deep.quick) return line('直接检索文献 · 没有另开深度研究', 'done');
   if (deep.status === 'done') return line('深度研究 · ' + (DEEP_BY[deep.by] || '已完成'), 'done');
   return line(deep.offline ? '深度研究 · 离线模式，跳过' : '深度研究 · 没做成，直接比较方案', 'done');
 }
