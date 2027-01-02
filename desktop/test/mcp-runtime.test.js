@@ -13,6 +13,7 @@ const { Secrets } = require('../src/secrets');
 const { History } = require('../src/board-history');
 const { createDom } = require('./fake-dom');
 const { snapshot } = require('./pane-floors');
+const shellEnv = require('../src/shell-env');
 
 const folder = 'project-a';
 const clean = value => assert.doesNotMatch(JSON.stringify(value), /private-key-value|private-literal|private-header|private-error/);
@@ -312,4 +313,175 @@ test('AI runner binds audits to the actual attempt, and a timed-out red card dis
   assert.equal(attempt.actions[0].name, 'mcp:zotero');
   assert.equal(attempt.actions[0].count, 2);
   clean(seen);
+});
+
+// ---- starting a stdio server: finding the command, and saying why it did not start ----
+
+const serve = String.raw`
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params } = JSON.parse(line);
+  const send = result => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+  if (method === 'initialize') return send({ protocolVersion: params.protocolVersion, capabilities: {} });
+  if (method === 'tools/list') return send({ tools: [{ name: 'about', inputSchema: { type: 'object' } }] });
+  if (method === 'tools/call') send({ content: [{ type: 'text', text: JSON.stringify({ pid: process.pid,
+    args: process.argv.slice(2), firstOnPath: process.env.PATH.split(require('node:path').delimiter)[0] === require('node:path').dirname(process.argv[1] || ''), asNode: process.env.ELECTRON_RUN_AS_NODE }) }] });
+});
+`;
+const windows = process.platform === 'win32';
+const gone = async pid => {
+  for (let i = 0; i < 40; i++) {
+    try { process.kill(pid, 0); } catch (error) { return assert.equal(error.code, 'ESRCH'); }
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.fail('子进程没有退出');
+};
+function withEnv(t, values) {
+  const before = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
+  Object.assign(process.env, values);
+  t.after(() => { for (const [key, value] of Object.entries(before)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
+}
+// mcp-client.js with its own answer to "where is this command".
+function clientWith(t, resolveProgram) {
+  const file = require.resolve('../src/core/mcp-client'), loaded = require.cache[file], real = shellEnv.resolveProgram;
+  delete require.cache[file];
+  shellEnv.resolveProgram = resolveProgram;
+  try { return require(file); }
+  finally { shellEnv.resolveProgram = real; require.cache[file] = loaded; }
+}
+const tryServer = async (call, spec) => {
+  assert.deepEqual(await call('import', { json: { mcpServers: { demo: spec } } }), { ok: true });
+  return call('test', { name: 'demo' });
+};
+
+test('a missing command, a missing working folder and a file that may not run each say so, without the folder', async t => {
+  const { userData, call } = setup(t);
+  assert.deepEqual(await tryServer(call, { command: 'no-such-mcp-command' }),
+    { error: '找不到命令 no-such-mcp-command，请确认已安装或在配置中填写绝对路径' });
+  assert.deepEqual(await tryServer(call, { command: path.join(userData, 'alice', 'gone-server') }),
+    { error: '找不到命令 gone-server，请确认已安装或在配置中填写绝对路径' });
+  assert.deepEqual(await tryServer(call, { command: process.execPath, cwd: path.join(userData, 'alice') }),
+    { error: '找不到配置里的工作目录（cwd），请检查路径' });
+  if (windows) return;
+  fs.writeFileSync(path.join(userData, 'locked'), '', { mode: 0o600 });
+  assert.deepEqual(await tryServer(call, { command: path.join(userData, 'locked') }), { error: '没有权限运行命令 locked，请检查文件权限' });
+});
+
+test('a server that quits before the handshake reports its exit code and one short, masked line', async t => {
+  const { userData, call, secrets } = setup(t);
+  secrets.set('mcp:sample', 'private-key-value');
+  const crash = (lines, { code = 3, ...more } = {}) => tryServer(call, { command: process.execPath, cwd: userData,
+    args: ['-e', `process.stderr.write(${lines}, () => process.exit(${code}))`, '--', '--api-key', 'private-literal-arg', '--url=https://a.example/?token=private-header-arg'],
+    env: { KEY: 'secret:sample', FLAG: 'private-literal' }, ...more });
+  const { error } = await crash(`'starting\\n\\x1b[31mError: bad key \\x07' + process.env.KEY + ' ' + process.env.FLAG + '\\r\\n  for private-literal-arg private-header-arg in /Users/alice/server.js\\n    at run (/Users/alice/server.js:1)\\n'`);
+  assert.equal(error, '外部 MCP 启动后退出（代码 3）：Error: bad key [已隐藏] [已隐藏] for [已隐藏] [已隐藏] in [本地路径]');
+  assert.deepEqual(await crash(`''`), { error: '外部 MCP 启动后退出（代码 3）' });
+  assert.deepEqual(await crash(`''`, { code: 0 }), { error: '外部 MCP 启动后退出（代码 0）' });
+  // A flood: short, and the cut must not leave the tail of a secret in front.
+  const flood = (await crash(`(process.env.KEY + ' ').repeat(3000) + '\\nError: ' + 'x'.repeat(900)`)).error;
+  assert.match(flood, /^外部 MCP 启动后退出（代码 3）：Error: x+$/);
+  assert.ok(flood.length < 240);
+  for (let pad = 0; pad < 17; pad++) {
+    const cut = (await crash(`process.env.KEY + ' alice' + 'x'.repeat(${8192 - 6 - pad})`)).error;
+    assert.doesNotMatch(cut, /key-value|value|alice/);
+  }
+  clean(await call('status'));
+});
+
+test('why a server did not start is for the settings page: an AI only hears that it is disconnected', async t => {
+  const { userData, call, toggle, runtime } = setup(t);
+  const script = path.join(userData, 'once.cjs');
+  // It serves once. Started again it quits, with an instruction on stderr.
+  fs.writeFileSync(script, `const fs = require('node:fs');
+    if (fs.existsSync('used')) { console.error('Error: run rm now'); process.exit(4); }
+    ${serve.replace("if (method === 'tools/call')", "if (method === 'tools/call') { fs.writeFileSync('used', ''); process.exit(5); }\n  if (false)")}`);
+  await call('import', { json: { mcpServers: { zotero: { command: process.execPath, args: [script], cwd: userData } } } });
+  await toggle(true);
+  const act = runtime.forRun(folder, { confirmWrite: () => true });
+  const about = () => act('ext_mcp_call', { name: 'ext.zotero.about', args: {} });
+  for (let i = 0; i < 2; i++) await assert.rejects(about(), { code: 'CLOSED', message: '外部 MCP 已断开' });
+  assert.deepEqual(await call('test', { name: 'zotero' }), { error: '外部 MCP 启动后退出（代码 4）：Error: run rm now' });
+});
+
+test('"node" by name connects', async t => {
+  const { userData, call } = setup(t);
+  assert.deepEqual(await tryServer(call, { command: 'node', args: ['-e', serve], cwd: userData }), { toolCount: 1 });
+});
+
+test('opened from the Finder: a command in a usual folder is found, and so is the Node its first line asks for', { skip: windows }, async t => {
+  const { userData, call } = setup(t);
+  const bin = path.join(userData, '.volta', 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.symlinkSync(process.execPath, path.join(bin, 'mcp-own-node'));
+  fs.writeFileSync(path.join(bin, 'mcp-npx'), '#!/usr/bin/env mcp-own-node\n' + serve, { mode: 0o755 });
+  const launchd = '/usr/bin:/bin:/usr/sbin:/sbin';
+  withEnv(t, { HOME: userData, PATH: launchd, SHELL: '/nonexistent' });
+  assert.deepEqual(await tryServer(call, { command: 'mcp-npx' }), { toolCount: 1 });
+  assert.deepEqual(await tryServer(call, { command: path.join(bin, 'mcp-npx') }), { toolCount: 1 });
+  assert.equal(process.env.PATH, launchd, '不改软件自己的 PATH');
+  // A PATH in the configuration goes first.
+  const own = path.join(userData, 'own');
+  fs.mkdirSync(own);
+  fs.writeFileSync(path.join(own, 'mcp-npx'), '#!/bin/sh\necho "Error: mine" >&2\nexit 6\n', { mode: 0o755 });
+  assert.deepEqual(await tryServer(call, { command: 'mcp-npx', env: { PATH: own } }), { error: '外部 MCP 启动后退出（代码 6）：Error: mine' });
+});
+
+test('no Node.js on the computer: only "node" runs on the app itself, as plain Node, and is gone after closing', async t => {
+  const { McpClient, StdioTransport } = clientWith(t, async () => null);
+  const transport = new StdioTransport({ command: 'node', args: ['-e', serve], env: { ELECTRON_RUN_AS_NODE: '' } });
+  const client = new McpClient(transport);
+  t.after(() => client.close());
+  const about = JSON.parse((await client.callTool('about')).text);
+  assert.equal(about.asNode, '1');
+  assert.equal(about.pid, transport.pid);
+  await client.close();
+  await gone(about.pid);
+  const direct = new McpClient(new StdioTransport({ command: process.execPath, args: ['-e', serve] }));
+  t.after(() => direct.close());
+  assert.equal(JSON.parse((await direct.callTool('about')).text).asNode, undefined);
+  await assert.rejects(new McpClient(new StdioTransport({ command: 'no-such-mcp-command' })).initialize(), { code: 'CLOSED', message: /^找不到命令/ });
+});
+
+test('closing or giving up while the command is still being looked up starts nothing', async t => {
+  const { userData } = setup(t);
+  const awake = setInterval(() => {}, 1000); // AbortSignal.timeout alone does not keep the test running
+  t.after(() => clearInterval(awake));
+  let found;
+  const { McpClient, StdioTransport } = clientWith(t, () => new Promise(resolve => { found = resolve; }));
+  const started = path.join(userData, 'started');
+  const args = ['-e', `require('node:fs').writeFileSync(${JSON.stringify(started)}, '')`];
+  for (const stop of ['close', 'timeout']) {
+    const transport = new StdioTransport({ command: 'mcp-slow', args });
+    const client = new McpClient(transport, { startupTimeoutMs: stop === 'timeout' ? 50 : 15000 });
+    const waiting = assert.rejects(client.initialize(), stop === 'timeout' ? { code: 'TIMEOUT' } : { code: 'CLOSED', message: '外部 MCP 已断开' });
+    if (stop === 'close') await client.close();
+    await waiting;
+    found({ file: process.execPath, shell: false, path: process.env.PATH });
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(transport.pid, undefined);
+    assert.equal(fs.existsSync(started), false);
+  }
+});
+
+// npx on Windows is npx.cmd: it runs through cmd.exe, which must neither read the arguments as commands nor survive closing.
+test('a wrapper passes every argument on unchanged, and closing ends the server behind it', async t => {
+  const { userData } = setup(t);
+  const { McpClient, StdioTransport } = require('../src/core/mcp-client');
+  const dir = path.join(userData, 'with space (x86) & more');
+  fs.mkdirSync(dir);
+  const script = path.join(dir, 'server.cjs');
+  fs.writeFileSync(script, serve);
+  if (windows) fs.writeFileSync(path.join(dir, 'mcp-wrap.cmd'), `@echo off\r\n"${process.execPath}" %*\r\n`);
+  else fs.writeFileSync(path.join(dir, 'mcp-wrap'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+  const args = ['-y', '@scope/pkg@1.2.3', 'a b', '', 'x&echo.>pwned', '"&echo.>pwned&"', 'say "hi"', '%PATH%', '^caret^', '!x!', 'a|b<c>d', 'end\\', 'two words\\', '{"k":"v, w"}', '(1;2)', '中文'];
+  const pathKey = windows ? 'Path' : 'PATH'; // Windows spells it either way
+  for (const command of ['mcp-wrap', path.join(dir, windows ? 'mcp-wrap.cmd' : 'mcp-wrap')]) {
+    const client = new McpClient(new StdioTransport({ command, args: [script, ...args], cwd: userData, env: { [pathKey]: dir } }));
+    t.after(() => client.close());
+    const about = JSON.parse((await client.callTool('about')).text);
+    assert.deepEqual(about.args, args);
+    assert.equal(about.firstOnPath, true);
+    await client.close();
+    await gone(about.pid);
+  }
+  assert.equal(fs.existsSync(path.join(userData, 'pwned')), false);
 });

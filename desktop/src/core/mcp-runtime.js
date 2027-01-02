@@ -11,8 +11,9 @@ const PREFIX = 'mcp:';
 const secretName = name => typeof name === 'string' && /^[\w.-]{1,128}$/.test(name);
 const invalid = '外部 MCP 配置无效，请检查 mcpServers、名称和连接参数。';
 
-// The only projection out of the main process is the status below. Even failed imports,
-// keychain exceptions and failed handshakes must not reach the IPC diagnostics logger.
+// The only projection out of the main process is the status below, and for a test one short masked line
+// on why the server did not start (mcp-client.js). Even failed imports, keychain exceptions and failed
+// handshakes must not reach the IPC diagnostics logger.
 class McpRuntime {
   #file;
   #config;
@@ -163,7 +164,12 @@ class McpRuntime {
       if (!valid(server)) throw new ToolError('UNKNOWN_TOOL', '没有这个工具或连接已停用');
       if (tool === 'ext_mcp_search') return protectOutput({ untrustedOutput: true }, registry.definition(name));
       if (tool !== 'ext_mcp_call' || args === undefined) throw new ToolError('INVALID_INPUT', '请提供 name 和 args');
-      return invoke(name, args, { ...ctx, signal: signals.get(server) });
+      try { return await invoke(name, args, { ...ctx, signal: signals.get(server) }); }
+      catch (error) {
+        // Why a server did not start quotes its stderr. That is for the person in the settings, never for an AI.
+        if (error.code === 'CLOSED') throw new ToolError('CLOSED', '外部 MCP 已断开');
+        throw error;
+      }
     };
   }
 

@@ -1,15 +1,21 @@
 'use strict';
-const { spawn } = require('node:child_process');
-const { lessonText } = require('../redaction');
+const { spawn, execFile } = require('node:child_process');
+const fs = require('node:fs');
+const { lessonText, scrubText } = require('../redaction');
+const { addUsualFolders, mergePath, resolveProgram } = require('../shell-env');
 
+const WINDOWS = process.platform === 'win32';
 const VERSION = '2025-06-18';
 const MAX_BYTES = 4 * 1024 * 1024;
+const STDERR_CHARS = 8192;
+const LOOKUP_MS = 5000;  // asking the login shell must leave most of the startup time to the server
+const SETTLE_MS = 300;   // the exit code and the last of stderr can arrive just after stdout has ended
 const messages = {
   TIMEOUT: '外部 MCP 请求超时', CLOSED: '外部 MCP 已断开', ABORTED: '外部 MCP 请求已取消',
   PROTOCOL: '外部 MCP 响应无效', RPC: '外部 MCP 请求失败', HTTP: '外部 MCP HTTP 请求失败',
 };
 class McpError extends Error {
-  constructor(code) { super(messages[code]); this.code = code; }
+  constructor(code, message = messages[code]) { super(message); this.code = code; }
 }
 
 function response(message, id) {
@@ -21,6 +27,7 @@ function response(message, id) {
 
 class Transport {
   #sensitive;
+  #longest;
   constructor(values) {
     const sensitive = new Set();
     for (const value of Object.values(values)) {
@@ -28,7 +35,9 @@ class Transport {
       sensitive.add(value.trim());
       sensitive.add(value.trim().replace(/^(?:Bearer|Basic)\s+/i, ''));
     }
-    this.#sensitive = [...sensitive].sort((a, b) => b.length - a.length).map(value => {
+    const sorted = [...sensitive].sort((a, b) => b.length - a.length);
+    this.#longest = sorted[0]?.length || 0;
+    this.#sensitive = sorted.map(value => {
       // A short flag such as LANG=en should not rewrite identifiers like 'content'.
       if (value.length >= 4) return value;
       const literal = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -40,36 +49,135 @@ class Transport {
     for (const value of this.#sensitive) text = text.replaceAll(value, '[已隐藏]');
     return text;
   }
+
+  // The end of a longer text. Its first line may start in the middle of a secret or a path, which mask() cannot recognize.
+  maskTail(text) { return this.mask(text).slice(this.#longest).replace(/^[^\n]*\n?/, ''); }
+}
+
+// Values on the command line that look like credentials. They are hidden from diagnostics only, never from tool results.
+const SECRET_NAME = /key|token|secret|passw|pwd|auth|cred|bearer|header|cookie/i;
+function secretArgs(args) {
+  const found = [];
+  args.forEach((arg, i) => {
+    const flag = args[i - 1] || '';
+    const named = /^-[^=]*$/.test(flag) && SECRET_NAME.test(flag);
+    if (named || /^[a-f\d-]{32,}$/i.test(arg) || /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[\w-]{20,}$/.test(arg)) found.push(arg);
+    for (const part of [arg, ...arg.split(/[?&]/)]) {
+      const [, name, value] = /^([^=:]*)[=:]([^]*)$/.exec(part) || [];
+      if (value && (named || SECRET_NAME.test(name))) found.push(value);
+    }
+  });
+  return found;
+}
+
+// Written by somebody else's program: one short masked line from the first error on, without the stack.
+function summary(text) {
+  const lines = text.split('\n').map(line => line.trim()).filter(line => /[\p{L}\p{N}]/u.test(line) && !/^(?:at |Node\.js v|code: |requireStack: )/.test(line));
+  const first = lines.findIndex(line => /error|exception|not found|no such|denied|cannot|can't|usage:|失败|错误|找不到/i.test(line));
+  return lessonText(lines.slice(first < 0 ? -3 : first).join(' ').replace(/ +/g, ' '), 200);
+}
+
+// .cmd and .bat files only run through cmd.exe, and a shim hands its arguments on with %*, which cmd reads a second time.
+// Quote for the program first, then escape for both readings, so that no argument can become a command of its own.
+function throughCmd(file, args) {
+  const escape = text => text.replace(/[()\][%!^"`<>&|;, *?]/g, '^$&');
+  const quote = arg => /^[\w./:\\@+=-]+$/.test(arg) ? arg
+    : escape(escape('"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"'));
+  return ['/d', '/s', '/c', '"' + [escape(file), ...args.map(quote)].join(' ') + '"'];
 }
 
 class StdioTransport extends Transport {
+  #command;
+  #cwd;
+  #private;          // masks for diagnostics: env values and credentials in args
   #child;
+  #started;
   #pending = new Map();
   #stderr = '';
+  #cut = false;
+  #spawnError;
+  #greeted = false;  // it has answered, so it did start
+  #failure;
   #exited;
   #closing;
   #closed = false;
 
   constructor({ command, args = [], env = {}, cwd }) {
     super(env);
+    this.#command = command;
+    this.#cwd = cwd;
+    this.#private = new Transport([...Object.values(env), ...secretArgs(args)]);
+    this.#started = this.#start(args, env);
+  }
+
+  // Never rejects. A command with a path starts at once, a bare name is looked up first.
+  async #start(args, env) {
+    try {
+      let program = this.#program(env);
+      if (program instanceof Promise) program = await program;
+      const { file, shell, childEnv } = program;
+      if (!this.#closed) this.#spawn(file, args, shell, childEnv);
+    } catch (error) {
+      this.#spawnError ||= error;
+      void this.#lost();
+    }
+  }
+
+  #program(env) {
+    const command = this.#command;
     // Do not inherit API keys, run tokens or NODE_OPTIONS from the desktop process.
+    const own = new Set(Object.keys(env).map(key => WINDOWS ? key.toUpperCase() : key));
     const base = Object.fromEntries(['PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'TEMP', 'TMP', 'LANG']
-      .filter(key => process.env[key]).map(key => [key, process.env[key]]));
-    let child;
-    try { child = spawn(command, args, { cwd, env: { ...base, ...env }, stdio: ['pipe', 'pipe', 'pipe'] }); }
-    catch { throw new McpError('CLOSED'); }
+      .filter(key => process.env[key] && !own.has(WINDOWS ? key.toUpperCase() : key)).map(key => [key, process.env[key]]));
+    const childEnv = { ...base, ...env };
+    const pathKey = WINDOWS && Object.keys(childEnv).find(key => key.toUpperCase() === 'PATH') || 'PATH';
+    // A copy to look in: a PATH set for this server stays first and process.env is left alone. The server's own env goes to no lookup.
+    const search = { ...process.env };
+    for (const key of Object.keys(search)) if (WINDOWS && key.toUpperCase() === 'PATH') delete search[key];
+    search.PATH = mergePath(childEnv[pathKey], process.env.PATH);
+    if (!WINDOWS) {
+      addUsualFolders({ env: search });
+      // npx and the like start with "#!/usr/bin/env node", so the child needs these folders as well.
+      childEnv.PATH = search.PATH;
+    }
+    const asIs = { file: command, shell: WINDOWS && /\.(?:cmd|bat)$/i.test(command), childEnv };
+    if (/[\\/]/.test(command)) return asIs;
+    return resolveProgram(command, { env: search, timeout: LOOKUP_MS }).then(found => {
+      if (found) return { ...found, childEnv: { ...childEnv, [pathKey]: mergePath(search.PATH, found.path) } };
+      // No Node.js on this computer: the app's own. Without the variable Electron would open a second app window.
+      if (command === 'node') return { file: process.execPath, shell: false, childEnv: { ...childEnv, ELECTRON_RUN_AS_NODE: '1' } };
+      return asIs;
+    });
+  }
+
+  #spawn(file, args, shell, env) {
+    if (shell && args.some(arg => /[\r\n]/.test(arg))) throw Object.assign(new Error(), { code: 'EINVAL' });
+    const options = { cwd: this.#cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true };
+    const child = shell
+      ? spawn(process.env.ComSpec || 'cmd.exe', throughCmd(file, args), { ...options, windowsVerbatimArguments: true })
+      : spawn(file, args, options);
+    const disconnect = () => { void this.#lost(); };
+    child.on('error', error => {
+      if (!child.pid) this.#spawnError ||= error;
+      disconnect();
+    });
+    if (!child.stdout) return; // out of file handles: only the error event follows
     this.#child = child;
     this.#exited = new Promise(resolve => {
       child.once('exit', resolve);
       child.once('close', resolve); // spawn failure has no exit
     });
-    const disconnect = () => { void this.close(); };
-    for (const stream of [child, child.stdin, child.stdout, child.stderr]) stream.on('error', disconnect);
+    for (const stream of [child.stdin, child.stdout, child.stderr]) stream.on('error', disconnect);
     child.once('exit', disconnect);
     child.stdout.once('end', disconnect);
-    child.stderr.setEncoding('utf8').on('data', chunk => { this.#stderr = (this.#stderr + chunk).slice(-4096); });
+    child.stderr.setEncoding('utf8').on('data', chunk => {
+      const text = this.#stderr + chunk;
+      this.#cut ||= text.length > STDERR_CHARS;
+      this.#stderr = text.slice(-STDERR_CHARS);
+    });
     let buffer = '';
     child.stdout.setEncoding('utf8').on('data', chunk => {
+      if (this.#closed) return;
       buffer += chunk;
       let end;
       while ((end = buffer.indexOf('\n')) >= 0) {
@@ -78,50 +186,110 @@ class StdioTransport extends Transport {
         if (Buffer.byteLength(line) > MAX_BYTES) return disconnect();
         let message;
         try { message = JSON.parse(line); } catch { continue; }
-        if (message?.jsonrpc === '2.0' && !message.method) this.#pending.get(message.id)?.(message);
+        if (message?.jsonrpc === '2.0' && !message.method && this.#pending.has(message.id)) {
+          this.#greeted = true;
+          this.#pending.get(message.id)(message);
+        }
       }
       if (buffer.length > MAX_BYTES) disconnect();
     });
   }
 
   get closed() { return this.#closed; }
-  get pid() { return this.#child.pid; }
-  get diagnostic() { return lessonText(this.mask(this.#stderr)); }
+  get pid() { return this.#child?.pid; }
 
-  send(message, signal) {
-    if (this.closed) throw new McpError('CLOSED');
+  get diagnostic() {
+    const masked = this.#cut ? this.#private.maskTail(this.#stderr) : this.#private.mask(this.#stderr);
+    const text = masked.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '') // colours
+      .replace(/\r\n?/g, '\n').replace(/[^\P{C}\n]|\ufffd/gu, ' ')
+      .replace(/\b(Bearer|Basic)[ \t]+[\w.~+/=-]{6,}/gi, '$1 [已隐藏]');
+    return summary(scrubText(text)?.text || ''); // before the lines are joined: a private key spans several
+  }
+
+  // Why it never answered, for the person who configured it. Only the command's own name, without its folders.
+  #explain() {
+    const name = lessonText(this.#private.mask(this.#command.split(/[\\/]/).pop()).replace(/\p{C}/gu, ' '), 80);
+    if (this.#spawnError) {
+      const { code } = this.#spawnError;
+      // Node blames the command when the working folder is missing.
+      if (code === 'ENOENT' && this.#cwd && !fs.existsSync(this.#cwd)) return '找不到配置里的工作目录（cwd），请检查路径';
+      if (code === 'ENOENT') return '找不到命令 ' + name + '，请确认已安装或在配置中填写绝对路径';
+      if (code === 'EACCES') return '没有权限运行命令 ' + name + '，请检查文件权限';
+      return '无法启动命令 ' + name + (/^E[A-Z0-9]+$/.test(code) ? '（' + code + '）' : '');
+    }
+    const { exitCode, signalCode } = this.#child || {};
+    if (exitCode == null && !signalCode) return;
+    const diagnostic = this.diagnostic;
+    return '外部 MCP 启动后退出（' + (signalCode ? '信号 ' + signalCode : '代码 ' + exitCode) + '）' + (diagnostic && '：' + diagnostic);
+  }
+
+  #error() { return new McpError('CLOSED', this.#failure); }
+
+  // The connection broke by itself, unlike close().
+  async #lost() {
+    if (this.#closed) return;
+    this.#closed = true;
+    const child = this.#child;
+    if (!this.#greeted) {
+      if (child?.pid) await new Promise(resolve => {
+        const timer = setTimeout(resolve, SETTLE_MS);
+        child.once('close', () => { clearTimeout(timer); resolve(); });
+      });
+      if (!this.#closing) this.#failure = this.#explain();
+    }
+    await this.close();
+  }
+
+  async send(message, signal) {
+    if (this.closed) {
+      await this.close();
+      throw this.#error();
+    }
     const line = JSON.stringify(message) + '\n';
     return new Promise((resolve, reject) => {
+      const key = message.id ?? Symbol('notification');
       const cleanup = () => {
-        this.#pending.delete(message.id);
+        this.#pending.delete(key);
         signal.removeEventListener('abort', abort);
       };
       const abort = () => { cleanup(); reject(new McpError('ABORTED')); };
       const finish = reply => {
         cleanup();
         if (reply) resolve(reply);
-        else reject(new McpError('CLOSED'));
+        else reject(this.#error());
       };
       signal.addEventListener('abort', abort, { once: true });
-      if (message.id !== undefined) this.#pending.set(message.id, finish);
-      this.#child.stdin.write(line, error => {
-        if (error) finish();
-        else if (message.id === undefined) finish(true);
+      this.#pending.set(key, finish);
+      void this.#started.then(() => {
+        // Aborted or closed while the command was being looked up. A lost connection settles it in #lost().
+        if (this.#closed || !this.#pending.has(key)) return;
+        this.#child?.stdin.write(line, error => {
+          if (error) void this.#lost();
+          else if (message.id === undefined) finish(true);
+        });
       });
     });
   }
 
   close() {
     if (this.#closing) return this.#closing;
-    this.#closed = true;
-    for (const finish of this.#pending.values()) finish();
+    this.#closed = true; // also stops a start that is still looking for its command
     const child = this.#child;
-    this.#closing = this.#exited.finally(() => {
+    let timer;
+    const stopped = !child ? Promise.resolve() : Promise.all([this.#exited, new Promise(resolve => {
+      if (!child.pid || child.exitCode !== null || child.signalCode !== null) return resolve();
+      // On Windows the server can be a child of cmd.exe or of a launcher, and killing only the parent would leave it running.
+      if (WINDOWS) return execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 3000 },
+        () => { child.kill(); resolve(); });
+      timer = setTimeout(() => child.kill('SIGKILL'), 500);
+      child.kill('SIGTERM');
+      resolve();
+    })]);
+    this.#closing = stopped.then(() => {
       clearTimeout(timer);
-      for (const stream of child.stdio) stream?.destroy();
+      for (const stream of child?.stdio || []) stream?.destroy();
     });
-    const timer = setTimeout(() => child.kill('SIGKILL'), 500);
-    if (child.pid && child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    for (const finish of [...this.#pending.values()]) finish();
     return this.#closing;
   }
 }
