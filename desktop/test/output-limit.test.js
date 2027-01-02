@@ -128,7 +128,7 @@ for (const [name, make, event, answer] of [
   });
 }
 
-// ---- the verdict prompt: a hint, not a ban
+// ---- the verdict and critique prompts: a hint, not a ban
 test('判断值不值得做：请它优先用已有材料，缺了再少量核查；不禁工具，JSON 格式不变', () => {
   const hint = '前序多路检索与阅读已将主要论文、开源项目与趋势整理在下方材料中；请优先直接基于这些材料完成判断，仅在发现关键信息缺口或存疑事实（如许可证、关键基准数值）时再少量定向核查，不必把方向全网重搜一遍。';
   const notes = [{ title: '一篇论文', year: 2025, venue: '某会议', link: 'https://example.org/p', depth: '未读到' }];
@@ -138,4 +138,15 @@ test('判断值不值得做：请它优先用已有材料，缺了再少量核�
   assert.ok(prompt.indexOf('下面是刚读过的相关论文摘录') < at && at < prompt.indexOf('一篇论文') && at < prompt.indexOf('深度报告正文'), 'before the material it speaks of');
   assert.doesNotMatch(prompt, /(?:禁止|不得|不要|不准|不许)(?:再)?(?:联网|上网|搜索|使用工具|调用工具)/);
   assert.ok(prompt.endsWith('用 <<<FIELD_JSON 和 FIELD_JSON>>> 两行包住 JSON {landscape,done:[],gaps:[],verdict,reason,suggestion}。'));
+});
+
+test('独立点评：同样请它优先核对已有材料，缺口写进 missingQueries；不禁工具，JSON 格式不变', () => {
+  const hint = '请优先基于上方已收集的论文摘录、平台线索和反证材料逐条核对主判断；需要进一步补查的缺口直接写进 missingQueries 交由软件定向补搜，不必自行把整个方向全网重搜一遍。';
+  const notes = [{ title: '一篇论文', year: 2025, venue: '某会议', link: 'https://example.org/p', depth: '未读到' }];
+  const prompt = fp.critiquePrompt('目标', notes, { verdict: 'worth' }, { counterFindings: '反证正文' });
+  assert.equal(prompt.split(hint).length, 2, 'said once');
+  const at = prompt.indexOf(hint);
+  for (const above of ['一篇论文', '反证正文', '{"verdict":"worth"}']) assert.ok(prompt.indexOf(above) >= 0 && prompt.indexOf(above) < at, 'after the material it speaks of');
+  assert.doesNotMatch(prompt, /(?:禁止|不得|不要|不准|不许)(?:再)?(?:联网|上网|搜索|使用工具|调用工具)/);
+  assert.ok(prompt.endsWith('两行包住 JSON {agree:true或false,note:"具体意见，不同意时说清楚哪条有问题、漏了哪些流派或反例、你会怎么判断",missingQueries:["可选：建议补搜的检索词"],value:{novelty:{score,reason},significance:{score,reason},feasibility:{score,reason},scoop:{score,reason}}}。'));
 });

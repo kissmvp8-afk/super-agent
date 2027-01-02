@@ -804,6 +804,7 @@ function critiquePrompt(goal, notes, judged, extra = {}) {
   const extraCounter = extra.counterFindings ? '\n独立反证检索补充结果（请重点对照是否推翻主判断）：\n' + String(extra.counterFindings).slice(0, 4000) : '';
   return [require('./research-guidance').METHODS, '请独立核对研究负责人对这个方向的判断。逐条看引用的 [编号] 是否真的支持那句话，有没有断章取义、评测口径不可比、漏掉反例/开源替代品或更新的工作，「值不值得做」的结论是否站得住。',
     '调研目标：' + goal, '', '论文摘录：', lines(notes), surveySources.formatPlatformFindings(extra.platformResult).slice(0, 8000), extraCounter, '', '研究负责人的判断：', JSON.stringify(judged), '',
+    '请优先基于上方已收集的论文摘录、平台线索和反证材料逐条核对主判断；需要进一步补查的缺口直接写进 missingQueries 交由软件定向补搜，不必自行把整个方向全网重搜一遍。',
     '只把会改变当前判断且仍值得查的缺口写进 missingQueries，软件会自行补查再请你核对。已查但未找到的结果允许标未知或交由实验验证，不要强迫补齐所有维度。',
     require('./topic-value').CRITIC_VALUE_PROMPT,
     '用 <<<CRITIQUE_JSON 和 CRITIQUE_JSON>>> 两行包住 JSON {agree:true或false,note:"具体意见，不同意时说清楚哪条有问题、漏了哪些流派或反例、你会怎么判断",missingQueries:["可选：建议补搜的检索词"],value:{novelty:{score,reason},significance:{score,reason},feasibility:{score,reason},scoop:{score,reason}}}。'].join('\n');
