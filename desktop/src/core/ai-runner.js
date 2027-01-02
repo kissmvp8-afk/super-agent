@@ -490,6 +490,13 @@ function create(services) {
     if (options.blindReview && (options.flowRepair || options.blindReview.mode === 'degraded') &&
         (id !== options.blindReview.provider || (options.model ?? null) !== options.blindReview.model))
       throw new Error('指定的盲审厂商或型号不可用，不能自动替换');
+    // No level came with this run (a step another AI company took over, a call that names no difficulty): the usual one for this kind of work
+    // is chosen here and really sent, so the record says what ran (2027-01-02: Codex runs were kept with no level at all). A chore that
+    // names no stage counts as prose, not as code. A program that takes no level, and Claude's Haiku, stay without one.
+    if (!options.effort && !/haiku/i.test(options.model || '') && !planner.effortOf(id, options.model ?? null, null).sent) {
+      const usual = providers.effortForTask({ provider: id, model: options.model ?? null, stage: options.stage || (options.mode === 'write' ? 'write' : ''), difficulty: options.level, mode: options.mode });
+      if (usual) options = { ...options, effort: usual };
+    }
     options = { ...options, effortRecord: planner.effortOf(id, options.model ?? null, options.effort ?? null) };
     if (activity) { activity.model = options.model ?? null; activity.effort = options.effortRecord?.sent ?? null; }   // the office seats say which model works there
     const told = { ...options, onModelFallback: info => { if (activity) activity.model = null; tellModelFallback(info); options.onModelFallback?.(info); } };

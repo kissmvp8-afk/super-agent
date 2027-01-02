@@ -124,12 +124,12 @@
     window.Motion.flow(() => rows(pop), change, { keyOf: nameOf, axis: 'y' });
   }
 
-  // the capsule shows when any of its parts does
+  // the capsule shows when any of its parts does, and while its sheet is open: the sheet stands on it, so hiding it would take the sheet along
   function sync(root) {
     if (!root) return;
     shapeOf(root);
     const parts = root.querySelectorAll(':scope > .chip, :scope > .isle-live, :scope > .isle-held, :scope > .attention-wrap > .chip, :scope > .hands-wrap');
-    const any = root.classList.contains('flaring') || root.classList.contains('has-ask') || [...parts].some(n => !n.hidden);
+    const any = root.classList.contains('flaring') || root.classList.contains('has-ask') || Boolean(popOf(root)) || [...parts].some(n => !n.hidden);
     root.hidden = !any;
     root.classList.toggle('has-wait', [...root.querySelectorAll('#attention-button')].some(n => !n.hidden));
   }
@@ -434,9 +434,10 @@
     settle(sheet, draw);
   }
   // what was told to stop and has not ended yet: the one thing about running work that no figure shows
-  const working = (box, rows) => section(box, '正在停下', rows.length > 1 ? rows : []);
+  // alone: the sheet was opened for this one thing; otherwise a single one is already said by the capsule itself
+  const working = (box, rows, alone = false) => section(box, '正在停下', alone || rows.length > 1 ? rows : []);
   // what was told to stop and waits for 「继续」
-  const paused = (box, rows) => section(box, '停着的', rows.length > 1 ? rows : []);
+  const paused = (box, rows, alone = false) => section(box, '停着的', alone || rows.length > 1 ? rows : []);
   // every project with where it stands, the one open now first
   const projects = (box, rows) => section(box, '', rows);
 

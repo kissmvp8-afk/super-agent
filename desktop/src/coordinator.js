@@ -4,7 +4,7 @@
 //   - Overview bucketing by human attention priority (waiting -> review -> working -> done, with 7-day auto-archive)
 //   - Calm notification policy (no spam while focused, respects notifyMode)
 //   - Decoupled Coordinator model selection (fast/quota-saving by default while workers keep strong models)
-//   - 3-way Coordinator triage prompt & strict JSON parser (answer / route_existing / propose / create_request)
+//   - 3-way Coordinator triage prompt & strict JSON parser (answer / route_existing / start_request / propose / create_request)
 
 const providers = require('./providers');
 const { dayLabel: snoozeDay } = require('./request-snooze');
@@ -509,8 +509,19 @@ function memberNote(list) {
     + '只有写了这两个动作，软件才会真的去办：别用 "route_existing" 把「跳过 Gemini」记成一条备注，也别只在话里说已经跳过了。办成没有，软件会接在你的话后面。给用户出选择题时，跳过的那一项写「跳过 Gemini，切回常规检索」。';
 }
 
+// 开工是 AI 明确写出来的动作 (2027-01-02 实机：「现在就开始」 被记成补充，挂着「补进了 2F」，底下一件活都没跑)。要不要开工只由读完整句话的 AI 定，
+// 这里不认关键词；写了动作，软件才去开工 (core/engine.js startRequest)，开成没有也由软件照实说。
+const START_RULE = '除了上面几种，还有一个单独的动作 "start_request"：任务已经建好、放在某一层，但还没开工，用户要它现在开始（包括答应了你「要不要现在开始」的提议）。给出 target_request_id；顺带提的要求写进 instruction，没有就写 null。'
+  + '不要用 "route_existing" 去启动没开工的任务：那只会记下一条补充，不会开工。只有写了 "start_request" 软件才会真的开工；没写就别说已经开始了。写了也只说去办，开成没有，软件会接在你的话后面。做到一半停下来的用 "resume"。';
+// list: [{ id, text, floor }] the requests on a floor whose work was never begun; '' when there is none
+function startNote(list) {
+  if (!list?.length) return '';
+  return '【还没开工】下面的任务建好了，但一步都没跑。用户要开始其中哪条，就写 "start_request" 带上它的 id：\n'
+    + list.slice(0, 12).map(r => '[' + r.id + '] ' + quoteTitle(r.text, 60) + (r.floor ? '（' + r.floor + '）' : '')).join('\n');
+}
+
 // others: the projects this one can ask (ask-across.js directory()); '' when there is none, and then nothing about asking is said.
-function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFirst, others = '', members = '' }) {
+function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFirst, others = '', members = '', starts = '' }) {
   return [
     `你是项目「${projectName}」的项目总管。\n${role('project')}`,
     featureGuide.guide(),
@@ -523,11 +534,12 @@ function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFi
     '4. "create_request"：用户给了 1 条清晰明确的独立新需求（包括用“能不能帮我…”这类礼貌问法提出的具体改动），且不需要先列清单确认——给出 request_text 与推荐 mode（一两处的小改动写 "fast"，会直接写一次查一次、不拟大纲；拿不准就写 "plan"）。',
     '5. "stop"：用户要你把正在做的事停下、暂停、先别做。只有写了这个动作软件才会真的去停；说的是其中一件就给 target_request_id，说的是全部就写 null。没写这个动作，就不要说已经停了。',
     '6. "resume"：用户要你把停着的事接着做。同样，说的是其中一件就给 target_request_id。',
+    START_RULE,
     others ? '7. "ask_project"：用户想知道的事在别的项目里（问那边的进度、结论、定下来的东西），软件会去请那个项目的总管当场回答，再把答案放到这段对话里。'
       + '对照下面别的项目的名字、目标和最近在做的事，按意思认是哪个，说简称或没点名也算；ask_projects 填对得上的 id：只有一个对得上就只填它，几个都像就都填上（软件会让用户点一个，你别猜），听得出在问别的项目、却一个都对不上就填 []。'
       + '用户本来就要同时问几个时 ask_all 写 true。ask_question 写成那边不看这段对话也能懂的一句问话。话里只说一句你去问谁，不要替那边回答。'
       + '答案就在本项目的记录里、或只是拿别的项目举例时，照常选上面的动作；要那边动手改东西的不归这个动作，告诉用户到那个项目里说。\n别的项目：\n' + others : '',
-    members,
+    members, starts,
     '不论 propose 还是 create_request，都要判断每件事交给哪类层（floor）：build 开发层（写代码、做软件和工具、改界面、修 bug），survey 调研层（查资料、读文献、比较方案、交带出处的结论），research 研究层（反复做实验、训练、调参、看数字），writing 写作层（论文、报告的章节、摘要）。一句话里有几件需要不同工作方式的事（包括用户没明说、但目标显然要几种工作方式才能完成的，比如「想发一篇论文」通常要先调研、再实验、再写作），用 "propose" 按先后顺序拆开，每条一个 floor；同一件事的几个功能点不拆。楼里没有的层会自动加，不用顾虑。',
     '要用户拿主意的事，一律出选择题（在话里画一个岔路 :::fork）而不是让用户自己组织语言：给 2 到 4 个具体选项，每个写清选了会怎样（多久、花什么、牺牲什么），标出你推荐哪个和理由；用户点一下就定。能推断的默认值就是推荐项，要问的有好几件时先问最关键的一件；只有猜不到的外部事实（路径、数据集名字、只有用户知道的阈值、报错原文）才简短直接地问。用户没选、自己说了一句的，照原话做，不再追问。能用软件的某个本事解决的，把对应的 / 命令写在那一项的最后一格。无关紧要、事后能改的小事你按最合理的做法自己定，在回复里说一声定了什么，不出题。',
     proposeFirst ? '【重要】用户当前设置了「先列建议清单，等勾选确认再开工」，凡是涉及动工的任务一律优先用 "propose"！' : '',
@@ -537,10 +549,10 @@ function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFi
     // 先说话、后给动作（reply-draft.js）：话写在 JSON 外面，AI 一边写电脑和手机就一边显示
     replyDraft.replyFormat(COORD_START, 'JSON 里不要再写 reply'),
     JSON.stringify({
-      action: 'answer | route_existing | propose | create_request | stop | resume' + (others ? ' | ask_project' : '') + (members ? ' | skip_member_survey | retry_member_survey' : ''),
+      action: 'answer | route_existing | propose | create_request | start_request | stop | resume' + (others ? ' | ask_project' : '') + (members ? ' | skip_member_survey | retry_member_survey' : ''),
       ...(others ? { ask_projects: ['仅 ask_project 时填写项目 id'], ask_all: false, ask_question: '仅 ask_project 时填写，否则 null' } : {}),
-      target_request_id: 'route_existing、stop、resume 时填写已有任务 id，否则 null',
-      instruction: '仅 route_existing 时填写转交给该任务的修改说明，否则 null',
+      target_request_id: 'route_existing、start_request、stop、resume 时填写已有任务 id，否则 null',
+      instruction: 'route_existing 时填写转交给该任务的修改说明；start_request 时填写用户顺带提的要求；否则 null',
       request_text: '仅 create_request 时填写整理后的清晰需求文本，否则 null',
       mode: 'fast | plan（仅 create_request 时有效）',
       floor: 'build | survey | research | writing | ops（仅 create_request 时有效）',
@@ -564,7 +576,7 @@ function parseCoordinatorOutput(output) {
     return null;
   }
   if (!parsed || typeof parsed !== 'object') return null;
-  const action = ['answer', 'route_existing', 'propose', 'create_request', 'stop', 'resume', 'ask_project', ...Object.keys(MEMBER_ACTIONS)].includes(parsed.action) ? parsed.action : 'answer';
+  const action = ['answer', 'route_existing', 'propose', 'create_request', 'start_request', 'stop', 'resume', 'ask_project', ...Object.keys(MEMBER_ACTIONS)].includes(parsed.action) ? parsed.action : 'answer';
   // the words written before the JSON (reply-draft.js); an older answer (or a stand-in AI) still puts them in the JSON as reply
   const reply = replyDraft.replyOf(text, s)
     || (typeof parsed.reply === 'string' && parsed.reply.trim() ? parsed.reply.trim().slice(0, 2000) : '');
@@ -790,7 +802,7 @@ module.exports = {
   cleanSeed,
   seedRequest,
   coordinatorPrompt,
-  memberNote, memberMove, asksSkipMember, besidesSkip,
+  START_RULE, startNote, memberNote, memberMove, asksSkipMember, besidesSkip,
   smallTalk,
   parseCoordinatorOutput,
   statusQueryScope,
