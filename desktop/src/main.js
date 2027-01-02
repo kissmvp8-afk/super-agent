@@ -988,6 +988,7 @@ function registerActions() {
     budgetTotals: () => (budget && !budget.error ? budget.totals() : null),
     swarmSplits: id => (swarmStore ? swarmStore.splits(id) : null),   // 「/swarm 细分 温度」: what the user wants split finer or not (swarm-tree.js)
     tokensOf: (id, since) => usage?.forRequest(id, since)?.tokens || 0,   // 并行过程卡：这次调研用了多少
+    flowStats, usageNow: () => usage,   // 调研、实验、写作交付时留一行运行轨迹
     planOnlyFor: id => Boolean(tuningOf(id)?.planOnly),   // /plan on a request: pause at roadmap/framing/setup before auto-running
     projectArchived: folder => Boolean(ideas.archived(projectId(folder))),
     projectRemoved: folder => settings.isRemoved(folder),   // off the list (project-shelf.js): nothing there goes on by itself
@@ -2236,7 +2237,9 @@ function registerActions() {
     return projectHubView(project.folder);
   });
   handle('room:page', async (folder, options) => {
-    if (typeof folder !== 'string' || folder !== projectInfo()?.folder) throw new Error('请先打开这个项目');
+    if (!settings.projects.includes(folder)) throw new Error('请先打开这个项目');
+    // 页面问出这一句时还开着它，话到这里已经切走：不算出错，也不去读，页面自己丢掉这一页
+    if (folder !== projectInfo()?.folder) return { stale: true, entries: [], before: null, hasMore: false };
     return roomPageView(folder, options);
   });
 

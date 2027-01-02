@@ -94,7 +94,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, stopEarlyTraining, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, pairedBrowser = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', projectMemoryFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null, worldsFor = null, tokensOf = null, quickJob = null }) {
+function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, stopEarlyTraining, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, pairedBrowser = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', projectMemoryFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null, worldsFor = null, tokensOf = null, quickJob = null, flowStats = null, usageNow = () => undefined }) {
   const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -1402,6 +1402,13 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     documents.save(s);
     return s.scope;
   };
+  // 调研、实验、写作真正交付的那一刻，留一行脱敏的运行轨迹（flow-stats.js recordFloorTrace）。记不下来也不耽误交付。
+  const traceDelivery = (state, floor, by = {}) => {
+    if (state?.status !== 'done' || !state.doneAt) return;
+    try {
+      flowStats?.recordFloorTrace({ folder: state.folder, request: state.request, floor, startedAt: state.createdAt, finishedAt: state.doneAt, outcome: state.status, usage: usageNow(), ...by });
+    } catch { /* the floor is already delivered */ }
+  };
   const documents = new Documents({
     tokensOf: (request, since) => tokensOf?.(request, since) || 0,
     dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf, handsOff: () => settings.handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor,
@@ -2188,6 +2195,8 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     },
     changed: s => {
       early.sourceChanged(s);
+      // the run that delivered it is still on: a later save of the delivered report (a PDF, a checked claim) is not another delivery
+      if (documents.running(s.request)) traceDelivery(s, s.template, { provider: s.author, model: s.authorModel });
       member?.track(s);
       const mending = trouble?.document(s);   // trying again by itself (trouble-actions.js): nobody is told yet
       send('floors:changed', { folder: s.folder, request: s.request });
@@ -2253,6 +2262,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       }
       if (kind === 'research:done') {
         const state = research.get(payload.request);
+        traceDelivery(state, 'research');
         notify(state && state.folder, '研究层做完了', '全部指标达标，或你决定到这里为止');
       }
       onBusy();
