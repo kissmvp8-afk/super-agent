@@ -9,6 +9,7 @@ const { plainWords } = require('./plain-words');
 const { STEP_WORDS } = require('./research');
 const templates = require('./templates');
 const { documentFacts, researchFacts, hidePaths: keepLinks } = require('./stop-reasons');
+const { prepareHandoff, withHandoff, createCheckpointManager, driftWords } = require('./core/handoff-bridge');
 
 const hidePaths = t => String(t || '').replace(/(?:[A-Za-z]:)?[\\/](?:[^\s\\/]+[\\/])+([^\s\\/]+)/g, '$1');
 
@@ -46,6 +47,7 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
     plan: rec => mender.plan(rec, evidence(rec)),
     changed: rec => {
       tellRoom(rec);
+      keepPoint(rec);
       if (!desk.get(rec.type, rec.request, rec.module)) mender?.done(rec.key);   // got through, or stopped by the person
       send('trouble:changed', { request: rec.request, folder: rec.folder, troubles: desk.views() });
       send('floors:changed', { folder: rec.folder, request: rec.request });
@@ -53,6 +55,14 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
     },
     retry,
   }, process.env.SUPER_AGENT_TROUBLE_WAITS ? { waits: process.env.SUPER_AGENT_TROUBLE_WAITS.split(',').map(Number) } : {});   // tests do not wait minutes
+
+  // Stuck and waiting, for the time arranged or for the person: where the project stood goes into <userData>/checkpoints.sqlite, so that
+  // going on (also after the app was closed) knows whether the code has moved since (core/handoff-bridge.js). Never holds anything up.
+  const points = createCheckpointManager({ dir });
+  function keepPoint(rec) {
+    if (!desk.get(rec.type, rec.request, rec.module)) points.cancel(rec.key, '这件事过去了');
+    else if (!rec.running) points.suspend({ key: rec.key, request: rec.request, module: rec.module ?? null, waitKind: rec.cause, summary: rec.message, folder: rec.folder });
+  }
 
   const other = (...busy) => {
     const p = connected().find(a => !busy.includes(a.id));
@@ -85,7 +95,9 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
       const last = [...(m.steps || [])].reverse().find(s => s.outcome === 'failed'), writer = (m.rescuer || m.dispatch?.write)?.provider || null;
       const checker = m.dispatch?.review?.provider || null;
       return [{ type: 'module', folder, request, module: Number.isInteger(m.index) ? m.index : i, message: hidePaths(m.reason), provider: last?.provider || writer,
-        checker, rounds: m.round || null, extra: { name: String(m.name || '').slice(0, 40) }, spent: /AI 连续 \d+ 次/.test(String(m.reason)) ? 1 : 0, other: other(writer, checker, last?.provider) || other(writer, last?.provider), may: Boolean(w.grant?.active || permitted(folder, request)) }];
+        checker, rounds: m.round || null, extra: { name: String(m.name || '').slice(0, 40) },
+        // for the one who takes it over; not kept with the trouble. rewrite: retry sends it to the writer anyway (local_work.py retry)
+        brief: { goal: [m.name, m.what].filter(Boolean).join('：'), files: m.files, rewrite: Boolean(m.problems?.length || !m.commit) }, spent: /AI 连续 \d+ 次/.test(String(m.reason)) ? 1 : 0, other: other(writer, checker, last?.provider) || other(writer, last?.provider), may: Boolean(w.grant?.active || permitted(folder, request)) }];
     });
   }
   async function moduleNow(folder, request, module) {
@@ -132,7 +144,7 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
     const state = b.research.get(request), r = state.rounds.at(-1), loop = b.research.loop || {};
     const fixes = r?.fixes || 0, at = r?.step === 'stuck' ? r.stuckAt : r?.step;
     let problems = null;
-    if (plan.takeover && at === 'review') { r.stuckAt = 'change'; problems = r.review?.problems || [rec.message]; }
+    if (plan.takeover && at === 'review') { r.stuckAt = 'change'; problems = [...(r.review?.problems || [rec.message]), ...(plan.note ? [plan.note] : [])]; }
     else if (!plan.takeover && at === 'run' && plan.code) { r.stuckAt = 'change'; problems = [rec.message, plan.note]; }
     await b.research.retry(request, null);
     if (problems) { r.problems = problems; r.approvedRun = null; }
@@ -152,13 +164,29 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
     }
     mender.prepare(rec, plan, { step: d.paper ? null : d.step });
   }
-  async function mendModule(folder, request, module, plan, rec) {
+  async function mendModule(folder, request, module, plan, rec, { brief, woke }) {
     // its own ledger says who wrote it, so another AI is handed the module instead of being put in quietly
     const write = !mender.last(rec)?.key.endsWith(':check');
     const to = plan.avoid.length && write ? other(...plan.avoid, rec.checker) || other(...plan.avoid) : null;
     mender.prepare(rec, { ...plan, avoid: [] }, { step: 'module:' + module });
-    await call(folder, 'work.retry', { request, module, note: null, by: 'ai', ...(to ? { handoff: { provider: to.id, model: null } } : {}) });
+    await call(folder, 'work.retry', { request, module, note: to ? await handoffNote(rec, to, null, { brief, woke }) : null, by: 'ai', ...(to ? { handoff: { provider: to.id, model: null } } : {}) });
     await goOn(request, folder);
+  }
+
+  // What goes along in the ledger when another AI takes a module over: the words there were, then a short capsule (500 characters is all
+  // the ledger takes). Without a capsule (an excerpt that tries to give orders) just those words.
+  async function handoffNote(rec, to, note, { brief, woke }) {
+    const capsule = await prepareHandoff({ goal: brief?.goal || rec.extra?.name, open: [rec.message], files: brief?.files, folder: rec.folder,
+      ...(woke ? { baseCommit: woke.currentCommit } : {}), targetProvider: to.id, reason: '上一家没做成', extra: { taskId: rec.request, fromProvider: rec.provider, lessons: rec.tried } });
+    return withHandoff(note, capsule);
+  }
+
+  // The project moved while this waited: the step that goes on is told (mender.js guide), or the person when nobody can be.
+  const tellPerson = (rec, words) => send('trouble:news', { text: words, request: rec.request, folder: rec.folder });
+  function tellMoved(rec, words, step, round = null) {
+    if (!mender) return tellPerson(rec, words);
+    mender.prepare(rec, { note: words, avoid: [] }, { step, round });
+    if (step) mender.aim(rec, step);
   }
 
   // ---- trying again: the way each floor already does it
@@ -169,25 +197,34 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
     if (!kind && held(request)) return false;   // said to stop (held-work.js): only the person starts it again
     if (!kind && now.may === false) throw new Error('要你点一下才能接着做');   // kind: the person pressed the button
     if (!plan) mender?.done(rec.key);
+    const woke = await points.wake({ key: rec.key, folder }), moved = driftWords(woke);   // null: nothing kept, or it cannot be read
+    if (!kind && held(request)) return false;   // said to stop while that was looked up
+    if (plan && moved) plan = { ...plan, note: [plan.note, moved].filter(Boolean).join('\n') };
     if (plan && rec.type === 'research') await mendResearch(b, request, plan, rec);
-    else if (plan && rec.type === 'module') await mendModule(folder, request, module, plan, rec);
+    else if (plan && rec.type === 'module') await mendModule(folder, request, module, plan, rec, { brief: now.brief, woke });
     else if (rec.type === 'research') {
       const state = b.research.get(request), r = state.rounds.at(-1);
       // too big for the machine, a package missing: running the same thing again fails the same way, the AI changes it first
       if (note && r?.step === 'stuck') r.stuckAt = 'change';
       await b.research.retry(request, note ? { note } : null);
       if (note && r) { r.problems = [note]; r.approvedRun = null; b.research.save(state); }
+      if (moved) tellMoved(rec, moved, r?.step || 'roadmap', r ? r.n : null);
       b.research.resume(request);
     } else if (rec.type === 'document') {
       if (plan) mendDocument(b, request, plan, rec);
+      else if (moved) { const d = b.documents.get(request); tellMoved(rec, moved, d.paper ? null : d.step); }
       await b.documentAction({ folder, name: path.basename(folder) }, request, 'start', null);
     } else if (rec.type === 'module') {
       const handoff = rec.other && ['check', 'quota'].includes(kind) ? { provider: rec.other.id, model: null } : null;
-      await call(folder, 'work.retry', { request, module, note, ...(handoff ? { handoff } : {}) });
+      // a note sends a module back to be written over: one that only waits for its check is not given one, the person is told instead
+      const said = moved && (handoff || note || now.brief.rewrite) ? [note, moved].filter(Boolean).join('\n') : note;
+      if (moved && said === note) tellPerson(rec, moved);
+      await call(folder, 'work.retry', { request, module, note: handoff ? await handoffNote(rec, rec.other, said, { brief: now.brief, woke }) : said, ...(handoff ? { handoff } : {}) });
       await goOn(request, folder);
     } else {
       const x = rec.extra || {};
       if (plan) mender.prepare(rec, plan, { step: x.kind || 'draft' });
+      else if (moved) tellMoved(rec, moved, x.kind || 'draft');
       runOutline(request, x.kind || 'draft', x.note, x.who, folder, x.userWords).catch(() => {});   // failing again is reported by the planner
     }
     return true;
