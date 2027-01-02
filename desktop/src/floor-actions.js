@@ -1583,7 +1583,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           queries: event.queries?.slice(0, 6) || previous?.queries || queries.slice(0, 6),
           ...(event.dropped ? { dropped: true } : {}),
           status: ({ start: 'working', done: 'returned', failed: 'failed' })[event.state],
-          ...(event.state === 'done' ? { count: event.count, model: event.model } : {}),
+          ...(event.state === 'done' ? { count: event.count, model: event.model, ...(event.leads?.length ? { leads: scrubSearch(event.leads) } : {}) } : {}),
           ...(event.state === 'failed' && event.error ? { error: event.error } : {}),
           ...(event.state !== 'start' && startedAt ? { elapsed: Date.now() - startedAt } : {}) };
         onStage({ ai: { ...aiRun }, searchTeam: Object.values(searchTeam) });
@@ -3131,6 +3131,11 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           .map(({ index, sectionIndex, beforeStart, afterStart }) => ({ index, sectionIndex, beforeStart, afterStart })) : [],
       };
       currentDoc.disclosureOptions = { venues: disclosure.catalog.venues.map(v => [v.id, v.name]), categories: disclosure.labels };
+    }
+    if (currentDoc?.template === 'survey') {   // what its page lists can be opened from there
+      const field = currentDoc.field || currentDoc.fieldStopped || {};
+      require('./ai-web-search').offer([...(field.searchTeam || []).flatMap(t => (t.leads || []).map(l => l.url)), ...(currentDoc.prismaScreening || []).map(n => n.source),
+        ...(field.reading || []).map(n => n.link), ...(field.repos || []).map(r => r.link)]);
     }
     return { ...currentDoc, ...artifacts, vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}),
       ...(exportedReproZip ? { exportedReproZip } : {}) };

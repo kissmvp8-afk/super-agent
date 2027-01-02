@@ -149,7 +149,7 @@ async function search({ goal, queries = [], engines = [], signal = null, check =
       const leads = parseSources(out?.output ?? out?.tail ?? '');
       if (!leads.length && out?.denied) throw new Error(out.denied);   // it answered, but its search had been turned down
       tried.push({ ...who, count: leads.length, ...(leads.length ? {} : { error: '没有交回可用的网址' }) });
-      onEngine({ ...who, state: 'done', count: leads.length, model: out?.actualModel || out?.model || null });
+      onEngine({ ...who, state: 'done', count: leads.length, leads: leads.map(l => ({ title: l.title, url: l.url, year: l.year, kind: l.kind, summary: l.summary.slice(0, 240) })), model: out?.actualModel || out?.model || null });
       return { by: e.id, leads };
     } catch (error) {
       if (signal?.aborted || (error?.name === 'AbortError' && !cutoff?.aborted && !slow.signal.aborted && !drop?.aborted)) throw error;
@@ -189,6 +189,18 @@ async function search({ goal, queries = [], engines = [], signal = null, check =
   return { groups, items, tried, dropped: dead.size };
 }
 
+// The sources a task page was handed (floor-actions.js): only these may be opened in the browser from it (role-actions.js link:open), never
+// an address the page itself makes up. Public sites only: an address an AI found is not let near this computer or the local network.
+const offeredLinks = new Set();
+function openable(url) {
+  try {
+    const u = new URL(String(url));
+    return /^https?:$/.test(u.protocol) && !u.username && !u.password && /\.[a-z][a-z0-9-]*\.?$/i.test(u.hostname) && !/\.(?:local|localhost|internal|lan|home|arpa)\.?$/i.test(u.hostname);
+  } catch { return false; }
+}
+const offer = urls => { for (const url of urls) if (openable(url)) offeredLinks.add(String(url)); };
+const offered = url => offeredLinks.has(url);
+
 // One line for the report: who searched and what each found.
 function summaryLine(tried = []) {
   if (!tried.length) return '';
@@ -197,4 +209,4 @@ function summaryLine(tried = []) {
   return 'AI 自带联网检索：' + (ok.length ? ok.join('、') : '都没交回结果') + (bad.length && ok.length ? '；没做成：' + bad.join('、') : bad.length ? '（' + bad.join('、') + '）' : '') + '。';
 }
 
-module.exports = { ENGINE_IDS, enginesFor, NAMES, TIMEOUT, PER_ENGINE, SEARCHES, LAGGARD, searchPrompt, parseSources, toPaper, toItem, search, summaryLine };
+module.exports = { ENGINE_IDS, enginesFor, NAMES, TIMEOUT, PER_ENGINE, SEARCHES, LAGGARD, searchPrompt, parseSources, toPaper, toItem, search, offer, offered, summaryLine };

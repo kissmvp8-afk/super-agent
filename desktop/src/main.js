@@ -2620,7 +2620,7 @@ function registerActions() {
     return stopWork.stop(folder, { request });
   }
   // what was said and what the app did about it, in the floor's conversation or the 总管's
-  async function stopReply(project, said, floor, text) {
+  async function stopReply(project, said, floor, text, choice = null) {
     const folder = project.folder, f = realFloor(folder, floor);
     if (f) {
       building.floors.say(folder, floor, { role: 'user', text: said });
@@ -2629,7 +2629,7 @@ function registerActions() {
       return { created: null, hub: await projectHubView(folder), reply: null, floorReply, state: appState() };
     }
     projectStore.appendMessage(folder, { role: 'user', text: said });
-    const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'answer', text });
+    const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'answer', text, ...(choice ? { choice } : {}) });
     send('coordinator:changed', { folder });
     return { created: null, hub: await projectHubView(folder), reply, state: appState(), action: null };
   }
@@ -2651,10 +2651,50 @@ function registerActions() {
     send('coordinator:changed', { folder });
     return { created: null, hub: await projectHubView(folder), reply, state: appState(), action: null };
   }
+  // ---- 「停下」停哪一层 (stop-words.js scope) ----
+  // Something that would go on by itself: told to stop, it is stopped too (stop-work.js pending reads the same records)
+  function goesOnAlone(folder, id) {
+    if ((troubles?.desk.list(id) || []).some(t => t.at || t.running)) return true;
+    const kind = floorTemplate(folder, id);
+    if (kind === 'research') { const s = building.research.get(id); return Boolean(s && (s.waitingSlot || (s.status === 'waiting' && !s.ask))); }
+    if (!['writing', 'survey'].includes(kind)) return false;
+    const d = building.documents.get(id);
+    return Boolean(d && (d.waitingForTicket || (d.deep?.status === 'waiting' && d.deep.memberState === 'running')));
+  }
+  async function floorsGoing(folder) {
+    const open = await stillOpen(folder);
+    const going = id => !heldWork.has(id) && (stopWork.live(folder, id) || Boolean(building.research.training?.(id)) || goesOnAlone(folder, id));
+    return building.floors.list(folder, open.map(r => r.id)).map(f => {
+      const requests = open.map(r => r.id).filter(id => f.requests.includes(id));
+      // at: what stop-work.js calls this floor; work never put on a floor shows on the 开发层 but is kept apart there
+      return { id: f.id, at: [...new Set([f.id, ...requests.map(id => floorFor(folder, id))])], level: f.level, name: f.name, template: f.template, requests, active: requests.some(going) };
+    });
+  }
+  // The last thing said and what the 总管 answered, when it was just now: what 「停掉吧」 is about
+  const justSaid = (folder, said) => {
+    const all = projectStore.get(folder).messages, before = all.at(-1)?.role === 'user' && all.at(-1).text === said ? all.slice(0, -1) : all;   // these words may be in it already
+    const near = before.filter(m => Date.now() - m.at < 30 * 60000 && (m.role === 'user' || (m.role === 'coordinator' && (!m.kind || m.kind === 'answer'))));
+    return [near.findLast(m => m.role === 'user'), near.findLast(m => m.role === 'coordinator')].filter(Boolean).map(m => ({ text: m.text, request: m.requestId || null }));
+  };
+  // → { text, choice, did }. Only the floor that was meant is stopped; when it can't be told which, the person is asked and nothing is.
+  async function stopMeant(folder, said, { floor = null, training = false } = {}) {
+    const floors = await floorsGoing(folder), named = stopWords.named(said);
+    // said in a floor's own conversation it is that floor, unless another one is named by its number
+    const meant = floor && !named.levels.length ? { floors: floors.filter(f => f.id === floor) } : stopWords.scope(said, floors, justSaid(folder, said));
+    if (meant.ask) return stopWords.stopChoice(meant.ask);
+    if (meant.none) return { text: '现在没有' + meant.none + '在跑，什么都没停。' };
+    if (meant.all || !meant.floors.length) return stopWork.stop(folder, { floor, training });
+    const results = await Promise.all(meant.floors.flatMap(f => f.at).map(at => stopWork.stop(folder, { floor: at, training })));
+    const names = meant.floors.map(stopWords.floorTitle).join('、'), stopped = results.filter(r => r.did);
+    const others = floors.some(f => f.active && !meant.floors.includes(f));
+    if (!stopped.length) return { text: names + '：' + results[0].text + (others ? '\n其他层没动，还在继续。' : '') };
+    const only = others ? '\n只' + (stopped.every(r => r.status === 'cancelled') ? '停了 ' : '叫停了 ') + names + '（其他层继续）。' : '';
+    return { did: true, text: stopped.map(r => r.text).join('\n') + only };
+  }
   async function hearStop(project, said, floor, ordered = false) {
     const folder = project.folder, at = realFloor(folder, floor)?.template;
     if (at === 'ops') return null;   // a routine floor has its own 暂停 / 恢复
-    const heard = stopWords.hear(said) || (stopWords.onlyStop(said) ? { do: 'stop', kind: stopWords.kindIn(said) } : null);
+    const heard = stopWords.hear(said) || (stopWords.onlyStop(said) ? { do: 'stop', training: /训练/.test(said) } : null);
     if (!heard) {
       // 「恢复调研……同意按新角度继续」: the kind of floor it names is the one it is for, whichever box it was typed in
       const on = stopWords.goesOn(said);
@@ -2670,19 +2710,29 @@ function registerActions() {
     if (heard.after && !heldWork.list(folder).length) return null;
     const where = { floor, kind: floor ? null : heard.kind, training: heard.training };
     if (heard.do === 'resume') {
+      if (!floor && heard.levels.length) {
+        const at = building.floors.list(folder).filter(f => heard.levels.includes(f.level));
+        if (at.length !== heard.levels.length) return stopReply(project, said, floor, '没有这一层，什么都没动。');
+        const all = [];
+        for (const f of at) all.push(await stopWork.resume(folder, { floor: f.id }));
+        return all.some(r => r.did) ? stopReply(project, said, floor, all.map(r => r.text).join('\n')) : null;
+      }
       const res = await stopWork.resume(folder, where);
       return res.did ? stopReply(project, said, floor, res.text) : null;   // nothing was stopped: 「继续」 is about something else
     }
     doing.say('正在停下');
-    return stopReply(project, said, floor, (await stopWork.stop(folder, where)).text);
+    const res = await stopMeant(folder, said, { floor, training: heard.training });
+    return stopReply(project, said, floor, res.text, res.choice);
   }
   // What the AI answering decided about stopping, done by the app; and an answer that only says it stopped is never left standing.
   // why: stop-reasons.js 的那一段，有停着的活才有。问的是「为什么停了」时，AI 照它答的话留着，不换成一句「现在没有活在跑」。
   async function stopDecision(folder, said, decision, floor, open, why = '') {
     if (!decision || decision.stopped) return decision;
     const target = open.some(r => r.id === decision.targetRequestId) ? decision.targetRequestId : null, where = { floor, request: target };
+    // no request named by the AI: the floor is worked out the same way as for a plain 「停下」, never the whole project by default
+    const halt = async () => { if (target) return done((await stopWork.stop(folder, where)).text); const res = await stopMeant(folder, said, { floor }); return { ...done(res.text), choice: res.choice || null }; };
     const done = text => ({ ...decision, action: 'answer', reply: text, choice: null, stopped: true });
-    if (decision.action === 'stop' && stopWords.mentionsStop(said) && !stopWords.asksStopped(said)) return done((await stopWork.stop(folder, where)).text);
+    if (decision.action === 'stop' && stopWords.mentionsStop(said) && !stopWords.asksStopped(said)) return halt();
     if (decision.action === 'resume' && /继续|恢复|接着|重新|开始|go on|resume/i.test(said)) return done((await stopWork.resume(folder, { ...where, angle: stopWords.goesOn(said)?.angle, note: stopWords.hear(said) ? null : said })).text);
     const asks = coordinator.mayBeAsking(said) && !stopWords.asksStopped(said) && !coordinator.isPoliteRequest(said);   // 「停了吗」 is told what is so, below
     // 「你想办法解决吧」: no word for going on in it, and the AI that read why it stopped decided to
@@ -2690,12 +2740,11 @@ function registerActions() {
     if (why && asks && decision.reply && ['answer', 'stop', 'resume'].includes(decision.action) && !(await stopWork.going(folder, floor)))
       return { ...decision, action: 'answer', stopped: true, ...(decision.action === 'resume' ? { reply: decision.reply + '\n（还没有接着做。要我动手，说一声「继续」。）' } : {}) };
     if (['stop', 'resume'].includes(decision.action)) return done(await stopWork.standing(folder, floor));   // a question, not an order
-    if (decision.action === 'route_existing' && stopWords.mentionsStop(said) && !stopWords.asksStopped(said) && stopWords.onlyStop(decision.instruction)) return done((await stopWork.stop(folder, where)).text);   // 「用户要求暂停」 is not something to add to it
+    if (decision.action === 'route_existing' && stopWords.mentionsStop(said) && !stopWords.asksStopped(said) && stopWords.onlyStop(decision.instruction)) return halt();   // 「用户要求暂停」 is not something to add to it
     if (decision.action !== 'answer' || !stopWords.mentionsStop(said) || !stopWords.claimsStopped(decision.reply)) return decision;
     if (stopWords.asksStopped(said) || coordinator.isQuestion(said)) return done(await stopWork.standing(folder, floor));
-    const res = await stopWork.stop(folder, where);
-    if (res.did) return done(res.text);
-    return decision;
+    const res = target ? await stopWork.stop(folder, where) : await stopMeant(folder, said, { floor });
+    return res.did || res.choice ? { ...done(res.text), choice: res.choice || null } : decision;
   }
   let slashActs = null;
   const slashActions = () => slashActs || (slashActs = require('./slash-actions').make({
