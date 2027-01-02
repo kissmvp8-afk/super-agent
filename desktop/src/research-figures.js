@@ -4,7 +4,8 @@
 //   read(raw)                          -> 干净的图；写错的那张丢掉，绝不因为一张图让一轮失败
 //   fetchImages(figures, get, dir)     -> 样例图从训练机取回本机；取不回的去掉
 //   ofRound(state, r)                  -> 这一轮要画的图：脚本写的，加上消融测完后自动有的一张比高低
-//   experiment(state)                  -> 手机那一页：每一轮的主指标，加最近一轮有图的那几张
+//   forChat(figures)                   -> 挂在聊天汇报卡上的精简份：最多 3 张，只有数和图片 id
+//   experiment(state, cards)           -> 手机那一页：每一轮的主指标，加最近一轮有图的那几张（cards 是 round-card.js 的，两个文件不能互相 require）
 //   image(dir, state, id)              -> 一张样例图的 data URL（只认这个课题自己记过的图）
 //
 // 八种：bars 比高低 · share 占比 · matrix 对错 · heat 参数 · scatter 取舍 · pairs 个体 · replay 回放 · images 样例
@@ -134,9 +135,26 @@ function ofRound(state, r) {
   return [...(bars ? [bars] : []), ...own];
 }
 
-function experiment(state) {
+// 聊天记录只收得下这么多（room-log.js：一个数组最多 100 项，多的会被悄悄砍掉后半段），所以回放先匀着抽稀，头尾都在。
+// 存进聊天之前（floors.js）再过一遍，所以这里什么都不信：数重新校验，图片只认本机存下的名字。
+const CHAT_POINTS = 80, CHAT_IMAGES = 3;
+function forChat(figures) {
+  const out = [];
+  for (const f of list(figures)) {
+    if (out.length === MAX_FIGURES) break;
+    if (f?.kind === 'images') {
+      const items = list(f.items).filter(i => typeof i?.id === 'string' && IMAGE_ID.test(i.id)).slice(0, CHAT_IMAGES).map(i => ({ ...opt('label', text(i.label, 12)), id: i.id }));
+      if (items.length) out.push({ kind: 'images', title: text(f.title, 40), items });
+      continue;
+    }
+    const [got] = read([f]);
+    if (got) out.push(got.kind === 'replay' ? { ...got, tracks: got.tracks.map(t => ({ ...t, points: thin(t.points, CHAT_POINTS) })) } : got);
+  }
+  return out;
+}
+
+function experiment(state, cards) {
   const main = primaryOf(state), rounds = list(state?.rounds);
-  const cards = require('./round-card').cards(state);
   const points = [];
   if (main) for (const r of rounds) {
     const lane = r.ablationId ? null : cards.get(r.n)?.metrics.find(m => m.key === main.key)?.lanes.find(l => l.kind === 'this');
@@ -155,4 +173,4 @@ function image(dir, state, id) {
   return 'data:image/' + (typeOf(bytes) === 'png' ? 'png' : 'jpeg') + ';base64,' + bytes.toString('base64');
 }
 
-module.exports = { MAX_FIGURES, MAX_IMAGE, read, fetchImages, ofRound, experiment, image };
+module.exports = { MAX_FIGURES, MAX_IMAGE, read, fetchImages, ofRound, forChat, experiment, image };

@@ -153,7 +153,7 @@ function register(services) {
     experiment: (folder, request) => {   // 手机看一层实验的曲线和图
       const state = services.building.research.get(request);
       if (!state || state.folder !== folder) throw new Error('这个项目里找不到这轮实验');
-      return require('../research-figures').experiment(state);
+      return require('../research-figures').experiment(state, require('../round-card').cards(state));
     },
     experimentImage: (folder, request, id) => {
       if (services.building.research.get(request)?.folder !== folder) throw new Error('这个项目里找不到这轮实验');

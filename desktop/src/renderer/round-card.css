@@ -100,6 +100,24 @@
 .rep-card.round .rs-readout { opacity: 0; transition: opacity var(--motion-fast) var(--ease); }
 .rep-card.round:is(:hover, :focus-within) .rs-readout { opacity: 1; }
 .rep-card.round .rep-act { justify-content: space-between; }
+/* 实测图览：这一轮的图，小图并排、样例图等高 */
+.rep-figs { display: grid; gap: 8px; margin: 10px 15px 4px; }
+.rep-figs[hidden], .rep-shot[hidden] { display: none; }
+.rep-figs-name { color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
+.rep-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr)); gap: 12px 18px; align-items: start; }
+.rep-chart { min-width: 0; }
+.rep-chart-name { overflow: hidden; color: var(--ink-soft); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+.rep-chart .rf { gap: 4px; }
+.rep-chart .rf-read { height: 1.6em; min-height: 0; line-height: 1.6; }   /* as high before its words are in as after: a redraw does not nudge the chat */
+.rep-chart :is(.rf-read, .rf-value, .rf-value small, .rf-stage text) { font-size: var(--fs-xs); }
+.rep-chart .rf-stage { height: var(--tall, 132px); }
+.rep-shots { display: flex; flex-wrap: wrap; gap: 8px; }
+.rep-shot { display: grid; gap: 4px; max-width: 100%; min-width: 0; min-height: 0; height: auto; padding: 0; border: 0; border-radius: var(--r-s); background: none; box-shadow: none; color: var(--muted); font: inherit; font-size: var(--fs-2xs); text-align: left; cursor: zoom-in; }
+.rep-shot img { display: block; box-sizing: border-box; width: auto; max-width: 100%; height: 88px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--soft); object-fit: contain; transition: border-color var(--motion-fast) var(--ease); }
+.rep-shot span { width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rep-shot:hover img { border-color: var(--off); }
+.rep-shot:hover { background: none; color: var(--text); }
+.rep-shot:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
 @media (max-width: 1180px) { .rc { --rc-name: 5em; --rc-num: 4.8em; } }
 @media (prefers-reduced-motion: reduce) { .rc-more[open] > :not(summary) { animation: none; } }

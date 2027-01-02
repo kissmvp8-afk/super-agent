@@ -2379,6 +2379,65 @@
   // (2026-12-13) a research round's report. (2026-12-23 用户「能用图的尽量不用文字」) which round, its number (coloured by how it stands to the
   // baseline) and the small curve; the words are behind 看全文, the round itself behind 看这一轮
   var reportsOpen = new Set();
+  // 实测图览（2027-01-02）：这一轮的图直接摆在汇报卡里。数画成小图（result-figures.js），样例图是一排等高的缩略图，点开看大图。
+  // 聊天室常常整块重画，取到的图连同尺寸记着，重画时当场摆回，不再取一遍；取不到的安静地不显示。
+  var reportShots = new Map();   // request + id -> 取的路上是 Promise，取到是 { src, w, h }，取不到是 null
+  function reportShot(request, id) {
+    const key = request + '\n' + id;
+    if (!reportShots.has(key)) {
+      if (reportShots.size >= 60) reportShots.delete(reportShots.keys().next().value);
+      const load = async () => {
+        const img = new Image();
+        img.src = await api.researchFigureImage(request, id);
+        await img.decode();
+        return { src: img.src, w: img.naturalWidth, h: img.naturalHeight };
+      };
+      reportShots.set(key, load().catch(() => null).then(got => { if (reportShots.has(key)) reportShots.set(key, got); return got; }));
+    }
+    return reportShots.get(key);
+  }
+  function reportFigures(rep, card) {
+    const box = el('div', 'rep-figs'), charts = el('div', 'rep-charts'), shots = el('div', 'rep-shots');
+    const name = (rep.round ? '第 ' + rep.round + ' 轮' : '基线');
+    // 格子多的图高一点，字才不会叠在一起
+    const tall = f => Math.max(132, Math.min(262, f.kind === 'bars' ? 22 + 30 * f.items.length : f.kind === 'matrix' ? 26 + 18 * f.labels.length : f.kind === 'replay' ? 48 + 36 * f.tracks.length : 0));
+    for (const f of rep.figures.filter(f => f.kind !== 'images')) {
+      const cell = el('div', 'rep-chart');
+      try {
+        cell.style.setProperty('--tall', tall(f) + 'px');
+        cell.append(el('div', 'rep-chart-name', f.title || window.ResultFigures.NAME[f.kind]));
+        window.ResultFigures.mount(cell, { figures: [f] });   // 不叫 play()：重画时直接是画好的样子，不从头再长一遍
+        charts.append(cell);
+      } catch { /* 画不出的那张不显示，汇报照常 */ }
+    }
+    const waiting = [];
+    for (const { id, title } of rep.figures.filter(f => f.kind === 'images').flatMap(f => f.items.map(i => ({ id: i.id, title: i.label || f.title || '样例' }))).slice(0, 3)) {
+      const b = el('button', 'rep-shot');
+      b.type = 'button'; b.hidden = true; b.title = '点开看大图';
+      b.setAttribute('aria-label', '看大图：' + name + '，' + title);
+      shots.append(b);
+      const show = got => {
+        if (!got) return;
+        const img = el('img');
+        img.alt = ''; img.decoding = 'sync'; img.width = got.w; img.height = got.h; img.src = got.src;
+        b.append(img, el('span', null, title));
+        b.addEventListener('click', () => { openShot(got.src, name + ' · ' + title); ui.shotClose?.focus(); });   // Esc 先关大图，不是它后面的面板
+        b.hidden = box.hidden = false;
+      };
+      const had = reportShots.get(rep.request + '\n' + id);
+      if (had === null || had?.src) show(had);
+      else waiting.push(() => Promise.resolve(reportShot(rep.request, id)).then(got => { show(got); if (got) window.Motion?.animate(b, [{ opacity: 0 }, { opacity: 1 }], { duration: 'base', easing: 'out' }); }));
+    }
+    box.hidden = !charts.children.length && ![...shots.children].some(b => !b.hidden);
+    box.append(el('div', 'rep-figs-name', '实测图览'), ...(charts.children.length ? [charts] : []), ...(shots.children.length ? [shots] : []));
+    // 看得到这张卡时才去取图
+    if (waiting.length) new IntersectionObserver((seen, eye) => {
+      if (!seen.some(e => e.isIntersecting)) return;
+      eye.disconnect();
+      for (const go of waiting) go();
+    }, { rootMargin: '240px', scrollMargin: '240px' }).observe(card);
+    return box;
+  }
   function roundReportCard(m, f) {
     const rep = m.report, now = rep.points.at(-1), unit = rep.metric?.unit;
     const card = el('div', 'rep-card round t-' + (f.template || 'research') + (rep.tone ? ' k-' + rep.tone : ''));
@@ -2387,6 +2446,7 @@
     card.append(head);
     const viz = window.Room.spark?.(rep, m.id, text => addChatDraft(text, f, card));
     if (viz) card.append(viz);
+    if (rep.figures?.length) card.append(reportFigures(rep, card));
     const words = el('div', 'hub-msg-text', String(m.text || '')), row = el('div', 'rep-act');
     words.hidden = !reportsOpen.has(m.id);
     const more = button(words.hidden ? '看全文' : '收起', 'link', () => {

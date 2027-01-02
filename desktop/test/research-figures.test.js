@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const figures = require('../src/research-figures');
+const { cards } = require('../src/round-card');
 const { readMetrics, Machines } = require('../src/machine');
 const { Research } = require('../src/research');
 const { PhoneLink, projectId } = require('../src/phone');
@@ -83,10 +84,10 @@ test('a picture on this computer is read from the training folder only, never th
 });
 test('the phone gets every round of the main number, and the drawings of the latest round that has some', () => {
   const state = stateOf([round(0, 0.8), round(1, 0.6, { data: { metrics: { dist: 0.6 }, figures: [bars] } }), round(2, 0.5), { n: 3, title: '正在跑', step: 'run' }]);
-  const got = figures.experiment(state);
+  const got = figures.experiment(state, cards(state));
   assert.deepEqual(got.points.map(p => [p.n, p.value]), [[0, 0.8], [1, 0.6], [2, 0.5]]);
   assert.deepEqual([got.label, got.unit, got.op, got.target, got.figuresOf], ['刹车距离', 'm', '<=', 0.5, 1]);
-  assert.equal(figures.experiment(stateOf([{ n: 0, step: 'run' }])), null);
+  assert.equal(figures.experiment(stateOf([{ n: 0, step: 'run' }]), cards(stateOf([]))), null);
 });
 test('finished ablations draw their own bars, the full method marked', () => {
   const v = (id, role, variant, seedValues, status = 'done') => ({ id, role, variant, disabled: [], status, seedValues });
@@ -96,7 +97,7 @@ test('finished ablations draw their own bars, the full method marked', () => {
   const [f] = figures.ofRound(state, state.rounds[2]);
   assert.deepEqual(f.items.map(i => [i.label, +i.value.toFixed(2), Boolean(i.main)]), [['完整方案', 0.51, true], ['去掉前馈', 0.71, false]]);
   assert.equal(f.target, 0.5);
-  assert.deepEqual(figures.experiment(state).points.map(p => p.n), [0, 1]);   // an ablation is not a step of the curve
+  assert.deepEqual(figures.experiment(state, cards(state)).points.map(p => p.n), [0, 1]);   // an ablation is not a step of the curve
 });
 test('the phone asks for one project\'s experiment and only for pictures by name', async t => {
   const calls = [];

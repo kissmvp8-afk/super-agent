@@ -2,13 +2,98 @@
 // The pages that show results, in a plain browser with made-up numbers: the experiment curves while a training log keeps arriving,
 // the ranking page by keyboard, and a double click on a design picture. No account, no network. PW_CHROMIUM names another browser.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { ModelChoices } = require('../src/model-choices');
+const { source } = require('./report-card-source');
 
 const round = (n, value, curve) => ({ n, title: '第 ' + n + ' 次', step: 'decided', run: { tail: '', live: null },
   verdict: [{ key: 'ret', label: '回报', value, pass: value >= -110 }], data: { metrics: { ret: value }, curves: { val_error: curve } } });
 const line = (points, k) => Array.from({ length: points }, (_, i) => [i * 10, k * (2 + Math.sin(i / 3))]);
+
+// 聊天室汇报卡里的「实测图览」：真的 roundReportCard，配上电脑页面的全部样式。SUPER_AGENT_E2E_SHOTS=<文件夹> 存深色和浅色各一张。
+async function reportCard(browser) {
+  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } }), errors = [];
+  page.setDefaultTimeout(5000);
+  page.on('pageerror', e => errors.push(e.message));
+  const dir = path.join(__dirname, '../src/renderer'), html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  await page.setContent('<div id="chat" style="display:block;position:static;width:640px;height:auto"><div id="project-hub" class="project-hub"><div class="hub-stream"><div class="hub-msg floor has-ava" id="said"></div></div></div></div>'
+    + html.match(/<div id="shot-modal"[\s\S]*?<img id="shot-img"[^>]*>\s*<\/div>\s*<\/div>/)[0]);
+  for (const [, name] of html.matchAll(/<link rel="stylesheet" href="([\w-]+\.css)">/g)) await page.addStyleTag({ path: path.join(dir, name) });
+  for (const name of ['motion', 'redraw', 'research-charts', 'room', 'result-figures']) await page.addScriptTag({ path: path.join(dir, name + '.js') });
+  const figures = require('../src/research-figures').forChat([
+    { kind: 'bars', title: '刹车距离', unit: 'm', items: [{ label: '基线', value: 0.8 }, { label: '去掉前馈', value: 0.64, err: 0.05 }, { label: '现在', value: 0.5, err: 0.02, main: true }] },
+    { kind: 'matrix', title: '认得对不对', labels: ['裂缝', '接缝', '阴影'], values: [[91, 5, 4], [2, 95, 3], [6, 2, 92]] },
+    { kind: 'images', title: '检测对比', items: [1, 2, 3].map(k => ({ label: ['雨天', '夜里', '很长很长的一个样例名字'][k - 1], id: 'job1/fig-' + String(k).repeat(16) + '.png' })) }]);
+  await page.addScriptTag({ content: '{ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };\n'
+    + 'const button = (text, cls, fn) => { const b = el("button", cls, text); b.type = "button"; b.addEventListener("click", fn); return b; };\n'
+    + 'const $ = id => document.getElementById(id), ui = { shotClose: $("shot-close") }, requestsById = new Map([["q1", {}]]), openById = () => {}, addChatDraft = () => {};\n'
+    + 'const openShot = (src, title) => { $("shot-img").src = src; $("shot-title").textContent = title; $("shot-modal").hidden = false; };\n'
+    + 'window.asked = []; const SIZES = [[640, 400], [300, 500], [900, 300]];\n'
+    + 'const api = { researchFigureImage: async (request, id) => { window.asked.push(id); const [w, h] = SIZES[window.asked.length % 3], c = document.createElement("canvas"); c.width = w; c.height = h;'
+    + ' const g = c.getContext("2d"); g.fillStyle = "#777"; g.fillRect(0, 0, w, h); g.fillStyle = "#ddd"; g.fillRect(w * .2, h * .3, w * .4, h * .4); return c.toDataURL("image/png"); } };\n'
+    + source() + '\nwindow.draw = figures => { const m = { id: "m1", text: "第 2 轮做完了。", report: { request: "q1", round: 2, metric: { label: "刹车距离", unit: "m", op: "<=", target: 0.5 },'
+    + ' points: [{ n: 0, value: .8 }, { n: 1, value: .64 }, { n: 2, value: .5 }], facts: [], ...(figures ? { figures } : {}) } };'
+    + ' const card = roundReportCard(m, { template: "research" }); $("said").replaceChildren(card); return card; }; }' });
+  await page.evaluate(list => { window.draw(list); }, figures);
+  await page.waitForFunction(() => document.querySelectorAll('.rep-shot:not([hidden]) img').length === 3 && document.querySelectorAll('.rep-chart svg').length === 2);
+
+  const look = () => page.evaluate(() => {
+    const box = n => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, r: r.right, w: r.width, h: r.height }; }, card = document.querySelector('.rep-card');
+    return { card: box(card), wide: card.scrollWidth - card.clientWidth, charts: [...document.querySelectorAll('.rep-chart')].map(box), shots: [...document.querySelectorAll('.rep-shot img')].map(box),
+      names: [...document.querySelectorAll('.rep-shot span')].map(n => n.getBoundingClientRect().width), ready: [...document.querySelectorAll('.rep-shot img')].every(i => i.complete && i.naturalWidth > 0),
+      viz: box(document.querySelector('.rep-viz')), figs: box(document.querySelector('.rep-figs')) };
+  });
+  const fits = v => {
+    assert.ok(v.wide <= 0, 'nothing sticks out of the card');
+    assert.deepEqual(new Set(v.shots.map(s => Math.round(s.h))).size, 1, 'the pictures are equally high');
+    for (const b of [...v.charts, ...v.shots]) assert.ok(b.w > 40 && b.x >= v.card.x && b.r <= v.card.r + .5, JSON.stringify(b));
+    v.names.forEach((w, i) => assert.ok(w <= v.shots[i].w + .5, 'a long name does not widen its picture'));
+  };
+  const first = await look();
+  fits(first);
+  assert.ok(first.figs.y >= first.viz.y + first.viz.h, 'under the small curve');
+  assert.ok(Math.abs(first.charts[0].y - first.charts[1].y) < 1, 'the small drawings stand side by side');
+
+  // the room is redrawn: everything is there in the very next frame, as high as before, and nothing is fetched again
+  const again = await page.evaluate(async list => {
+    const was = document.querySelector('.rep-card').offsetHeight;
+    window.draw(list);
+    const now = document.querySelector('.rep-card').offsetHeight;
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return { was, now, then: document.querySelector('.rep-card').offsetHeight, ready: [...document.querySelectorAll('.rep-shot img')].every(i => i.complete && i.naturalWidth > 0), drawn: document.querySelectorAll('.rep-chart svg').length, asked: window.asked.length };
+  }, figures);
+  assert.deepEqual(again, { was: again.was, now: again.was, then: again.was, ready: true, drawn: 2, asked: 3 });
+
+  // by keyboard: a picture opens large and the way out has the focus
+  await page.locator('.rep-shot').first().focus();
+  await page.keyboard.press('Enter');
+  await page.locator('#shot-modal').waitFor();
+  assert.equal(await page.locator('#shot-title').innerText(), '第 2 轮 · 雨天');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'shot-close');
+  await page.evaluate(() => { document.getElementById('shot-modal').hidden = true; });
+
+  // black, white and grey only, day and night; a narrow chat wraps instead of spilling
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    const tints = await page.evaluate(() => [...document.querySelectorAll('.rep-figs, .rep-figs *')].flatMap(n => { const s = getComputedStyle(n); return [s.color, s.backgroundColor, s.borderTopColor, s.fill, s.stroke]; })
+      .map(c => c.match(/^rgba?\((\d+), (\d+), (\d+)/)).filter(Boolean).filter(([, r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) > 6).map(m => m[0]));
+    assert.deepEqual([...new Set(tints)], [], colorScheme);
+    if (process.env.SUPER_AGENT_E2E_SHOTS) await page.locator('#said').screenshot({ path: path.join(process.env.SUPER_AGENT_E2E_SHOTS, 'report-card-' + colorScheme + '.png') });
+  }
+  await page.evaluate(list => { document.getElementById('chat').style.width = '320px'; window.draw(list); }, figures);
+  await page.waitForFunction(() => document.querySelectorAll('.rep-chart svg').length === 2);
+  const narrow = await look();
+  fits(narrow);
+  assert.ok(narrow.charts[1].y > narrow.charts[0].y, 'one under the other');
+
+  // a message from before has no drawings
+  await page.evaluate(() => { window.draw(null); });
+  assert.equal(await page.locator('.rep-figs').count(), 0);
+  assert.deepEqual(errors, []);
+  await page.close();
+}
 
 async function main() {
   const browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
@@ -195,6 +280,7 @@ async function main() {
     assert.ok(large.y >= frame.y && large.y + large.height <= frame.y + frame.height, 'the whole picture is in view at 100%');
 
     assert.deepEqual(errors, []);
+    await reportCard(browser);
     console.log('result views e2e: ok');
   } finally { await browser.close(); }
 }
