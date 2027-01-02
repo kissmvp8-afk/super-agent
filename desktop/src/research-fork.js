@@ -54,10 +54,37 @@ function childState(parent, plan, id, commit, now) {
   return s;
 }
 
-// The branch whose round did best: more thresholds met and the main metric, as research.js better() ranks rounds.
-function winner(rounds, better, thresholds = []) {
+// What a round is compared on: every threshold, in the direction its own operator says.
+const objectivesOf = thresholds => (thresholds || []).filter(t => t?.key && ['<=', '>='].includes(t.op))
+  .filter((t, i, all) => all.findIndex(x => x.key === t.key) === i)
+  .map(t => ({ key: t.key, direction: t.op === '<=' ? 'min' : 'max' }));
+
+// Non-dominated layers of one fork, in the order given: [{ paretoFront, paretoRank }], 1 is the front; null for a round that misses
+// a number (it cannot be compared). null as a whole when there is only one metric, or fewer than two rounds to compare.
+// `rank` is core/research-metrics.js paretoRank, handed in by research.js: that file reads valueOf from here, and modules never
+// require each other in a circle (architecture.test.js).
+function paretoLayers(rounds, thresholds, rank) {
+  const axes = objectivesOf(thresholds);
+  if (typeof rank !== 'function' || axes.length < 2 || rounds.length < 2) return null;
+  let left = rounds.map((r, id) => ({ id, verdict: r?.verdict, metrics: r?.data?.metrics || {} }));
+  const out = rounds.map(() => null);
+  for (let layer = 1; left.length; layer++) {
+    const front = new Set(rank(left, axes).filter(row => row.paretoFront).map(row => row.id));
+    if (!front.size) break;
+    for (const id of front) out[id] = { paretoFront: layer === 1, paretoRank: layer };
+    left = left.filter(row => !front.has(row.id));
+  }
+  return out.some(Boolean) ? out : null;
+}
+
+// The branch whose round did best: more thresholds met and the main metric, as research.js better() ranks rounds. With several
+// metrics and `rank`, a round another one beats or equals on every metric is out first. A round with a number missing has no layer
+// and stays in: better() already counts the missing number against it.
+function winner(rounds, better, thresholds = [], { rank = null } = {}) {
+  const real = rounds.filter(Boolean);
+  const layers = paretoLayers(real, thresholds, rank);
   let top = null;
-  for (const r of rounds) if (r && (top === null || better(r, top, thresholds))) top = r;
+  for (const [i, r] of real.entries()) if (!(layers?.[i]?.paretoRank > 1) && (top === null || better(r, top, thresholds))) top = r;
   return top;
 }
 
@@ -147,13 +174,14 @@ function scores(round) {
 // One line per branch for the log and the page.
 function summary(children, metric = null) {
   return children.map(c => '「' + c.title + '」' + (c.chosen ? '（采用）' : '') + '：' + (c.failed ? '没做完，' + String(c.failed).slice(0, 60)
-    : result(c, metric))).join('；');
+    : result(c, metric) + (Number.isInteger(c.paretoRank) ? '，' + (c.paretoRank === 1 ? '综合各指标没有被别的方案比下去' : '综合各指标排在第 ' + c.paretoRank + ' 层') : ''))).join('；');
 }
 
 // (2026-12-15 用户：「分开的三路分别改了什么参数，这些都要展示」) What a branch's round has done so far, kept on its line in the main
 // line's round.fork.children (the branch's own record is removed once the fork is decided): the step it is on, what it changed,
 // the settings and seed it trained with. Only short words; the page shows them in the floor's steps and the board's 导图.
-function snapshot(round) {
+// pareto: this round's row of paretoLayers, once the whole fork is compared.
+function snapshot(round, pareto = null) {
   if (!round) return {};
   const cut = (t, n) => String(t || '').slice(0, n);
   return {
@@ -163,6 +191,8 @@ function snapshot(round) {
     ...(round.data?.settings && typeof round.data.settings === 'object' && !Array.isArray(round.data.settings)
       ? { settings: Object.fromEntries(Object.entries(round.data.settings).slice(0, 12).filter(([, v]) => JSON.stringify(v ?? null).length <= 300)) } : {}),
     ...(round.trace?.seed !== undefined && round.trace?.seed !== null ? { seed: round.trace.seed } : round.nextSeed !== undefined && round.nextSeed !== null ? { seed: round.nextSeed } : {}),
+    ...(round.allocation ? { allocation: { ...round.allocation } } : {}),
+    ...(pareto ? { paretoFront: pareto.paretoFront, paretoRank: pareto.paretoRank } : {}),
   };
 }
 
@@ -173,4 +203,4 @@ function trace(c, now = Date.now()) {
   if ((c.done || c.failed) && !c.endedAt) c.endedAt = now;
 }
 
-module.exports = { measured, scores, trace, snapshot, eligible, plans, childId, childState, winner, summary, alternatives, result, valueOf, validationValue, MAX };
+module.exports = { measured, scores, trace, snapshot, eligible, plans, childId, childState, paretoLayers, winner, summary, alternatives, result, valueOf, validationValue, MAX };
