@@ -221,7 +221,7 @@ function page() {   // runs in the page: the app's own front end with a made-up 
       available: [], starters: [], critics: [], critiquingNow: [], usage: {}, usageKinds: [], bill: null, handsOff: 'watch', active: [], troubles: [] }),
     listRequests: async () => [], listFloors: async () => ({ floors: [], templates: {}, lobby: [] }), projectHub: async () => ({ folder: '/demo/a', brief: {}, messages: [] }), status: async () => ({ plain: '' }), backstage: async () => [],
     listProjects: async () => ({ projects: [project()], district: { name: '小区', items: w.items, cards: [] } }),
-    goOnRequest: async id => { w.went.push(id); w.held = []; return { did: true, asks: 0, text: '' }; }, attentionSeen: async () => null, isleDesk: async () => {}, isleActed: async () => {},
+    goOnRequest: async id => { w.went.push(id); w.held = []; return { did: true, asks: 0, text: '' }; }, attentionSeen: async () => null, listUpdates: async () => [], isleDesk: async () => {}, isleActed: async () => {},
   };
   window.superAgent = new Proxy(known, { get: (o, k) => (k in o ? o[k] : /^on[A-Z]/.test(k) ? cb => { w.on[k] = cb; } : async () => null) });
 }
