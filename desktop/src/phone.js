@@ -655,7 +655,7 @@ function cardWords(card, where) {
   const ways = rec === null ? '可以选：' + labels.join(' / ') : '推荐：' + labels[rec] + '\n也可以：' + labels.filter((_, i) => i !== rec).join(' / ');
   return { title: cutTo(card.question, 60), body: where + '\n' + ways };
 }
-const PHONE_ACTS = Object.freeze(['apply', 'rent', 'pay', 'limit']);
+const PHONE_ACTS = Object.freeze(['apply', 'rent', 'pay', 'limit', 'member-skip']);
 function askWords(ask, allowed) {
   return { title: cutTo(ask.message, 60), body: allowed ? '电脑在等你点头，点开就能选：' + ask.buttons.map(b => cutTo(b, 24)).join(' / ') : '电脑在等你点头，这件要到电脑上点' };
 }
@@ -1788,7 +1788,7 @@ class PhoneLink {
         this.notify('work', id);
         return { merged: Boolean(out && out.merged), synced: Boolean(out && out.synced), words: out && out.words ? String(out.words).slice(0, 300) : null };
       }
-      case 'card-act': {   // 放进项目、付费、加预算: the option on the card, done by card-actions.js as on the computer
+      case 'card-act': {   // 放进项目、付费、加预算、跳过会员报告: the option on the card, done by card-actions.js as on the computer
         if (!this.allowStart) throw new PhoneLinkError(403, '需要开工权限');
         if (!a.cardAct) throw new PhoneLinkError(404, '不支持的操作');
         if (!b.act || !PHONE_ACTS.includes(b.act.do)) throw new PhoneLinkError(400, '请求格式不对');

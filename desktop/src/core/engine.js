@@ -33,32 +33,36 @@ function create(services) {
   }
   // Done here, through the same action as the survey's own button, and what was really done is what the person reads.
   // → the decision to go on with, or null when the sentence is not about this. write(id, text): keeps what else was asked for.
-  async function memberTurn(project, requests, decision, said, write) {
-    const list = memberWaits(requests), want = coordinator.memberMove(decision, said, list.map(r => r.id));
-    if (!want) return null;
+  async function memberTurn(project, requests, decision, write) {
+    const move = coordinator.memberMove(decision);
+    if (!move) return null;
+    const list = memberWaits(requests);
     const answer = text => ({ ...decision, action: 'answer', suggestions: [], choice: null, stopped: true, reply: text });
-    const one = list.find(r => r.id === decision?.targetRequestId) || (list.length === 1 ? list[0] : null);
-    const mine = one ? [one] : !want.plain && !decision.targetRequestId ? list : [];
-    const verb = want.move === 'skip' ? '跳过' : '重试', title = r => '「' + coordinator.quoteTitle(r.text, 24) + '」';
+    const one = list.find(r => r.id === decision.targetRequestId) || (list.length === 1 ? list[0] : null);
+    const mine = one ? [one] : !decision.targetRequestId ? list : [];
+    const verb = move === 'skip' ? '跳过' : '重试', title = r => '「' + coordinator.quoteTitle(r.text, 24) + '」';
     if (!list.length) return answer('现在没有调研在等 Gemini 会员报告，不用' + verb + '。');
     if (!mine.length) return answer('有 ' + list.length + ' 份调研在等 Gemini 会员报告：' + list.map(title).join('、') + '。要' + verb + '哪一份？说一下名字，或者说「全部' + verb + '」。');
-    doing.say(want.move === 'skip' ? '正在跳过 Gemini 会员报告' : '正在请 Gemini 再试一次');
-    const rest = coordinator.besidesSkip(want.plain && !decision?.instruction ? said : decision?.instruction || '');
+    doing.say(move === 'skip' ? '正在跳过 Gemini 会员报告' : '正在请 Gemini 再试一次');
+    const rest = decision.instruction || '';
     const done = [], failed = [], kept = [];
     for (const r of mine) {
       try {
         if (rest && one) { await write(r.id, rest); kept.push(r); }
         // skipping the first may have let the ones behind it go on already (gemini-member-surveys.js)
-        if (want.move === 'retry' || memberWaits([r]).length) await services.building.documentAction(project, r.id, want.move === 'skip' ? 'member-skip' : 'member-retry', null);
+        if (move === 'retry' || memberWaits([r]).length) await services.building.documentAction(project, r.id, move === 'skip' ? 'member-skip' : 'member-retry', null);
         done.push(r);
       } catch (error) { failed.push(title(r) + '没能' + verb + '：' + String(error?.message || error).replace(/[。\s]+$/, '') + '。'); }
       send('floors:changed', { folder: project.folder, request: r.id });
       tellPhone('requests', r.id);
     }
-    const lines = [done.length ? (want.move === 'skip' ? '已经跳过 Gemini 会员报告，' + done.map(title).join('、') + '改用常规文献检索接着查。' : '已经请 Gemini 再试一次：' + done.map(title).join('、') + '。') : '',
+    const lines = [done.length ? (move === 'skip' ? '已经跳过 Gemini 会员报告，' + done.map(title).join('、') + '改用常规文献检索接着查。' : '已经请 Gemini 再试一次：' + done.map(title).join('、') + '。') : '',
       ...failed, kept.length ? '你另外说的也记进去了：' + rest + '。' : ''].filter(Boolean).join('\n');
-    return answer(!want.plain && !failed.length && decision.reply ? decision.reply + '\n\n' + lines : lines);
+    return answer(!failed.length && decision.reply ? decision.reply + '\n\n' + lines : lines);
   }
+
+  // Words written into a survey that waits end no wait, whatever the AI called it (the same as notBegun below for a start).
+  const stillWaits = target => '这句记下了，但「' + coordinator.quoteTitle(target.text, 24) + '」还在等 Gemini 会员报告，没有跳过。';
 
   // ---- the project assistant doing what buttons used to do ---------------------------------------------------------------
   // Words → assistant-intents.parse → done here (adding a floor, lowering 托管), offered with a button when it cannot be taken back
@@ -459,7 +463,7 @@ function create(services) {
     }
     stopIfAsked();
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
-    const member = await memberTurn(project, open, decision, cleanText, async (id, text) => {
+    const member = await memberTurn(project, open, decision, async (id, text) => {
       services.projectStore.attachSupplement(project.folder, id, { id: source.id, text });
       await supplyFloor(project.folder, id, text);
     });
@@ -523,6 +527,7 @@ function create(services) {
           const got = await supplyFloor(project.folder, target.id, decision.instruction || cleanText);
           landed = !got?.unstarted;
           if (!landed) decision.reply += '\n\n' + notBegun(target);
+          else if (memberWaits([target]).length) decision.reply += '\n\n' + stillWaits(target);
           tellPhone('requests', target.id);
         }
         replyMsg = services.projectStore.appendMessage(project.folder, {
@@ -647,15 +652,15 @@ function create(services) {
     doing.say('正在看这一层的进度');
     const view = projectBrief(folder, before.map(item => ({ ...item, pr: services.prState(item.id) }))).floors.find(x => x.id === f.id) || null;
     const stopped = await stopReasons.text(folder, { floor: f.id }).catch(() => '');
-    const standing = ['软件查到的实情：' + await stopWork.standing(folder, f.id), gates.note(open), coordinator.memberNote(memberWaits(open)), coordinator.startNote(unstarted(folder, open))].filter(Boolean).join('\n');
+    const standing = ['软件查到的实情：' + await stopWork.standing(folder, f.id), gates.note(open), coordinator.startNote(unstarted(folder, open))].filter(Boolean).join('\n');
     const got = await floorAnswer(project, f, { text: cleanText, attachmentKey, open, label: '层内对话',
-      promptOf: mayHandUp => floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, standing, stopped, userMessage: cleanText, roomLog: services.projectStore.roomLog, folder, mayHandUp }) });
+      promptOf: mayHandUp => floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, standing, members: coordinator.memberNote(memberWaits(open)), stopped, userMessage: cleanText, roomLog: services.projectStore.roomLog, folder, mayHandUp }) });
     let decision = got ? got.value : null;
     if (got?.from && decision?.reply) decision.reply += '\n（' + standInWords(got.from) + providers.provider(got.job.provider).name + ' 代答）';
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
     const who = got ? providers.provider(got.job.provider).name : '';
     const mine = services.building.floors.say(folder, f.id, { role: 'user', text: cleanText, attachmentKey });
-    decision = await memberTurn(project, open, decision, cleanText, async (id, text) => {
+    decision = await memberTurn(project, open, decision, async (id, text) => {
       services.projectStore.attachSupplement(folder, id, { id: mine.id, text });
       await supplyFloor(folder, id, text);
     }) || decision;
@@ -687,6 +692,7 @@ function create(services) {
       if (got?.unstarted) reply += '\n\n' + notBegun(target);
       else landed = landedAt(folder, target);
       reply = reply || '已补进「' + coordinator.quoteTitle(target.text) + '」。';
+      if (landed && memberWaits([target]).length) reply += '\n\n' + stillWaits(target);
     }
     const replyRequest = request || view?.steps?.request || null;
     const floorReply = services.building.floors.say(folder, f.id, { role: 'floor', ...spoken('', { reply, known: decision?.known }), who, ...(landed ? { landed } : {}), request: replyRequest });

@@ -8,7 +8,7 @@
 // floor's open requests, or writes a new one on this floor. Its words stay in the floor's own conversation (floors.js say()), never
 // in the 总管's.
 
-const { COORD_START, COORD_END, START_RULE, parseCoordinatorOutput, classifyCoordinatorTurn } = require('./coordinator');
+const { COORD_START, COORD_END, START_RULE, actionFields, parseCoordinatorOutput, classifyCoordinatorTurn } = require('./coordinator');
 const { replyWithRelay } = require('./provider-relay');
 const replyDraft = require('./reply-draft');
 const { role } = require('./roles');
@@ -51,7 +51,7 @@ async function askFloor({ text, attached = false, server = [], quick, lead, ask 
   return job ? replyWithRelay(job, failed => lead([failed]), j => ask(j, { mayHandUp: false, handedUp })) : null;
 }
 
-function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = null, folder = null, level = null, standing = '', stopped = '', mayHandUp = false }) {
+function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = null, folder = null, level = null, standing = '', members = '', stopped = '', mayHandUp = false }) {
   // (9th CartPole run) floors.floor() has no level, so the prompt read 「（ 楼）」: the caller passes it, and with none nothing is said
   const at = Number.isInteger(level ?? floor.level) ? '（' + (level ?? floor.level) + ' 楼）' : '';
   const rooms = (view?.rooms || []).slice(-12).map(r => '- [' + r.id + '] ' + r.text.slice(0, 120) + '：' + (r.need?.words || r.words || ''));
@@ -114,13 +114,15 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
     !isOps ? (rooms.length ? '这一层的需求：\n' + rooms.join('\n') : '这一层还没有需求。') : '',
     !isOps && open.length ? '没做完的需求：' + open.map(r => '[' + r.id + '] ' + String(r.text).split('\n')[0].slice(0, 80)).join('；') : '',
     standing,
+    members,
     stopped,
     said.length ? '最近在这一层说过的话：\n' + said.join('\n') : '',
     `用户刚刚对这一层说：\n<<<用户输入\n${String(userMessage || '').trim()}\n用户输入>>>`,
     mayHandUp ? handUpRule() : '',
     // 先说话、后给动作（reply-draft.js）：和总管一样，这一层也是一边写一边显示
     replyDraft.replyFormat(COORD_START, 'JSON 里不要再写 reply'),
-    JSON.stringify({ ...(isOps ? { focus: null } : {}), action: isOps ? 'answer' : 'answer | route_existing | create_request | start_request | stop | resume', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan',
+    JSON.stringify({ ...(isOps ? { focus: null, action: 'answer', target_request_id: null, instruction: null }
+      : actionFields(['answer', 'route_existing', 'create_request', 'start_request', 'stop', 'resume'], members)), request_text: null, mode: 'fast | plan',
       choice: '话里已经画了岔路就写 null。没画、又要用户拿主意时：{"question":"一句话的问题","options":[{"label":"选项（<=12字）","consequence":"选了会怎样"}],"recommended":推荐项序号(从0数),"why":"为什么推荐"}，2 到 4 个选项' }),
     COORD_END,
   ].filter(Boolean).join('\n\n');

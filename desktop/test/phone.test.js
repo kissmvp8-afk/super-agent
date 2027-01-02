@@ -1297,10 +1297,12 @@ test('红线手机上也能点: a red card and a paid card are answered on the p
     assert.equal(card.recommended, null, 'money is never recommended');
     assert.equal((await call('card-act', { act: card.options[0].act })).status, 200);
     assert.equal((await call('card-act', { act: { do: 'start' } })).status, 400, 'only what the phone shows this way');
+    assert.equal((await call('card-act', { request: 'survey1', act: { do: 'member-skip' } })).status, 200, '跳过会员报告，继续查论文');
     t.link.allowStart = false;
+    assert.equal((await call('card-act', { request: 'survey1', act: { do: 'member-skip' } })).status, 403);
     assert.equal((await call('card-act', { act: card.options[0].act })).status, 403);
     assert.equal((await call('ask-answer', { id: 'a'.repeat(24), index: 0 })).status, 403);
-    assert.deepEqual(done, [['a'.repeat(24), 0], 'pay']);
+    assert.deepEqual(done, [['a'.repeat(24), 0], 'pay', 'member-skip']);
   } finally { await t.cleanup(); }
 });
 
